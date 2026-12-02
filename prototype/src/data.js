@@ -18,34 +18,36 @@ const VC_PRICES = [
   { group: "Build", item: "Container, 4 vCPU and 8 GB", unit: "hour", provider: 0.036, via: "boat.dev" },
   { group: "Build", item: "Container, 8 vCPU and 16 GB", unit: "hour", provider: 0.072, via: "boat.dev" },
   { group: "Build", item: "Mac runner", unit: "minute", provider: 0.08, via: "hosted macOS" },
+  { group: "Build", item: "Windows runner", unit: "minute", provider: 0.008, via: "hosted Windows" },
   { group: "Build", item: "Simulator or emulator session", unit: "minute", provider: 0.1, via: "hosted devices" },
   { group: "Build", item: "Browser session", unit: "hour", provider: 0.018, via: "boat.dev" },
-  { group: "Store", item: "Cache and files", unit: "GB-month", provider: 0.015, via: "Cloudflare R2" },
-  { group: "Store", item: "Repository", unit: "GB-month", provider: 0.5, via: "Cloudflare Artifacts" },
-  { group: "Store", item: "Repository operations", unit: "thousand", provider: 0.15, via: "Cloudflare Artifacts" },
-  { group: "Run", item: "App", unit: "month", provider: 0.02, via: "Cloudflare Workers" },
+  { group: "Build", item: "Cache", unit: "GB-month", provider: 0.015, via: "Cloudflare R2" },
+  { group: "Build", item: "Repository", unit: "GB-month", provider: 0.5, via: "Cloudflare Artifacts" },
+  { group: "Build", item: "Repository operations", unit: "thousand", provider: 0.15, via: "Cloudflare Artifacts" },
   { group: "Run", item: "Requests", unit: "million", provider: 0.3, via: "Cloudflare Workers" },
   { group: "Run", item: "Compute", unit: "million CPU ms", provider: 0.02, via: "Cloudflare Workers" },
   { group: "Run", item: "Database requests", unit: "million", provider: 0.15, via: "Cloudflare Durable Objects" },
-  { group: "Run", item: "Database active time", unit: "million GB-seconds", provider: 12.5, via: "Cloudflare Durable Objects" },
+  { group: "Run", item: "Database active time", unit: "thousand GB-seconds", provider: 0.0125, via: "Cloudflare Durable Objects" },
   { group: "Run", item: "Database reads", unit: "million rows", provider: 0.001, via: "Cloudflare Durable Objects" },
   { group: "Run", item: "Database writes", unit: "million rows", provider: 1.0, via: "Cloudflare Durable Objects" },
   { group: "Run", item: "Database storage", unit: "GB-month", provider: 0.2, via: "Cloudflare Durable Objects" },
+  { group: "Run", item: "Files", unit: "GB-month", provider: 0.015, via: "Cloudflare R2" },
   { group: "Run", item: "File writes", unit: "million", provider: 4.5, via: "Cloudflare R2" },
   { group: "Run", item: "File reads", unit: "million", provider: 0.36, via: "Cloudflare R2" },
   { group: "Run", item: "Logs", unit: "GB ingested", provider: 0.25, via: "Cloudflare" },
   { group: "Run", item: "Log storage", unit: "GB-month", provider: 0.1, via: "Cloudflare" },
-  { group: "Run", item: "Postgres CPU", unit: "vCPU-month", provider: 20.0, via: "Railway" },
-  { group: "Run", item: "Postgres memory", unit: "GB-month", provider: 10.0, via: "Railway" },
-  { group: "Run", item: "Postgres disk", unit: "GB-month", provider: 0.15, via: "Railway" },
-  { group: "Run", item: "Postgres egress", unit: "GB", provider: 0.05, via: "Railway" },
+  { group: "Run", item: "App", unit: "month", provider: 0.02, via: "Cloudflare Workers" },
   { group: "Run", item: "Custom domain", unit: "month", provider: 0.1, via: "Cloudflare" },
-  { group: "Think", item: "Your own subscription or API key", unit: "", provider: 0, via: "your vendor", own: true },
-  { group: "Think", item: "Metered inference", unit: "vendor list price", provider: null, via: "Anthropic, OpenAI, Google" },
+  { group: "Service or Postgres", item: "CPU", unit: "vCPU-month", provider: 20.0, via: "Railway" },
+  { group: "Service or Postgres", item: "Memory", unit: "GB-month", provider: 10.0, via: "Railway" },
+  { group: "Service or Postgres", item: "Disk", unit: "GB-month", provider: 0.15, via: "Railway" },
+  { group: "Service or Postgres", item: "Egress", unit: "GB", provider: 0.05, via: "Railway" },
+  { group: "Think", item: "Inference, your subscription or key", unit: "", provider: 0, via: "your vendor", own: true },
+  { group: "Think", item: "Inference, metered on our key", unit: "vendor list price", provider: null, via: "Anthropic, OpenAI, Google" },
 ];
 /* What a container costs the user, in cents per hour: its price-list row plus the markup. */
 const VC_RATE = (item, perHour) => Math.round(VC_PRICES.find((p) => p.item === item).provider * perHour * (1 + VC_MARKUP) * 1e6) / 1e4;
-const VC_RATES = { "4 vCPU, 8 GB": VC_RATE("Container, 4 vCPU and 8 GB", 1), "8 vCPU, 16 GB": VC_RATE("Container, 8 vCPU and 16 GB", 1), "M4, 8 cores": VC_RATE("Mac runner", 60) };
+const VC_RATES = { "4 vCPU, 8 GB": VC_RATE("Container, 4 vCPU and 8 GB", 1), "8 vCPU, 16 GB": VC_RATE("Container, 8 vCPU and 16 GB", 1), "M4, 8 cores": VC_RATE("Mac runner", 60), "Windows, 4 cores": VC_RATE("Windows runner", 60) };
 
 const VC_SEED = {
   ui: {
@@ -57,8 +59,6 @@ const VC_SEED = {
     shipTab: "hosting", env: "production", shipTarget: "ios",
     repoTab: "changes", change: "t4",
     agentsTab: "accounts", connectAgent: "claude", connectWhere: "local",
-    usageBy: "category",
-    calc: { containerHours: 60, ciRuns: 40, requestsM: 1, storageGb: 10, macMinutes: 20, postgres: false, domains: 1 },
     keyDraft: "", prefsTab: "notify", adminTab: "keys", newKey: { kind: "percent", percent: 50, capCents: 5000, uses: 25, label: "" },
     signinStep: "choose", onboardStep: 1, newProject: { name: "", prompt: "", start: "browser" },
   },
@@ -69,26 +69,26 @@ const VC_SEED = {
   vendors: VC_VENDORS,
 
   /* where: "local" = the vendor's own harness on a paired computer, signed in by its owner; "box" = the same harness in a cloud box only that person signs in to;
-     "key" = an API key the user holds, used in cloud containers; "metered" = VibeCloud buys inference at list price plus markup. threads counts the open threads on it. */
+     "key" = an API key the user holds, used in cloud containers; "metered" = VibeCloud buys inference at list price plus markup. */
   accounts: [
-    { id: "a1", vendor: "claude", label: "Mara, Max", where: "local", device: "MacBook Pro", threads: 2,
+    { id: "a1", vendor: "claude", label: "Mara, Max", where: "local", device: "MacBook Pro",
       windows: [{ name: "5 hours", used: 0.78, resetsMin: 128 }, { name: "Week", used: 0.46, resetsMin: 4380 }] },
-    { id: "a2", vendor: "codex", label: "Mara, ChatGPT Pro", where: "local", device: "MacBook Pro", threads: 1,
+    { id: "a2", vendor: "codex", label: "Mara, ChatGPT Pro", where: "local", device: "MacBook Pro",
       windows: [{ name: "Week", used: 0.31, resetsMin: 6100 }] },
-    { id: "a3", vendor: "antigravity", label: "Mara, AI Ultra", where: "local", device: "Studio Mac mini", threads: 0,
+    { id: "a3", vendor: "antigravity", label: "Mara, AI Ultra", where: "local", device: "Studio Mac mini",
       windows: [{ name: "5 hours", used: 0.12, resetsMin: 210 }, { name: "Week", used: 0.08, resetsMin: 6100 }] },
-    { id: "a4", vendor: "claude", label: "Studio API key", where: "key", device: "Cloud containers", threads: 2, spentCents: 1420, capCents: 5000, windows: [] },
-    { id: "a5", vendor: "codex", label: "VibeCloud metered", where: "metered", device: "Cloud containers", threads: 0, spentCents: 0, capCents: 2500, windows: [] },
-    { id: "a6", vendor: "claude", label: "Mara, work seat", where: "box", device: "Cloud box", threads: 0,
+    { id: "a4", vendor: "claude", label: "Studio API key", where: "key", device: "Cloud containers", spentCents: 1420, capCents: 5000, windows: [] },
+    { id: "a5", vendor: "codex", label: "VibeCloud metered", where: "metered", device: "Cloud containers", spentCents: 0, capCents: 2500, windows: [] },
+    { id: "a6", vendor: "claude", label: "Mara, work seat", where: "box", device: "Cloud box",
       windows: [{ name: "5 hours", used: 0.22, resetsMin: 204 }, { name: "Week", used: 0.35, resetsMin: 7300 }] },
   ],
   /* When a limit hits, new work goes to the first account in order that still has room. */
-  failover: { order: ["a1", "a2", "a3", "a6", "a4"], askAboveCents: 500, lastSwitch: { from: "a1", to: "a2", thread: "Deposit and refund rules", minutesAgo: 190 } },
+  failover: { order: ["a1", "a2", "a3", "a6", "a4", "a5"], lastSwitch: { from: "a1", to: "a2", thread: "Deposit and refund rules", minutesAgo: 190 } },
   /* The three ways an agent thinks, and which vendors permit each (PRD, "Vendor terms"). */
   ways: [
     { id: "local", name: "My machine", icon: "desktop", billed: "Your subscription", adds: "0%", note: "", open: Object.keys(VC_VENDORS) },
     { id: "box", name: "My cloud box", icon: "cloud", billed: "Your subscription", adds: "0%", note: "The box bills as a container", open: ["claude"] },
-    { id: "key", name: "A key", icon: "key", billed: "Your key, or ours at list price", adds: "0%", note: `${VC_MARKUP * 100}% on ours`, open: Object.keys(VC_VENDORS) },
+    { id: "key", name: "A key", icon: "key", billed: "Your key, or ours at list price", adds: `0% or ${VC_MARKUP * 100}%`, note: "", open: Object.keys(VC_VENDORS) },
   ],
   /* Connecting an agent from its terminal: the device code, what to type per vendor, and what to say first. */
   connect: {
@@ -148,25 +148,25 @@ const VC_SEED = {
   ],
   messages: {
     root: [
-      { from: "me", text: "/goal Ship the Port of Astoria pilot by Friday. Dale needs the harbormaster report and both phone apps." },
-      { from: "agent", text: "Seven pieces of work. Five can run now in parallel; iOS and Android builds follow the report.", plan: ["t6", "t5", "t4", "t1", "t2", "t3", "t7"] },
-      { from: "agent", text: "Tide tables and the double-booking fix are merged. The daily report is ready for you to look at.", card: { kind: "review", thread: "t4" } },
-      { from: "me", text: "Start the store builds now, don't wait for me on the report." },
-      { from: "agent", text: "Started both. The Claude subscription is at 78% of its 5-hour window; when it fills, the next thread opens on Codex.", card: { kind: "limit", account: "a1" } },
-      { from: "agent", card: { kind: "inbox" } },
+        { from: "me", text: "/goal Ship the Port of Astoria pilot by Friday. Dale needs the harbormaster report and both phone apps." },
+        { from: "agent", text: "Seven pieces of work. Five can run now in parallel; iOS and Android builds follow the report.", plan: ["t6", "t5", "t4", "t1", "t2", "t3", "t7"] },
+        { from: "agent", text: "Tide tables and the double-booking fix are merged. The daily report is ready for you to look at.", card: { kind: "review", thread: "t4" } },
+        { from: "me", text: "Start the store builds now, don't wait for me on the report." },
+        { from: "agent", text: "Started both. The Claude subscription is at 78% of its 5-hour window; when it fills, the next thread opens on Codex.", card: { kind: "limit", account: "a1" } },
+        { from: "agent", card: { kind: "inbox" } },
     ],
     t1: [
-      { from: "agent", text: "Dragging a stay now updates the berth and keeps its dates. I added a rule: a stay may only move to a berth long enough for the boat." },
-      { from: "agent", text: "Check is running. Simulation passed; 41 of 58 proof obligations done." },
+        { from: "agent", text: "Dragging a stay now updates the berth and keeps its dates. I added a rule: a stay may only move to a berth long enough for the boat." },
+        { from: "agent", text: "Check is running. Simulation passed; 41 of 58 proof obligations done." },
     ],
     t2: [
-      { from: "agent", text: "The PRD says deposits are refundable \"with reasonable notice\". I need a number to write the rule." },
-      { from: "agent", text: "Refund the deposit in full up to 48 hours before arrival, or prorate by days of notice?", card: { kind: "question", options: ["Full refund up to 48 hours", "Prorate by days of notice"] } },
+        { from: "agent", text: "The PRD says deposits are refundable \"with reasonable notice\". I need a number to write the rule." },
+        { from: "agent", text: "Refund the deposit in full up to 48 hours before arrival, or prorate by days of notice?", card: { kind: "question", options: ["Full refund up to 48 hours", "Prorate by days of notice"] } },
     ],
     t3: [{ from: "agent", text: "Signing with the Port of Astoria team certificate. Archive is compiling; upload to TestFlight follows." }],
     t4: [
-      { from: "agent", text: "The report lists today's arrivals, departures and unpaid deposits. Preview is live." },
-      { from: "agent", text: "All checks passed. 2 new rules, all proved.", card: { kind: "review", thread: "t4" } },
+        { from: "agent", text: "The report lists today's arrivals, departures and unpaid deposits. Preview is live." },
+        { from: "agent", text: "All checks passed. 2 new rules, all proved.", card: { kind: "review", thread: "t4" } },
     ],
     t7: [{ from: "agent", text: "Bundle is building. I'll run the smoke test on a Pixel 9 emulator, then upload to the internal track." }],
     t5: [{ from: "agent", text: "Merged. Tide height at arrival shows on each booking." }],
@@ -227,14 +227,30 @@ const VC_SEED = {
     { id: "notify", title: "Reminders", sync: "none", stories: [],
       body: "Boaters get a reminder the day before arrival with the berth number and tide at arrival." },
   ],
+  /* A spec's diagram draws its states; an edge names the rule [story, rule] that guards it, and below sends it under the chain. */
   specs: [
-    { id: "berths", path: "spec/berths/index.md", title: "Berths", prd: ["berths"], stories: [
+    { id: "berths", path: "spec/berths/index.md", title: "Berths", prd: ["berths"],
+      diagram: { states: ["In service", "Out of service"], start: 0, edges: [
+        { from: 0, to: 0, label: "reserve", guard: "boat fits", rule: [0, 0] },
+        { from: 0, to: 1, label: "close", guard: "repairs", rule: [0, 1] },
+        { from: 1, to: 0, label: "reopen", below: true },
+      ] },
+      stories: [
       { title: "Fit a boat to a berth", as: "As a boater, I want only berths my boat fits, so that I never arrive to a slip I can't use.", rules: [
         { title: "A boat fits a berth no shorter, narrower or shallower than it", kind: "law", state: "ok", quint: "pure def fits(boat: Boat, berth: Berth): bool =\n  boat.length <= berth.length and boat.beam <= berth.beam and boat.draft <= berth.depth" },
         { title: "A berth out of service takes no new stay", kind: "always", state: "ok", quint: "pure def canReserve(b: Berth): bool = b.inService" },
       ] },
     ] },
-    { id: "booking", path: "spec/booking/index.md", title: "Booking", prd: ["booking"], stories: [
+    { id: "booking", path: "spec/booking/index.md", title: "Booking", prd: ["booking"],
+      diagram: { states: ["Free", "Held", "Booked", "Checked out"], start: 0, edges: [
+        { from: 0, to: 1, label: "hold", guard: "fits, no overlap", rule: [0, 0] },
+        { from: 1, to: 2, label: "pay", guard: "deposit paid" },
+        { from: 2, to: 3, label: "check out", guard: "after 1 night", rule: [0, 2] },
+        { from: 1, to: 0, label: "lapse", guard: "15 min unpaid" },
+        { from: 2, to: 2, label: "move", guard: "fits, dates kept", rule: [1, 0] },
+        { from: 3, to: 0, label: "free", guard: "checkout day", rule: [0, 1], below: true },
+      ] },
+      stories: [
       { title: "Book a berth", as: "As a boater, I want to reserve a berth for my dates, so that a slip is waiting when I arrive.", rules: [
         { title: "No two stays share a berth on the same night", kind: "always", state: "ok", quint: "pure def alwaysNoOverlap(m: Marina): bool =\n  m.stays.every(a => m.stays.every(b => a.id == b.id or a.berth != b.berth or not(overlaps(a, b))))" },
         { title: "Checkout day is free for the next arrival", kind: "law", state: "ok", quint: "pure def overlaps(a: Stay, b: Stay): bool = a.arrive < b.depart and b.arrive < a.depart" },
@@ -246,29 +262,38 @@ const VC_SEED = {
         { title: "Moving a stay never changes its dates", kind: "step", state: "run", quint: "pure def stepMoveKeepsDates(before: Marina, after: Marina): bool = sameDates(before, after)" },
       ] },
     ] },
-    { id: "payments", path: "spec/payments/index.md", title: "Payments", prd: ["deposits"], stories: [
+    { id: "payments", path: "spec/payments/index.md", title: "Payments", prd: ["deposits"],
+      diagram: { states: ["Lapsed", "Held", "Paid", "Refunded"], start: 1, edges: [
+        { from: 1, to: 0, label: "lapse", guard: "15 min unpaid", rule: [0, 0] },
+        { from: 1, to: 2, label: "pay", guard: "one night" },
+        { from: 2, to: 3, label: "refund", guard: "at most paid", rule: [0, 1] },
+      ] },
+      stories: [
       { title: "Hold a deposit", as: "As a boater, I want my berth held while I pay, so that nobody takes it mid-checkout.", rules: [
         { title: "An unpaid hold lapses after 15 minutes", kind: "transition", state: "ok", quint: "pure def canLapse(b: Booking, minutes: int): bool = b.status == Held and minutes >= 15" },
         { title: "A refund never exceeds what was paid", kind: "always", state: "ok", quint: "pure def alwaysRefundWithinPaid(b: Booking): bool = 0 <= b.refunded and b.refunded <= b.paid" },
       ] },
     ] },
-    { id: "reports", path: "spec/reports/index.md", title: "Reports", prd: ["report"], stories: [
+    { id: "reports", path: "spec/reports/index.md", title: "Reports", prd: ["report"],
+      diagram: { states: ["Upcoming", "Arriving", "In berth", "Departing"], start: 0, edges: [
+        { from: 0, to: 1, label: "arrival day", guard: "listed once", rule: [0, 0] },
+        { from: 1, to: 2, label: "check in", guard: "deposit paid", rule: [0, 1] },
+        { from: 2, to: 3, label: "departure day" },
+      ] },
+      stories: [
       { title: "Run the day", as: "As the harbormaster, I want today's arrivals, departures and unpaid deposits on one page.", rules: [
-        { title: "Every stay arriving today is on the report exactly once", kind: "law", state: "ok", quint: "pure def lawArrivalsListedOnce(m: Marina, day: int): bool =\n  arrivals(m, day).length() == m.stays.select(s => s.arrive == day).length()" },
+        { title: "Every stay arriving today is on the report exactly once", kind: "law", state: "sim", quint: "pure def lawArrivalsListedOnce(m: Marina, day: int): bool =\n  arrivals(m, day).length() == m.stays.select(s => s.arrive == day).length()" },
         { title: "A paid booking is never listed as unpaid", kind: "always", state: "ok", quint: "pure def alwaysPaidNotListed(m: Marina): bool = unpaid(m).every(b => b.paid < b.deposit)" },
       ] },
     ] },
   ],
-  /* The check strip on Specs. While run names a check on Runs, its unfinished stages follow that check. */
-  check: { state: "run", run: "r-482", stages: [["model", "ok", "4 specs"], ["always", "ok", "48,000 traces"], ["sometimes", "ok", "1 goal reached"], ["replay", "ok", "TypeScript agrees"], ["types", "ok", ""], ["proof", "run", "41 of 58"], ["tests", "wait", ""], ["explore", "wait", ""]] },
-
   /* The prototype a client reviews. Pins are placed in percent of the canvas. */
   design: {
     versions: [{ n: 4, minutesAgo: 95, by: "Claude Code", note: "Report page, print view" }, { n: 3, minutesAgo: 1500, by: "Claude Code", note: "Tide at arrival" }, { n: 2, minutesAgo: 4300, by: "Codex CLI", note: "Checkout with deposit" }, { n: 1, minutesAgo: 8700, by: "Claude Code", note: "Berth calendar" }],
     share: { on: true, url: "review.vibecloud.example/r/astoria-7fk2", expires: "never", views: 14 },
     reviewers: [{ name: "Dale Whitcombe", org: "Port of Astoria", lastSeenMin: 38, verdict: "changes" }, { name: "Rin Takeda", org: "Port of Astoria", lastSeenMin: 1300, verdict: "approved" }],
     comments: [
-      { n: 1, x: 22, y: 30, by: "Dale Whitcombe", text: "Can unpaid deposits sort to the top? That's who I call first.", state: "sent", thread: "t4", minutesAgo: 38 },
+      { n: 1, x: 14, y: 24, by: "Dale Whitcombe", text: "Can unpaid deposits sort to the top? That's who I call first.", state: "sent", thread: "t4", minutesAgo: 38 },
       { n: 2, x: 68, y: 22, by: "Dale Whitcombe", text: "We say \"slip\", not \"berth\", on anything a boater sees.", state: "open", thread: null, minutesAgo: 36 },
       { n: 3, x: 80, y: 74, by: "Rin Takeda", text: "Print view is exactly right.", state: "resolved", thread: null, minutesAgo: 1300 },
     ],
@@ -317,8 +342,8 @@ const VC_SEED = {
   targets: [
     { id: "web", name: "Web", icon: "globe", state: "ok", status: "Live", detail: "book.portofastoria.example", needs: [] },
     { id: "pwa", name: "Installable web app", icon: "phone", state: "ok", status: "Live", detail: "Add to Home Screen, offline shell", needs: [] },
-    { id: "ios", name: "iOS", icon: "phone", state: "run", status: "Build 14 archiving", detail: "TestFlight, then App Store", needs: [["Apple Developer membership", true], ["App Store Connect API key", true], ["App record created", true], ["Privacy answers", true]] },
-    { id: "android", name: "Android", icon: "phone", state: "run", status: "Bundle building", detail: "Internal track", needs: [["Play Console account", true], ["Play API access", true], ["App record created", true], ["12 testers for 14 days", true]] },
+    { id: "ios", name: "iOS", icon: "apple", state: "run", status: "Build 14 archiving", detail: "TestFlight, then App Store", needs: [["Apple Developer membership", true], ["App Store Connect API key", true], ["App record created", true], ["Privacy answers", true]] },
+    { id: "android", name: "Android", icon: "android", state: "run", status: "Bundle building", detail: "Internal track", needs: [["Play Console account", true], ["Play API access", true], ["App record created", true], ["12 testers for 14 days", true]] },
     { id: "macos", name: "macOS", icon: "desktop", state: "off", status: "Not set up", detail: ".app in a .dmg, notarized", needs: [["Developer ID certificate", false]] },
     { id: "windows", name: "Windows", icon: "desktop", state: "off", status: "Not set up", detail: ".exe installer", needs: [["Signing identity", false]] },
   ],
@@ -378,22 +403,21 @@ const VC_SEED = {
   },
 
   /* Billing. Every line keeps what the provider charged (costCents) and the markup apart; spentCents is their sum with each line's markup rounded.
-     daily ends today, the 2nd: its last two days, byProject and the projects' spentCents each add up to spentCents. */
+     daily ends today, the 2nd: its last two days and the projects' spentCents each add up to spentCents. */
   billing: {
     month: "December", day: 2, spentCents: 3184, capCents: 10000, balanceCents: 1896, autoTopUp: { on: true, belowCents: 500, amountCents: 2500 },
-    planCents: 1500, planIncludedCents: 500, markup: VC_MARKUP, key: null, keyCreditCents: 0, redeemed: [],
+    planCents: 1500, planIncludedCents: 500, markup: VC_MARKUP, key: null, keyOff: { provider: 0, markup: 0 }, redeemed: [],
     lines: [
       { cat: "Containers", what: "Agent and build boxes", qty: "98 hours", costCents: 353, icon: "box" },
       { cat: "Mac runners", what: "iOS builds", qty: "171 minutes", costCents: 1368, icon: "desktop" },
       { cat: "Devices", what: "Simulator and emulator sessions", qty: "14 minutes", costCents: 140, icon: "phone" },
-      { cat: "Checks", what: "Check runs", qty: "212 runs", costCents: 106, icon: "runs" },
+      { cat: "Checks", what: "Container time for 212 checks", qty: "14.7 hours", costCents: 106, icon: "runs" },
       { cat: "Hosting", what: "Requests, compute, database", qty: "2 apps", costCents: 635, icon: "globe" },
       { cat: "Storage", what: "Cache, files, repositories", qty: "11.2 GB", costCents: 31, icon: "cache" },
       { cat: "Inference", what: "Studio API key, your own bill", qty: "$14.20 at Anthropic", costCents: 0, own: true, icon: "agents" },
       { cat: "Domains", what: "Custom hostnames", qty: "2", costCents: 20, icon: "link" },
     ],
     daily: [190, 122, 264, 408, 0, 0, 88, 176, 240, 330, 140, 0, 0, 96, 210, 284, 316, 402, 0, 0, 268, 446, 512, 478, 560, 0, 0, 884, 1406, 1778],
-    byProject: [["Harbor Booking", 2146], ["Fieldnotes", 611], ["Ledgerline", 427]],
     invoices: [["November", 9612, "paid"], ["October", 3890, "paid"], ["September", 2204, "paid"]],
     topUps: [{ minutesAgo: 190, cents: 2500, how: "Automatic" }, { minutesAgo: 2900, cents: 2500, how: "Automatic" }, { minutesAgo: 20000, cents: 2500, how: "Card ending 4242" }],
     fixed: [{ what: "Custom hostnames, 2", cents: 24 }],
@@ -401,7 +425,7 @@ const VC_SEED = {
   prices: VC_PRICES,
   plans: [
     { id: "trial", name: "Trial", price: 0, per: "30 days", gives: ["$5 of usage", "No card", "Stops at zero"] },
-    { id: "builder", name: "Builder", price: 15, per: "builder / month", gives: ["$5 of usage each month", "Unlimited projects and client reviewers", "Usage at provider price + 20%"] },
+    { id: "builder", name: "Builder", price: 15, per: "builder / month", gives: ["$5 of usage each month", "Unlimited projects and client reviewers"] },
   ],
 
   team: [
@@ -411,6 +435,14 @@ const VC_SEED = {
     { name: "Ana Souza", email: "ana@tidewater.example", role: "Billing", lastMin: 7000 },
   ],
   roles: [["Owner", "Everything, including deleting the organization"], ["Admin", "Members, secrets, domains, production"], ["Developer", "Build, preview, request production"], ["Billing", "Usage, cards, invoices, caps"], ["Reviewer", "Comment on shared prototypes, no account"]],
+  /* The record: who did what, when and from which channel (web, phone, telegram, agent, staff). Kept 12 months. */
+  audit: [
+    { icon: "key", what: "Set NOAA_TOKEN for All", by: "Jonas Lind", channel: "web", minutesAgo: 1600 },
+    { icon: "shield", what: "Approved deleting 3 old previews", by: "Mara Okafor", channel: "phone", minutesAgo: 2880 },
+    { icon: "team", what: "Ana Souza: Billing", by: "Mara Okafor", channel: "web", minutesAgo: 7100 },
+    { icon: "key", what: "Set STRIPE_WEBHOOK_SECRET for Production", by: "Mara Okafor", channel: "web", minutesAgo: 12000 },
+    { icon: "eye", what: "Staff opened Usage for a billing question", by: "VibeCloud support", channel: "staff", minutesAgo: 30200 },
+  ],
   reviewers: [{ name: "Dale Whitcombe", org: "Port of Astoria", project: "Harbor Booking", lastMin: 38 }, { name: "Rin Takeda", org: "Port of Astoria", project: "Harbor Booking", lastMin: 1300 }],
 
   prefs: {
@@ -431,8 +463,8 @@ const VC_SEED = {
   tenants: [
     { name: "Tidewater Studio", plan: "Builder", builders: 3, monthCents: 3184, costCents: 2653, containers: 6, flag: "" },
     { name: "Northlight Labs", plan: "Builder", builders: 7, monthCents: 18420, costCents: 15350, containers: 14, flag: "" },
-    { name: "kite.dev", plan: "Trial", builders: 1, monthCents: 480, costCents: 400, containers: 2, flag: "egress spike" },
+    { name: "kite.dev", plan: "Trial", builders: 1, monthCents: 480, costCents: 1940, containers: 2, flag: "egress spike" },
     { name: "Brightwater Co-op", plan: "Key: Design partners", builders: 2, monthCents: 0, costCents: 6120, containers: 3, flag: "" },
   ],
-  platform: { tenants: 412, activeContainers: 287, monthRevenueCents: 2184000, monthCostCents: 1702000, sweptToday: 96, staleFound: 3 },
+  platform: { tenants: 412, activeContainers: 287, monthRevenueCents: 2184000, monthCostCents: 1702000, sweptToday: 96 },
 };

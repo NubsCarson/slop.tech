@@ -22,8 +22,9 @@
     and a [data-stick-bottom="key"] list at its end unless the reader scrolled up. A dialog takes focus when it opens and the page behind it is inert.
     Set state.ui.focus to an element id to focus it after the next render.
   VC.toast(text) shows at once and needs no render.
-  Helpers: ui.usd(cents) is the text of ui.money; ui.plural(n, "day"); ui.stepper(act, valueHtml, label, { downDisabled, upDisabled, data })
+  Helpers: ui.usd(cents) is the text of ui.money; ui.until(minutes) a countdown ("2h 08m", "3d 1h"); ui.plural(n, "day"); ui.stepper(act, valueHtml, label, { downDisabled, upDisabled, data })
     sends data-dir -1 or 1; VC.account(id); VC.vendorOf(harness); VC.SPINE.
+  VC.applyKey(key, { plan, provider, markup, included? }) prices a bill under a deal key: { off, plan, markup, allowance, included, spend, total }.
   State is one mutable object, VC.state, seeded in data.js. Money is integer cents; VC.ui.money formats it.
   Hash routes are plain names (#chat, #pricing): letters, digits and hyphens only.
 */
@@ -92,6 +93,8 @@ const VC = (() => {
     sun: "M12 8a4 4 0 110 8 4 4 0 010-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5",
     receipt: "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
     cloud: "M7 18a4 4 0 01-.6-7.96A6 6 0 0118 9.5 4.25 4.25 0 0117.5 18z",
+    apple: "M12 7.5c-2.2-1.6-6.5-.9-6.5 4 0 4 2.6 8 4.6 8 .9 0 1.2-.5 1.9-.5s1 .5 1.9.5c2 0 4.6-4 4.6-8 0-4.9-4.3-5.6-6.5-4zM12 7.5c0-2 1-3.5 3-4",
+    android: "M5 17a7 7 0 0114 0zM8.5 5.5l2 3.5M15.5 5.5l-2 3.5M9.5 13.5h.01M14.5 13.5h.01",
   };
 
   const attrs = (data) => Object.entries(data || {}).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("");
@@ -136,6 +139,7 @@ const VC = (() => {
     },
     cmd: (text) => `<div class="cmd"><code>${esc(text)}</code><button type="button" class="btn ghost icon sm" data-act="copy" data-text="${esc(text)}" aria-label="Copy command">${ui.icon("copy", 14)}</button></div>`,
     ago: (minutes) => (minutes < 1 ? "now" : minutes < 60 ? `${Math.round(minutes)}m` : minutes < 1440 ? `${Math.round(minutes / 60)}h` : `${Math.round(minutes / 1440)}d`),
+    until: (minutes) => (minutes >= 1440 ? `${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h` : ui.dur(Math.max(0, minutes) * 60)),
     dur: (seconds) => (seconds < 60 ? `${Math.round(seconds)}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m ${String(Math.round(seconds % 60)).padStart(2, "0")}s` : `${Math.floor(seconds / 3600)}h ${String(Math.floor((seconds % 3600) / 60)).padStart(2, "0")}m`),
     bytes: (mb) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`),
   };
@@ -409,8 +413,21 @@ const VC = (() => {
     render();
   };
 
+  /* What a bill comes to under a deal key: a percent key takes its share off the plan fee and the markup; an unlimited key waives both and pays provider cost up to its allowance. */
+  const applyKey = (key, bill) => {
+    const unlimited = !!key && key.kind === "unlimited";
+    const off = !key ? 0 : unlimited ? 1 : key.percent / 100;
+    const plan = Math.round(bill.plan * (1 - off));
+    const markup = Math.round(bill.markup * (1 - off));
+    const allowance = unlimited ? Math.min(key.capCents, bill.provider) : 0;
+    const spend = bill.provider + markup - allowance;
+    const included = unlimited ? 0 : Math.min(bill.included || 0, spend);
+    return { off, plan, markup, allowance, included, spend, total: plan + spend - included };
+  };
+
   return {
     get state() { return state; },
+    applyKey,
     ui, esc, put, on, act, go, toast, render, project, account, vendorOf, boot, current, setText, SPINE,
     screen: (name, def) => { screens[name] = def; },
     drawer: (name, def) => { drawers[name] = def; },

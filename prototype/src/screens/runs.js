@@ -79,7 +79,7 @@ button.runs-step:hover { background: var(--muted); }
   .runs-trace > li > svg { transform: rotate(90deg); align-self: center; }
   .runs-stage { min-height: 0; }
   .runs-picks .num { display: none; }
-  .runs-screen { aspect-ratio: auto; }
+  .runs-screen:not(.off) { aspect-ratio: auto; }
   .runs-window { flex: none; margin-inline: 0.75rem; }
   .runs-window .runs-page { flex: none; padding-block: 0.75rem; }
   .runs-page .input { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -294,7 +294,6 @@ button.runs-step:hover { background: var(--muted); }
     const id = `r-${Math.max(...s.runs.map((r) => Number(r.id.slice(2)))) + 1}`;
     const command = s.activity.find((x) => before.some((r) => r.id === x.run));
     if (command) Object.assign(command, { run: id, state: "run", secs: 0, detail: "" });
-    if (before.some((r) => r.id === s.check.run)) s.check.run = id;
     const plan = src.stages.map(([name, state, secs, note]) => {
       if (state === "fail") return { secs: Math.min(secs, 6), end: "fail", note };
       if (state !== "ok") return { secs: QUICK[name], end: "ok", note: "" };

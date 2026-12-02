@@ -1,21 +1,22 @@
 (() => {
   const { ui, esc } = VC;
-  /* What the calculator asks, and what one of each uses: [price-list item, quantity in that item's unit]. A check is eight container minutes.
-     A million requests is the small app of the research: 5 ms of compute, one database call of 20 ms, 20 rows read and one written, a file write
-     every tenth request, a file read and 1.5 KB of logs kept a week. Fixed lines run whether or not anyone uses the app. */
+  /* What the calculator asks, and what one of each uses: [price-list item, quantity in that item's unit, once]. A check is eight minutes of the larger container.
+     A million requests is the PRD's small app: 5 ms of compute, one database call that reads 20 rows and writes 1, a tenth of a file write,
+     one file read and 1.5 KB of logs; an app that serves any requests is hosted once. Fixed lines run whether or not anyone uses the app. */
   const UNITS = [
     { key: "containerHours", label: "Container hours", max: 500, step: 5, icon: "box", of: [["Container, 4 vCPU and 8 GB", 1]] },
-    { key: "ciRuns", label: "Checks", max: 500, step: 10, icon: "runs", of: [["Container, 4 vCPU and 8 GB", 8 / 60]] },
+    { key: "ciRuns", label: "Checks", max: 500, step: 10, icon: "runs", of: [["Container, 8 vCPU and 16 GB", 8 / 60]] },
     { key: "macMinutes", label: "Mac minutes", max: 300, step: 5, icon: "desktop", of: [["Mac runner", 1]] },
-    { key: "requestsM", label: "Million requests", max: 100, step: 1, icon: "globe", of: [["Requests", 1], ["Compute", 5], ["Database requests", 1], ["Database active time", 0.00256], ["Database reads", 20], ["Database writes", 1], ["File writes", 0.1], ["File reads", 1], ["Logs", 1.5], ["Log storage", 0.35]] },
+    { key: "requestsM", label: "Million requests", max: 100, step: 1, icon: "globe", of: [["Requests", 1], ["Compute", 5], ["Database requests", 1], ["Database active time", 2.56], ["Database reads", 20], ["Database writes", 1], ["File writes", 0.1], ["File reads", 1], ["Logs", 1.5], ["Log storage", 0.35], ["App", 1, true]] },
     { key: "dbGb", label: "GB of database", max: 50, step: 1, icon: "db", of: [["Database storage", 1]] },
-    { key: "storageGb", label: "GB of files", max: 500, step: 5, icon: "cache", of: [["Cache and files", 1]] },
+    { key: "cacheGb", label: "GB of cache", max: 20, step: 1, icon: "cache", of: [["Cache", 1]] },
+    { key: "storageGb", label: "GB of files", max: 500, step: 5, icon: "doc", of: [["Files", 1]] },
     { key: "domains", label: "Custom domains", max: 10, step: 1, icon: "link", fixed: true, of: [["Custom domain", 1]] },
-    { key: "postgres", label: "Postgres", icon: "db", fixed: true, of: [["Postgres CPU", 0.025], ["Postgres memory", 0.5], ["Postgres disk", 1], ["Postgres egress", 1]] },
+    { key: "postgres", label: "Postgres", icon: "db", fixed: true, of: [["CPU", 0.025], ["Memory", 0.5], ["Disk", 1], ["Egress", 1]] },
   ];
   const ZERO = Object.fromEntries(UNITS.map((u) => [u.key, u.max ? 0 : false]));
   const PRESETS = [
-    ["First version", "to build", { containerHours: 60, ciRuns: 40, macMinutes: 20, storageGb: 5 }],
+    ["First version", "to build", { containerHours: 60, ciRuns: 40, macMinutes: 20, cacheGb: 5 }],
     ["Small app", "a month", { requestsM: 1, dbGb: 1, storageGb: 10, domains: 1 }],
     ["Busy app", "a month", { requestsM: 50, dbGb: 8, storageGb: 200, domains: 1 }],
   ];
@@ -58,14 +59,16 @@
 
   const quote = (s, calc) => {
     const lines = [];
-    UNITS.forEach((u) => u.of.forEach(([item, each]) => {
-      const qty = Number(calc[u.key]) * each;
+    UNITS.forEach((u) => u.of.forEach(([item, each, once]) => {
+      const n = Number(calc[u.key]);
+      const qty = once ? Math.min(n, 1) * each : n * each;
       if (!qty) return;
-      const line = lines.find((l) => l.item === item) || lines[lines.push({ item, fixed: u.fixed, cents: listed(s, item), qty: 0 }) - 1];
+      const name = u.key === "postgres" ? `Postgres ${item.toLowerCase()}` : item;
+      const line = lines.find((l) => l.name === name) || lines[lines.push({ item, name, fixed: u.fixed || once, cents: listed(s, item), qty: 0 }) - 1];
       line.qty += qty;
     }));
-    lines.forEach((l) => { l.total = Math.round(l.qty * l.cents); });
-    const provider = lines.reduce((n, l) => n + l.total, 0);
+    lines.forEach((l) => { l.total = l.qty * l.cents; });
+    const provider = Math.round(lines.reduce((n, l) => n + l.total, 0));
     const bill = VC.applyKey(s.billing.key, { plan: s.billing.planCents, provider, markup: Math.round(provider * s.billing.markup), included: s.billing.planIncludedCents });
     return { lines, provider, markup: bill.markup, usage: provider + bill.markup, free: bill.allowance + bill.included, planCents: bill.plan, total: bill.total };
   };
@@ -97,7 +100,7 @@
       const fee = (cents) => ui.usd(cents, cents % 100 ? 2 : 0);
       return `<div class="card stack pricing-plan"${mine ? ' aria-current="true"' : ""}><strong>${esc(p.name)}${mine ? '<span class="sr">, your plan</span>' : ""}</strong>
         <div class="row base"><span class="huge">${p.id === "builder" ? was(fee(s.billing.planCents), fee(terms(s).planCents)) : fee(p.price * 100)}</span><span class="quiet">${esc(p.per)}</span></div>
-        <ul class="stack tight">${p.gives.filter((g) => !/\+ \d+%$/.test(g)).map((g) => `<li>${esc(g)}</li>`).join("")}</ul>
+        <ul class="stack tight">${p.gives.map((g) => `<li>${esc(g)}</li>`).join("")}</ul>
         ${p.id === "trial" && !s.me.signedIn ? `<div class="row">${ui.btn("Start free", null, { go: "signin", kind: "primary", icon: "arrow" })}</div>` : ""}</div>`;
     }).join("")}</div>`;
 
@@ -119,7 +122,7 @@
     const q = quote(s, s.ui.calc);
     const t = terms(s);
     const paid = q.usage ? (q.usage - q.free) / q.usage : 0;
-    const line = (l) => `<div class="line small"><span class="clip">${esc(l.item)}</span><span class="quiet nowrap">${l.qty.toLocaleString("en-US", { maximumSignificantDigits: 3 })} × ${price(l.cents)}</span>${ui.money(l.total)}</div>`;
+    const line = (l) => `<div class="line small"><span class="clip">${esc(l.name)}</span><span class="quiet nowrap">${l.qty.toLocaleString("en-US", { maximumSignificantDigits: 3 })} × ${price(l.cents)}</span>${ui.money(l.total)}</div>`;
     const usage = q.lines.filter((l) => !l.fixed);
     const fixed = q.lines.filter((l) => l.fixed);
     return `<div class="row between base"><span class="quiet">This month</span><span class="huge">${ui.money(q.total)}</span></div>

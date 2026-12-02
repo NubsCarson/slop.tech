@@ -7,6 +7,8 @@
 .team-grid td svg { margin-inline: auto; }
 .team-grid .team-mine { background: var(--accent); }
 .team-ends { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
+.team-record > div { flex-wrap: wrap; }
+.team-record .what { flex: 1 1 14rem; min-width: 0; }
 `);
 
   VC_SEED.ui.invite = { email: "", role: "Developer" };
@@ -27,6 +29,12 @@
     ["Delete the organization", ["Owner"]],
     ["Needs an account", ["Owner", "Admin", "Developer", "Billing"]],
   ];
+
+  /* Deploys come from Ship; everything else lands in s.audit where it happens. */
+  const CHANNELS = { web: ["globe", "Browser"], phone: ["phone", "Phone"], telegram: ["send", "Telegram"], agent: ["agents", "Agent"], staff: ["shield", "Staff"] };
+  const RECORDERS = ["Owner", "Admin"];
+  const record = (s) => [...s.audit, ...s.deploys.map((d) => ({ icon: "ship", what: `Deployed ${d.v}, ${d.what}`, by: d.by, channel: "web", minutesAgo: d.minutesAgo }))].sort((a, b) => a.minutesAgo - b.minutesAgo);
+  const note = (s, icon, what) => s.audit.unshift({ icon, what, by: s.me.name, channel: "web", minutesAgo: 0 });
 
   const BUILDERS = ["Owner", "Admin", "Developer"];
   const seatCents = (s) => VC.applyKey(s.billing.key, { plan: s.billing.planCents, provider: 0, markup: 0 }).plan;
@@ -55,6 +63,12 @@
     </table></div>`;
   };
 
+  const audit = (s) => `<div class="list team-record"><div class="row between"><span class="small quiet">Record</span>${ui.btn("Export", "team-export", { kind: "ghost", size: "sm", icon: "download" })}</div>${record(s).slice(0, 6).map((r) => {
+    const [icon, channel] = CHANNELS[r.channel];
+    return `<div class="row"><span class="quiet">${ui.icon(r.icon)}</span><div class="stack tight what"><span class="clip">${esc(r.what)}</span><span class="small quiet clip">${esc(r.by)}</span></div>
+      <span class="row tight small quiet" title="${channel}"><span role="img" aria-label="${channel}">${ui.icon(icon, 14)}</span><span class="num">${ui.ago(r.minutesAgo)}</span></span></div>`;
+  }).join("")}</div>`;
+
   const reviewers = (s) => `<div class="list"><div class="small quiet">Client reviewers</div>${s.reviewers.map((r, i) => {
     const p = s.projects.find((x) => x.name === r.project);
     return `<div class="row wrap">${ui.avatar(r.name, "lg")}
@@ -81,6 +95,7 @@
         <section class="card flush list" aria-label="Members">${s.team.map((m) => memberRow(s, m)).join("")}</section>
         <section class="card flush" aria-label="What each role may do">${grid(s)}</section>
         <section class="card flush" aria-label="Client reviewers">${reviewers(s)}</section>
+        ${RECORDERS.includes((member(s, s.me.email) || {}).role) ? `<section class="card flush" aria-label="Record">${audit(s)}</section>` : ""}
       </div>`;
     },
   });
@@ -93,6 +108,7 @@
     if (lastOwner(s, m)) { VC.toast(needsOwner(s)); return; }
     m.role = role;
     countSeats(s);
+    note(s, "team", `${m.name}: ${role}`);
     VC.toast(`${m.name}: ${role}`);
   });
 
@@ -130,6 +146,7 @@
     const e = ends(s, m);
     s.team = s.team.filter((x) => x !== m);
     countSeats(s);
+    note(s, "trash", `Removed ${m.name}`);
     s.ui.dialog = null;
     VC.toast(`Removed ${m.name}. Ended ${plural(e.sessions, "session")}, ${plural(e.containers, "container")}, ${plural(e.boxes, "cloud box")}`);
   });
@@ -150,7 +167,13 @@
     if (member(s, email)) { VC.toast(`${email} is already here`); return; }
     s.team.push({ name: email, email, role: s.ui.invite.role, lastMin: 0, pending: true });
     s.ui.dialog = null;
+    note(s, "send", `Invited ${email} as ${s.ui.invite.role}`);
     VC.toast(`Invited ${email} as ${s.ui.invite.role}`);
+  });
+
+  VC.on("team-export", () => {
+    const n = record(VC.state).length;
+    VC.toast(`Record sent to ${VC.state.me.email} as CSV: ${n} ${n === 1 ? "entry" : "entries"}, 12 months`);
   });
 
   VC.on("toggle-reviewer", (el) => {

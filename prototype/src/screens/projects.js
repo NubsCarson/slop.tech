@@ -25,11 +25,6 @@
 @media (prefers-reduced-motion: reduce) { .projects-pipe > .run::before { animation: none; } }
 `);
 
-  const glyph = (d) => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
-  const STORE = {
-    ios: glyph("M12 7.5c-2.2-1.6-6.5-.9-6.5 4 0 4 2.6 8 4.6 8 .9 0 1.2-.5 1.9-.5s1 .5 1.9.5c2 0 4.6-4 4.6-8 0-4.9-4.3-5.6-6.5-4zM12 7.5c0-2 1-3.5 3-4"),
-    android: glyph("M5 17a7 7 0 0114 0zM8.5 5.5l2 3.5M15.5 5.5l-2 3.5M9.5 13.5h.01M14.5 13.5h.01"),
-  };
 
   /* The six places of a project, in order, each colored by its state. */
   const pipeline = (p) => `<span class="projects-pipe">${VC.SPINE.map(([key, label, icon]) => {
@@ -43,7 +38,7 @@
       <span class="row between top"><span class="stack tight"><strong class="name clip">${esc(p.name)}</strong><span class="small quiet clip">${esc(p.client)}</span></span>${ui.money(p.spentCents)}</span>
       ${pipeline(p)}
       <span class="row between"><span class="row loose">${count("agents", p.running, "tone-brand", "agents working")}${count("bell", p.waiting, "tone-warn", "waiting on you")}</span>
-        <span class="row quiet">${p.targets.map((id) => { const t = s.targets.find((x) => x.id === id); return `<span role="img" aria-label="Ships to ${esc(t.name)}" title="${esc(t.name)}">${STORE[id] || ui.icon(t.icon)}</span>`; }).join("")}</span></span>
+        <span class="row quiet">${p.targets.map((id) => { const t = s.targets.find((x) => x.id === id); return `<span role="img" aria-label="Ships to ${esc(t.name)}" title="${esc(t.name)}">${ui.icon(t.icon)}</span>`; }).join("")}</span></span>
     </button>`;
 
   const waiting = (s) => {

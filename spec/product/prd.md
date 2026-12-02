@@ -41,7 +41,7 @@ on the web and Codex cloud run one vendor's agent and host nothing.
 - Selling inference as the product, or marking up a subscription. Thinking
   runs on the user's own subscription or key, which VibeCloud never bills.
   Metered inference on VibeCloud's key is a fallback the user turns on: vendor
-  list price plus the same 20%, under a cap the user sets, never in the trial.
+  list price plus the same 20%, under a cap the user sets.
 - Proxying, pooling or sharing subscription accounts, as
   [elizaOS/pool](./research/claude-and-pool.md) does. Its own join page says it
   breaks the vendor's terms.
@@ -107,7 +107,8 @@ projects: `#projects`, `#agents`, `#usage`, `#team`, `#prefs`. Outside the app: 
 
 ## Journeys
 
-Each is walked in the prototype and specified by the requirements named.
+Each is specified by the requirements named and walked end to end in the
+prototype by `node prototype/journeys.mjs`, at desktop and phone widths.
 
 | # | Journey | Steps | Requirements |
 |---|---|---|---|
@@ -745,7 +746,7 @@ why store accounts stay the user's.
 | Railway's terms and 100-project limit; Cloudflare's 100 Hyperdrive configs per account | Postgres cannot scale | Postgres is opt-in; Neon as second provider; ask both for higher limits |
 | Prepaid balance may be treated as stored value | Regulatory work | The wallet rules in [Billing](#billing); adviser review before launch |
 | Free trial abuse | Cost without revenue | The trial limits in [Billing](#billing) |
-| No Mac or Windows runner provider is chosen: $0.08 a Mac minute and $0.008 a Windows minute are the rates of runners that work only inside GitHub Actions; providers with their own API list $0.04 to $0.114 a Mac minute | Both prices may move | Confirm a provider with its own API and its resale terms before the pricing page is printed; our own Mac minis later |
+| No Mac or Windows runner provider is chosen: $0.08 a Mac minute is the rate of runners that work only inside GitHub Actions; providers with their own API list $0.04 to $0.114 a Mac minute, and Windows minutes run $0.008 to $0.010 | Both prices may move | Confirm a provider with its own API and its resale terms before the pricing page is printed; our own Mac minis later |
 | Apple rejects a thin web wrapper (guideline 4.2); Windows blocks unsigned apps and offers a signing identity to few individuals | Store and install failures | A pre-flight checklist before every submission; the Microsoft Store, when it ships, as the path without an identity |
 | Better Auth on D1 or Durable Objects, and Alchemy v2 deploying into a dispatch namespace, are unproven | Sign-in or deploys need another path | A spike on each before release 1; WorkOS AuthKit and the upload API as fallbacks |
 | Every tenant shares one Cloudflare account: its limits, its API cap of 1,200 requests per 5 minutes, one suspension | An outage for everyone | Queue provisioning calls; ask Cloudflare for platform terms |

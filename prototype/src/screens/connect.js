@@ -46,6 +46,7 @@
 
   const said = (s) => s.ui.prompt.trim() || s.connect.says[0];
   const named = (s) => (s.ui.prompt.trim() ? said(s).split(/\s+/).slice(0, 3).join(" ") : "Yoga Studio");
+  const slug = (s) => named(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
   const terminal = (s, id) => {
     const v = s.vendors[id];
@@ -55,7 +56,7 @@
     const lines = [`<span class="quiet">${inst.sign}</span> ${esc(inst.cmd)}`, `Open <span class="tone-brand">${s.connect.link}</span> and enter <strong>${s.connect.code}</strong>`];
     if (stage === 1) lines.push(`${ui.dot("run", "waiting")} <span class="quiet">Waiting for the code</span>`);
     if (stage >= 2) lines.push(done(`Signed in as ${esc(s.me.email)}`), done(`${esc(v.harness)} can call VibeCloud`));
-    if (stage === 3) lines.push(`<span class="quiet">&gt;</span> ${esc(said(s))}`, done(`Project <strong>${esc(named(s))}</strong>`), done("PRD, 4 sections"), done("First spec, 9 rules proved"), done(`Preview <span class="tone-brand">${esc(named(s).toLowerCase().replace(/[^a-z0-9]+/g, "-"))}.preview.vibecloud.example</span>`));
+    if (stage === 3) lines.push(`<span class="quiet">&gt;</span> ${esc(said(s))}`, done(`Project <strong>${esc(named(s))}</strong>`), done("PRD, 4 sections"), done("First spec, 9 rules proved"), done(`Preview <span class="tone-brand">${esc(slug(s))}.preview.vibecloud.example</span>`));
     const [label, act, icon] = [["Enter the code", "connect-next", "key"], ["Say what to build", "connect-next", "chat"], ["Open the project", "connect-open", "arrow"]][stage - 1];
     return `<div class="log" role="img" aria-label="${esc(v.harness)} terminal">${lines.join("\n")}</div>
       <div class="row">${ui.btn(label, act, { kind: "primary", icon })}${stage > 1 ? ui.btn("", "set", { kind: "ghost icon", icon: "undo", label: "Start over", data: { path: "ui.connectStage", value: 1 } }) : ""}</div>`;

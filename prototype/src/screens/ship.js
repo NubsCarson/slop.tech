@@ -51,7 +51,7 @@
   };
   const STEP = { ok: "done", run: "running", wait: "waiting for you", fail: "failed", off: "not reached" };
   const FILE = { macos: "dmg", windows: "exe" };
-  const POSTGRES = [["Postgres CPU", 0.025], ["Postgres memory", 0.5], ["Postgres disk", 1], ["Postgres egress", 1]];
+  const POSTGRES = [["CPU", 0.025], ["Memory", 0.5], ["Disk", 1], ["Egress", 1]];
   const ORIGIN = "apps.vibecloud.example";
   const SECRET_ENVS = ["Production", "Previews", "All"];
 
@@ -67,7 +67,7 @@
   const buildsOf = (s, t) => s.builds.filter((b) => b.target === kindOf(t));
   const undone = (t) => t.needs.find((n) => !n[1]);
   const nextVersion = (s) => `v${Math.max(...s.deploys.map((d) => parseInt(d.v.slice(1), 10))) + 1}`;
-  const rateOf = (s, where) => s.rates[(s.containers.find((c) => c.id === where) || { size: "8 vCPU, 16 GB" }).size] / 3600;
+  const rateOf = (s, where) => s.rates[/^win/.test(where) ? "Windows, 4 cores" : (s.containers.find((c) => c.id === where) || { size: "8 vCPU, 16 GB" }).size] / 3600;
   const steps = (label, list) => `<ol class="steps ship-steps" aria-label="${label}">${list.map(([name, state, note]) => `<li class="step ${state}"><strong class="small">${esc(name)}<span class="sr">, ${STEP[state]}</span></strong><span class="tiny quiet clip">${esc(note)}</span></li>`).join("")}</ol>`;
   const daysAgo = (s, back) => {
     const day = new Date(`${s.billing.month} ${s.billing.day}, 2026`);
@@ -104,7 +104,7 @@
     const fan = stores.map((_, i) => `<path d="M0 50C20 50 20 ${(((i + 0.5) / stores.length) * 100).toFixed(1)} 40 ${(((i + 0.5) / stores.length) * 100).toFixed(1)}" vector-effect="non-scaling-stroke"/>`).join("");
     const total = s.resources.reduce((n, r) => n + r.monthCents, 0);
     return `<section class="card stack" aria-label="What is running">
-      <div class="row between wrap"><div class="row base"><span class="big">${ui.money(total)}</span><span class="small quiet">${ui.money(Math.round(total / (1 + s.billing.markup)))} + ${Math.round(s.billing.markup * 100)}%, ${esc(s.billing.month)}</span></div>
+      <div class="row between wrap"><div class="row base"><span class="big">${ui.money(total)}</span><span class="small quiet">${ui.money(Math.round(total / (1 + s.billing.markup)))} + ${Math.round(s.billing.markup * 100)}%, 30 days</span></div>
         ${s.resources.some((r) => r.what === "Postgres") ? "" : ui.btn("Add Postgres", "open-dialog", { size: "sm", icon: "plus", data: { name: "ship-postgres" } })}</div>
       <div class="ship-map" role="img" aria-label="Domain, then frontend, then backend, which uses ${stores.map((r) => (r.kind === "Database" ? r.what : r.kind)).join(", ")}">
         ${node(front[0])}${ui.icon("arrow")}${node(front[1])}${ui.icon("arrow")}${node(front[2])}
@@ -305,6 +305,7 @@
     const name = draft.name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_");
     if (!name || !draft.value) { VC.toast("A secret needs a name and a value"); return; }
     s.secrets = s.secrets.filter((x) => !(x.name === name && x.env === draft.env)).concat({ name, env: draft.env, setMin: 0 });
+    s.audit.unshift({ icon: "key", what: `Set ${name} for ${draft.env}`, by: s.me.name, channel: "web", minutesAgo: 0 });
     s.ui.shipSecret = { name: "", value: "", env: draft.env };
     VC.toast(`${name} set for ${draft.env}`);
   });
@@ -320,7 +321,10 @@
     const s = VC.state;
     const [kind, name, env] = s.ui.dialogArg.split("|");
     if (kind === "domain") s.ship.domains = s.ship.domains.filter((d) => d.name !== name);
-    else s.secrets = s.secrets.filter((x) => !(x.name === name && x.env === env));
+    else {
+      s.secrets = s.secrets.filter((x) => !(x.name === name && x.env === env));
+      s.audit.unshift({ icon: "trash", what: `Removed ${name} from ${env}`, by: s.me.name, channel: "web", minutesAgo: 0 });
+    }
     s.ui.dialog = null;
     VC.toast(`Removed ${name}`);
   });

@@ -1,5 +1,6 @@
 /* The clock, first of the tickers so the others see the cents it metered. Each second: running agents and commands count up, a command ends when its check, its build or its time does,
-   the next queued command starts, an agent whose commands have all passed hands its work in, and awake containers are billed. */
+   the next queued command starts, an agent whose commands have all passed hands its work in,
+   a preview goes live when its thread's newest check passes, and awake containers are billed. */
 VC.tick((s) => {
   let changed = false;
   const follow = (x, detail) => { if (detail !== x.detail) { x.detail = detail; changed = true; } };
@@ -35,24 +36,10 @@ VC.tick((s) => {
     });
   });
 
-  const check = s.check;
-  const checked = !check.live && s.runs.find((r) => r.id === check.run);
-  if (checked) {
-    check.stages.forEach((stage) => {
-      const from = checked.stages.find((st) => st[0] === stage[0]);
-      if (from && stage[1] !== "ok" && (stage[1] !== from[1] || stage[2] !== from[3])) { stage[1] = from[1]; stage[2] = from[3]; changed = true; }
-    });
-    if (checked.state !== "run") {
-      const ok = checked.state === "ok";
-      const preview = s.envs.find((e) => e.id === `preview-${checked.thread}`);
-      const sample = s.projects.find((p) => p.id === s.sample);
-      Object.assign(check, { state: ok ? "ok" : "off", run: null });
-      s.specs.forEach((f) => f.stories.forEach((st) => st.rules.forEach((r) => { if (r.state === "run") r.state = ok ? "ok" : "off"; })));
-      if (sample) sample.spine.specs = ok ? ["ok", "all proved"] : ["off", "not checked"];
-      if (ok && preview) Object.assign(preview, { state: "ok", deployedMin: 0 });
-      changed = true;
-    }
-  }
+  s.envs.filter((e) => e.state === "run").forEach((e) => {
+    const run = s.runs.find((r) => `preview-${r.thread}` === e.id);
+    if (run && run.state === "ok") { Object.assign(e, { state: "ok", deployedMin: 0 }); changed = true; }
+  });
 
   let cents = 0;
   s.containers.forEach((c) => {

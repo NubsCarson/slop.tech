@@ -1,6 +1,5 @@
 (() => {
   const { ui, esc } = VC;
-  VC_SEED.failover.order.push("a5");
   VC_SEED.ui.addAccount = { step: 1, vendor: null, way: null, bridge: "b1", keyKind: "own", key: "", capCents: 2500, code: false };
   VC_SEED.ui.agentsAsk = null;
   VC_SEED.ui.pairCode = "TIDE-4827";
@@ -22,6 +21,7 @@
 .agents-turn.next > i { background: var(--brand); }
 .agents-turn > i > b { position: absolute; top: -0.3rem; bottom: -0.3rem; width: 2px; border-radius: 1px; background: var(--warn); }
 .agents-code { letter-spacing: 0.08em; }
+.agents-choice { grid-column: 1 / -1; }
 `);
 
   const ADD = {
@@ -40,7 +40,7 @@
   const unmeasured = (a) => !a.windows.length && a.capCents == null;
   const full = (a) => a.limitHit || (a.windows.length ? a.windows.some((w) => w.used >= 1) : a.capCents != null && a.spentCents >= a.capCents);
   const level = (a) => (a.limitHit ? 1 : a.windows.length ? Math.max(...a.windows.map((w) => w.used)) : a.capCents ? a.spentCents / a.capCents : 0);
-  const left = (min) => (min >= 1440 ? `${Math.floor(min / 1440)}d ${Math.floor((min % 1440) / 60)}h` : ui.dur(Math.max(0, min) * 60));
+  const left = ui.until;
   const percent = (s) => Math.round(s.billing.markup * 100);
   const place = (s, a) => (subscription(a) ? `${s.vendors[a.vendor].harness} on ${a.where === "box" ? "your cloud box" : a.device}` : a.device);
   const detail = (s, a) => (a.where === "box" ? `${s.vendors[a.vendor].harness}, unmodified` : place(s, a));
@@ -95,11 +95,11 @@
     const own = subscriptions(s, vendor);
     if (own.length < 2) return "";
     const name = s.vendors[vendor].name;
-    return `<article class="card stack">
+    return `<article class="card stack agents-choice">
       <div class="row">${ui.mark(vendor, "lg")}<strong>${esc(name)}</strong></div>
       ${s.projects.map((p) => {
         const used = own.find((a) => a.id === (p.accounts || {})[vendor]) || own[0];
-        return `<div class="stack tight"><span class="small clip">${esc(p.name)}</span>
+        return `<div class="row between wrap"><span class="clip">${esc(p.name)}</span>
           <div class="seg" role="group" aria-label="${esc(name)} account for ${esc(p.name)}">${own.map((a) => `<button type="button" data-act="agents-project" data-project="${p.id}" data-id="${a.id}" aria-pressed="${a.id === used.id}">${esc(a.label)}</button>`).join("")}</div></div>`;
       }).join("")}
     </article>`;
@@ -121,7 +121,7 @@
       return `<li class="agents-hop"><span class="agents-line" aria-hidden="true"></span><span class="row wrap small">${rule}</span></li>`;
     };
     const gauge = (a) => {
-      if (unmeasured(a)) return full(a) ? ui.dot("fail", "at its limit") : vendorPage(s, a);
+      if (unmeasured(a)) return `<span class="row tight">${full(a) ? ui.dot("fail", "at its limit") : ""}${vendorPage(s, a)}</span>`;
       const at = a.windows.findIndex((w) => w.used >= 1);
       if (at >= 0) return `<span class="quiet">resets in </span><span class="num" data-tick="reset-${a.id}-${at}">${left(a.windows[at].resetsMin)}</span>`;
       return a.windows.length ? `<span class="num">${Math.round(level(a) * 100)}%</span>` : `${ui.money(a.spentCents)}<span class="quiet"> / ${ui.money(a.capCents)}</span>`;

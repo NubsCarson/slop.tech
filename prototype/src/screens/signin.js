@@ -78,7 +78,7 @@
         <span class="row">${ui.icon(w.icon, 20)}<strong>${w.name}</strong></span>
         <span class="row between top"><span class="stack tight"><span class="tiny quiet">Billed</span><span>${w.billed}</span></span>
           <span class="stack tight start-adds"><span class="tiny quiet">VibeCloud adds</span><span class="row top end">${adds.map(([n, of]) => `<span class="stack tight"><span class="big">${n}</span>${of ? `<span class="tiny quiet">${of}</span>` : ""}</span>`).join("")}</span></span></span>
-        ${w.id !== "key" && w.note ? `<span class="small quiet">${w.note}</span>` : ""}
+        ${w.note ? `<span class="small quiet">${w.note}</span>` : ""}
         <span class="row tight push" role="img" aria-label="${Object.entries(s.vendors).map(([id, v]) => `${v.name}: ${w.open.includes(id) ? "allowed" : "needs the vendor's approval"}`).join(", ")}">${Object.keys(s.vendors).map((id) => ui.mark(id, w.open.includes(id) ? "" : "connect-off")).join("")}</span>
       </button>`;
     }).join("")}</div>
@@ -136,7 +136,7 @@
     const vendor = s.ui.connectAgent;
     const made = MADE[where](s.vendors[vendor], s.me.name.split(" ")[0], s.bridges[0].name);
     const a = s.accounts.find((x) => x.vendor === vendor && x.where === where)
-      || s.accounts[s.accounts.push({ id: `a${Math.max(...s.accounts.map((x) => Number(x.id.slice(1)))) + 1}`, vendor, where, threads: 0, ...made.account }) - 1];
+      || s.accounts[s.accounts.push({ id: `a${Math.max(...s.accounts.map((x) => Number(x.id.slice(1)))) + 1}`, vendor, where, ...made.account }) - 1];
     s.failover.order = [a.id, ...s.failover.order.filter((x) => x !== a.id)];
     s.ui.onboardConnected = made.says;
     VC.toast(made.says);

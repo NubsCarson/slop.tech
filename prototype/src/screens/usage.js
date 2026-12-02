@@ -24,7 +24,8 @@
   .usage-receipt { min-width: 0; }
   .usage-receipt td, .usage-receipt th { padding-inline: 0.5rem; }
   .usage-receipt td:nth-child(2), .usage-receipt th:nth-child(2) { display: none; }
-  .usage-receipt th s, .usage-qty { display: block; }
+  .usage-receipt td:first-child { white-space: normal; }
+  .usage-rate, .usage-receipt th s, .usage-qty { display: block; }
 }
 .usage-picks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; }
 .usage-picks .card.pick { text-align: center; padding: 0.75rem 0.25rem; font: 500 1.125rem/1.2 var(--mono); }
@@ -32,7 +33,6 @@
 .usage-bars > [data-tick] { display: contents; }
 `);
 
-  VC_SEED.billing.keyOff = { provider: 0, markup: 0 };
   Object.assign(VC_SEED.ui, { capDraft: VC_SEED.billing.capCents, topUp: { amount: "25", note: null }, keyNote: null });
 
   const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -46,17 +46,6 @@
   const chatOf = (s, id) => (id === s.sample ? s : s.chats[id] || { threads: [], activity: [] });
   /* What the month's usage metered at list price plus the full markup: what was charged and what keys took off. */
   const gross = (b) => b.spentCents + b.keyOff.provider + b.keyOff.markup;
-
-  VC.applyKey = (key, bill) => {
-    const unlimited = !!key && key.kind === "unlimited";
-    const off = !key ? 0 : unlimited ? 1 : key.percent / 100;
-    const plan = Math.round(bill.plan * (1 - off));
-    const markup = Math.round(bill.markup * (1 - off));
-    const allowance = unlimited ? Math.min(key.capCents, bill.provider) : 0;
-    const spend = bill.provider + markup - allowance;
-    const included = unlimited ? 0 : Math.min(bill.included || 0, spend);
-    return { off, plan, markup, allowance, included, spend, total: plan + spend - included };
-  };
 
   /* A key prices only what is metered after it was redeemed: each second this takes the key's share off the cents the clock just charged, and never touches an earlier charge.
      The cents the clock meters come from the sample project's containers, so they are that project's spend. */
@@ -186,10 +175,10 @@
     const seats = (each) => `${s.org.seats} × ${usd(each)}`;
     const line = (name, qty, provider, markup, sum, cls = "") => `<tr class="${cls}"><td>${name}${qty ? `<div class="small quiet num usage-qty">${qty}</div>` : ""}</td><td class="num small">${qty}</td><td class="r">${provider}</td><td class="r">${markup}</td><td class="r">${sum}</td></tr>`;
     return `<div class="scroll-x"><table class="table usage-receipt">
-      <thead><tr><th aria-label="Category"></th><th>Quantity</th><th class="r">Provider</th><th class="r">Markup ${keyRate < 1 ? `<s>${rate(1)}</s> ` : ""}${rate(keyRate)}</th><th class="r">Total</th></tr></thead>
+      <thead><tr><th aria-label="Category"></th><th>Quantity</th><th class="r">Provider</th><th class="r">Markup <span class="usage-rate">${keyRate < 1 ? `<s>${rate(1)}</s> ` : ""}${rate(keyRate)}</span></th><th class="r">Total</th></tr></thead>
       <tbody>${b.rows.map((r) => line(`<div class="row" title="${esc(r.what)}">${ui.icon(r.icon)}<strong>${esc(r.cat)}</strong></div>`, esc(r.qty), r.own ? `<span class="quiet small">yours</span>` : ui.money(r.provider), ui.money(r.markup), ui.money(r.provider + r.markup))).join("")}
         ${line("Usage", "", ui.money(b.provider), ui.money(b.markup), ui.money(b.provider + b.markup), "sum")}
-        ${k || off.provider + off.markup ? line(`<div class="row">${ui.icon("key")}<span>${k ? `<code>${esc(k.code)}</code>` : "Deal key"}</span></div>`, k && k.kind === "unlimited" ? `<div class="row">${ui.meter(k.off.provider, k.capCents, "ok", "Allowance used this month")}<span>of ${usd(k.capCents)}</span></div>` : "", ui.money(-off.provider), ui.money(-off.markup), ui.money(-off.provider - off.markup)) : ""}
+        ${k || off.provider + off.markup ? line(`<div class="row">${ui.icon("key")}<span>${k ? esc(k.label) : "Deal key"}</span></div>`, k && k.kind === "unlimited" ? `<div class="row">${ui.meter(k.off.provider, k.capCents, "ok", "Allowance used this month")}<span>of ${usd(k.capCents)}</span></div>` : "", ui.money(-off.provider), ui.money(-off.markup), ui.money(-off.provider - off.markup)) : ""}
         ${line(`${esc(s.org.plan)} plan`, seats(bl.planCents), "", "", ui.money(b.plan))}
         ${b.included ? line("Included usage", seats(bl.planIncludedCents), "", "", ui.money(-b.included)) : ""}
         ${line("Total", "", "", "", ui.money(b.total), "sum grand")}
@@ -369,6 +358,7 @@
     if (s.ui.keyNote) return;
     if (first) { key.uses += 1; s.billing.redeemed.push(code); }
     s.billing.key = { code: key.code, kind: key.kind, percent: key.percent || 0, capCents: key.capCents, label: key.label };
+    s.audit.unshift({ icon: "key", what: `Redeemed ${key.code}`, by: s.me.name, channel: "web", minutesAgo: 0 });
     s.ui.keyDraft = "";
     VC.toast(key.kind === "unlimited" ? `${code}: no plan fee, no markup, ${usd(key.capCents)} a month` : `${code}: ${key.percent}% off the plan fee and the markup`);
   });

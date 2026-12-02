@@ -1,6 +1,7 @@
 (() => {
   const { ui, esc } = VC;
   const R = VC.review;
+  VC_SEED.ui.reviewEmailDraft = "";
   VC.css(`
 .review-page { max-width: 72rem; min-height: 100%; margin-inline: auto; display: flex; flex-direction: column; gap: 1rem; padding-block: 1rem 1.5rem; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
 .review-gate { margin: auto; width: min(24rem, 100%); }
@@ -18,6 +19,7 @@
       ${VC.harborMock(v.n)}
       <div class="row between"><h1 class="clip">${esc(p.name)}</h1><span class="num quiet">v${v.n}</span></div>
       <label class="field"><span>Your name</span><input class="input" id="review-name" data-model="ui.reviewNameDraft" value="${esc(s.ui.reviewNameDraft)}" autocomplete="name" required></label>
+      <label class="field"><span>Email for new versions</span><input class="input" type="email" id="review-email" data-model="ui.reviewEmailDraft" value="${esc(s.ui.reviewEmailDraft)}" autocomplete="email" placeholder="Optional"></label>
       <button type="submit" class="btn primary">${ui.icon("arrow")}<span>Continue</span></button>
     </form>${back}</div>`;
 
@@ -70,7 +72,9 @@
     if (!typed) return;
     const p = VC.project();
     const known = s.design.reviewers.find((r) => r.name.toLowerCase() === typed.toLowerCase());
+    const email = s.ui.reviewEmailDraft.trim();
     const who = known || { name: typed, org: p.client, lastSeenMin: 0, verdict: null };
+    if (email) who.email = email;
     if (!known) {
       s.design.reviewers.push(who);
       s.reviewers.push({ name: who.name, org: who.org, project: p.name, lastMin: 0 });
@@ -79,6 +83,8 @@
     s.design.share.views += 1;
     s.ui.reviewName = who.name;
     s.ui.reviewNameDraft = "";
+    s.ui.reviewEmailDraft = "";
+    if (email) VC.toast(`New versions will be sent to ${email}`);
   });
   VC.on("review-leave", () => { VC.state.ui.reviewName = ""; });
 

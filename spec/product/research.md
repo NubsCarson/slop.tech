@@ -109,11 +109,16 @@ position; the track file carries the evidence.
 
 ## Still to confirm before launch
 
-- Written confirmation from boat.dev, Railway and Cloudflare that this use of
-  their platforms is within their terms.
+- Written confirmation from boat.dev, Railway, Cloudflare, the Mac and
+  Windows runner provider and Expo Simulators that this use of their
+  platforms is within their terms, and a legal read of Apple's macOS licence
+  on leased Macs.
 - Anthropic's Commercial Terms accepted; an application to OpenAI's Sign in
   with ChatGPT programme; a written answer from Google, SpaceXSI and Meta on
-  a subscription login inside a user's own cloud box.
+  a subscription login inside a user's own cloud box; and from each vendor on
+  metered inference sold on VibeCloud's own key.
+- Whether SQLite Durable Objects can be restored to any point in the last 30
+  days, as D1's Time Travel can. The PRD promises it; no track cites it.
 - Whether boat.dev exposes KVM (two tracks read its documentation
   differently), which decides where Android emulators run.
 - Every figure marked UNVERIFIED in a track file, before it reaches the
