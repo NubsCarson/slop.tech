@@ -25,3 +25,5 @@ test/__traces__/
 /.t3/skills
 /.worktrees.json*
 # vibestack:end
+
+prototype/.shots/

@@ -1,0 +1,52 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { chromium } from "playwright";
+
+const root = import.meta.dirname;
+const args = process.argv.slice(2);
+const flag = (name) => args.includes(name);
+const option = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
+const from = option("--from", root);
+const out = option("--out", join(from, ".shots"));
+const routes = args.filter((a, i) => !a.startsWith("--") && args[i - 1] !== "--out" && args[i - 1] !== "--from");
+const sizes = flag("--phone") ? [["phone", 400, 800]] : flag("--desktop") ? [["desktop", 1360, 850]] : [["desktop", 1360, 850], ["phone", 400, 800]];
+const themes = flag("--dark") ? ["dark"] : flag("--both") ? ["light", "dark"] : ["light"];
+
+mkdirSync(out, { recursive: true });
+const browser = await chromium.launch();
+const results = [];
+for (const route of routes) {
+  for (const [size, width, height] of sizes) {
+    for (const theme of themes) {
+      const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme });
+      const errors = [];
+      page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+      page.on("pageerror", (e) => errors.push(String(e)));
+      await page.goto(`${pathToFileURL(join(from, "index.html"))}#${route}`);
+      await page.waitForTimeout(250);
+      const overflow = await page.evaluate(() => {
+        const wide = [...document.querySelectorAll("#app *")].filter((el) => {
+          const r = el.getBoundingClientRect();
+          if (r.width === 0 || r.right <= innerWidth + 1) return false;
+          for (let p = el.parentElement; p; p = p.parentElement) {
+            const o = getComputedStyle(p).overflowX;
+            if (o === "auto" || o === "scroll" || o === "hidden") return false;
+          }
+          return true;
+        });
+        return { page: document.documentElement.scrollWidth - innerWidth, elements: wide.slice(0, 5).map((el) => `${el.tagName.toLowerCase()}.${el.className}`.slice(0, 80)) };
+      });
+      const file = join(out, `${route}-${size}-${theme}.png`);
+      await page.screenshot({ path: file });
+      results.push({ route, size, theme, errors, overflow, file });
+      await page.close();
+    }
+  }
+}
+await browser.close();
+for (const r of results) {
+  const bad = r.errors.length || r.overflow.page > 0 || r.overflow.elements.length;
+  process.stdout.write(`${bad ? "✗" : "✓"} ${r.route} ${r.size} ${r.theme}${r.errors.length ? ` errors: ${r.errors.join(" | ")}` : ""}${r.overflow.page > 0 ? ` page overflows by ${r.overflow.page}px` : ""}${r.overflow.elements.length ? ` wider than the screen: ${r.overflow.elements.join(", ")}` : ""} ${r.file}\n`);
+}
+process.exitCode = results.some((r) => r.errors.length || r.overflow.page > 0) ? 1 : 0;

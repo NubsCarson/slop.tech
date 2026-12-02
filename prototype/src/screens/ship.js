@@ -1,0 +1,397 @@
+(() => {
+  const { ui, esc } = VC;
+  VC.css(`
+.ship-map { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr) 2.5rem minmax(0, 1fr); align-items: center; gap: 0.5rem; }
+.ship-map > svg, .ship-fan { color: var(--input); }
+.ship-node { display: flex; flex-direction: column; gap: 0.125rem; min-width: 0; padding: 0.625rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); }
+.ship-stores { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }
+.ship-fan { align-self: stretch; position: relative; }
+.ship-fan > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ship-down { display: none; justify-self: center; transform: rotate(90deg); color: var(--input); }
+.ship-log { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto 3rem; gap: 0.125rem 0.75rem; align-items: center; font: 400 0.75rem/1.6 var(--mono); }
+.ship-log > .r { text-align: right; }
+.ship-chart { width: 100%; height: 6rem; }
+.ship-dns { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.125rem 0.75rem; align-items: center; font: 400 0.8125rem/1.5 var(--mono); }
+.ship-dns > dd { min-width: 0; }
+.ship-chart .err { fill: var(--destructive); }
+.list > .ship-ver { flex-wrap: wrap; }
+.ship-ver > .grow { flex-basis: 9rem; }
+.ship-steps .step { flex: 1 1 0; min-width: 0; }
+.ship-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem; }
+.ship-form.secret { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.ship-targets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr)); gap: 0.75rem; }
+.ship-target { display: flex; flex-direction: column; gap: 0.375rem; }
+.list > .ship-build { display: grid; grid-template-columns: auto 1.5rem minmax(0, 1fr) 4.5rem 3.5rem 3.5rem; }
+.ship-build > .num, .ship-build > .money { text-align: right; }
+@media (max-width: 52rem) {
+  .ship-map { grid-template-columns: minmax(0, 1fr); }
+  .ship-map > svg { transform: rotate(90deg); justify-self: center; }
+  .ship-fan { display: none; }
+  .ship-down { display: block; }
+}
+@media (max-width: 44rem) {
+  .list > .ship-build { grid-template-columns: auto 1.5rem minmax(0, 1fr) auto; row-gap: 0.25rem; }
+  .ship-build > .ship-secs { grid-column: 3; grid-row: 2; text-align: left; }
+  .ship-build > .ship-where { grid-column: 4; grid-row: 2; text-align: right; }
+  .ship-build > .money { grid-column: 4; grid-row: 1; }
+}
+`);
+
+  const TARGETS = {
+    web: { test: "browser", where: "hb-1", phases: [["Bundle", 3], ["Upload", 2]], done: "Ready to deploy", track: "Production", status: () => "Live" },
+    pwa: { test: "browser", where: "hb-1", phases: [["Bundle", 3], ["Upload", 2]], done: "Ready to deploy", track: "Home screen", status: () => "Live" },
+    ios: { test: "ios", where: "mac-1", phases: [["Archive", 5], ["Sign", 3], ["Upload", 3]], done: "In TestFlight, 6 testers", track: "TestFlight", store: "App Store", status: (n) => `Build ${n} in TestFlight` },
+    android: { test: "android", where: "hb-5", phases: [["Bundle", 4], ["Sign", 2], ["Upload", 3]], done: "Internal track, 4 testers", track: "Internal track", store: "Google Play", status: (n) => `Build ${n} on the internal track` },
+    macos: { test: "desktop", where: "mac-1", phases: [["Compile", 4], ["Sign", 2], ["Notarize", 4]], done: "Notarized .dmg", track: ".dmg", status: (n) => `Build ${n} notarized` },
+    windows: { test: "desktop", where: "win-1", phases: [["Compile", 4], ["Sign", 2], ["Package", 3]], done: ".exe installer", track: ".exe", status: (n) => `Build ${n} packaged` },
+  };
+  const DONE = {
+    "Privacy answers": "Privacy answers saved in App Store Connect",
+    "12 testers for 14 days": "12 testers invited, the 14 days start now",
+    "Developer ID certificate": "Developer ID certificate created and encrypted",
+    "Signing identity": "Signing identity uploaded and encrypted",
+  };
+  const ORIGIN = "apps.vibecloud.example";
+  const SECRET_ENVS = ["Production", "Previews", "All"];
+
+  Object.assign(VC_SEED.ui, { shipDomain: "", shipSecret: { name: "", value: "", env: "Production" }, shipRolledBack: false });
+  VC_SEED.ship = {
+    domains: [{ name: "book.portofastoria.example", state: "ok" }],
+    errors: [0, 1, 0, 0, 2, 0, 0, 1, 0, 3, 0, 0, 1, 0],
+    logs: [["09:41:07", "GET", "/api/slips?from=2026-12-12", 200, 4], ["09:41:09", "POST", "/api/stays", 201, 11], ["09:41:12", "POST", "/api/deposits", 402, 9], ["09:41:30", "GET", "/report/today", 200, 6], ["09:41:31", "GET", "/api/tides/astoria", 200, 3]],
+  };
+  VC_SEED.builds.push({ id: "b-41", target: "web", n: 41, state: "ok", secs: 38, costCents: 1, where: "hb-1", step: "Deployed" });
+
+  const kindOf = (t) => (t.id === "pwa" ? "web" : t.id);
+  const buildsOf = (s, t) => s.builds.filter((b) => b.target === kindOf(t));
+  const undone = (t) => t.needs.find((n) => !n[1]);
+  const nextVersion = (s) => `v${Math.max(...s.deploys.map((d) => parseInt(d.v.slice(1), 10))) + 1}`;
+  const rateOf = (where) => (where.startsWith("mac") ? 576 : 8.64) / 3600;
+
+  const promotion = (s, e) => {
+    const tid = e.id.replace("preview-", "");
+    const thread = s.threads.find((t) => t.id === tid);
+    const run = s.runs.find((r) => r.thread === tid && !r.cancelled);
+    const live = s.deploys.some((d) => d.what === thread.title);
+    return { thread, run, live, ask: s.inbox.find((i) => i.kind === "deploy" && i.thread === tid && !i.done), checked: e.state === "ok" && !!run && run.state === "ok" };
+  };
+  const deployButton = (s, e, size) => {
+    const p = promotion(s, e);
+    return p.ask
+      ? ui.btn("Deploy to production", "approve", { kind: "primary", size, icon: "shield", data: { id: p.ask.id } })
+      : ui.btn("Deploy to production", "open-dialog", { kind: "primary", size, icon: "shield", data: { name: "ship-deploy", arg: e.id } });
+  };
+
+  const envCard = (s, e) => `<button type="button" class="card pick stack tight" data-act="set" data-path="ui.env" data-value="${e.id}" aria-pressed="${s.ui.env === e.id}">
+      <span class="row">${ui.dot(e.state, e.state === "run" ? "building" : "healthy")}<strong class="clip grow">${esc(e.name)}</strong><span class="mono small">${esc(e.version)}</span></span>
+      <span class="mono small quiet clip">${esc(e.url)}</span>
+      ${e.expiresDays ? `<span class="row small quiet">${ui.meter(e.expiresDays, 7, "", "Days before this preview expires")}<span class="nowrap">${e.expiresDays}d left</span></span>` : `<span class="row small quiet">${ui.avatar(e.by)}<span class="num">${ui.ago(e.deployedMin)}</span></span>`}
+    </button>`;
+
+  const node = (r) => `<div class="ship-node"><span class="row">${ui.icon(r.icon)}<strong class="clip">${esc(r.kind)}</strong><span class="small quiet grow">${r.kind === "Database" ? esc(r.what) : ""}</span>${ui.dot(r.state, "healthy")}</span>
+      <span class="small quiet clip">${esc(r.kind === "Domain" ? r.what : r.detail)}</span>${ui.money(r.monthCents)}</div>`;
+
+  const map = (s) => {
+    const front = ["Domain", "Frontend", "Backend"].map((k) => s.resources.find((r) => r.kind === k));
+    const stores = s.resources.filter((r) => !front.includes(r));
+    const fan = stores.map((_, i) => `<path d="M0 50C20 50 20 ${(((i + 0.5) / stores.length) * 100).toFixed(1)} 40 ${(((i + 0.5) / stores.length) * 100).toFixed(1)}" vector-effect="non-scaling-stroke"/>`).join("");
+    return `<section class="card stack" aria-label="What is running">
+      <div class="row between wrap"><div class="row" style="align-items:baseline"><span class="big">${ui.money(s.resources.reduce((n, r) => n + r.monthCents, 0))}</span><span class="small quiet">${esc(s.billing.month)}</span></div>
+        ${s.resources.some((r) => r.what === "Postgres") ? "" : ui.btn("Add Postgres", "open-dialog", { size: "sm", icon: "plus", data: { name: "ship-postgres" } })}</div>
+      <div class="ship-map" role="img" aria-label="Domain, then frontend, then backend, which uses ${stores.map((r) => (r.kind === "Database" ? r.what : r.kind)).join(", ")}">
+        ${node(front[0])}${ui.icon("arrow")}${node(front[1])}${ui.icon("arrow")}${node(front[2])}
+        <div class="ship-fan"><svg viewBox="0 0 40 100" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${fan}</svg></div><span class="ship-down">${ui.icon("arrow")}</span>
+        <div class="ship-stores">${stores.map(node).join("")}</div>
+      </div>
+    </section>`;
+  };
+
+  const requests = (s) => {
+    const max = Math.max(...s.traffic);
+    const errors = s.ship.errors.reduce((n, v) => n + v, 0);
+    return `<section class="card stack" aria-label="Requests">
+      <div class="row between"><div class="row" style="align-items:baseline"><span class="big">${s.traffic.reduce((n, v) => n + v, 0)}k</span><span class="small quiet">requests, 14 days</span></div><span class="row small">${ui.dot(errors ? "fail" : "ok", "errors")}<span class="num">${errors}</span><span class="quiet">errors</span></span></div>
+      <svg class="ship-chart" viewBox="0 0 280 80" preserveAspectRatio="none" role="img" aria-label="Requests a day over two weeks, from ${s.traffic[0]} thousand to ${s.traffic[s.traffic.length - 1]} thousand, with ${errors} errors">${s.traffic.map((v, i) => {
+        const h = (v / max) * 66;
+        return `<rect x="${i * 20 + 2}" y="${(80 - h).toFixed(1)}" width="16" height="${h.toFixed(1)}" rx="1.5" fill="currentColor"/>${s.ship.errors[i] ? `<rect class="err" x="${i * 20 + 2}" y="${(80 - h - 3 - s.ship.errors[i] * 2.5).toFixed(1)}" width="16" height="${s.ship.errors[i] * 2.5}"/>` : ""}`;
+      }).join("")}</svg>
+      <div class="row between tiny quiet num"><span>19 Nov</span><span>2 Dec</span></div>
+      <div class="well ship-log" role="log" aria-label="Latest requests">${s.ship.logs.map(([at, verb, path, status, ms]) => `<span class="quiet">${at}</span><span>${verb}</span><span class="clip">${esc(path)}</span><span class="${status >= 400 ? "tone-fail" : ""}">${status}</span><span class="r quiet">${ms} ms</span>`).join("")}</div>
+    </section>`;
+  };
+
+  const versions = (s) => {
+    const liveAt = s.deploys.findIndex((d) => d.state === "live");
+    const waiting = s.envs.filter((e) => e.id !== "production").filter((e) => { const p = promotion(s, e); return p.checked && !p.live; });
+    return `<section class="card flush list" aria-label="Versions">
+      ${waiting.map((e) => `<div class="ship-ver">${ui.dot("wait", "waiting for approval")}<span class="mono">${esc(e.version)}</span><span class="grow clip">${esc(promotion(s, e).thread.title)}</span>${deployButton(s, e, "sm")}</div>`).join("")}
+      ${s.deploys.map((d, i) => `<div class="ship-ver">${ui.dot(i === liveAt ? "ok" : "off", i === liveAt ? "live" : "earlier")}<span class="mono">${d.v}</span><span class="grow clip">${esc(d.what)}</span>${ui.avatar(d.by)}<span class="num small quiet">${ui.ago(d.minutesAgo)}</span>
+        ${i === liveAt ? "" : ui.btn(i > liveAt ? "Roll back" : "Restore", "ship-rollback", { size: "sm", icon: i > liveAt ? "undo" : "", label: `${i > liveAt ? "Roll back to" : "Restore"} ${d.v}`, data: { v: d.v } })}</div>`).join("")}
+      ${s.ui.shipRolledBack ? `<div class="small">${ui.icon("db")}<span>The database was not rolled back</span></div>` : ""}
+    </section>`;
+  };
+
+  const domains = (s) => `<section class="card stack" aria-label="Domains">
+      <h3>Domains</h3>
+      ${s.ship.domains.map((d, i) => `<div class="stack tight"><div class="row">${ui.dot(d.state, d.state === "ok" ? "live" : "waiting for DNS")}<span class="mono grow clip">${esc(d.name)}</span>${d.state === "ok" ? `<span class="quiet" role="img" aria-label="Certificate renews itself" title="Certificate renews itself">${ui.icon("shield", 14)}</span>` : ""}
+          ${d.state === "wait" ? ui.btn("Check", "ship-domain-check", { size: "sm", kind: "primary", data: { name: d.name } }) : ""}${i ? ui.btn("", "open-dialog", { kind: "ghost icon sm", icon: "trash", label: `Remove ${d.name}`, data: { name: "ship-remove", arg: `domain|${d.name}` } }) : ""}</div>
+        ${d.state === "wait" ? `<dl class="well ship-dns" aria-label="DNS record to add"><dt class="quiet">Type</dt><dd>CNAME</dd><dt class="quiet">Name</dt><dd class="clip">${esc(d.name)}</dd><dt class="quiet">Value</dt><dd class="row"><span class="clip grow">${ORIGIN}</span><button type="button" class="btn ghost icon sm" data-act="copy" data-text="${ORIGIN}" aria-label="Copy value">${ui.icon("copy", 14)}</button></dd></dl>` : ""}</div>`).join("")}
+      <form class="ship-form" data-submit="ship-domain-add"><label class="sr" for="ship-domain">Domain name</label><input class="input mono" id="ship-domain" data-model="ui.shipDomain" value="${esc(s.ui.shipDomain)}" placeholder="www.portofastoria.example" autocomplete="off" spellcheck="false">
+        <button type="submit" class="btn">${ui.icon("plus")}<span>Add</span></button></form>
+      <span class="small quiet">${ui.money(10)} + ${Math.round(VC_MARKUP * 100)}% a month each</span>
+    </section>`;
+
+  const secrets = (s) => `<section class="card stack" aria-label="Secrets">
+      <h3>Secrets</h3>
+      <div class="stack tight">${s.secrets.map((x) => `<div class="row">${ui.icon("key", 14)}<span class="mono small grow clip">${esc(x.name)}</span><span class="small quiet nowrap">${esc(x.env)}</span><span class="num small quiet">${ui.ago(x.setMin)}</span>${ui.btn("", "open-dialog", { kind: "ghost icon sm", icon: "trash", label: `Remove ${x.name}`, data: { name: "ship-remove", arg: `secret|${x.name}|${x.env}` } })}</div>`).join("")}</div>
+      <form class="ship-form secret" data-submit="ship-secret-save">
+        <label class="sr" for="ship-secret-name">Name</label><input class="input mono" id="ship-secret-name" data-model="ui.shipSecret.name" value="${esc(s.ui.shipSecret.name)}" placeholder="NAME" autocomplete="off" spellcheck="false">
+        <label class="sr" for="ship-secret-value">Value</label><input class="input mono" id="ship-secret-value" type="password" data-model="ui.shipSecret.value" value="${esc(s.ui.shipSecret.value)}" placeholder="Value" autocomplete="off">
+        <label class="sr" for="ship-secret-env">Environment</label><select class="select" id="ship-secret-env" data-model="ui.shipSecret.env">${SECRET_ENVS.map((e) => `<option${e === s.ui.shipSecret.env ? " selected" : ""}>${e}</option>`).join("")}</select>
+        <button type="submit" class="btn">Save</button>
+      </form>
+    </section>`;
+
+  const preview = (s, e) => {
+    const p = promotion(s, e);
+    const production = s.envs[0];
+    const steps = [
+      ["Preview", e.state, e.version],
+      ["Checks", p.run ? p.run.state : "off", p.run ? p.run.id : ""],
+      ["Approval", p.live ? "ok" : p.checked ? "wait" : "off", p.live || !p.checked ? "" : s.me.name],
+      ["Production", p.live ? "ok" : "off", p.live ? production.version : ""],
+    ];
+    const why = e.state === "run" ? "Building" : !p.run ? "Not checked" : p.run.state === "run" ? "Checks running" : p.run.state === "fail" ? "Checks failed" : "";
+    return `<section class="card stack loose" aria-label="${esc(e.name)}">
+      <div class="row between wrap"><div class="row">${ui.dot(e.state, e.state === "run" ? "building" : "healthy")}<h2>${esc(p.thread.title)}</h2></div>
+        <div class="row wrap">${p.run && why ? `<a class="small" href="#runs" data-act="ship-run" data-id="${p.run.id}">${why}</a>` : why ? `<span class="small quiet">${why}</span>` : ""}
+          <a class="btn sm" href="#chat" data-act="open-thread" data-id="${p.thread.id}">${ui.icon("chat", 14)}<span>Thread</span></a>
+          ${p.live ? "" : p.checked ? deployButton(s, e, "sm") : ui.btn("Deploy to production", null, { kind: "primary", size: "sm", icon: "shield", disabled: true })}</div></div>
+      ${ui.cmd(`https://${e.url}`)}
+      <ol class="steps ship-steps" aria-label="From preview to production">${steps.map(([label, state, note]) => `<li class="step ${state}"><strong class="small">${label}</strong><span class="tiny quiet clip">${esc(note)}</span></li>`).join("")}</ol>
+      <div class="row small quiet">${ui.meter(e.expiresDays, 7, "", "Days before this preview is deleted")}<span class="nowrap">${e.expiresDays} days left</span></div>
+    </section>`;
+  };
+
+  const hosting = (s) => {
+    const e = s.envs.find((x) => x.id === s.ui.env) || s.envs[0];
+    return `<div class="grid">${s.envs.map((x) => envCard(s, x)).join("")}</div>
+      ${e.id === "production" ? `${map(s)}<div class="split"><div class="stack" style="gap:1rem">${versions(s)}${requests(s)}</div><div class="stack" style="gap:1rem">${domains(s)}${secrets(s)}</div></div>` : preview(s, e)}`;
+  };
+
+  const SHAPES = {
+    web: `<rect x="4" y="8" width="36" height="28" rx="3"/><path d="M4 15h36M8.5 11.5h.01M12.5 11.5h.01"/>`,
+    pwa: `<rect x="13" y="4" width="18" height="36" rx="4"/><rect x="18" y="16" width="8" height="8" rx="2"/>`,
+    ios: `<rect x="13" y="4" width="18" height="36" rx="4"/><path d="M19.5 8.5h5"/>`,
+    android: `<rect x="13" y="4" width="18" height="36" rx="3"/><path d="M22 8.5h.01M19 36h6"/>`,
+    macos: `<rect x="8" y="9" width="28" height="19" rx="2"/><path d="M4 33h36M19 33l.5-1.5h5L25 33"/>`,
+    windows: `<rect x="5" y="7" width="34" height="23" rx="2"/><path d="M22 30v6M15 36h14M22 13v11M14 18.5h16"/>`,
+  };
+  const shape = (id) => `<svg width="44" height="44" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SHAPES[id]}</svg>`;
+
+  const pipeline = (s, t) => {
+    const m = TARGETS[t.id];
+    const builds = buildsOf(s, t);
+    const running = builds.find((b) => b.state === "run");
+    const landed = builds.find((b) => b.state === "ok");
+    const review = builds.find((b) => b.review);
+    const done = t.needs.filter((n) => n[1]).length;
+    const steps = [
+      ...(t.needs.length ? [["Checklist", done === t.needs.length ? "ok" : "wait", `${done} of ${t.needs.length}`]] : []),
+      ["Build", running ? "run" : landed ? "ok" : "off", running ? `#${running.n} ${running.step}` : landed ? `#${landed.n}` : ""],
+      [m.track, landed ? "ok" : "off", !landed ? "" : m.store ? `#${landed.n}` : m.track === "Production" ? s.envs[0].version : ""],
+      ...(m.store ? [["Review", review ? "run" : "off", review ? `#${review.n}` : ""], [m.store, "off", ""]] : []),
+    ];
+    return `<ol class="steps ship-steps" aria-label="From checklist to release">${steps.map(([label, state, note]) => `<li class="step ${state}"><strong class="small">${esc(label)}</strong><span class="tiny quiet num">${esc(note)}</span></li>`).join("")}</ol>`;
+  };
+
+  const target = (s, t) => {
+    const m = TARGETS[t.id];
+    const builds = buildsOf(s, t);
+    const blocker = undone(t);
+    const ready = builds.find((b) => b.state === "ok" && !b.review);
+    const reason = blocker ? `${blocker[0]} first` : "";
+    return `<section class="card stack loose" aria-label="${esc(t.name)}">
+      <div class="row between wrap"><div class="row">${ui.dot(t.state, t.status)}<h2>${esc(t.name)}</h2><span class="small quiet">${esc(t.status)}</span></div>
+        <div class="row wrap">${reason ? `<span class="small tone-warn">${esc(reason)}</span>` : ""}
+          ${ui.btn(TESTS[m.test], "ship-test", { size: "sm", icon: ICONS[m.test], data: { id: m.test } })}
+          ${m.store && !builds.some((b) => b.review) ? ui.btn("Submit for review", "open-dialog", { size: "sm", icon: "shield", disabled: !!blocker || !ready, data: { name: "ship-submit", arg: ready ? ready.id : "" } }) : ""}
+          ${ui.btn("Build", "ship-build", { kind: "primary", size: "sm", icon: "play", disabled: !!blocker, data: { id: t.id } })}</div></div>
+      ${pipeline(s, t)}
+      <div class="${t.needs.length && builds.length ? "split even" : "stack"}">
+        ${t.needs.length ? `<ol class="card flush list" aria-label="Only you can do these">${t.needs.map(([text, ok], i) => `<li>${ok ? `<span class="tone-ok" role="img" aria-label="done">${ui.icon("check")}</span>` : `<span style="width:1rem;display:inline-flex;justify-content:center">${ui.dot("wait", "to do")}</span>`}<span class="grow">${esc(text)}</span>
+          ${ok ? "" : `${t.id === "windows" ? ui.btn("Ship unsigned", "ship-need", { size: "sm", kind: "ghost", data: { id: t.id, i, unsigned: 1 } }) : ""}${ui.btn("Do this", "ship-need", { size: "sm", icon: "arrow", data: { id: t.id, i } })}`}</li>`).join("")}</ol>` : ""}
+        ${builds.length ? `<div class="card flush list" aria-label="Builds">${builds.map((b) => `<div class="ship-build">${ui.dot(b.review ? "run" : b.state, b.review ? "in review" : b.state === "run" ? "building" : "built")}<strong class="num">${b.n}</strong><span class="clip">${esc(b.step)}</span>
+          <span class="num small ship-secs" data-tick="build-secs-${b.id}">${ui.dur(b.secs)}</span><a class="mono small ship-where" href="#containers" data-go="containers">${esc(b.where)}</a><span data-tick="build-cost-${b.id}">${ui.money(b.costCents)}</span></div>`).join("")}</div>` : ""}
+      </div>
+    </section>`;
+  };
+  const ICONS = { ios: "phone", android: "phone", browser: "globe", desktop: "desktop" };
+  const TESTS = { ios: "Test in simulator", android: "Test in emulator", browser: "Test in browser", desktop: "Test on desktop" };
+
+  const apps = (s) => {
+    const t = s.targets.find((x) => x.id === s.ui.shipTarget) || s.targets[0];
+    return `<div class="ship-targets">${s.targets.map((x) => `<button type="button" class="card pick ship-target" data-act="set" data-path="ui.shipTarget" data-value="${x.id}" aria-pressed="${x.id === t.id}">
+        ${shape(x.id)}<strong class="clip">${esc(x.name)}</strong><span class="row small quiet">${ui.dot(x.state, x.status)}<span class="clip">${esc(x.status)}</span></span></button>`).join("")}</div>
+      ${target(s, t)}`;
+  };
+
+  VC.screen("ship", {
+    shell: "project", title: "Ship",
+    render: (s) => `<div class="page">
+      <div class="row">${ui.seg("ui.shipTab", [["hosting", "Hosting", "globe"], ["apps", "Apps", "phone"]], { label: "Ship" })}</div>
+      ${s.ui.shipTab === "apps" ? apps(s) : hosting(s)}
+    </div>`,
+  });
+
+  VC.on("ship-run", (el) => { VC.state.ui.run = el.dataset.id; VC.state.ui.runsTab = "checks"; VC.go("runs"); });
+  VC.on("ship-test", (el) => { Object.assign(VC.state.ui, { device: el.dataset.id, deviceView: null, runsTab: "devices" }); VC.go("runs"); });
+
+  const goLive = (s, v, what) => {
+    s.deploys.forEach((d) => { d.state = "ok"; });
+    const known = s.deploys.find((d) => d.v === v);
+    if (known) known.state = "live"; else s.deploys.unshift({ v, what, minutesAgo: 0, by: s.me.name, state: "live" });
+    Object.assign(s.envs[0], { version: v, deployedMin: 0, by: s.me.name });
+  };
+  VC.on("ship-rollback", (el) => {
+    const s = VC.state;
+    const back = s.deploys.findIndex((d) => d.v === el.dataset.v) > s.deploys.findIndex((d) => d.state === "live");
+    goLive(s, el.dataset.v);
+    s.ui.shipRolledBack = back;
+    VC.toast(back ? `Rolled back to ${el.dataset.v}` : `Restored ${el.dataset.v}`);
+  });
+  VC.on("ship-deploy", (el) => {
+    const s = VC.state;
+    const e = s.envs.find((x) => x.id === el.dataset.id);
+    const v = nextVersion(s);
+    goLive(s, v, promotion(s, e).thread.title);
+    s.ui.shipRolledBack = false;
+    s.ui.dialog = null;
+    VC.toast(`Deployed ${v} to production`);
+  });
+  VC.dialog("ship-deploy", {
+    title: "Confirm it's you",
+    render: (s) => {
+      const e = s.envs.find((x) => x.id === s.ui.dialogArg);
+      return `<div class="stack"><strong>Deploy ${esc(promotion(s, e).thread.title)} to production</strong><p class="small quiet">${esc(s.envs[0].url)}, checks passed</p>
+        <button type="button" class="btn primary lg" data-act="ship-deploy" data-id="${e.id}">${ui.icon("key")}<span>Approve with passkey</span></button>${ui.btn("Cancel", "close-dialog")}</div>`;
+    },
+  });
+
+  VC.on("ship-domain-add", () => {
+    const s = VC.state;
+    const name = s.ui.shipDomain.trim().toLowerCase();
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(name)) { VC.toast("Type a name like www.example.com"); return; }
+    if (s.ship.domains.some((d) => d.name === name)) { VC.toast(`${name} is already here`); return; }
+    s.ship.domains.push({ name, state: "wait" });
+    s.ui.shipDomain = "";
+  });
+  VC.on("ship-domain-check", (el) => {
+    VC.state.ship.domains.find((d) => d.name === el.dataset.name).state = "ok";
+    VC.toast(`${el.dataset.name} is live`);
+  });
+  VC.on("ship-secret-save", () => {
+    const s = VC.state;
+    const draft = s.ui.shipSecret;
+    const name = draft.name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+    if (!name || !draft.value) { VC.toast("A secret needs a name and a value"); return; }
+    s.secrets = s.secrets.filter((x) => !(x.name === name && x.env === draft.env)).concat({ name, env: draft.env, setMin: 0 });
+    s.ui.shipSecret = { name: "", value: "", env: draft.env };
+    VC.toast(`${name} set for ${draft.env}`);
+  });
+  VC.dialog("ship-remove", {
+    title: "Remove",
+    render: (s) => {
+      const [kind, name] = s.ui.dialogArg.split("|");
+      return `<div class="stack"><code>${esc(name)}</code><p class="small quiet">${kind === "domain" ? "The app stops answering at this name." : "The next deploy runs without it."}</p>
+        <div class="row">${ui.btn("Remove", "ship-remove", { kind: "danger", icon: "trash" })}${ui.btn("Keep", "close-dialog")}</div></div>`;
+    },
+  });
+  VC.on("ship-remove", () => {
+    const s = VC.state;
+    const [kind, name, env] = s.ui.dialogArg.split("|");
+    if (kind === "domain") s.ship.domains = s.ship.domains.filter((d) => d.name !== name);
+    else s.secrets = s.secrets.filter((x) => !(x.name === name && x.env === env));
+    s.ui.dialog = null;
+    VC.toast(`Removed ${name}`);
+  });
+
+  VC.dialog("ship-postgres", {
+    title: "Add Postgres",
+    render: (s) => {
+      const provider = Math.round(s.prices.find((p) => p.item.startsWith("Postgres")).provider * 100);
+      const markup = Math.round(provider * s.billing.markup);
+      return `<div class="stack"><div class="row">${ui.icon("db", 20)}<span class="grow">0.5 vCPU, 1 GB</span></div>
+        <table class="table"><tbody><tr><td>Provider</td><td class="r">${ui.money(provider)}</td></tr><tr><td>+ ${Math.round(s.billing.markup * 100)}%</td><td class="r">${ui.money(markup)}</td></tr><tr class="sum"><td>Each month</td><td class="r">${ui.money(provider + markup)}</td></tr></tbody></table>
+        <div class="row">${ui.btn("Add Postgres", "ship-postgres", { kind: "primary", data: { cents: provider + markup } })}${ui.btn("Cancel", "close-dialog")}</div></div>`;
+    },
+  });
+  VC.on("ship-postgres", (el) => {
+    const s = VC.state;
+    const cents = Number(el.dataset.cents);
+    s.resources.push({ kind: "Database", what: "Postgres", detail: "0.5 vCPU, 1 GB", state: "ok", monthCents: cents, icon: "db" });
+    s.billing.fixed.push({ what: "Postgres, Harbor Booking", cents });
+    s.ui.dialog = null;
+    VC.toast(`Postgres added, $${(cents / 100).toFixed(2)} a month`);
+  });
+
+  const targetOf = (id) => VC.state.targets.find((t) => t.id === id);
+  VC.on("ship-need", (el) => {
+    const t = targetOf(el.dataset.id);
+    const need = t.needs[Number(el.dataset.i)];
+    need[1] = true;
+    if (el.dataset.unsigned) { t.unsigned = true; need[0] = "Ships unsigned"; }
+    if (!undone(t) && t.state === "off") t.status = "Ready to build";
+    VC.toast(el.dataset.unsigned ? "Windows builds will ship unsigned" : DONE[need[0]] || `${need[0]} done`);
+  });
+  VC.on("ship-build", (el) => {
+    const s = VC.state;
+    const t = targetOf(el.dataset.id);
+    const m = TARGETS[t.id];
+    const n = Math.max(0, ...buildsOf(s, t).map((b) => b.n)) + 1;
+    const phases = m.phases.filter(([name]) => !(t.unsigned && name === "Sign"));
+    s.builds.unshift({ id: `b-${kindOf(t)}-${n}`, target: kindOf(t), owner: t.id, n, state: "run", secs: 0, costCents: 0, where: m.where, step: phases[0][0], phases, phase: 0, phaseSecs: 0, done: t.unsigned ? `${m.done}, unsigned` : m.done });
+    t.state = "run";
+    t.status = `Build ${n} building`;
+    VC.toast(`Build ${n} started`);
+  });
+  VC.dialog("ship-submit", {
+    title: "Confirm it's you",
+    render: (s) => {
+      const b = s.builds.find((x) => x.id === s.ui.dialogArg);
+      return `<div class="stack"><strong>Submit build ${b.n} for ${TARGETS[b.target].store} review</strong><p class="small quiet">${esc(b.step)}</p>
+        <button type="button" class="btn primary lg" data-act="ship-submit" data-id="${b.id}">${ui.icon("key")}<span>Approve with passkey</span></button>${ui.btn("Cancel", "close-dialog")}</div>`;
+    },
+  });
+  VC.on("ship-submit", (el) => {
+    const s = VC.state;
+    const b = s.builds.find((x) => x.id === el.dataset.id);
+    const t = targetOf(b.target);
+    Object.assign(b, { review: true, step: "In review" });
+    Object.assign(t, { state: "run", status: `Build ${b.n} in review` });
+    s.ui.dialog = null;
+    VC.toast(`Build ${b.n} submitted for ${TARGETS[b.target].store} review`);
+  });
+
+  VC.tick((s) => {
+    let redraw = false;
+    s.builds.forEach((b) => {
+      if (b.state !== "run") return;
+      b.secs += 1;
+      b.costCents += rateOf(b.where);
+      VC.setText(`build-secs-${b.id}`, ui.dur(b.secs));
+      VC.setText(`build-cost-${b.id}`, ui.money(b.costCents));
+      if (!b.phases) return;
+      b.phaseSecs += 1;
+      if (b.phaseSecs < b.phases[b.phase][1]) return;
+      b.phase += 1;
+      b.phaseSecs = 0;
+      redraw = true;
+      if (b.phase < b.phases.length) { b.step = b.phases[b.phase][0]; return; }
+      const t = targetOf(b.owner);
+      Object.assign(b, { state: "ok", step: b.done });
+      Object.assign(t, { state: buildsOf(s, t).some((x) => x.state === "run" || x.review) ? "run" : "ok", status: TARGETS[t.id].status(b.n) });
+    });
+    if (redraw && VC.current() === "ship") VC.render();
+  });
+})();

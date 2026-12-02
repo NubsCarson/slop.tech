@@ -8,6 +8,7 @@
   },
   "packageManager": "pnpm@10.24.0",
   "devDependencies": {
+    "playwright": "1.65.0",
     "vibestack": "https://github.com/lalalune/vibestack/releases/latest/download/vibestack.tgz"
   },
   "scripts": {
