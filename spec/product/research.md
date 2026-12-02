@@ -84,31 +84,41 @@ and the class decides where a secret may live.
 The pricing page shows 1, 3 and 4 as they are, with the markup as its own
 line. The "average app" figure comes from 2 and 3.
 
-## Requirements the brief leaves open, and what we assume
+## What the research settled
 
-Each assumption stands until a track overturns it. The PRD records the final
-position.
+Each row was an open question in the brief. The PRD carries the final
+position; the track file carries the evidence.
 
-| Gap | Assumption |
-|---|---|
-| Tenancy | Person → organization → project → environment (preview per chat, production). Billing, members and secrets belong to the organization. |
-| Roles | Owner, admin, developer, billing, and a client reviewer who needs no account: a link, a name and optionally an email. |
-| Repo hosting | A managed repository the user never sees, on infrastructure VibeCloud controls, with one-click mirror to the user's own GitHub. No lock-in: `git clone` always works. |
-| Where harnesses run | The official binary only, signed in by its owner through the vendor's own flow, on the owner's machine or in a container that belongs to that one user. No token extraction, no API proxy, no shared seat. |
-| Multiple accounts | A user may register several accounts they are entitled to (personal and work). Switching follows what each vendor permits; where a vendor forbids rotation to pass a limit, VibeCloud queues the work or offers metered API inference instead of switching. |
-| "Keep warm" | Warm containers, a restored cache and a signed-in harness. Never synthetic traffic to hold a rate-limit window. |
-| No subscription | Metered inference through vendor APIs, at cost plus the same markup as everything else. |
-| Database default | SQLite Durable Objects, as vibestack ships. Postgres on Railway when the spec or the user asks for it. |
-| Native shells | PWA by default; Capacitor for iOS and Android; Tauri for macOS and Windows. Store accounts are the user's own. |
-| Trial | Prepaid-style credit grant, no card, with abuse controls; hard stop at zero. |
-| Pricing | Usage at provider cost plus one flat percentage, shown on every line. Continuous fees passed through at cost plus the same percentage. No credit obfuscation: dollars. |
-| Deal keys | Two kinds: unlimited keys that waive the markup and platform fee and carry a usage allowance, and percent-off keys. Issued by staff, scoped, capped, revocable, audited. |
-| Spend safety | Per-organization and per-project monthly caps, alerts at 50, 80 and 100 percent, and a hard stop that pauses builds before it pauses production. |
-| Agent permissions | Reversible work proceeds; deploys to production, spend above a threshold, store submissions and deletions wait for a person, who can answer from a phone. |
-| Mobile | An installable PWA with web push first; Telegram second. No native companion app in v1. |
-| Cleanup | Everything provisioned has an owner, a last-used time and a time to live; a sweeper hibernates, then deletes, and says what it reclaimed. |
-| Leaving | Export of repository, specs, data and an `alchemy.run.ts` that deploys to the user's own Cloudflare account. |
-| Compliance | Terms, privacy, acceptable use, DPA and a subprocessor list at launch; SOC 2 after. |
+| Question | Answer | Track |
+|---|---|---|
+| Where do tenant apps run? | Workers for Platforms, one Worker per app and environment, SQLite Durable Objects for data. About $3.29 a month for a small app at list price. | 1 |
+| What is Railway for? | Postgres when asked for, Redis-protocol caches and long-running tenant services. Never the control plane's own data. | 2 |
+| Which containers? | boat.dev first ($0.036 an hour for 4 vCPU and 8 GB, per second, snapshots, a desktop); Cloudflare Containers for small jobs. | 3 |
+| How fast is a start? | A snapshot per project and lockfile, then the cache: seconds. Idle 10 minutes to sleep, 7 days to deletion, one warm spare per active project. | 3 |
+| Can a subscription run in our cloud? | Claude: yes, the unmodified binary, the user signs in, under Anthropic's Commercial Terms. Codex: apply to Sign in with ChatGPT. Others: on the user's machine or by key until the vendor says yes. | 4, 5 |
+| Can accounts rotate at a limit? | Not silently. Another vendor's agent, the same vendor by key or credits under a cap, or wait; a second account of the same vendor asks first. | 4, 5 |
+| What does elizaOS/pool teach? | Its status page and meters. Not its design: it proxies pooled donor accounts and says itself that this breaks the terms. | 4 |
+| How does one integration serve every agent? | A remote MCP server with OAuth, one agent skill, an AGENTS.md block and a CLI. | 5 |
+| What do competitors leave open? | Any vendor's subscription, checked specs with a linked PRD, desktop builds, review links that do not expire, and prices in dollars. | 6 |
+| Where do repositories live? | Cloudflare Artifacts, hidden, with a GitHub App mirror. Not a GitHub organization we would be reselling. | 7 |
+| How are apps built for stores? | Capacitor for iOS and Android, Tauri for macOS and Windows, on rented Mac and Windows runners. Store accounts stay the user's: Apple's rules require it. | 7 |
+| Login and payments? | Better Auth on Workers; Stripe for cards, our own ledger for the wallet so a cap can stop spending in real time. | 8 |
+| What markup is fair? | 20% on what we operate: about 12% is left after card fees on a $25 top-up. 0% on the user's own inference. | 6, 8 |
+| Trial and keys? | $5 for 30 days with no card. Percent keys discount our fee and markup, never provider cost; unlimited keys waive both and carry an allowance. | 8 |
+| How do I message my agent? | The installed web app with push, Telegram, and email replies. Anything risky needs a passkey on an approval page. | 8 |
+
+## Still to confirm before launch
+
+- Written confirmation from boat.dev, Railway and Cloudflare that this use of
+  their platforms is within their terms.
+- Anthropic's Commercial Terms accepted; an application to OpenAI's Sign in
+  with ChatGPT programme; a written answer from Google, SpaceXSI and Meta on
+  a subscription login inside a user's own cloud box.
+- Whether boat.dev exposes KVM (two tracks read its documentation
+  differently), which decides where Android emulators run.
+- Every figure marked UNVERIFIED in a track file, before it reaches the
+  pricing page.
+- An adviser's view on prepaid balances as stored value, and on sales tax.
 
 ## Method
 
@@ -119,3 +129,5 @@ position.
   the user's own informed choice; a prohibited one does not ship.
 - The findings are folded into the PRD's architecture, pricing and risk
   sections, and into the specs' constants (timeouts, caps, markup).
+- Pages were read through a summarizing fetcher. Re-read any clause or price
+  at its source before relying on it legally or printing it.

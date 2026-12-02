@@ -1,0 +1,29 @@
+# VibeCloud
+
+What VibeCloud must do, area by area. Why each area exists is in the
+[PRD](./product/prd.md), which links back to every story here.
+
+A project, from prompt to product:
+
+- [Projects](./projects/): a project and its repository
+- [Chat](./chat/): one chat per project, its threads, and what is running
+- [Swarm](./swarm/): a goal split into parallel work
+- [PRD](./prd/): requirements linked to stories, both ways
+- [Review](./review/): a prototype a client can comment on
+
+What runs it:
+
+- [Containers](./containers/): the box work happens in
+- [Cache](./cache/): everything generated, stored once
+- [Checks](./checks/): every change simulated, proved and tested
+- [Hosting](./hosting/): previews, production and rollback
+- [Builds](./builds/): apps for each store, and devices to try them on
+
+Who drives it and who pays:
+
+- [Agents](./agents/): the user's own subscriptions and what happens at a limit
+- [Handoff](./handoff/): connecting an agent, and moving work between machine and cloud
+- [Approvals](./approvals/): answers and approvals from anywhere
+- [Identity](./identity/): organizations and roles
+- [Billing](./billing/): the wallet, the cap and the trial
+- [Keys](./keys/): deal keys
