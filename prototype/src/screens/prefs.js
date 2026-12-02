@@ -10,12 +10,11 @@
 .prefs-lock { align-items: center; padding: 1.25rem 0 0.5rem; }
 .prefs-sub { padding-left: 2.75rem; }
 .prefs-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); gap: 0.5rem; }
+@media (max-width: 40rem) { .prefs-tiles:has(> :nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 `);
 
   Object.assign(VC_SEED.ui, { prefsPhone: "day", spendDraft: String(VC_SEED.prefs.approve.spendCents / 100), passkeyName: "", deleteDraft: "" });
   Object.assign(VC_SEED.prefs, {
-    phones: [{ name: "iPhone", pairedDays: 38 }],
-    telegram: "@mara_okafor",
     pairCode: "K7M-4QD",
     urgent: { down: true, cap: true, approval: true, question: false, done: false },
     exporting: false,
@@ -27,15 +26,14 @@
     ],
   });
 
-  const usd = (cents) => `$${(cents / 100).toFixed(2)}`;
   const HOURS = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`);
   const CHANNEL_ICON = { push: "phone", telegram: "send", email: "doc" };
   const URGENT = [["down", "Production is down"], ["cap", "A cap is reached"], ["approval", "An approval is waiting"], ["question", "A question is waiting"], ["done", "A thread finished"]];
   const ACTIONS = [
     { id: "production", label: "Production deploys", icon: "ship", passkey: true },
     { id: "stores", label: "Store submissions", icon: "phone", passkey: true },
-    { id: "deletes", label: "Deletions", icon: "trash", passkey: true, locked: true },
-    { id: "secrets", label: "Secret changes", icon: "key", passkey: true, locked: true },
+    { id: "deletes", label: "Deletions", icon: "trash", passkey: true },
+    { id: "secrets", label: "Secret changes", icon: "key", passkey: true },
     { id: "previews", label: "Previews", icon: "eye" },
   ];
   const SAMPLES = [
@@ -125,7 +123,7 @@
     const a = s.prefs.approve;
     const choice = (x) => `<div class="seg" role="group" aria-label="${esc(x.label)}">
         <button type="button" data-act="set" data-path="prefs.approve.${x.id}" data-value="ask" aria-pressed="${a[x.id] === "ask"}">${x.passkey ? ui.icon("key", 14) : ""}Ask</button>
-        <button type="button" data-act="set" data-path="prefs.approve.${x.id}" data-value="auto" aria-pressed="${a[x.id] === "auto"}"${x.locked ? ' disabled style="opacity:0.45;cursor:not-allowed"' : ""}>Go ahead</button></div>`;
+        <button type="button" data-act="set" data-path="prefs.approve.${x.id}" data-value="auto" aria-pressed="${a[x.id] === "auto"}">Go ahead</button></div>`;
     return `<div class="stack" style="gap:1rem">
       <section class="card" aria-label="How an approval goes"><div class="steps" role="img" aria-label="The agent asks, your phone gets it, you confirm with a passkey, and it runs once. An approval lasts 24 hours.">
         <div class="step run">${ui.icon("agents")}<strong>Agent asks</strong></div>
@@ -134,7 +132,7 @@
         <div class="step ok">${ui.icon("check")}<strong>Runs</strong><span class="num small quiet">once</span></div>
       </div></section>
       <section class="card flush list" aria-label="What needs approval">
-        ${ACTIONS.map((x) => `<div class="row wrap">${ui.icon(x.icon)}<span class="grow row">${esc(x.label)}${x.locked ? `<span class="tone-brand" role="img" aria-label="Always asks, with a passkey" title="Always asks, with a passkey">${ui.icon("shield", 14)}</span>` : ""}</span>${choice(x)}</div>`).join("")}
+        ${ACTIONS.map((x) => `<div class="row wrap">${ui.icon(x.icon)}<span class="grow">${esc(x.label)}</span>${choice(x)}</div>`).join("")}
         <form class="row wrap" data-submit="save-spend">${ui.icon("meter")}<label class="grow" for="prefs-spend">Spend above</label>
           <span class="quiet">$</span><input class="input num" id="prefs-spend" style="width:5rem" inputmode="decimal" data-model="ui.spendDraft" value="${esc(s.ui.spendDraft)}">
           <button type="submit" class="btn sm">Set</button></form>
@@ -223,7 +221,7 @@
     if (!(amount >= 0)) { VC.toast("Enter an amount in dollars"); return; }
     s.prefs.approve.spendCents = amount;
     s.ui.spendDraft = String(amount / 100);
-    VC.toast(`Spend above ${usd(amount)} asks first`);
+    VC.toast(`Spend above ${ui.usd(amount)} asks first`);
   });
 
   VC.on("open-passkey", () => { VC.state.ui.passkeyName = ""; VC.state.ui.dialog = "add-passkey"; });
@@ -252,7 +250,7 @@
     render: (s) => {
       const p = s.prefs.passkeys[Number(s.ui.dialogArg)];
       return `<div class="stack"><div class="row">${ui.icon("key")}<strong class="grow clip">${esc(p.name)}</strong><span class="num small quiet">${p.addedDays}d</span></div>
-        <div class="row" style="justify-content:flex-end">${ui.btn("Cancel", "close-dialog")}${ui.btn("Remove", "remove-passkey", { kind: "danger", icon: "trash", data: { i: s.ui.dialogArg } })}</div></div>`;
+        <div class="row end">${ui.btn("Cancel", "close-dialog")}${ui.btn("Remove", "remove-passkey", { kind: "danger", icon: "trash", data: { i: s.ui.dialogArg } })}</div></div>`;
     },
   });
   VC.on("remove-passkey", (el) => {
@@ -289,11 +287,11 @@
     render: (s) => {
       if (soleOwner(s)) {
         return `<div class="stack"><div class="row">${ui.dot("fail", "blocked")}<span>${esc(s.org.name)} needs another owner first</span></div>
-          <div class="row" style="justify-content:flex-end">${ui.btn("Open Team", null, { go: "team", icon: "team" })}</div></div>`;
+          <div class="row end">${ui.btn("Open Team", null, { go: "team", icon: "team" })}</div></div>`;
       }
       return `<form class="stack" data-submit="delete-account">
         <label class="field"><span>Type ${esc(s.me.email)}</span><input class="input" id="prefs-delete" data-model="ui.deleteDraft" value="${esc(s.ui.deleteDraft)}" autocomplete="off" spellcheck="false"></label>
-        <div class="row" style="justify-content:flex-end">${ui.btn("Cancel", "close-dialog")}${ui.btn("Delete account", "delete-account", { kind: "danger", icon: "trash" })}</div>
+        <div class="row end">${ui.btn("Cancel", "close-dialog")}${ui.btn("Delete account", "delete-account", { kind: "danger", icon: "trash" })}</div>
       </form>`;
     },
   });

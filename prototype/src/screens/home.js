@@ -46,7 +46,9 @@
   VC.screen("home", {
     shell: "public", title: "",
     render: (s) => {
-      const builder = s.plans.find((p) => p.id === "builder");
+      const deal = ui.deal.terms(s);
+      const fee = ui.usd(deal.planCents, deal.planCents % 100 ? 2 : 0);
+      const adds = `+${ui.deal.pct(deal.rate)}`;
       return `<div class="page">
         <section class="home-hero">
           <h1 class="display"><label for="home-prompt">What are you building?</label></h1>
@@ -64,33 +66,21 @@
           ${fan(s.targets.length, true)}
           <ul class="out" aria-label="Ships to">${s.targets.map((t) => `<li>${ui.icon(t.icon)}<span>${esc(t.name)}</span></li>`).join("")}</ul>
         </figure>
-        <a class="card pick home-price" href="#pricing" data-go="pricing" aria-label="Pricing: $${builder.price} per builder a month, provider price plus ${s.billing.markup * 100}%, $0 on your own agent">
+        <a class="card pick home-price" href="#pricing" data-go="pricing" aria-label="Pricing: ${fee} per builder a month, provider price ${adds}, $0 on your own agent">
           <span class="cells">
-            <span class="stack tight"><span class="big">$${builder.price}</span><span class="small quiet">a builder, a month</span></span>
-            <span class="stack tight"><span class="big">+${s.billing.markup * 100}%</span><span class="small quiet">on provider price</span></span>
+            <span class="stack tight"><span class="big">${fee}</span><span class="small quiet">a builder, a month</span></span>
+            <span class="stack tight"><span class="big">${adds}</span><span class="small quiet">on provider price</span></span>
             <span class="stack tight"><span class="big">$0</span><span class="small quiet">on your own agent</span></span>
           </span>${ui.icon("arrow", 20)}</a>
       </div>`;
     },
   });
 
-  const submit = (name) => {
-    const form = document.createElement("form");
-    form.dataset.submit = name;
-    form.hidden = true;
-    document.body.append(form);
-    form.requestSubmit();
-    form.remove();
-  };
-
   VC.on("home-agent", (el) => { Object.assign(VC.state.ui, { connectAgent: el.dataset.id, connectWhere: "local", connectStage: 1 }); VC.go("connect"); });
   VC.on("home-start", () => {
     const s = VC.state;
     if (!s.me.signedIn) { VC.go("signin"); return; }
-    if (!s.ui.prompt.trim()) { VC.toast("Say what to build first"); return; }
-    document.getElementById("home-prompt").blur();
-    s.ui.newProject.prompt = s.ui.prompt;
-    s.ui.prompt = "";
-    submit("create-project");
+    Object.assign(s.ui, { newProject: { name: "", prompt: s.ui.prompt, start: "browser" }, prompt: "" });
+    VC.act("create-project");
   });
 })();

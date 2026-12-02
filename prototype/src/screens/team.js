@@ -29,7 +29,7 @@
   ];
 
   const BUILDERS = ["Owner", "Admin", "Developer"];
-  const usd = (cents) => `$${(cents / 100).toFixed(2)}`;
+  const seatCents = (s) => VC.applyKey(s.billing.key, { plan: s.billing.planCents, provider: 0, markup: 0 }).plan;
   const memberRoles = (s) => s.roles.map((r) => r[0]).filter((r) => r !== "Reviewer");
   const member = (s, email) => s.team.find((m) => m.email === email);
   const lastOwner = (s, m) => m.role === "Owner" && !m.pending && s.team.filter((x) => x.role === "Owner" && !x.pending).length === 1;
@@ -73,7 +73,7 @@
         <div class="row between wrap">
           <div class="row loose wrap">
             <div class="stack tight"><span class="big">${s.org.seats}</span><span class="small quiet">builder${s.org.seats === 1 ? "" : "s"}</span></div>
-            <div class="stack tight"><span class="big">${ui.money(s.org.seats * s.billing.planCents)}</span><span class="small quiet">a month</span></div>
+            <div class="stack tight"><span class="big">${ui.money(s.org.seats * seatCents(s))}</span><span class="small quiet">a month</span></div>
             <div class="stack tight"><span class="big">${open}</span><span class="small quiet">reviewer${open === 1 ? "" : "s"}, free</span></div>
           </div>
           ${ui.btn("Invite", "open-invite", { kind: "primary", icon: "plus" })}
@@ -118,8 +118,8 @@
       return `<div class="stack">
         <div class="row">${ui.avatar(m.name, "lg")}<div class="stack tight grow"><strong class="clip">${esc(m.name)}</strong><span class="small quiet clip">${esc(m.email)}</span></div><span class="small">${esc(m.role)}</span></div>
         <div class="team-ends" role="group" aria-label="Ends at once">${tile(e.sessions, "desktop", e.sessions === 1 ? "session" : "sessions")}${tile(e.containers, "box", e.containers === 1 ? "container" : "containers")}${tile(e.boxes, "cloud", e.boxes === 1 ? "cloud box" : "cloud boxes")}</div>
-        <div class="row between"><span class="small quiet">${BUILDERS.includes(m.role) ? `−${usd(s.billing.planCents)} a month` : ""}</span>
-          <div class="row">${ui.btn("Cancel", "close-dialog")}${ui.btn("Remove and end all", "remove-member", { kind: "danger", icon: "trash", data: { email: m.email } })}</div></div>
+        <div class="row between wrap"><span class="num small quiet">${BUILDERS.includes(m.role) ? `−${ui.usd(seatCents(s))} a month` : ""}</span>
+          <div class="row">${ui.btn("Cancel", "close-dialog")}${ui.btn("Remove", "remove-member", { kind: "danger", icon: "trash", data: { email: m.email } })}</div></div>
       </div>`;
     },
   });
@@ -140,7 +140,7 @@
     render: (s) => `<form class="stack" data-submit="invite" novalidate>
         <label class="field"><span>Email</span><input class="input" id="team-invite-email" type="email" data-model="ui.invite.email" value="${esc(s.ui.invite.email)}" placeholder="name@studio.example" autocomplete="off"></label>
         ${ui.seg("ui.invite.role", memberRoles(s).map((r) => [r, r]), { label: "Role" })}
-        <div class="row between"><span class="num small quiet">${BUILDERS.includes(s.ui.invite.role) ? `+${usd(s.billing.planCents)} a month` : "Free"}</span>${ui.btn("Send invite", "invite", { kind: "primary", icon: "send" })}</div>
+        <div class="row between"><span class="num small quiet">${BUILDERS.includes(s.ui.invite.role) ? `+${ui.usd(seatCents(s))} a month` : "Free"}</span>${ui.btn("Send invite", "invite", { kind: "primary", icon: "send" })}</div>
       </form>`,
   });
   VC.on("invite", () => {

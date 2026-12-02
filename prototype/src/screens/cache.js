@@ -1,5 +1,6 @@
 (() => {
   const { ui, esc } = VC;
+  VC_SEED.cache.othersMb = 3100;
   VC_SEED.cache.readers = [["Containers", 1310], ["Checks", 1105], ["Your machine", 143]];
   VC_SEED.cache.start = { cached: [["Snapshot", 2], ["212 MB restored", 1]], cold: [["Install", 26], ["Browsers", 12], ["Toolchains", 10]] };
   VC.css(`
@@ -38,7 +39,7 @@
 .cache-kinds > li > * { min-width: 0; }
 .cache-head { font-size: 0.8125rem; color: var(--muted-foreground); }
 .cache-kinds .r { text-align: right; }
-.cache-k { display: none; }
+.cache-k { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 60rem) {
   .cache-kinds > li { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; }
   .cache-kinds > .cache-head { display: none; }
@@ -46,7 +47,7 @@
   .cache-kinds .cache-clear { grid-area: 1 / 4; }
   .cache-kinds .cache-size { grid-column: 1 / 5; }
   .cache-kinds .r { text-align: left; }
-  .cache-k { display: block; font-size: 0.75rem; color: var(--muted-foreground); }
+  .cache-k { position: static; width: auto; height: auto; overflow: visible; clip-path: none; display: block; font-size: 0.75rem; color: var(--muted-foreground); }
 }
 `);
 
@@ -57,12 +58,13 @@
     const c = s.cache;
     const reads = total(c.readers);
     const provider = Math.round(c.monthCents / (1 + s.billing.markup));
+    const project = VC.project().name;
     return `<div class="card cache-hero">
       <div class="stack tight"><div class="row loose"><span class="huge">${Math.round(c.hitRate * 100)}%</span><span role="img" aria-label="Hit rate over the last 7 days, from ${Math.round(c.week[0] * 100)}% to ${Math.round(c.week[c.week.length - 1] * 100)}%">${ui.spark(c.week, 104, 36)}</span></div><span class="small quiet">from cache, last 7 days</span></div>
       <div class="stack tight"><span class="big">${ui.dur(c.savedMin * 60)}</span><span class="small quiet">not spent installing</span></div>
       <div class="stack tight"><div class="row"><span class="big">${reads.toLocaleString("en-US")}</span><span class="small quiet">restores</span></div>${ui.bar(c.readers.map(([label, value], i) => ({ value, label, tone: SHADES[i] })), "Restores by who read the cache")}
         <div class="row wrap small quiet">${c.readers.map(([label], i) => `<span class="row tight"><span class="swatch ${SHADES[i]}"></span>${label}</span>`).join("")}</div></div>
-      <div class="stack tight"><div class="row between"><span class="big">${ui.bytes(c.sizeMb)}</span><span class="small quiet">of ${ui.bytes(c.capMb)}</span></div>${ui.meter(c.sizeMb, c.capMb, c.sizeMb / c.capMb > 0.9 ? "warn" : "", "Cache size against the cap")}
+      <div class="stack tight"><div class="row between"><span class="big">${ui.bytes(c.sizeMb)}</span><span class="small quiet">of ${ui.bytes(c.capMb)}, ${esc(s.org.name)}</span></div>${ui.bar([{ value: c.sizeMb, label: project, tone: "cache-r0" }, { value: c.othersMb, label: "Other projects", tone: "cache-r2" }, { value: Math.max(0, c.capMb - c.sizeMb - c.othersMb), label: "Free", tone: "cache-free" }], `${project} ${ui.bytes(c.sizeMb)}, other projects ${ui.bytes(c.othersMb)}, of ${ui.bytes(c.capMb)} for ${s.org.name}`)}
         <span class="small quiet">${ui.money(provider)} + ${ui.money(c.monthCents - provider)} markup this month</span></div>
     </div>`;
   };
@@ -134,12 +136,12 @@
   const kinds = (s) => {
     const max = Math.max(...s.cache.kinds.map((k) => k.sizeMb), 1);
     return `<div class="card flush"><ul class="cache-kinds">
-      <li class="cache-head"><span></span><span>Size</span><span class="r">Restores</span><span class="r">Restore</span><span class="r">Kept</span><span></span></li>
+      <li class="cache-head" aria-hidden="true"><span></span><span>Size</span><span class="r">Restores</span><span class="r">Takes</span><span class="r">Kept</span><span></span></li>
       ${s.cache.kinds.map((k, i) => `<li>
         <div class="cache-kind stack tight"><strong class="clip">${esc(k.name)}</strong><span class="tiny quiet clip">${esc(k.what)}</span></div>
         <div class="cache-size row">${ui.meter(k.sizeMb, max, "thick grow", `${k.name}: ${ui.bytes(k.sizeMb)}`)}<span class="num nowrap small">${ui.bytes(k.sizeMb)}</span></div>
         <div class="r"><span class="cache-k">Restores</span><span class="num">${k.hits.toLocaleString("en-US")}</span></div>
-        <div class="r"><span class="cache-k">Restore</span><span class="num">${k.restoreSecs}s</span></div>
+        <div class="r"><span class="cache-k">Takes</span><span class="num">${k.restoreSecs}s</span></div>
         <div class="r"><span class="cache-k">Kept unused</span><span class="num">${k.keepDays}d</span></div>
         <div class="cache-clear r">${ui.btn("Clear", "open-dialog", { size: "sm", disabled: !k.sizeMb, label: `Clear ${k.name}`, data: { name: "cache-clear", arg: i } })}</div>
       </li>`).join("")}

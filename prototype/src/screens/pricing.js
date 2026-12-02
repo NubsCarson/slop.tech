@@ -1,37 +1,43 @@
 (() => {
   const { ui, esc } = VC;
-  /* What the calculator meters. cents is the provider's price per unit; fixed lines run whether or not anyone uses the app. */
+  /* What the calculator asks, and what one of each uses: [price-list item, quantity in that item's unit]. A check is eight container minutes.
+     A million requests is the small app of the research: 5 ms of compute, one database call of 20 ms, 20 rows read and one written, a file write
+     every tenth request, a file read and 1.5 KB of logs kept a week. Fixed lines run whether or not anyone uses the app. */
   const UNITS = [
-    { key: "containerHours", label: "Container hours", cents: 3.6, max: 500, step: 5, icon: "box" },
-    { key: "ciRuns", label: "Checks", cents: 1, max: 500, step: 10, icon: "runs" },
-    { key: "macMinutes", label: "Mac minutes", cents: 8, max: 300, step: 5, icon: "desktop" },
-    { key: "requestsM", label: "Million requests", cents: 260, max: 100, step: 1, icon: "globe" },
-    { key: "storageGb", label: "GB stored", cents: 1.5, max: 500, step: 5, icon: "cache" },
-    { key: "domains", label: "Custom domains", cents: 10, max: 10, step: 1, icon: "link", fixed: true },
-    { key: "postgres", label: "Postgres", cents: 2000, icon: "db", fixed: true },
+    { key: "containerHours", label: "Container hours", max: 500, step: 5, icon: "box", of: [["Container, 4 vCPU and 8 GB", 1]] },
+    { key: "ciRuns", label: "Checks", max: 500, step: 10, icon: "runs", of: [["Container, 4 vCPU and 8 GB", 8 / 60]] },
+    { key: "macMinutes", label: "Mac minutes", max: 300, step: 5, icon: "desktop", of: [["Mac runner", 1]] },
+    { key: "requestsM", label: "Million requests", max: 100, step: 1, icon: "globe", of: [["Requests", 1], ["Compute", 5], ["Database requests", 1], ["Database active time", 0.00256], ["Database reads", 20], ["Database writes", 1], ["File writes", 0.1], ["File reads", 1], ["Logs", 1.5], ["Log storage", 0.35]] },
+    { key: "dbGb", label: "GB of database", max: 50, step: 1, icon: "db", of: [["Database storage", 1]] },
+    { key: "storageGb", label: "GB of files", max: 500, step: 5, icon: "cache", of: [["Cache and files", 1]] },
+    { key: "domains", label: "Custom domains", max: 10, step: 1, icon: "link", fixed: true, of: [["Custom domain", 1]] },
+    { key: "postgres", label: "Postgres", icon: "db", fixed: true, of: [["Postgres CPU", 0.025], ["Postgres memory", 0.5], ["Postgres disk", 1], ["Postgres egress", 1]] },
   ];
-  const ZERO = { containerHours: 0, ciRuns: 0, macMinutes: 0, requestsM: 0, storageGb: 0, domains: 0, postgres: false };
+  const ZERO = Object.fromEntries(UNITS.map((u) => [u.key, u.max ? 0 : false]));
   const PRESETS = [
     ["First version", "to build", { containerHours: 60, ciRuns: 40, macMinutes: 20, storageGb: 5 }],
-    ["Small app, running", "a month", { requestsM: 1, storageGb: 10, domains: 1 }],
-    ["Busy app", "a month", { requestsM: 50, storageGb: 200 }],
+    ["Small app", "a month", { requestsM: 1, dbGb: 1, storageGb: 10, domains: 1 }],
+    ["Busy app", "a month", { requestsM: 50, dbGb: 8, storageGb: 200, domains: 1 }],
   ];
+  VC_SEED.ui.calc = { ...ZERO, ...PRESETS[0][2], ...PRESETS[1][2] };
 
   VC.css(`
 .pricing-say { display: grid; gap: 1.5rem 2rem; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }
-.pricing-plan ul { display: flex; flex-direction: column; gap: 0.25rem; }
-.pricing-plan li { display: flex; gap: 0.5rem; align-items: center; }
+.pricing-plan[aria-current="true"] { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
 .pricing-presets { display: grid; gap: 0.5rem; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .pricing-presets > .card { padding: 0.75rem; display: flex; flex-direction: column; gap: 0.25rem; }
 .pricing-sliders { display: grid; gap: 1rem 1.5rem; grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); }
 .pricing-receipt .line { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
-.pricing-receipt .line > .money:last-child, .pricing-receipt .line > .amount { margin-left: auto; white-space: nowrap; }
+.pricing-receipt .line > :last-child { margin-left: auto; white-space: nowrap; }
 .pricing-receipt .rule { border-top: 1px dashed var(--input); padding-top: 0.75rem; }
+.bar > .pricing-free { background: none; }
+.swatch.pricing-free { box-shadow: inset 0 0 0 1.5px var(--input); }
 .pricing-table th[colspan] { padding-top: 1rem; color: var(--foreground); font-weight: 600; }
 @media (max-width: 40rem) {
   .pricing-presets > .card { padding: 0.5rem; }
   .pricing-presets .big { font-size: 1.125rem; }
   .pricing-table .via { display: none; }
+  .pricing-table .unit { display: block; white-space: normal; }
   .pricing-table { font-size: 0.75rem; }
   .pricing-table th, .pricing-table td { padding-inline: 0.375rem; }
   .pricing-table thead th { white-space: normal; font-size: 0.75rem; vertical-align: bottom; }
@@ -43,99 +49,90 @@
   const fine = (cents) => Math.abs(cents - Math.round(cents)) > 1e-9;
   const price = (cents) => ui.money(cents, { precise: fine(cents) });
   const pct = (rate) => `${+(rate * 100).toFixed(1)}%`;
+  const listed = (s, item) => s.prices.find((p) => p.item === item).provider * 100;
 
   const terms = (s) => {
-    const key = s.billing.key;
-    const off = !key ? 0 : key.kind === "unlimited" ? 1 : key.percent / 100;
-    return { key, off, rate: s.billing.markup * (1 - off), planCents: Math.round(s.billing.planCents * (1 - off)), freeCents: key && key.kind === "unlimited" ? key.capCents : s.billing.planIncludedCents };
+    const { off, plan } = VC.applyKey(s.billing.key, { plan: s.billing.planCents, provider: 0, markup: 0 });
+    return { key: s.billing.key, rate: s.billing.markup * (1 - off), planCents: plan };
   };
 
   const quote = (s, calc) => {
-    const t = terms(s);
-    const lines = UNITS.map((u) => ({ ...u, qty: Number(calc[u.key]) })).filter((l) => l.qty).map((l) => ({ ...l, total: Math.round(l.qty * l.cents) }));
+    const lines = [];
+    UNITS.forEach((u) => u.of.forEach(([item, each]) => {
+      const qty = Number(calc[u.key]) * each;
+      if (!qty) return;
+      const line = lines.find((l) => l.item === item) || lines[lines.push({ item, fixed: u.fixed, cents: listed(s, item), qty: 0 }) - 1];
+      line.qty += qty;
+    }));
+    lines.forEach((l) => { l.total = Math.round(l.qty * l.cents); });
     const provider = lines.reduce((n, l) => n + l.total, 0);
-    const markup = Math.round(provider * t.rate);
-    const free = Math.min(provider + markup, t.freeCents);
-    return { ...t, lines, provider, markup, usage: provider + markup, free, total: t.planCents + provider + markup - free };
+    const bill = VC.applyKey(s.billing.key, { plan: s.billing.planCents, provider, markup: Math.round(provider * s.billing.markup), included: s.billing.planIncludedCents });
+    return { lines, provider, markup: bill.markup, usage: provider + bill.markup, free: bill.allowance + bill.included, planCents: bill.plan, total: bill.total };
   };
 
   ui.deal = {
-    terms,
+    terms, pct,
+    pays: (s, item) => listed(s, item) * (1 + terms(s).rate),
     field: (s, id) => {
-      const t = terms(s);
-      const gives = !t.key ? "" : t.key.kind === "unlimited" ? `No plan fee, no markup, ${ui.money(t.key.capCents)} of usage a month` : `${t.key.percent}% off the plan fee and the markup`;
-      return `<div class="stack tight"><form class="row" data-submit="deal-apply"><label class="sr" for="${id}">Deal key</label>
+      const key = s.billing.key;
+      if (key) {
+        return `<div class="row small">${ui.dot("ok", "key applied")}<span class="grow"><strong>${esc(key.label)}</strong> <span class="quiet">${key.kind === "unlimited" ? `No plan fee, no markup, ${ui.money(key.capCents)} of usage a month` : `${key.percent}% off the plan fee and the markup`}</span></span>${ui.btn("", "remove-key", { kind: "ghost icon sm", icon: "x", label: "Remove the key" })}</div>`;
+      }
+      return `<form class="stack tight" data-submit="redeem-key"><div class="row"><label class="sr" for="${id}">Deal key</label>
           <input class="input mono" id="${id}" data-model="ui.keyDraft" value="${esc(s.ui.keyDraft)}" placeholder="Deal key" autocomplete="off" autocapitalize="characters" spellcheck="false">
-          <button type="submit" class="btn">${ui.icon("key")}<span>Apply</span></button></form>
-        ${t.key ? `<div class="row small">${ui.dot("ok", "key applied")}<span class="grow"><strong>${esc(t.key.label)}</strong> <span class="quiet">${gives}</span></span>${ui.btn("", "deal-remove", { kind: "ghost icon sm", icon: "x", label: "Remove the key" })}</div>` : ""}
-        ${s.ui.keyError ? `<div class="row small tone-fail" role="alert">${ui.dot("fail", "not valid")}<span>That key is not valid</span></div>` : ""}</div>`;
+          <button type="submit" class="btn">${ui.icon("key")}<span>Apply</span></button></div>
+        ${s.ui.keyNote ? `<span class="small tone-fail" role="alert">${esc(s.ui.keyNote)}</span>` : ""}</form>`;
     },
   };
 
   const was = (before, now) => (before === now ? now : `<s class="quiet">${before}</s> ${now}`);
 
-  const statements = (s) => {
-    const t = terms(s);
-    return `<div class="pricing-say">
+  const statements = (s) => `<div class="pricing-say">
       <div class="stack tight"><span class="huge">+$0</span><span>You bring the agent. Your subscription or key pays for thinking.</span></div>
-      <div class="stack tight"><span class="huge">${was(`+${pct(s.billing.markup)}`, `+${pct(t.rate)}`)}</span><span>on what the provider charges. Every line shows both.</span></div>
+      <div class="stack tight"><span class="huge">${was(`+${pct(s.billing.markup)}`, `+${pct(terms(s).rate)}`)}</span><span>on what the provider charges. Every line shows both.</span></div>
     </div>`;
-  };
 
-  const plans = (s) => {
-    const t = terms(s);
-    return `<div class="grid two">${s.plans.map((p) => {
+  const plans = (s) => `<div class="grid two">${s.plans.map((p) => {
       const mine = s.me.signedIn && s.org.plan === p.name;
-      const fee = p.id === "builder" ? was(`$${p.price}`, `$${t.planCents % 100 ? (t.planCents / 100).toFixed(2) : t.planCents / 100}`) : `$${p.price}`;
-      return `<div class="card stack pricing-plan"><div class="row between"><strong>${esc(p.name)}</strong>${mine ? `<span class="row tight small">${ui.dot("ok", "your plan")}<span>Yours</span></span>` : ""}</div>
-        <div class="row" style="align-items:baseline"><span class="huge">${fee}</span><span class="quiet">${esc(p.per)}</span></div>
-        <ul>${p.gives.map((g) => `<li><span class="tone-ok">${ui.icon("check", 14)}</span><span>${esc(g.replace(/\+ \d+%$/, `+ ${pct(t.rate)}`))}</span></li>`).join("")}</ul>
+      const fee = (cents) => ui.usd(cents, cents % 100 ? 2 : 0);
+      return `<div class="card stack pricing-plan"${mine ? ' aria-current="true"' : ""}><strong>${esc(p.name)}${mine ? '<span class="sr">, your plan</span>' : ""}</strong>
+        <div class="row base"><span class="huge">${p.id === "builder" ? was(fee(s.billing.planCents), fee(terms(s).planCents)) : fee(p.price * 100)}</span><span class="quiet">${esc(p.per)}</span></div>
+        <ul class="stack tight">${p.gives.filter((g) => !/\+ \d+%$/.test(g)).map((g) => `<li>${esc(g)}</li>`).join("")}</ul>
         ${p.id === "trial" && !s.me.signedIn ? `<div class="row">${ui.btn("Start free", null, { go: "signin", kind: "primary", icon: "arrow" })}</div>` : ""}</div>`;
     }).join("")}</div>`;
-  };
 
-  const slider = (s, u) => `<label class="stack tight" for="pricing-${u.key}"><span class="row between"><span class="row tight">${ui.icon(u.icon, 14)}<span>${u.label}</span></span><span class="num" id="pricing-${u.key}-n">${s.ui.calc[u.key]}</span></span>
+  const slider = (s, u) => `<label class="stack tight" for="pricing-${u.key}"><span class="row between"><span class="row tight">${ui.icon(u.icon, 14)}<span>${u.label}</span></span><span class="num" data-tick="pricing-${u.key}">${s.ui.calc[u.key]}</span></span>
       <input type="range" id="pricing-${u.key}" min="0" max="${u.max}" step="${u.step}" value="${s.ui.calc[u.key]}" data-model="ui.calc.${u.key}"></label>`;
 
-  const presets = (s) => `<div class="pricing-presets" id="pricing-presets" role="group" aria-label="Examples">${PRESETS.map(([name, per, set], i) => {
-      const full = { ...ZERO, ...set };
-      const on = Object.keys(ZERO).every((k) => s.ui.calc[k] === full[k]);
-      return `<button type="button" class="card pick" data-act="pricing-preset" data-n="${i}" aria-pressed="${on}"><span class="small">${name}</span><span class="big">${ui.money(quote(s, full).usage)}</span><span class="tiny quiet">${per}</span></button>`;
-    }).join("")}</div>`;
+  const presets = (s) => PRESETS.map(([name, per, set], i) => {
+    const full = { ...ZERO, ...set };
+    const on = Object.keys(ZERO).every((k) => s.ui.calc[k] === full[k]);
+    return `<button type="button" class="card pick" data-act="pricing-preset" data-n="${i}" aria-pressed="${on}"><span class="small">${name}</span><span class="big">${ui.money(quote(s, full).usage)}</span><span class="tiny quiet">${per}</span></button>`;
+  }).join("");
 
-  const calculator = (s) => `<div class="stack loose">${presets(s)}
+  const calculator = (s) => `<div class="stack loose"><div class="pricing-presets" data-tick="pricing-presets" role="group" aria-label="Examples">${presets(s)}</div>
       <div class="pricing-sliders">${UNITS.filter((u) => u.max).map((u) => slider(s, u)).join("")}
-        <label class="row between" for="pricing-postgres"><span class="row tight">${ui.icon("db", 14)}<span>Postgres</span></span><input type="checkbox" class="switch" id="pricing-postgres" data-model="ui.calc.postgres" data-model-live${s.ui.calc.postgres ? " checked" : ""}></label></div>
+        <label class="row between" for="pricing-postgres"><span class="row tight">${ui.icon("db", 14)}<span>Postgres</span></span><input type="checkbox" class="switch" id="pricing-postgres" data-model="ui.calc.postgres"${s.ui.calc.postgres ? " checked" : ""}></label></div>
     </div>`;
-
-  /* A full re-render replaces the slider under the pointer and ends the drag, so a slider redraws only what it changes. */
-  document.addEventListener("input", (ev) => {
-    const el = ev.target;
-    if (!el.matches || !el.matches(".pricing-sliders input[type=range]")) return;
-    VC.put(el.dataset.model, Number(el.value));
-    document.getElementById(`${el.id}-n`).textContent = el.value;
-    document.getElementById("pricing-presets").outerHTML = presets(VC.state);
-    document.getElementById("pricing-receipt").outerHTML = receipt(VC.state);
-  });
 
   const receipt = (s) => {
     const q = quote(s, s.ui.calc);
-    const line = (l) => `<div class="line">${ui.icon(l.icon, 14)}<span class="clip">${l.label}</span><span class="small quiet nowrap">${l.key === "postgres" ? "" : `${l.qty} × `}${price(l.cents)}</span>${ui.money(l.total)}</div>`;
+    const t = terms(s);
+    const paid = q.usage ? (q.usage - q.free) / q.usage : 0;
+    const line = (l) => `<div class="line small"><span class="clip">${esc(l.item)}</span><span class="quiet nowrap">${l.qty.toLocaleString("en-US", { maximumSignificantDigits: 3 })} × ${price(l.cents)}</span>${ui.money(l.total)}</div>`;
     const usage = q.lines.filter((l) => !l.fixed);
     const fixed = q.lines.filter((l) => l.fixed);
-    return `<div class="card stack pricing-receipt" id="pricing-receipt" aria-label="Receipt">
-      <div class="row between" style="align-items:baseline"><span class="quiet">This month</span><span class="huge">${ui.money(q.total)}</span></div>
-      ${ui.bar([{ value: q.provider, tone: "s1", label: "Provider price" }, { value: q.markup, tone: "s2", label: "Markup" }, { value: q.planCents, tone: "s5", label: "Plan" }], "Provider price, markup and plan fee as shares of the bill")}
+    return `<div class="row between base"><span class="quiet">This month</span><span class="huge">${ui.money(q.total)}</span></div>
+      ${ui.bar([{ value: q.provider * paid, tone: "s1", label: "Provider price" }, { value: q.markup * paid, tone: "s2", label: "Markup" }, { value: q.planCents, tone: "s5", label: "Plan" }, { value: q.free, tone: "pricing-free", label: "Included usage" }], "What you pay: provider price, markup and plan fee, with the included usage left empty")}
       ${usage.length ? `<div class="stack tight">${usage.map(line).join("")}</div>` : ""}
       ${fixed.length ? `<div class="stack tight"><span class="tiny quiet">Every month, used or not</span>${fixed.map(line).join("")}</div>` : ""}
       <div class="stack tight rule">
         <div class="line"><span class="swatch s1"></span><span>Provider price</span>${ui.money(q.provider)}</div>
-        <div class="line"><span class="swatch s2"></span><span>Markup ${was(pct(s.billing.markup), pct(q.rate))}</span>${ui.money(q.markup)}</div>
-        <div class="line"><span class="swatch s5"></span><span>Builder plan</span><span class="amount">${was(ui.money(s.billing.planCents), ui.money(q.planCents))}</span></div>
-        <div class="line"><span class="swatch" aria-hidden="true"></span><span>${q.key && q.key.kind === "unlimited" ? `${esc(q.key.label)} allowance` : "Included usage"}</span>${ui.money(-q.free)}</div>
+        <div class="line"><span class="swatch s2"></span><span>Markup ${was(pct(s.billing.markup), pct(t.rate))}</span>${ui.money(q.markup)}</div>
+        <div class="line"><span class="swatch s5"></span><span>Builder plan</span><span>${was(ui.money(s.billing.planCents), ui.money(q.planCents))}</span></div>
+        <div class="line"><span class="swatch pricing-free"></span><span>${t.key && t.key.kind === "unlimited" ? `${esc(t.key.label)} allowance` : "Included usage"}</span>${ui.money(-q.free)}</div>
       </div>
-      <div class="rule">${ui.deal.field(s, "pricing-key")}</div>
-    </div>`;
+      <div class="rule">${ui.deal.field(s, "pricing-key")}</div>`;
   };
 
   const list = (s) => {
@@ -143,10 +140,11 @@
     const groups = [...new Set(s.prices.map((p) => p.group))];
     const row = (p) => {
       const cents = p.provider === null ? null : p.provider * 100;
+      const priced = cents !== null && !p.own;
       const cells = p.own ? [`<span class="quiet">yours</span>`, ui.money(0), `<strong>${ui.money(0)}</strong>`]
-        : cents === null ? [`<span class="quiet">list price</span>`, `+${pct(t.rate)}`, `<strong>list + ${pct(t.rate)}</strong>`]
+        : !priced ? [`<span class="quiet">list price</span>`, `+${pct(t.rate)}`, `<strong>list + ${pct(t.rate)}</strong>`]
         : [[cents, "span"], [cents * t.rate, "span class=\"quiet\""], [cents * (1 + t.rate), "strong"]].map(([c, tag], i, all) => `<${tag}>${ui.money(c, { precise: all.some(([x]) => fine(x)) })}</${tag.split(" ")[0]}>`);
-      return `<tr><td><span>${esc(p.item)}</span> <span class="small quiet via nowrap">${esc([p.unit && `per ${p.unit}`, p.via].filter(Boolean).join(", "))}</span></td>${cells.map((c) => `<td class="r nowrap">${c}</td>`).join("")}</tr>`;
+      return `<tr><td><span>${esc(p.item)}</span> ${priced ? `<span class="small quiet unit nowrap">per ${esc(p.unit)}</span>` : ""}<span class="small quiet via nowrap">${priced ? ", " : ""}${esc(p.via)}</span></td>${cells.map((c) => `<td class="r nowrap">${c}</td>`).join("")}</tr>`;
     };
     return `<div class="card flush scroll-x"><table class="table pricing-table"><thead><tr><th><span class="sr">Item</span></th><th class="r">Provider</th><th class="r">Markup ${was(pct(s.billing.markup), pct(t.rate))}</th><th class="r">You pay</th></tr></thead>
       ${groups.map((g) => `<tbody><tr><th colspan="4" scope="rowgroup">${esc(g)}</th></tr>${s.prices.filter((p) => p.group === g).map(row).join("")}</tbody>`).join("")}</table></div>`;
@@ -158,21 +156,11 @@
         <h1 class="sr">Pricing</h1>
         ${statements(s)}
         ${plans(s)}
-        <div class="split">${calculator(s)}${receipt(s)}</div>
+        <div class="split">${calculator(s)}<div class="card stack pricing-receipt" data-tick="pricing-receipt" aria-label="Receipt">${receipt(s)}</div></div>
         ${list(s)}
       </div>`,
+    live: (s) => ({ ...Object.fromEntries(UNITS.filter((u) => u.max).map((u) => [`pricing-${u.key}`, s.ui.calc[u.key]])), "pricing-presets": presets(s), "pricing-receipt": receipt(s) }),
   });
 
   VC.on("pricing-preset", (el) => { Object.assign(VC.state.ui.calc, ZERO, PRESETS[Number(el.dataset.n)][2]); });
-  VC.on("deal-apply", () => {
-    const s = VC.state;
-    const code = s.ui.keyDraft.trim().toUpperCase();
-    const key = s.keys.find((k) => k.code === code && k.state === "active");
-    s.ui.keyError = !key;
-    if (!key) return;
-    s.billing.key = { code: key.code, kind: key.kind, percent: key.percent || 0, capCents: key.capCents, label: key.label };
-    s.ui.keyDraft = "";
-    VC.toast(`${key.label} key applied`);
-  });
-  VC.on("deal-remove", () => { VC.state.billing.key = null; VC.toast("Key removed"); });
 })();

@@ -12,11 +12,10 @@
 .design-grid { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr) 21rem; align-items: start; }
 @media (max-width: 64rem) { .design-grid { grid-template-columns: minmax(0, 1fr); } }
 .design-frame { container-type: inline-size; aspect-ratio: 16 / 10; border: 1px solid var(--border); }
-.design-stage > .design-frame { min-width: 34rem; }
 .design-frame .pin { padding: 0; cursor: pointer; z-index: 1; }
 .design-frame .pin[aria-current="true"] { outline: 2px solid var(--foreground); outline-offset: 2px; }
 .design-n { position: static; margin: 0; box-shadow: none; flex: none; display: inline-block; }
-.design-thumbs { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); }
+.design-thumbs { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); }
 .design-thumb { position: relative; padding: 0.5rem; display: flex; flex-direction: column; gap: 0.375rem; }
 .design-cover { position: absolute; inset: 0; border: 0; background: none; border-radius: var(--radius); }
 .design-c[aria-current="true"] { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
@@ -60,7 +59,12 @@
 .design-hm-paper { flex: 1; min-height: 0; margin-inline: auto; fill: var(--background); stroke: var(--input); }
 `);
 
-  const DAYS = ["Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Mon"];
+  const WEEK = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  /* A column of the calendar as a date: column 1 is today, the day the bill is on. */
+  const dayOf = (d) => {
+    const at = new Date(2026, 11, VC_SEED.billing.day - 1 + d);
+    return `${WEEK[at.getDay()]} ${at.getDate()}`;
+  };
   const BERTHS = ["A-01", "A-03", "A-06", "B-02", "B-07", "C-14", "C-02", "C-09", "D-04", "D-11"];
   /* A stay: berth row, arrival day, nights, boat, deposit paid. Today is day 1. */
   const STAYS = [
@@ -90,7 +94,7 @@
   const calendar = (rows, days, word, deposits) => `<div class="design-hm-panel g"><b>${word} calendar</b>
     <div class="design-hm-cal" style="grid-template-columns:3.6em repeat(${days},1fr);grid-template-rows:auto repeat(${rows},1fr)">
       <i class="today" style="grid-column:3;grid-row:1/-1"></i>
-      ${Array.from({ length: days }, (_, d) => `<span class="day" style="grid-column:${d + 2};grid-row:1">${DAYS[d % 7]} ${d + 1}</span>`).join("")}
+      ${Array.from({ length: days }, (_, d) => `<span class="day" style="grid-column:${d + 2};grid-row:1">${dayOf(d)}</span>`).join("")}
       ${BERTHS.slice(0, rows).map((b, r) => `<span class="line" style="grid-row:${r + 2}"></span><span class="berth" style="grid-row:${r + 2}">${b}</span>`).join("")}
       ${STAYS.filter(([r, a]) => r < rows && a < days).map(([r, a, n, boat, paid]) => `<span class="stay${deposits && !paid ? " due" : ""}" style="grid-row:${r + 2};grid-column:${a + 2}/span ${Math.min(n, days - a)}">${boat}</span>`).join("")}
     </div></div>`;
@@ -115,7 +119,7 @@
   const printPanel = `<div class="design-hm-panel g"><b>Print view</b>
     <svg class="design-hm-paper" viewBox="0 0 110 80"><rect x="0.5" y="0.5" width="109" height="79" rx="2"/><path d="M10 12h34M10 24h90M10 31h90M10 38h90M10 45h62M10 57h90M10 64h90M10 71h48"/></svg></div>`;
 
-  const head = `<div class="design-hm-head"><b class="h">Daily report</b><span class="q">Wed 2 Dec</span>
+  const head = `<div class="design-hm-head"><b class="h">Daily report</b><span class="q">${dayOf(1)} ${VC_SEED.billing.month.slice(0, 3)}</span>
     <span class="design-hm-stat"><b>${ARRIVALS.length}</b><span class="q">arrivals</span></span><span class="design-hm-stat"><b>${DEPARTURES.length}</b><span class="q">departures</span></span><span class="design-hm-stat"><b>${ARRIVALS.filter((a) => !a[6]).length}</b><span class="q">unpaid</span></span>
     <span class="design-hm-btn">${em("doc", 1.1)}Print</span></div>`;
 
@@ -138,8 +142,9 @@
   };
 
   const STATE = { approved: ["ok", "Approved", "check"], changes: ["wait", "Changes wanted", "undo"], open: ["wait", "Comments open", "comment"], none: ["off", "No verdict yet", ""] };
-  const COMMENT = { open: ["wait", "Open"], sent: ["run", "With an agent"], resolved: ["ok", "Resolved"] };
-  const THREAD = { working: ["run", "Working"], waiting: ["wait", "Waiting on you"], review: ["ok", "Ready for review"], done: ["off", "Stopped"], merged: ["ok", "Merged"] };
+  const COMMENT = { open: ["wait", "Open"], resolved: ["ok", "Resolved"] };
+  /* A comment sent to an agent reads as its thread does; green is kept for resolved. */
+  const SENT = { working: ["run", "With an agent"], waiting: ["wait", "The agent has a question"], review: ["wait", "Fix ready to merge"] };
 
   const commentsOn = (s, n) => s.design.comments.filter((c) => c.v === n);
   const stateOf = (s, n) => {
@@ -157,7 +162,8 @@
   const pins = (s, n) => commentsOn(s, n).map((c) => `<button type="button" class="pin${c.state === "resolved" ? " done" : ""}" style="left:${c.x}%;top:${c.y}%" data-act="design-pin" data-n="${c.n}" aria-current="${s.ui.pin === c.n}" aria-label="Comment ${c.n}, ${esc(c.by)}">${c.n}</button>`).join("");
   const comment = (s, c, foot = "") => {
     const on = s.ui.pin === c.n;
-    const [tone, label] = COMMENT[c.state];
+    const t = c.state === "sent" && s.threads.find((x) => x.id === c.thread);
+    const [tone, label] = COMMENT[c.state] || (t && SENT[t.state]) || COMMENT.open;
     return `<li class="card stack design-c" aria-current="${on}">
       <button type="button" class="design-c-head" data-act="design-pin" data-n="${c.n}" aria-expanded="${on}"><span class="pin design-n${c.state === "resolved" ? " done" : ""}" aria-hidden="true">${c.n}</span><strong class="clip grow">${esc(c.by)}</strong>
         ${c.fixedIn ? `<span class="small tone-ok nowrap">Fixed in v${c.fixedIn}</span>` : `<span class="quiet small num">${ui.ago(c.minutesAgo)}</span>`}${ui.dot(tone, label)}</button>
@@ -166,23 +172,24 @@
       ${on ? foot : ""}</li>`;
   };
   const spine = (s) => {
-    const p = s.projects.find((x) => x.id === "harbor");
+    const p = s.projects.find((x) => x.id === s.sample);
     if (!p) return;
     const n = s.design.versions[0].n;
     const open = commentsOn(s, n).filter((c) => c.state !== "resolved").length;
     const state = stateOf(s, n);
     p.spine.design = state === "approved" ? ["ok", "approved"] : open ? ["wait", `${open} open comment${open === 1 ? "" : "s"}`] : state === "changes" ? ["wait", "changes wanted"] : ["off", "no verdict yet"];
   };
-  VC.review = { STATE, commentsOn, stateOf, mark, pins, comment, spine };
+  VC.review = { commentsOn, pins, comment, spine };
 
-  const vendorOf = (s, t) => s.accounts.find((a) => a.id === t.account).vendor;
+  const vendor = (s, t) => s.vendors[VC.account(t.account).vendor];
+  const gist = (text) => text.split(/(?<=[.?!])\s/)[0].replace(/\.$/, "");
   const merged = (t) => t.state === "done" && /^Merged/.test(t.summary);
 
   const actions = (s, c) => {
     if (c.state === "resolved") return "";
     const t = c.thread && s.threads.find((x) => x.id === c.thread);
     const live = t && (t.state !== "done" || merged(t));
-    return `${t ? `<div class="well row small">${ui.mark(vendorOf(s, t))}<span class="clip grow">${esc(t.title)}</span>${ui.dot(...THREAD[merged(t) ? "merged" : t.state])}</div>` : ""}
+    return `${t ? `<div class="well row small">${ui.mark(VC.account(t.account).vendor)}<span class="clip grow">${esc(t.comment === c.n ? vendor(s, t).harness : t.title)}</span></div>` : ""}
       <div class="row wrap">${live ? "" : ui.btn("Send to an agent", "design-send", { kind: "primary", size: "sm", icon: "send", data: { n: c.n } })}
         ${live && t.state === "review" ? ui.btn("Merge", "merge-thread", { kind: "primary", size: "sm", data: { id: t.id } }) : ""}
         ${t ? ui.btn("Open thread", "open-thread", { size: "sm", icon: "chat", data: { id: t.id } }) : ""}
@@ -215,7 +222,7 @@
         <button type="button" class="design-cover" data-act="design-version" data-n="${x.n}" aria-pressed="${x === v}" aria-label="Version ${x.n}, ${esc(x.note)}, by ${esc(x.by)}"></button></div>`;
       return `<div class="page"><div class="design-grid">
         <div class="stack">
-          <div class="scroll-x design-stage">${VC.harborMock(v.n, pins(s, v.n))}</div>
+          ${VC.harborMock(v.n, pins(s, v.n))}
           <div class="design-thumbs" role="group" aria-label="Versions">${d.versions.map(thumb).join("")}</div>
         </div>
         <div class="stack">
@@ -240,17 +247,11 @@
   VC.on("design-send", (el) => {
     const s = VC.state;
     const c = s.design.comments.find((x) => x.n === Number(el.dataset.n));
-    const n = s.threads.length + 1;
-    const spare = s.containers.find((x) => x.id === "hb-7" && !x.thread);
-    const t = { id: `t${n + 10}`, title: c.text.slice(0, 48), state: "working", account: "a2", container: spare ? spare.id : null, branch: `review-${c.n}`, costCents: 0, startedMin: 0, summary: `From ${c.by}'s comment on version ${c.v}.`, diff: [0, 0], comment: c.n };
-    s.threads.unshift(t);
-    s.messages[t.id] = [{ from: "me", text: `${c.by} on version ${c.v} of the prototype: "${c.text}"` }, { from: "agent", text: "On it. Changing the prototype and the rule behind it." }];
-    s.activity.push({ id: `x${n + 20}`, thread: t.id, kind: "agent", label: "Codex CLI", where: "MacBook Pro", state: "run", secs: 0 });
-    if (spare) { spare.state = "busy"; spare.role = "Agent workspace"; spare.thread = t.id; }
-    VC.project().running += 1;
+    const t = VC.startThread(s, { title: gist(c.text), branch: `review-${c.n}`, summary: `From ${c.by}'s comment on version ${c.v}.`, comment: c.n,
+      messages: [{ from: "me", text: `${c.by} on version ${c.v} of the prototype: "${c.text}"` }, { from: "agent", text: "On it. Changing the prototype and the rule behind it." }] });
     c.state = "sent";
     c.thread = t.id;
-    VC.toast("Sent to Codex");
+    VC.toast(`Sent to ${vendor(s, t).name}`);
   });
 
   VC.on("design-resolve", (el) => {
@@ -261,17 +262,14 @@
     VC.toast(`Comment ${c.n} resolved`);
   });
 
+  /* The agent's change, its preview and its passed check, handed in for review. */
   const handIn = (s, t) => {
-    t.state = "review";
     t.diff = [18, 6];
     t.summary = "Prototype changed. Checks passed.";
-    s.messages[t.id].push({ from: "agent", text: "Done. The prototype is changed and every check passed.", card: { kind: "review", thread: t.id } });
-    s.activity = s.activity.filter((x) => x.thread !== t.id);
-    s.envs.push({ id: `preview-${t.id}`, name: `Preview: ${t.title}`, url: `${t.branch}.harbor.preview.vibecloud.example`, state: "ok", version: "v42-rc", deployedMin: 0, by: "Codex CLI", expiresDays: 7 });
-    s.runs.unshift({ id: `r-${479 + s.runs.length}`, title: t.title, thread: t.id, trigger: "push", state: "ok", secs: 171, costCents: 1, cacheHit: 0.95, box: t.container || "hb-7",
+    s.envs.push({ id: `preview-${t.id}`, name: `Preview: comment ${t.comment}`, url: `${t.branch}.harbor.preview.vibecloud.example`, state: "ok", version: "v42-rc", deployedMin: 0, by: vendor(s, t).harness, expiresDays: 7 });
+    s.runs.unshift({ id: `r-${479 + s.runs.length}`, title: t.title, thread: t.id, trigger: "push", state: "ok", secs: 171, costCents: 1, cacheHit: 0.95, box: t.container,
       stages: [["restore", "ok", 3, ""], ["gen", "ok", 2, ""], ["model", "ok", 4, ""], ["simulate", "ok", 24, ""], ["replay", "ok", 6, ""], ["types", "ok", 10, ""], ["proof", "ok", 62, "64 of 64"], ["tests", "ok", 29, ""], ["explore", "ok", 25, ""], ["preview", "ok", 6, `${t.branch}.harbor.preview`]] });
-    const p = s.projects.find((x) => x.id === "harbor");
-    if (p) p.running = Math.max(0, p.running - 1);
+    VC.act("hand-in", { project: s.sample, id: t.id });
     VC.toast(`Ready for review: ${t.title}`);
   };
 
@@ -280,7 +278,7 @@
     const prev = d.versions[0];
     const n = prev.n + 1;
     prev.outcome = stateOf(s, prev.n);
-    d.versions.unshift({ n, minutesAgo: 0, by: s.vendors[vendorOf(s, t)].harness, note: fixed[0].text.split(/(?<=[.?!])\s/)[0], fixes: fixed.map((c) => c.n) });
+    d.versions.unshift({ n, minutesAgo: 0, by: vendor(s, t).harness, note: gist(fixed[0].text), fixes: fixed.map((c) => c.n) });
     d.comments.forEach((c) => { if (c.v === prev.n && c.state !== "resolved") c.v = n; });
     fixed.forEach((c) => { c.state = "resolved"; c.fixedIn = n; });
     d.reviewers.forEach((r) => { r.verdict = null; });
@@ -294,7 +292,7 @@
   VC.tick((s) => {
     let changed = false;
     s.threads.forEach((t) => {
-      if (t.comment != null && t.state === "working") {
+      if (t.comment != null && t.state === "working" && s.activity.some((x) => x.thread === t.id && x.state === "run")) {
         t.left = (t.left ?? 8) - 1;
         if (t.left > 0) return;
         delete t.left;

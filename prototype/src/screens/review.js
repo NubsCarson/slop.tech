@@ -23,7 +23,7 @@
 
   const composer = (s, n) => `<form class="composer" data-submit="review-post">
       <div class="row top"><span class="pin design-n" aria-hidden="true">${n}</span><label class="sr" for="review-new">Comment ${n}</label>
-        <textarea id="review-new" data-model="ui.reviewDraft" placeholder="What should change here?">${esc(s.ui.reviewDraft)}</textarea></div>
+        <textarea id="review-new" data-model="ui.reviewDraft" placeholder="What should change here?" required>${esc(s.ui.reviewDraft)}</textarea></div>
       <div class="row between">${ui.btn("Cancel", "review-cancel", { kind: "ghost", size: "sm" })}<button type="submit" class="btn primary sm">${ui.icon("send", 14)}<span>Post</span></button></div>
     </form>`;
 
@@ -34,8 +34,7 @@
     const mine = me(s).verdict;
     const choice = (value, label, icon) => `<button type="button" class="btn lg${mine || value === "changes" ? "" : " primary"}" data-act="review-verdict" data-value="${value}" aria-pressed="${mine === value}">${ui.icon(icon)}<span>${label}</span></button>`;
     return `<div class="row wrap review-verdict" role="group" aria-label="Your verdict on version ${v.n}">
-      ${choice("approved", "Approve this version", "check")}${choice("changes", "Ask for changes", "undo")}
-      ${mine ? `<span class="row right">${R.mark(mine)}<strong>${R.STATE[mine][1]}</strong><span class="quiet small">${esc(s.ui.reviewName)}, v${v.n}</span></span>` : ""}</div>`;
+      ${choice("approved", "Approve", "check")}${choice("changes", "Ask for changes", "undo")}</div>`;
   };
 
   VC.screen("review", {
@@ -50,13 +49,13 @@
       const commenting = s.ui.reviewMode === "comment";
       const drop = commenting ? s.ui.reviewDrop : null;
       const next = Math.max(0, ...d.comments.map((c) => c.n)) + 1;
-      const overlay = `${commenting ? `<button type="button" class="review-drop" data-act="review-drop" aria-label="Pin a comment on the prototype"></button>` : ""}${R.pins(s, v.n)}${drop ? `<span class="pin review-new" style="left:${drop.x}%;top:${drop.y}%">${next}</span>` : ""}`;
+      const overlay = commenting ? `<button type="button" class="review-drop" data-act="review-drop" aria-label="Pin a comment on the prototype"></button>${R.pins(s, v.n)}${drop ? `<span class="pin review-new" style="left:${drop.x}%;top:${drop.y}%">${next}</span>` : ""}` : "";
       return `<div class="review-page">
         <header class="row between wrap"><div class="row"><h1 class="clip">${esc(p.name)}</h1><span class="num quiet">v${v.n}</span></div>
           <div class="row">${ui.seg("ui.reviewMode", [["comment", "Comment", "comment"], ["look", "Look", "eye"]], { label: "Mode" })}
             <button type="button" class="btn ghost icon" data-act="review-leave" aria-label="${esc(s.ui.reviewName)}. Change name">${ui.avatar(s.ui.reviewName)}</button></div></header>
         <div class="design-grid">
-          <div class="stack"><div class="scroll-x design-stage">${VC.harborMock(v.n, overlay)}</div>${verdict(s, v)}</div>
+          <div class="stack">${VC.harborMock(v.n, overlay)}${verdict(s, v)}</div>
           <div class="stack">
             ${drop ? composer(s, next) : commenting ? `<div class="well row small quiet">${ui.icon("comment")}<span>Click the screen to pin a comment</span></div>` : ""}
             <ul class="stack" aria-label="Comments">${list.map((c) => R.comment(s, c, reply(s))).join("")}</ul>

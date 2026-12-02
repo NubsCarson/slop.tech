@@ -26,7 +26,7 @@
 .containers-rows > li:first-child { border-top: 0; }
 .containers-rows > li > * { min-width: 0; }
 .containers-head { font-size: 0.8125rem; color: var(--muted-foreground); }
-.containers-k { display: none; }
+.containers-k { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .containers-acts { display: flex; gap: 0.25rem; justify-content: flex-end; }
 .containers-link { border: 0; background: none; padding: 0; color: var(--brand); text-align: left; max-width: 100%; }
 .containers-link:hover { text-decoration: underline; }
@@ -38,7 +38,7 @@
   .containers-thread { order: 2; flex: 1 1 100%; }
   .containers-stat { order: 3; flex: 0 1 auto; min-width: 4.5rem; }
   .containers-stat:empty { display: none; }
-  .containers-k { display: block; font-size: 0.75rem; color: var(--muted-foreground); }
+  .containers-k { position: static; width: auto; height: auto; overflow: visible; clip-path: none; display: block; font-size: 0.75rem; color: var(--muted-foreground); }
 }
 .containers-policy { display: grid; gap: 1.25rem 1.5rem; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .containers-value { min-width: 4.25rem; text-align: center; }
@@ -53,16 +53,15 @@
 .containers-axis { display: flex; justify-content: space-between; grid-column: 2; }
 `);
 
-  const RATE = { "4 vCPU, 8 GB": 4.32, "8 vCPU, 16 GB": 8.64, "M4, 8 cores": 576 };
   const STEPS = { idleMin: [1, 2, 5, 10, 15, 20, 30, 60], keepDays: [1, 3, 7, 14, 30], warmSpares: [0, 1, 2, 3], maxParallel: [2, 4, 6, 8, 12, 16] };
   const TONE = { busy: ["run", "busy"], ready: ["ok", "ready"], hibernated: ["off", "asleep"] };
   const ORDER = ["busy", "ready", "hibernated"];
-  const MINUS = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>`;
+  const SPARE = "4 vCPU, 8 GB";
 
   const awake = (c) => c.state === "busy" || c.state === "ready";
   const find = (s, id) => s.containers.find((c) => c.id === id);
   const perHour = (cents) => ui.money(cents, { precise: cents > 0 && cents < 100 });
-  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const { plural } = ui;
   const share = (value, max) => `${Math.max(0, Math.min(100, (value / max) * 100)).toFixed(1)}%`;
 
   const sleep = (c) => { c.state = "hibernated"; c.rate = 0; c.idleSecs = 0; c.asleepMin = 0; };
@@ -78,9 +77,9 @@
     const n = (state) => s.containers.filter((c) => c.state === state).length;
     const snaps = s.containers.filter((c) => c.start === "snapshot").map((c) => c.startSecs).sort((a, b) => a - b);
     const start = snaps.length ? snaps[Math.floor(snaps.length / 2)] : 3;
-    const count = { cold: n("cold") + n("provisioning"), ready: n("ready"), busy: n("busy"), asleep: n("hibernated"), deleted: s.containersDeleted };
+    const count = { ready: n("ready"), busy: n("busy"), asleep: n("hibernated"), deleted: s.containersDeleted };
     const node = (x, y, key, cls, dot) => `<rect class="node ${cls}" x="${x}" y="${y}" width="84" height="52" rx="8"/>${dot ? `<circle class="${dot}" cx="${x + 13}" cy="${y + 13}" r="4"/>` : ""}<text class="n" x="${x + 42}" y="${y + 28}" text-anchor="middle">${count[key]}</text><text class="q" x="${x + 42}" y="${y + 43}" text-anchor="middle">${key}</text>`;
-    return `<svg class="containers-life" viewBox="0 0 368 206" role="img" aria-label="Life of a container. ${count.cold} cold, ready in ${start} seconds from a snapshot. ${count.ready} ready and ${count.busy} busy: awake, billed by the second. Asleep after ${p.idleMin} idle minutes: ${count.asleep} asleep, free. Deleted after ${plural(p.keepDays, "day")} asleep: ${count.deleted} deleted.">
+    return `<svg class="containers-life" viewBox="0 0 368 206" role="img" aria-label="Life of a container. From a snapshot, ready in ${start} seconds. ${count.ready} ready and ${count.busy} busy: awake, billed by the second. Asleep after ${p.idleMin} idle minutes: ${count.asleep} asleep, free. Deleted after ${plural(p.keepDays, "day")} asleep: ${count.deleted} deleted.">
       <rect class="zone" x="130" y="1" width="237" height="88" rx="12"/>
       <text class="q" x="142" y="18">awake, billed by the second</text>
       <path class="edge" d="M90 55H134M130 51l4 4-4 4"/>
@@ -94,18 +93,19 @@
       <path class="edge" d="M134 176H90M94 172l-4 4 4 4"/>
       <text x="112" y="168" text-anchor="middle">${plural(p.keepDays, "day")}</text>
       <text class="q" x="232" y="180">free</text>
-      ${node(2, 29, "cold", "gone", "")}${node(138, 29, "ready", "", "d-ok")}${node(274, 29, "busy", "", "d-run")}${node(138, 150, "asleep", "", "d-off")}${node(2, 150, "deleted", "gone", "")}
+      <rect class="node gone" x="2" y="29" width="84" height="52" rx="8"/><text class="q" x="44" y="59" text-anchor="middle">snapshot</text>${node(138, 29, "ready", "", "d-ok")}${node(274, 29, "busy", "", "d-run")}${node(138, 150, "asleep", "", "d-off")}${node(2, 150, "deleted", "gone", "")}
     </svg>`;
   };
 
   const hero = (s) => {
     const up = s.containers.filter(awake);
     const burn = up.reduce((n, c) => n + c.rate, 0);
+    const provider = burn / (1 + s.billing.markup);
     const roles = Object.entries(up.reduce((by, c) => ({ ...by, [c.role]: (by[c.role] || 0) + c.rate }), {})).sort((a, b) => b[1] - a[1]);
     return `<div class="card stack loose">
       <div class="row loose wrap top">
         <div class="stack tight"><span class="huge">${up.length}</span><span class="small quiet">awake</span></div>
-        <div class="stack tight"><span class="huge">${ui.money(burn)}</span><span class="small quiet">an hour</span></div>
+        <div class="stack tight"><span class="huge">${ui.money(burn)}</span><span class="small quiet">${ui.money(provider)} + ${ui.money(burn - provider)} markup an hour</span></div>
       </div>
       ${up.length ? `<div class="stack">${ui.bar(roles.map(([role, value], i) => ({ value, label: role, tone: `containers-b${Math.min(i, 3)}` })), "Burn per hour by kind of container")}
         <div class="stack tight">${roles.map(([role, value], i) => `<div class="row small"><span class="swatch containers-b${Math.min(i, 3)}"></span><span class="grow clip">${esc(role)}</span><span>${perHour(value)}</span></div>`).join("")}</div></div>` : `<div class="well row small">${ui.dot("off", "asleep")}<span>Nothing is billed</span></div>`}
@@ -133,25 +133,25 @@
   };
 
   const list = (s) => `<div class="card flush"><ul class="containers-rows">
-      <li class="containers-head"><span>Container</span><span>Thread</span><span>Start</span><span>Awake</span><span>Idle</span><span>An hour</span><span></span></li>
+      <li class="containers-head" aria-hidden="true"><span>Container</span><span>Thread</span><span>Start</span><span>Awake</span><span>Idle</span><span>An hour</span><span></span></li>
       ${s.containers.slice().sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state)).map((c) => row(s, c)).join("")}
     </ul></div>`;
 
   const stepper = (s, key, label, unit, extra) => {
     const options = STEPS[key];
     const value = s.containerPolicy[key];
-    const step = (dir) => `<button type="button" class="btn icon sm" id="containers-${key}-${dir > 0 ? "up" : "down"}" data-act="containers-policy" data-key="${key}" data-dir="${dir}" aria-label="${dir > 0 ? "More" : "Less"}: ${esc(label)}"${(dir > 0 ? value >= options[options.length - 1] : value <= options[0]) ? " disabled" : ""}>${dir > 0 ? ui.icon("plus", 14) : MINUS}</button>`;
-    return `<div class="stack tight"><span class="small quiet">${esc(label)}</span>
-      <div class="row">${step(-1)}<span class="containers-value"><span class="big">${value}</span>${unit ? `<span class="small quiet"> ${unit}</span>` : ""}</span>${step(1)}</div>${extra}</div>`;
+    return `<div class="stack tight"><span class="small quiet">${label}</span>
+      ${ui.stepper("containers-policy", `<span class="containers-value"><span class="big">${value}</span>${unit ? `<span class="small quiet"> ${unit}</span>` : ""}</span>`, label.toLowerCase(), { data: { key }, downDisabled: value <= options[0], upDisabled: value >= options[options.length - 1] })}${extra}</div>`;
   };
 
   const policy = (s) => {
     const p = s.containerPolicy;
     const up = s.containers.filter(awake).length;
+    const spare = s.rates[SPARE];
     return `<div class="card containers-policy">
-      ${stepper(s, "idleMin", "Idle limit", "min", `<span class="tiny quiet">idle costs at most ${ui.money((RATE["4 vCPU, 8 GB"] * p.idleMin) / 60, { precise: true })}</span>`)}
+      ${stepper(s, "idleMin", "Idle limit", "min", `<span class="tiny quiet">idle costs at most ${ui.money((spare * p.idleMin) / 60, { precise: true })}</span>`)}
       ${stepper(s, "keepDays", "Kept asleep", p.keepDays === 1 ? "day" : "days", "")}
-      ${stepper(s, "warmSpares", "Warm spares", "", `<span class="tiny quiet">${perHour(RATE["4 vCPU, 8 GB"] * p.warmSpares)} an hour while awake</span>`)}
+      ${stepper(s, "warmSpares", "Warm spares", "", `<span class="tiny quiet">${perHour(spare * p.warmSpares)} an hour while awake</span>`)}
       ${stepper(s, "maxParallel", "Parallel limit", "", `<div class="row small">${ui.meter(up, p.maxParallel, up > p.maxParallel ? "warn grow" : "grow", "Awake containers against the parallel limit")}<span class="num nowrap">${up} / ${p.maxParallel}</span></div>`)}
     </div>`;
   };
@@ -200,7 +200,7 @@
     const s = VC.state;
     const c = find(s, el.dataset.id);
     if (s.containers.filter(awake).length >= s.containerPolicy.maxParallel) { VC.toast(`Parallel limit of ${s.containerPolicy.maxParallel} reached`); return; }
-    Object.assign(c, { state: "ready", rate: RATE[c.size] || RATE["4 vCPU, 8 GB"], idleSecs: 0, asleepMin: 0, start: "snapshot", startSecs: 3 });
+    Object.assign(c, { state: "ready", rate: s.rates[c.size], idleSecs: 0, asleepMin: 0, start: "snapshot", startSecs: 3 });
     VC.toast(`${c.id} is awake, restored in 3 s`);
   });
 
@@ -223,7 +223,7 @@
     const spares = s.containers.filter((c) => c.role === "Warm spare" && c.state === "ready");
     if (spares.length < s.containerPolicy.warmSpares) {
       const id = nextId(s);
-      s.containers.push({ id, role: "Warm spare", size: "4 vCPU, 8 GB", state: "ready", thread: null, idleSecs: 0, billedSecs: 0, rate: RATE["4 vCPU, 8 GB"], start: "snapshot", startSecs: 3 });
+      s.containers.push({ id, role: "Warm spare", size: SPARE, state: "ready", thread: null, idleSecs: 0, billedSecs: 0, rate: s.rates[SPARE], start: "snapshot", startSecs: 3 });
       VC.toast(`${id} started as a warm spare in 3 s`);
     } else if (spares.length > s.containerPolicy.warmSpares) {
       const spare = spares[spares.length - 1];

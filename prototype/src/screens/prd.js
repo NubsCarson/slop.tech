@@ -7,8 +7,8 @@
     notify: {
       title: "Remind a boater before arrival", as: "As a boater, I want a reminder the day before I arrive, so that I know my slip and the tide.",
       rules: [
-        { title: "Every stay arriving tomorrow has exactly one reminder", kind: "always", state: "off", quint: "pure def alwaysRemindedOnce(m: Marina): bool =\n  m.stays.select(s => s.arrive == m.today + 1).every(s => reminders(m, s.id) == 1)" },
-        { title: "A reminder names the berth and the tide at arrival", kind: "law", state: "off", quint: "pure def lawReminderComplete(r: Reminder, s: Stay): bool =\n  r.berth == s.berth and r.tide == tideAt(s.arrive)" },
+        { title: "Every stay arriving tomorrow has exactly one reminder", kind: "always", state: "ok", quint: "pure def alwaysRemindedOnce(m: Marina): bool =\n  m.stays.select(s => s.arrive == m.today + 1).every(s => reminders(m, s.id) == 1)" },
+        { title: "A reminder names the berth and the tide at arrival", kind: "law", state: "ok", quint: "pure def lawReminderComplete(r: Reminder, s: Stay): bool =\n  r.berth == s.berth and r.tide == tideAt(s.arrive)" },
       ],
       diagram: { states: ["Booked", "Reminded", "Arrived"], start: 0, edges: [{ from: 0, to: 1, label: "remind", guard: "day before", rule: [0, 0] }, { from: 1, to: 2, label: "arrive" }] },
     },
@@ -20,21 +20,10 @@
 .prd-sec[data-act] { cursor: pointer; }
 .prd-sec[data-act]:hover { background: var(--muted); }
 .prd-sec[aria-current="true"] { background: var(--accent); }
-.prd-sec h2 button { border: 0; background: none; padding: 0; font: inherit; letter-spacing: inherit; text-align: left; }
 .prd-sec p { font-size: 0.9375rem; line-height: 1.65; max-width: 42rem; }
 .prd-inline { display: none; margin-top: 0.5rem; }
+.prd-inline .prd-panel { border: 0; padding: 0; background: none; }
 .prd-side { position: sticky; top: 0; }
-.prd-ends { display: flex; align-items: center; gap: 0.5rem; }
-.prd-end { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.5rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); font-weight: 500; }
-.prd-end.ahead { border-color: var(--warn); }
-.prd-end.missing { border-style: dashed; color: var(--muted-foreground); }
-.prd-wire { flex: 1; display: flex; align-items: center; min-width: 2rem; }
-.prd-wire > .line { flex: 1; height: 0; border-top: 1.5px solid currentColor; }
-.prd-wire > .line.gap { border-top-style: dashed; }
-.prd-wire > svg { margin-inline: -3px; }
-.prd-wire > .dot:first-child { margin-right: 0.25rem; }
-.prd-wire > .dot:last-child { margin-left: 0.25rem; }
-.prd-ends.spec .prd-wire > svg { transform: scaleX(-1); }
 .dot.behind { background: none; box-shadow: inset 0 0 0 1.5px var(--warn); }
 .prd-map { display: grid; grid-template-columns: minmax(0, 1fr) 4.5rem minmax(0, 1fr); }
 .prd-map svg { width: 100%; }
@@ -52,6 +41,8 @@
 `);
 
   const SYNC = { ok: ["tone-ok", "In step"], prd: ["tone-warn", "PRD ahead of the spec"], spec: ["tone-warn", "Spec ahead of the PRD"], none: ["quiet", "No story yet"] };
+  const WORK = { working: ["run", "Working"], waiting: ["wait", "Waiting on you"], review: ["ok", "Ready for review"] };
+  const HAND_IN = 8;
   const section = (s) => s.prd.find((x) => x.id === s.ui.prdSection) || s.prd[0];
   const linked = (s, sec) => sec.stories.map(([id, title]) => {
     const spec = s.specs.find((f) => f.id === id);
@@ -59,43 +50,51 @@
     return story && { spec, story };
   }).filter(Boolean);
   const settled = (sec) => sec.sync === "ok" && !sec.stories.length;
+  const merged = (t) => t.state === "done" && /^Merged/.test(t.summary);
+  /* The thread bringing a section's link back in step, until it is merged or stopped. */
+  const threadOf = (s, sec) => s.threads.find((t) => t.prd === sec.id && WORK[t.state]);
+  const working = (s, sec) => { const t = threadOf(s, sec); return Boolean(t && t.state === "working"); };
+  /* What the spec says that a section behind it does not yet. */
+  const incoming = (s, sec) => (sec.sync === "spec" ? linked(s, sec).flatMap(({ story }) => story.rules.map((r) => r.title)).filter((title) => !sec.body.includes(title)) : []);
 
-  /* One link, small: the PRD end on the left, the spec end on the right, the arrow running from the side that is ahead. */
-  const glyph = (sync) => {
-    const [tone, label] = SYNC[sync];
+  /* One link: the PRD end on the left, the spec end on the right, the arrow running from the side that is ahead; the end that is behind or missing is hollow.
+     A null section is a spec with no reason in the PRD. Blue while an agent is bringing the two in step. */
+  const link = (s, sec) => {
+    const sync = sec ? sec.sync : "none";
+    const busy = sec && working(s, sec);
+    const label = sec ? `${SYNC[sync][1]}${busy ? ", agent working" : ""}` : "No reason in the PRD";
     const end = (x, full) => `<circle cx="${x}" cy="6" r="3" fill="${full ? "currentColor" : "none"}"/>`;
-    const wire = { ok: "M9 6h22", prd: "M9.5 6h18M24 3l3.5 3-3.5 3", spec: "M30.5 6h-18M16 3l-3.5 3 3.5 3", none: "M10 6h19" }[sync];
-    return `<svg class="${tone}" width="40" height="12" viewBox="0 0 40 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="${label}"><title>${label}</title>${end(5, sync !== "spec")}${end(35, sync === "ok" || sync === "spec")}<path d="${wire}"${sync === "none" ? ' stroke-dasharray="2 3"' : ""}/></svg>`;
+    const wire = { ok: "M9 6h22", prd: "M9.5 6h18M24 3l3.5 3-3.5 3", spec: "M30.5 6h-18M16 3l-3.5 3 3.5 3", none: sec ? "M10 6h19" : "M30 6h-19" }[sync];
+    return `<svg class="${busy ? "tone-brand" : SYNC[sync][0]}" width="40" height="12" viewBox="0 0 40 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="${label}"><title>${label}</title>${end(5, sec && sync !== "spec")}${end(35, !sec || sync === "ok" || sync === "spec")}<path d="${wire}"${sync === "none" ? ' stroke-dasharray="2 3"' : ""}/></svg>`;
   };
 
-  /* The same link, large: two ends and the wire between them. */
-  const ends = (sync) => {
-    const [tone, label] = SYNC[sync];
-    const end = (icon, name, cls) => `<span class="prd-end ${cls}">${ui.icon(icon)}<span>${name}</span></span>`;
-    const tip = (full) => `<i class="dot ${full ? "wait" : "behind"}"></i>`;
-    const line = `<i class="line"></i>`;
-    const wire = { ok: `${line}${ui.icon("check", 14)}${line}`, prd: `${tip(true)}${line}${ui.icon("arrow", 14)}${tip(false)}`, spec: `${tip(false)}${ui.icon("arrow", 14)}${line}${tip(true)}`, none: `<i class="line gap"></i>` }[sync];
-    return `<div class="prd-ends ${sync}" role="img" aria-label="${label}" title="${label}">${end("doc", "PRD", sync === "prd" ? "ahead" : "")}<span class="prd-wire ${tone}">${wire}</span>${end("spec", "Spec", sync === "spec" ? "ahead" : sync === "none" ? "missing" : "")}</div>`;
+  /* A dot per rule, colored by its state. */
+  const rules = (list) => {
+    const ok = list.filter((r) => r.state === "ok").length;
+    const label = `${ui.plural(list.length, "rule")}, ${ok === list.length ? "all" : ok} proved`;
+    return `<span class="row tight" role="img" aria-label="${label}" title="${label}">${list.map((r) => `<i class="dot ${r.state}"></i>`).join("")}</span>`;
   };
 
-  const proved = (story) => {
-    const n = story.rules.length;
-    const ok = story.rules.filter((r) => r.state === "ok").length;
-    const label = !n ? "Rules being written" : `${n} ${n === 1 ? "rule" : "rules"}, ${ok === n ? "all" : ok} proved`;
-    return `<span class="row tight" role="img" aria-label="${label}" title="${label}">${n ? story.rules.map((r) => `<i class="dot ${r.state}"></i>`).join("") : `<i class="dot run"></i>`}</span>`;
+  const restep = (s) => {
+    const p = s.projects.find((x) => x.id === s.sample);
+    const n = s.prd.filter((x) => x.sync !== "ok").length;
+    if (p) p.spine.prd = n ? ["wait", `${n} out of step with the specs`] : ["ok", "in step"];
   };
+  VC.prd = { link, rules, restep };
 
-  const ACTION = { prd: ["Update the spec", "prd-update-spec", " right"], spec: ["Update the PRD", "prd-update-prd", ""], none: ["Write the story", "prd-write-story", " right"] };
+  const ACTION = { prd: ["Update the spec", "prd-start", "agents"], spec: ["Update the PRD", "prd-update-prd", "doc"], none: ["Write the story", "prd-start", "agents"] };
 
   const panel = (s, sec) => {
     if (settled(sec)) return "";
-    const act = ACTION[sec.sync];
-    const t = s.threads.find((x) => x.id === sec.thread && x.state === "working");
+    const t = threadOf(s, sec);
+    const act = !t && ACTION[sec.sync];
+    const adds = incoming(s, sec);
+    const stories = linked(s, sec);
     return `<div class="card stack prd-panel">
-      ${ends(sec.sync)}
-      ${act ? `<div class="row"><button type="button" class="btn primary sm${act[2]}" data-act="${act[1]}">${ui.icon("agents")}<span>${act[0]}</span></button></div>` : ""}
-      <div class="nav">${linked(s, sec).map(({ spec, story }) => `<button type="button" data-act="prd-open-story" data-spec="${spec.id}">${ui.icon("spec")}<span class="clip grow">${esc(story.title)}</span>${proved(story)}<span class="small quiet nowrap">${esc(spec.title)}</span></button>`).join("")}
-        ${t ? `<button type="button" data-act="open-thread" data-id="${t.id}">${ui.dot("run", "working")}<span class="clip grow">${esc(t.title)}</span>${ui.mark(s.accounts.find((a) => a.id === t.account).vendor)}</button>` : ""}</div>
+      ${adds.length ? `<ul class="stack tight small" aria-label="In the spec, not in the PRD">${adds.map((text) => `<li class="row top"><span class="tone-ok">${ui.icon("plus", 14)}</span><span>${esc(text)}</span></li>`).join("")}</ul>` : ""}
+      ${act ? `<div class="row">${ui.btn(act[0], act[1], { kind: "primary", size: "sm", icon: act[2] })}</div>` : ""}
+      ${stories.length ? `<div class="nav">${stories.map(({ spec, story }) => `<button type="button" data-act="prd-open-story" data-spec="${spec.id}">${ui.icon("spec")}<span class="clip grow">${esc(story.title)}</span>${rules(story.rules)}<span class="small quiet nowrap">${esc(spec.title)}</span></button>`).join("")}</div>` : ""}
+      ${t ? `<div class="row"><div class="nav grow"><button type="button" data-act="open-thread" data-id="${t.id}">${ui.dot(...WORK[t.state])}<span class="clip grow">${esc(t.title)}</span>${ui.mark(VC.account(t.account).vendor)}</button></div>${t.state === "review" ? ui.btn("Merge", "prd-merge", { kind: "primary", size: "sm", data: { id: t.id } }) : ""}</div>` : ""}
     </div>`;
   };
 
@@ -109,11 +108,12 @@
     const label = `${links.length} links: ${count("ok")} sections in step, ${count("prd")} PRD ahead, ${count("spec")} spec ahead, ${count("none")} with no story`;
     const from = (p) => (settled(p) ? "blank" : { ok: "ok", prd: "wait", spec: "behind", none: "" }[p.sync]);
     const to = (j) => { const l = links.find((x) => x.j === j); return l ? { ok: "ok", prd: "behind", spec: "wait" }[l.p.sync] : "off"; };
+    const stroke = (p, rest) => `stroke="${working(s, p) ? "var(--brand)" : rest}" stroke-width="${p === sec ? 3 : 1.5}" vector-effect="non-scaling-stroke"`;
     return `<div class="prd-map">
       <div class="from">${s.prd.map((p) => `<button type="button" data-act="prd-pick" data-id="${p.id}" aria-current="${p === sec}"><span class="clip grow">${esc(p.title)}</span><i class="dot ${from(p)}"></i>${settled(p) ? "" : `<span class="sr">${SYNC[p.sync][1]}</span>`}</button>`).join("")}</div>
       <svg height="${Math.max(s.prd.length, stories.length) * H}" viewBox="0 0 100 ${Math.max(s.prd.length, stories.length) * H}" preserveAspectRatio="none" fill="none" stroke-linecap="round" role="img" aria-label="${label}">
-        ${links.map((l) => `<path d="M0 ${y(l.i)}C50 ${y(l.i)} 50 ${y(l.j)} 100 ${y(l.j)}" stroke="${l.p.sync === "ok" ? "var(--ok)" : "var(--warn)"}" stroke-width="${l.p === sec ? 3 : 1.5}" vector-effect="non-scaling-stroke"/>`).join("")}
-        ${s.prd.map((p, i) => (p.sync === "none" ? `<path d="M0 ${y(i)}h40" stroke="var(--input)" stroke-width="${p === sec ? 3 : 1.5}" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>` : "")).join("")}
+        ${links.map((l) => `<path d="M0 ${y(l.i)}C50 ${y(l.i)} 50 ${y(l.j)} 100 ${y(l.j)}" ${stroke(l.p, l.p.sync === "ok" ? "var(--ok)" : "var(--warn)")}/>`).join("")}
+        ${s.prd.map((p, i) => (p.sync === "none" ? `<path d="M0 ${y(i)}h40" ${stroke(p, "var(--input)")} stroke-dasharray="3 4"/>` : "")).join("")}
       </svg>
       <div>${stories.map((x, j) => `<button type="button" data-act="prd-open-story" data-spec="${x.spec.id}"><i class="dot ${to(j)}"></i><span class="clip grow">${esc(x.title)}</span></button>`).join("")}</div>
     </div>`;
@@ -131,9 +131,9 @@
   const doc = (s, sec) => `<article class="card prd-doc">
       <div class="row between"><h1 class="clip">${esc(VC.project().name)}</h1><label class="row small"><span>Edit</span><input type="checkbox" class="switch" data-act="prd-edit"${s.ui.prdEdit ? " checked" : ""}></label></div>
       ${s.prd.map((x) => {
-        const mark = settled(x) ? "" : glyph(x.sync);
-        if (x !== sec) return `<section class="prd-sec" data-act="prd-pick" data-id="${x.id}"><div class="row between"><h2><button type="button" data-act="prd-pick" data-id="${x.id}">${esc(x.title)}</button></h2>${mark}</div><p>${esc(x.body)}</p></section>`;
-        return `<section class="prd-sec" aria-current="true">${s.ui.prdEdit ? editor(s, x) : `<div class="row between"><h2>${esc(x.title)}</h2>${mark}</div><p>${esc(x.body)}</p>`}<div class="prd-inline">${panel(s, x)}</div></section>`;
+        const mark = settled(x) ? "" : link(s, x);
+        if (x !== sec) return `<section class="prd-sec" data-act="prd-pick" data-id="${x.id}"><div class="row between"><h2><button type="button" class="plain" data-act="prd-pick" data-id="${x.id}">${esc(x.title)}</button></h2>${mark}</div><p>${esc(x.body)}</p></section>`;
+        return `<section class="prd-sec" id="prd-picked" aria-current="true">${s.ui.prdEdit ? editor(s, x) : `<div class="row between"><h2>${esc(x.title)}</h2>${mark}</div><p>${esc(x.body)}</p>`}<div class="prd-inline">${panel(s, x)}</div></section>`;
       }).join("")}
       <div>${ui.btn("Add section", "prd-add", { kind: "ghost", size: "sm", icon: "plus" })}</div>
     </article>`;
@@ -147,30 +147,14 @@
   });
 
   const draftOf = (sec) => (sec ? { title: sec.title, body: sec.body } : null);
-  const restep = () => {
-    const n = VC.state.prd.filter((x) => x.sync !== "ok").length;
-    VC.project().spine.prd = n ? ["wait", `${n} out of step with the specs`] : ["ok", "in step"];
-  };
-  const startThread = (s, sec, title, opening) => {
-    const n = s.threads.length + 1;
-    const spare = s.containers.find((c) => c.id === "hb-7" && !c.thread);
-    const t = { id: `t${n + 10}`, title, state: "working", account: "a2", container: spare ? spare.id : null, branch: `prd-${sec.id}`, costCents: 0, startedMin: 0, summary: opening, diff: [0, 0] };
-    s.threads.unshift(t);
-    s.messages[t.id] = [{ from: "agent", text: opening }];
-    s.activity.push({ id: `x${n + 20}`, thread: t.id, kind: "agent", label: "Codex CLI", where: "MacBook Pro", state: "run", secs: 0 });
-    if (spare) { spare.state = "busy"; spare.role = "Agent workspace"; spare.thread = t.id; }
-    VC.project().running += 1;
-    sec.thread = t.id;
-    sec.sync = "ok";
-    restep();
-    VC.toast(`Thread started: ${title}`);
-  };
 
+  /* A pick made in the link map brings the section into view; on a phone it is below the map. */
   VC.on("prd-pick", (el) => {
     const u = VC.state.ui;
     if (section(VC.state).id === el.dataset.id) return;
     u.prdSection = el.dataset.id;
     u.prdDraft = u.prdEdit ? draftOf(section(VC.state)) : null;
+    if (el.closest(".prd-map")) queueMicrotask(() => document.getElementById("prd-picked").scrollIntoView({ block: "nearest" }));
   });
   VC.on("prd-edit", () => {
     const u = VC.state.ui;
@@ -182,11 +166,8 @@
     const s = VC.state;
     const sec = { id: `added-${++added}`, title: "New section", sync: "none", stories: [], body: "" };
     s.prd.push(sec);
-    s.ui.prdSection = sec.id;
-    s.ui.prdEdit = true;
-    s.ui.prdDraft = { title: "", body: "" };
-    restep();
-    setTimeout(() => { const el = document.getElementById("prd-title"); if (el) el.focus(); }, 0);
+    Object.assign(s.ui, { prdSection: sec.id, prdEdit: true, prdDraft: { title: "", body: "" }, focus: "prd-title" });
+    restep(s);
   });
   VC.on("prd-save", () => {
     const s = VC.state;
@@ -200,31 +181,68 @@
     if (ahead) sec.sync = "prd";
     s.ui.prdEdit = false;
     s.ui.prdDraft = null;
-    restep();
+    restep(s);
     VC.toast(ahead ? `Saved. ${title} is ahead of its spec` : `Saved ${title}`);
   });
 
-  VC.on("prd-update-spec", () => {
+  /* The spec side is an agent's work: a thread that hands its change in for review. The link is in step once that change is merged. */
+  VC.on("prd-start", () => {
     const s = VC.state;
     const sec = section(s);
-    linked(s, sec).forEach(({ story }) => story.rules.forEach((r) => { r.state = "run"; }));
-    startThread(s, sec, `Update the spec: ${sec.title}`, `Reading "${sec.title}" in the PRD and rewriting the rules it changes. Checks follow.`);
+    const title = `${ACTION[sec.sync][0]}: ${sec.title}`;
+    const opening = sec.stories.length ? `Reading "${sec.title}" in the PRD and rewriting the rules it changes.` : `Writing a story and its rules from "${sec.title}" in the PRD.`;
+    VC.startThread(s, { title, branch: `prd-${sec.id}`, summary: opening, messages: [{ from: "agent", text: opening }], prd: sec.id });
+    VC.toast(`Thread started: ${title}`);
   });
-  VC.on("prd-update-prd", () => {
-    const sec = section(VC.state);
-    sec.sync = "ok";
-    restep();
-    VC.toast(`${sec.title} brought up to date`);
-  });
-  VC.on("prd-write-story", () => {
-    const s = VC.state;
-    const sec = section(s);
-    const { diagram, ...story } = structuredClone(s.storyDrafts[sec.id] || { title: sec.title, as: "", rules: [] });
+  const write = (s, sec) => {
+    const first = (sec.body.match(/^.*?[.?!](?=\s|$)/) || [sec.title])[0].replace(/[.?!]$/, "");
+    const { diagram, ...story } = structuredClone(s.storyDrafts[sec.id] || { title: sec.title, as: "", rules: [{ title: first, kind: "always", state: "ok", quint: "" }] });
     let spec = s.specs.find((f) => f.id === sec.id);
     if (!spec) { spec = { id: sec.id, path: `spec/${sec.id}/index.md`, title: sec.title, prd: [sec.id], stories: [], diagram }; s.specs.push(spec); }
     spec.stories.push(story);
     sec.stories.push([spec.id, story.title]);
-    startThread(s, sec, `Write the story: ${sec.title}`, `Writing "${story.title}" and its rules from the "${sec.title}" section of the PRD.`);
+    sec.sync = "prd";
+    return `Story written: ${story.title}, ${ui.plural(story.rules.length, "rule")}.`;
+  };
+  const handIn = (s, t) => {
+    const sec = s.prd.find((x) => x.id === t.prd);
+    t.summary = sec && !sec.stories.length ? write(s, sec) : "Rules rewritten to match the PRD.";
+    t.diff = [24, 6];
+    VC.act("hand-in", { project: s.sample, id: t.id });
+    VC.toast(`Ready for review: ${t.title}`);
+  };
+  const reconcile = (s) => {
+    const done = s.threads.filter((t) => t.prd && merged(t));
+    done.forEach((t) => {
+      const sec = s.prd.find((x) => x.id === t.prd);
+      if (sec) sec.sync = "ok";
+      delete t.prd;
+    });
+    if (done.length) restep(s);
+    return done.length > 0;
+  };
+  VC.tick((s) => {
+    const due = s.threads.filter((t) => {
+      if (!t.prd || t.state !== "working" || !s.activity.some((x) => x.thread === t.id && !x.parent && x.state === "run")) return false;
+      t.left = (t.left ?? HAND_IN) - 1;
+      return t.left <= 0;
+    });
+    due.forEach((t) => { delete t.left; handIn(s, t); });
+    if (reconcile(s) || due.length) VC.render();
+  });
+  VC.on("prd-merge", (el) => {
+    VC.act("merge-thread", { id: el.dataset.id });
+    reconcile(VC.state);
+  });
+
+  /* The PRD side is text: the section gains what its stories' rules say and it does not. */
+  VC.on("prd-update-prd", () => {
+    const s = VC.state;
+    const sec = section(s);
+    sec.body = [sec.body, ...incoming(s, sec).map((text) => `${text}.`)].join(" ").trim();
+    sec.sync = "ok";
+    restep(s);
+    VC.toast(`PRD updated from ${linked(s, sec).map(({ story }) => `"${story.title}"`).join(", ")}`);
   });
   VC.on("prd-open-story", (el) => {
     const u = VC.state.ui;
@@ -254,7 +272,7 @@
     s.ui.prdEdit = false;
     s.ui.prdDraft = null;
     s.ui.dialog = null;
-    restep();
+    restep(s);
     VC.toast(`Removed ${sec.title}`);
   });
 })();

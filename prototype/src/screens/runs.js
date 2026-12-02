@@ -13,12 +13,13 @@
 .runs-strip > .fail { background: var(--destructive); }
 .list > .runs-detail { display: flex; flex-direction: column; align-items: stretch; gap: 1rem; padding: 1rem; }
 .runs-steps .step { flex: 1 0 5.5rem; width: 5.5rem; }
-.runs-steps .step .dot { display: none; }
+.runs-steps .step .dot { position: absolute; clip-path: inset(50%); }
 .runs-steps .step.wait, .runs-steps .step.off { color: var(--muted-foreground); }
 .runs-steps .step.wait::before { background: var(--muted); }
 .runs-time { height: 0.375rem; border-radius: 1rem; background: var(--muted); }
 .runs-time > i { display: block; height: 100%; min-width: 2px; border-radius: inherit; background: var(--foreground); }
 .runs-time > i.cached { background: none; box-shadow: inset 0 0 0 1px var(--foreground); }
+.runs-steps .step.off .runs-time > i { background: var(--muted-foreground); }
 .runs-nums { display: flex; justify-content: space-between; gap: 0.25rem; }
 .runs-trace { display: flex; align-items: stretch; gap: 0.5rem; }
 .runs-trace > li { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
@@ -48,7 +49,7 @@
 .runs-page { aspect-ratio: 16 / 10; display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--background); }
 .runs-desk { width: 100%; max-width: 38rem; display: flex; flex-direction: column; align-items: center; }
 .runs-screen { width: 100%; aspect-ratio: 16 / 10.5; border: 0.5rem solid var(--foreground); border-radius: 0.875rem; background: var(--accent); display: flex; flex-direction: column; overflow: hidden; box-shadow: var(--shadow); }
-.runs-screen.off { background: var(--foreground); align-items: center; justify-content: center; color: var(--muted-foreground); }
+.runs-screen.off { background: var(--input); color: var(--card); align-items: center; justify-content: center; }
 .runs-menubar { display: flex; gap: 0.75rem; padding: 0.125rem 0.625rem; font-size: 0.6875rem; background: var(--card); }
 .runs-window { flex: 1; min-height: 0; margin: 0.5rem 1.25rem 0; border: 1px solid var(--input); border-radius: 0.5rem; background: var(--card); overflow: hidden; display: flex; flex-direction: column; box-shadow: var(--shadow); }
 .runs-window .runs-page { aspect-ratio: auto; flex: 1; }
@@ -69,7 +70,7 @@ button.runs-step:hover { background: var(--muted); }
   .runs-steps { flex-direction: column; overflow: visible; }
   .runs-steps .step { width: auto; flex: none; display: grid; grid-template-columns: 5.5rem minmax(0, 1fr) 2.75rem 3.75rem; gap: 0.125rem 0.5rem; align-items: center; padding: 0.3125rem 0; }
   .runs-steps .step::before { display: none; }
-  .runs-steps .step .dot { display: inline-block; }
+  .runs-steps .step .dot { position: static; clip-path: none; }
   .runs-nums { display: contents; }
   .runs-nums > * { text-align: right; }
   .runs-note { grid-column: 2 / -1; }
@@ -78,13 +79,20 @@ button.runs-step:hover { background: var(--muted); }
   .runs-trace > li > svg { transform: rotate(90deg); align-self: center; }
   .runs-stage { min-height: 0; }
   .runs-picks .num { display: none; }
+  .runs-screen { aspect-ratio: auto; }
+  .runs-window { flex: none; margin-inline: 0.75rem; }
+  .runs-window .runs-page { flex: none; padding-block: 0.75rem; }
+  .runs-page .input { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 `);
 
   const STAGES = { restore: "Restore", gen: "Generate", model: "Model", simulate: "Simulate", replay: "Replay", types: "Types", proof: "Proofs", tests: "Tests", explore: "Explore", preview: "Preview" };
   const QUICK = { restore: 3, gen: 2, model: 3, simulate: 6, replay: 3, types: 4, proof: 8, tests: 6, explore: 5, preview: 4 };
-  const BOX_RATE = 4.32 / 3600;
-  const RATES = { ios: { provider: 10, unit: "min", secs: 60 }, android: { provider: 10, unit: "min", secs: 60 }, browser: { provider: 1.8, unit: "hour", secs: 3600, precise: true }, desktop: { provider: 8, unit: "min", secs: 60 } };
+  const BOX_RATE = VC_SEED.rates["4 vCPU, 8 GB"] / 3600;
+  const listed = (item) => VC_SEED.prices.find((p) => p.item === item).provider * 100;
+  const DEVICE = { provider: listed("Simulator or emulator session"), unit: "min", secs: 60 };
+  const RATES = { ios: DEVICE, android: DEVICE, browser: { provider: listed("Browser session"), unit: "hour", secs: 3600, precise: true }, desktop: { provider: listed("Mac runner"), unit: "min", secs: 60 } };
+  const STATES = { ok: "passed", run: "running", fail: "failed", wait: "queued" };
   const DESKTOP_STEPS = ["Open Harbor Booking", "Sign in as harbormaster", "Open daily report", "Print the report"];
   const IDLE_LIMIT = 600;
 
@@ -105,6 +113,7 @@ button.runs-step:hover { background: var(--muted); }
 
   const runTone = (r) => (r.cancelled ? ["off", "cancelled"] : { run: ["run", "running"], ok: ["ok", "passed"], fail: ["fail", "failed"] }[r.state] || ["off", r.state]);
   const stageCents = (r, [name, , secs]) => (r.cached.includes(name) ? 0 : secs * BOX_RATE);
+  const cost = (r) => Math.max(1, Math.round(r.stages.reduce((n, x) => n + stageCents(r, x), 0)));
   const scale = (r) => Math.max(1, ...r.stages.map((x) => x[2]), ...(r.plan || []).map((p) => p.secs));
 
   const strip = (r) => `<span class="runs-strip" role="img" aria-label="${r.stages.filter((x) => x[1] === "ok").length} of ${r.stages.length} stages passed">${r.stages.map((x) => `<i class="${x[1]}"></i>`).join("")}</span>`;
@@ -123,12 +132,14 @@ button.runs-step:hover { background: var(--muted); }
   const step = (r, stage, max) => {
     const [name, state, secs, note] = stage;
     const cached = r.cached.includes(name);
-    const spent = state === "ok" || state === "run" || state === "fail";
+    const spent = state === "ok" || state === "run" || state === "fail" || secs > 0;
+    const linked = name === "preview" && state === "ok" && r.env;
+    const title = `<strong class="small">${STAGES[name]}</strong>`;
     return `<li class="step ${state}">
-      <span class="row tight">${ui.dot(state === "wait" ? "off" : state, state === "wait" ? "queued" : state)}<strong class="small">${STAGES[name]}</strong>${cached ? `<span role="img" aria-label="from cache, free" title="From cache">${ui.icon("bolt", 12)}</span>` : ""}</span>
+      <span class="row tight">${ui.dot(state === "wait" ? "off" : state, STATES[state] || (secs ? "cancelled" : "not run"))}${linked ? `<a href="#ship" data-act="open-env" data-id="${r.env}" title="${esc(note)}" aria-label="Open ${esc(note)}">${title}</a>` : title}${cached ? `<span role="img" aria-label="from cache, free" title="From cache">${ui.icon("bolt", 12)}</span>` : ""}</span>
       <div class="runs-time" role="img" aria-label="${secs} seconds">${spent ? `<i class="${cached ? "cached" : ""}"${state === "run" ? ` data-bar="${r.id}"` : ""} style="width:${Math.min(100, (secs / max) * 100).toFixed(1)}%"></i>` : ""}</div>
       <span class="runs-nums tiny"><span class="num"${state === "run" ? ` data-tick="stage-secs-${r.id}"` : ""}>${spent ? ui.dur(secs) : ""}</span><span>${cached ? ui.money(0) : ""}</span></span>
-      ${note && state !== "fail" ? `<span class="runs-note tiny quiet">${name === "preview" && state === "ok" && r.env ? `<a href="#ship" data-act="open-env" data-id="${r.env}">${esc(note)}</a>` : esc(note)}</span>` : ""}
+      ${note && state !== "fail" && !linked ? `<span class="runs-note tiny quiet">${esc(note)}</span>` : ""}
     </li>`;
   };
 
@@ -182,15 +193,16 @@ button.runs-step:hover { background: var(--muted); }
       <div class="well stack tight" style="align-self:stretch"><div class="row between"><span class="quiet">Deposit paid</span>${ui.money(2400)}</div><div class="row between"><span class="quiet">Tide at arrival</span><span class="num">2.1 m</span></div></div></div>`,
   ];
 
+  const TODAY = new Date(`${VC_SEED.billing.month} ${VC_SEED.billing.day}, 2026`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
   const webNav = (live) => `<div class="row loose" style="padding:0.375rem 0.75rem;border-bottom:1px solid var(--border);background:var(--card)"><strong>Harbor Booking</strong><span class="quiet">Calendar</span><span class="${live ? "runs-tap" : ""}" style="padding-inline:0.25rem">Daily report</span></div>`;
   const webScreens = [
     (live, filled) => `<div class="stack" style="margin:auto;width:min(15rem,80%)"><strong>Harbor Booking</strong><span class="input">${filled ? "harbormaster@portofastoria.example" : "&nbsp;"}</span><span class="btn primary${tap(live && filled)}">Sign in</span></div>`,
     (live) => webScreens[0](live, true),
     (live) => `${webNav(live)}<div class="runs-app"><div class="runs-gantt" aria-hidden="true"><span></span>${["M", "T", "W", "T", "F", "S", "S"].map((d) => `<span class="quiet">${d}</span>`).join("")}
       ${[["A-07", "3 / 6"], ["B-02", "2 / 4", "6 / 9"], ["C-12", "5 / 9"], ["C-14", "7 / 9", "3 / 5"], ["D-03", "2 / 7"]].map(([n, a, b], r) => `<span class="mono" style="grid-area:${r + 2} / 1">${n}</span><i style="grid-row:${r + 2};grid-column:${a}"></i>${b ? `<i class="soft" style="grid-row:${r + 2};grid-column:${b}"></i>` : ""}`).join("")}</div></div>`,
-    (live) => `${webNav(false)}<div class="runs-app"><div class="row between"><strong>Wednesday 2 December</strong><span class="btn sm${tap(live)}">Print</span></div>
-      <div class="row loose">${[["Arrivals", 6], ["Departures", 4], ["Unpaid", 2]].map(([l, n]) => `<div class="stack tight grow"><span class="big">${n}</span><span class="quiet">${l}</span></div>`).join("")}</div>
-      <div class="stack tight">${[["Sea Otter", "C-14", "wait"], ["Kittiwake", "A-07", "wait"], ["Marguerite", "B-02", "ok"]].map(([boat, slip, t]) => `<div class="row">${ui.dot(t, t === "wait" ? "unpaid" : "paid")}<span class="grow clip">${boat}</span><span class="mono">${slip}</span></div>`).join("")}</div></div>`,
+    (live) => `${webNav(false)}<div class="runs-app"><div class="row between"><strong>${TODAY}</strong><span class="btn sm${tap(live)}">Print</span></div>
+      <div class="row loose">${[["Arrivals", 5], ["Departures", 3], ["Unpaid", 2]].map(([l, n]) => `<div class="stack tight grow"><span class="big">${n}</span><span class="quiet">${l}</span></div>`).join("")}</div>
+      <div class="stack tight">${[["Sea Otter", "A-03", "wait"], ["Nordlys", "A-06", "wait"], ["Kittiwake", "C-14", "ok"]].map(([boat, slip, t]) => `<div class="row">${ui.dot(t, t === "wait" ? "unpaid" : "paid")}<span class="grow clip">${boat}</span><span class="mono">${slip}</span></div>`).join("")}</div></div>`,
   ];
 
   const frame = (d, at, live) => {
@@ -208,7 +220,6 @@ button.runs-step:hover { background: var(--muted); }
   };
 
   const sessionTone = (d) => ({ run: ["run", "running"], ok: ["ok", "recorded"], wait: ["wait", "queued"] }[d.state] || ["off", d.secs ? "ended" : "off"]);
-  const vendorOf = (s, harness) => Object.keys(s.vendors).find((k) => s.vendors[k].harness === harness) || "claude";
   const idle = (d) => `${ui.meter(IDLE_LIMIT - d.idleSecs, IDLE_LIMIT, "", "Time left before an idle session ends")}<span class="num nowrap">${ui.dur(IDLE_LIMIT - d.idleSecs)}</span>`;
   const sessionCost = (d) => ui.money(d.costCents, { precise: d.state === "run" });
 
@@ -222,9 +233,9 @@ button.runs-step:hover { background: var(--muted); }
     return `<div class="split">
       <div class="canvas runs-stage">${frame(d, at, live)}</div>
       <div class="stack loose">
-        <div class="row between wrap"><div class="row">${ui.dot(tone, label)}<h2>${esc(d.name)}</h2></div>${d.by ? `<span class="row small">${ui.mark(vendorOf(s, d.by))}<span>${esc(d.by)}</span></span>` : ""}</div>
+        <div class="row between wrap"><div class="row">${ui.dot(tone, label)}<h2>${esc(d.name)}</h2></div>${d.by ? `<span class="row small">${ui.mark(VC.vendorOf(d.by))}<span>${esc(d.by)}</span></span>` : ""}</div>
         <div class="row loose top">
-          <div class="stack tight grow"><span class="big" data-tick="dev-secs-${d.id}">${ui.dur(d.secs)}</span><span class="small quiet">${esc(d.kind)}</span></div>
+          <span class="big grow" data-tick="dev-secs-${d.id}">${ui.dur(d.secs)}</span>
           <div class="stack tight grow"><span class="big" data-tick="dev-cost-${d.id}">${sessionCost(d)}</span><span class="small quiet">${ui.money(rate.provider, { precise: rate.precise })} + ${Math.round(VC_MARKUP * 100)}% / ${rate.unit}</span></div>
         </div>
         ${live ? `<div class="row small quiet" title="Ends when idle">${ui.icon("pause", 14)}<span class="row grow" data-tick="dev-idle-${d.id}">${idle(d)}</span></div>` : ""}
@@ -257,13 +268,14 @@ button.runs-step:hover { background: var(--muted); }
 
   const spine = (s) => {
     const last = s.runs.find((r) => !r.cancelled);
-    VC.project().spine.runs = s.runs.some((r) => r.state === "run") ? ["run", "check running"] : last && last.state === "fail" ? ["fail", "last check failed"] : ["ok", "last check passed"];
+    const sample = s.projects.find((p) => p.id === s.sample);
+    if (sample) sample.spine.runs = s.runs.some((r) => r.state === "run") ? ["run", "check running"] : last && last.state === "fail" ? ["fail", "last check failed"] : ["ok", "last check passed"];
   };
   const cancel = (s, r) => {
     r.state = "off";
     r.cancelled = true;
     r.stages.forEach((x) => { if (x[1] === "run" || x[1] === "wait") x[1] = "off"; });
-    s.activity = s.activity.filter((x) => !(x.thread === r.thread && x.label === "pnpm check"));
+    r.costCents = cost(r);
   };
 
   VC.on("runs-cancel", (el) => {
@@ -277,8 +289,12 @@ button.runs-step:hover { background: var(--muted); }
   VC.on("runs-rerun", (el) => {
     const s = VC.state;
     const src = s.runs.find((x) => x.id === el.dataset.id);
-    s.runs.filter((r) => r.thread === src.thread && r.state === "run").forEach((r) => cancel(s, r));
+    const before = s.runs.filter((r) => r.thread === src.thread);
+    before.filter((r) => r.state === "run").forEach((r) => cancel(s, r));
     const id = `r-${Math.max(...s.runs.map((r) => Number(r.id.slice(2)))) + 1}`;
+    const command = s.activity.find((x) => before.some((r) => r.id === x.run));
+    if (command) Object.assign(command, { run: id, state: "run", secs: 0, detail: "" });
+    if (before.some((r) => r.id === s.check.run)) s.check.run = id;
     const plan = src.stages.map(([name, state, secs, note]) => {
       if (state === "fail") return { secs: Math.min(secs, 6), end: "fail", note };
       if (state !== "ok") return { secs: QUICK[name], end: "ok", note: "" };
@@ -342,7 +358,7 @@ button.runs-step:hover { background: var(--muted); }
       if (p.end === "fail") { r.state = "fail"; r.stages.slice(i + 1).forEach((x) => { x[1] = "off"; }); }
       else if (r.stages[i + 1]) r.stages[i + 1][1] = "run";
       else r.state = "ok";
-      if (r.state !== "run") { r.costCents = Math.max(1, Math.round(r.stages.reduce((n, x) => n + stageCents(r, x), 0))); spine(s); }
+      if (r.state !== "run") { r.costCents = cost(r); spine(s); }
       redraw = true;
     });
     s.devices.forEach((d) => {

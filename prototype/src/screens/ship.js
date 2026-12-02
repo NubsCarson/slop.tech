@@ -45,12 +45,13 @@
     macos: { test: "desktop", where: "mac-1", phases: [["Compile", 4], ["Sign", 2], ["Notarize", 4]], done: "Notarized .dmg", track: ".dmg", status: (n) => `Build ${n} notarized` },
     windows: { test: "desktop", where: "win-1", phases: [["Compile", 4], ["Sign", 2], ["Package", 3]], done: ".exe installer", track: ".exe", status: (n) => `Build ${n} packaged` },
   };
-  const DONE = {
-    "Privacy answers": "Privacy answers saved in App Store Connect",
-    "12 testers for 14 days": "12 testers invited, the 14 days start now",
-    "Developer ID certificate": "Developer ID certificate created and encrypted",
-    "Signing identity": "Signing identity uploaded and encrypted",
+  const NEEDS = {
+    "Developer ID certificate": { verb: "Create certificate", done: "Developer ID certificate created and encrypted" },
+    "Signing identity": { verb: "Upload identity", done: "Signing identity uploaded and encrypted" },
   };
+  const STEP = { ok: "done", run: "running", wait: "waiting for you", fail: "failed", off: "not reached" };
+  const FILE = { macos: "dmg", windows: "exe" };
+  const POSTGRES = [["Postgres CPU", 0.025], ["Postgres memory", 0.5], ["Postgres disk", 1], ["Postgres egress", 1]];
   const ORIGIN = "apps.vibecloud.example";
   const SECRET_ENVS = ["Production", "Previews", "All"];
 
@@ -66,7 +67,13 @@
   const buildsOf = (s, t) => s.builds.filter((b) => b.target === kindOf(t));
   const undone = (t) => t.needs.find((n) => !n[1]);
   const nextVersion = (s) => `v${Math.max(...s.deploys.map((d) => parseInt(d.v.slice(1), 10))) + 1}`;
-  const rateOf = (where) => (where.startsWith("mac") ? 576 : 8.64) / 3600;
+  const rateOf = (s, where) => s.rates[(s.containers.find((c) => c.id === where) || { size: "8 vCPU, 16 GB" }).size] / 3600;
+  const steps = (label, list) => `<ol class="steps ship-steps" aria-label="${label}">${list.map(([name, state, note]) => `<li class="step ${state}"><strong class="small">${esc(name)}<span class="sr">, ${STEP[state]}</span></strong><span class="tiny quiet clip">${esc(note)}</span></li>`).join("")}</ol>`;
+  const daysAgo = (s, back) => {
+    const day = new Date(`${s.billing.month} ${s.billing.day}, 2026`);
+    day.setDate(day.getDate() - back);
+    return day.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  };
 
   const promotion = (s, e) => {
     const tid = e.id.replace("preview-", "");
@@ -95,8 +102,9 @@
     const front = ["Domain", "Frontend", "Backend"].map((k) => s.resources.find((r) => r.kind === k));
     const stores = s.resources.filter((r) => !front.includes(r));
     const fan = stores.map((_, i) => `<path d="M0 50C20 50 20 ${(((i + 0.5) / stores.length) * 100).toFixed(1)} 40 ${(((i + 0.5) / stores.length) * 100).toFixed(1)}" vector-effect="non-scaling-stroke"/>`).join("");
+    const total = s.resources.reduce((n, r) => n + r.monthCents, 0);
     return `<section class="card stack" aria-label="What is running">
-      <div class="row between wrap"><div class="row" style="align-items:baseline"><span class="big">${ui.money(s.resources.reduce((n, r) => n + r.monthCents, 0))}</span><span class="small quiet">${esc(s.billing.month)}</span></div>
+      <div class="row between wrap"><div class="row base"><span class="big">${ui.money(total)}</span><span class="small quiet">${ui.money(Math.round(total / (1 + s.billing.markup)))} + ${Math.round(s.billing.markup * 100)}%, ${esc(s.billing.month)}</span></div>
         ${s.resources.some((r) => r.what === "Postgres") ? "" : ui.btn("Add Postgres", "open-dialog", { size: "sm", icon: "plus", data: { name: "ship-postgres" } })}</div>
       <div class="ship-map" role="img" aria-label="Domain, then frontend, then backend, which uses ${stores.map((r) => (r.kind === "Database" ? r.what : r.kind)).join(", ")}">
         ${node(front[0])}${ui.icon("arrow")}${node(front[1])}${ui.icon("arrow")}${node(front[2])}
@@ -109,13 +117,14 @@
   const requests = (s) => {
     const max = Math.max(...s.traffic);
     const errors = s.ship.errors.reduce((n, v) => n + v, 0);
+    const worst = Math.max(...s.ship.errors);
     return `<section class="card stack" aria-label="Requests">
-      <div class="row between"><div class="row" style="align-items:baseline"><span class="big">${s.traffic.reduce((n, v) => n + v, 0)}k</span><span class="small quiet">requests, 14 days</span></div><span class="row small">${ui.dot(errors ? "fail" : "ok", "errors")}<span class="num">${errors}</span><span class="quiet">errors</span></span></div>
-      <svg class="ship-chart" viewBox="0 0 280 80" preserveAspectRatio="none" role="img" aria-label="Requests a day over two weeks, from ${s.traffic[0]} thousand to ${s.traffic[s.traffic.length - 1]} thousand, with ${errors} errors">${s.traffic.map((v, i) => {
-        const h = (v / max) * 66;
-        return `<rect x="${i * 20 + 2}" y="${(80 - h).toFixed(1)}" width="16" height="${h.toFixed(1)}" rx="1.5" fill="currentColor"/>${s.ship.errors[i] ? `<rect class="err" x="${i * 20 + 2}" y="${(80 - h - 3 - s.ship.errors[i] * 2.5).toFixed(1)}" width="16" height="${s.ship.errors[i] * 2.5}"/>` : ""}`;
+      <div class="row between"><div class="row base"><span class="big">${s.traffic.reduce((n, v) => n + v, 0)}k</span><span class="small quiet">requests, 14 days</span></div><span class="row small">${ui.dot(errors ? "fail" : "ok", "errors")}<span class="num">${errors}</span><span class="quiet">errors</span></span></div>
+      <svg class="ship-chart" viewBox="0 0 280 88" preserveAspectRatio="none" role="img" aria-label="Requests a day over two weeks, from ${s.traffic[0]} thousand to ${s.traffic[s.traffic.length - 1]} thousand, with ${errors} errors marked under their day">${s.traffic.map((v, i) => {
+        const h = (v / max) * 80;
+        return `<rect x="${i * 20 + 2}" y="${(80 - h).toFixed(1)}" width="16" height="${h.toFixed(1)}" rx="1.5" fill="currentColor"/>${s.ship.errors[i] ? `<rect class="err" x="${i * 20 + 2}" y="82" width="16" height="${((s.ship.errors[i] / worst) * 6).toFixed(1)}"/>` : ""}`;
       }).join("")}</svg>
-      <div class="row between tiny quiet num"><span>19 Nov</span><span>2 Dec</span></div>
+      <div class="row between tiny quiet num"><span>${daysAgo(s, s.traffic.length - 1)}</span><span>${daysAgo(s, 0)}</span></div>
       <div class="well ship-log" role="log" aria-label="Latest requests">${s.ship.logs.map(([at, verb, path, status, ms]) => `<span class="quiet">${at}</span><span>${verb}</span><span class="clip">${esc(path)}</span><span class="${status >= 400 ? "tone-fail" : ""}">${status}</span><span class="r quiet">${ms} ms</span>`).join("")}</div>
     </section>`;
   };
@@ -155,7 +164,7 @@
   const preview = (s, e) => {
     const p = promotion(s, e);
     const production = s.envs[0];
-    const steps = [
+    const stages = [
       ["Preview", e.state, e.version],
       ["Checks", p.run ? p.run.state : "off", p.run ? p.run.id : ""],
       ["Approval", p.live ? "ok" : p.checked ? "wait" : "off", p.live || !p.checked ? "" : s.me.name],
@@ -168,15 +177,14 @@
           <a class="btn sm" href="#chat" data-act="open-thread" data-id="${p.thread.id}">${ui.icon("chat", 14)}<span>Thread</span></a>
           ${p.live ? "" : p.checked ? deployButton(s, e, "sm") : ui.btn("Deploy to production", null, { kind: "primary", size: "sm", icon: "shield", disabled: true })}</div></div>
       ${ui.cmd(`https://${e.url}`)}
-      <ol class="steps ship-steps" aria-label="From preview to production">${steps.map(([label, state, note]) => `<li class="step ${state}"><strong class="small">${label}</strong><span class="tiny quiet clip">${esc(note)}</span></li>`).join("")}</ol>
-      <div class="row small quiet">${ui.meter(e.expiresDays, 7, "", "Days before this preview is deleted")}<span class="nowrap">${e.expiresDays} days left</span></div>
+      ${steps("From preview to production", stages)}
     </section>`;
   };
 
   const hosting = (s) => {
     const e = s.envs.find((x) => x.id === s.ui.env) || s.envs[0];
     return `<div class="grid">${s.envs.map((x) => envCard(s, x)).join("")}</div>
-      ${e.id === "production" ? `${map(s)}<div class="split"><div class="stack" style="gap:1rem">${versions(s)}${requests(s)}</div><div class="stack" style="gap:1rem">${domains(s)}${secrets(s)}</div></div>` : preview(s, e)}`;
+      ${e.id === "production" ? `${versions(s)}${map(s)}<div class="split">${requests(s)}<div class="stack" style="gap:1rem">${domains(s)}${secrets(s)}</div></div>` : preview(s, e)}`;
   };
 
   const SHAPES = {
@@ -196,13 +204,12 @@
     const landed = builds.find((b) => b.state === "ok");
     const review = builds.find((b) => b.review);
     const done = t.needs.filter((n) => n[1]).length;
-    const steps = [
+    return steps("From checklist to release", [
       ...(t.needs.length ? [["Checklist", done === t.needs.length ? "ok" : "wait", `${done} of ${t.needs.length}`]] : []),
       ["Build", running ? "run" : landed ? "ok" : "off", running ? `#${running.n} ${running.step}` : landed ? `#${landed.n}` : ""],
       [m.track, landed ? "ok" : "off", !landed ? "" : m.store ? `#${landed.n}` : m.track === "Production" ? s.envs[0].version : ""],
       ...(m.store ? [["Review", review ? "run" : "off", review ? `#${review.n}` : ""], [m.store, "off", ""]] : []),
-    ];
-    return `<ol class="steps ship-steps" aria-label="From checklist to release">${steps.map(([label, state, note]) => `<li class="step ${state}"><strong class="small">${esc(label)}</strong><span class="tiny quiet num">${esc(note)}</span></li>`).join("")}</ol>`;
+    ]);
   };
 
   const target = (s, t) => {
@@ -210,18 +217,18 @@
     const builds = buildsOf(s, t);
     const blocker = undone(t);
     const ready = builds.find((b) => b.state === "ok" && !b.review);
-    const reason = blocker ? `${blocker[0]} first` : "";
+    const built = FILE[t.id] && builds.find((b) => b.state === "ok");
     return `<section class="card stack loose" aria-label="${esc(t.name)}">
-      <div class="row between wrap"><div class="row">${ui.dot(t.state, t.status)}<h2>${esc(t.name)}</h2><span class="small quiet">${esc(t.status)}</span></div>
-        <div class="row wrap">${reason ? `<span class="small tone-warn">${esc(reason)}</span>` : ""}
-          ${ui.btn(TESTS[m.test], "ship-test", { size: "sm", icon: ICONS[m.test], data: { id: m.test } })}
+      <div class="row between wrap"><div class="row">${ui.dot(t.state, t.status)}<h2>${esc(t.name)}</h2></div>
+        <div class="row wrap">${ui.btn(TESTS[m.test], "ship-test", { size: "sm", icon: ICONS[m.test], data: { id: m.test } })}
           ${m.store && !builds.some((b) => b.review) ? ui.btn("Submit for review", "open-dialog", { size: "sm", icon: "shield", disabled: !!blocker || !ready, data: { name: "ship-submit", arg: ready ? ready.id : "" } }) : ""}
-          ${ui.btn("Build", "ship-build", { kind: "primary", size: "sm", icon: "play", disabled: !!blocker, data: { id: t.id } })}</div></div>
+          ${ui.btn("Build", "ship-build", { kind: blocker ? "" : "primary", size: "sm", icon: "play", disabled: !!blocker, data: { id: t.id } })}</div></div>
       ${pipeline(s, t)}
+      ${built ? ui.cmd(`https://${s.envs[0].url}/download/HarborBooking-${built.n}.${FILE[t.id]}`) : ""}
       <div class="${t.needs.length && builds.length ? "split even" : "stack"}">
-        ${t.needs.length ? `<ol class="card flush list" aria-label="Only you can do these">${t.needs.map(([text, ok], i) => `<li>${ok ? `<span class="tone-ok" role="img" aria-label="done">${ui.icon("check")}</span>` : `<span style="width:1rem;display:inline-flex;justify-content:center">${ui.dot("wait", "to do")}</span>`}<span class="grow">${esc(text)}</span>
-          ${ok ? "" : `${t.id === "windows" ? ui.btn("Ship unsigned", "ship-need", { size: "sm", kind: "ghost", data: { id: t.id, i, unsigned: 1 } }) : ""}${ui.btn("Do this", "ship-need", { size: "sm", icon: "arrow", data: { id: t.id, i } })}`}</li>`).join("")}</ol>` : ""}
-        ${builds.length ? `<div class="card flush list" aria-label="Builds">${builds.map((b) => `<div class="ship-build">${ui.dot(b.review ? "run" : b.state, b.review ? "in review" : b.state === "run" ? "building" : "built")}<strong class="num">${b.n}</strong><span class="clip">${esc(b.step)}</span>
+        ${t.needs.length ? `<ol class="card flush list" aria-label="Only you can do these">${t.needs.map((need, i) => { const [text, ok] = need; return `<li>${ok ? `<span class="tone-ok" role="img" aria-label="done">${ui.icon("check")}</span>` : `<span style="width:1rem;display:inline-flex;justify-content:center">${ui.dot("wait", "to do")}</span>`}<span class="grow">${esc(text)}</span>
+          ${ok ? "" : `${t.id === "windows" ? ui.btn("Ship unsigned", "ship-need", { size: "sm", kind: "ghost", data: { id: t.id, i, unsigned: 1 } }) : ""}${ui.btn(NEEDS[text].verb, "ship-need", { size: "sm", kind: need === blocker ? "primary" : "", icon: "arrow", data: { id: t.id, i } })}`}</li>`; }).join("")}</ol>` : ""}
+        ${builds.length ? `<div class="card flush list" aria-label="Builds">${builds.map((b) => `<div class="ship-build">${ui.dot(b.review ? "run" : b.state, b.review ? "in review" : { run: "building", ok: "built" }[b.state] || "stopped")}<strong class="num">${b.n}</strong><span class="clip">${esc(b.step)}</span>
           <span class="num small ship-secs" data-tick="build-secs-${b.id}">${ui.dur(b.secs)}</span><a class="mono small ship-where" href="#containers" data-go="containers">${esc(b.where)}</a><span data-tick="build-cost-${b.id}">${ui.money(b.costCents)}</span></div>`).join("")}</div>` : ""}
       </div>
     </section>`;
@@ -264,7 +271,9 @@
     const s = VC.state;
     const e = s.envs.find((x) => x.id === el.dataset.id);
     const v = nextVersion(s);
-    goLive(s, v, promotion(s, e).thread.title);
+    const { thread } = promotion(s, e);
+    if (thread.state !== "done") VC.act("merge-thread", { id: thread.id });
+    goLive(s, v, thread.title);
     s.ui.shipRolledBack = false;
     s.ui.dialog = null;
     VC.toast(`Deployed ${v} to production`);
@@ -319,20 +328,20 @@
   VC.dialog("ship-postgres", {
     title: "Add Postgres",
     render: (s) => {
-      const provider = Math.round(s.prices.find((p) => p.item.startsWith("Postgres")).provider * 100);
+      const provider = Math.round(POSTGRES.reduce((n, [item, used]) => n + s.prices.find((p) => p.item === item).provider * used, 0) * 100);
       const markup = Math.round(provider * s.billing.markup);
-      return `<div class="stack"><div class="row">${ui.icon("db", 20)}<span class="grow">0.5 vCPU, 1 GB</span></div>
-        <table class="table"><tbody><tr><td>Provider</td><td class="r">${ui.money(provider)}</td></tr><tr><td>+ ${Math.round(s.billing.markup * 100)}%</td><td class="r">${ui.money(markup)}</td></tr><tr class="sum"><td>Each month</td><td class="r">${ui.money(provider + markup)}</td></tr></tbody></table>
+      return `<div class="stack"><div class="row">${ui.icon("db", 20)}<span class="grow">Billed on measured CPU, memory and disk</span></div>
+        <table class="table"><tbody><tr><td>Provider</td><td class="r">${ui.money(provider)}</td></tr><tr><td>+ ${Math.round(s.billing.markup * 100)}%</td><td class="r">${ui.money(markup)}</td></tr><tr class="sum"><td>About, each month</td><td class="r">${ui.money(provider + markup)}</td></tr></tbody></table>
         <div class="row">${ui.btn("Add Postgres", "ship-postgres", { kind: "primary", data: { cents: provider + markup } })}${ui.btn("Cancel", "close-dialog")}</div></div>`;
     },
   });
   VC.on("ship-postgres", (el) => {
     const s = VC.state;
     const cents = Number(el.dataset.cents);
-    s.resources.push({ kind: "Database", what: "Postgres", detail: "0.5 vCPU, 1 GB", state: "ok", monthCents: cents, icon: "db" });
+    s.resources.push({ kind: "Database", what: "Postgres", detail: "measured use", state: "ok", monthCents: cents, icon: "db" });
     s.billing.fixed.push({ what: "Postgres, Harbor Booking", cents });
     s.ui.dialog = null;
-    VC.toast(`Postgres added, $${(cents / 100).toFixed(2)} a month`);
+    VC.toast(`Postgres added, about ${ui.usd(cents)} a month`);
   });
 
   const targetOf = (id) => VC.state.targets.find((t) => t.id === id);
@@ -342,7 +351,7 @@
     need[1] = true;
     if (el.dataset.unsigned) { t.unsigned = true; need[0] = "Ships unsigned"; }
     if (!undone(t) && t.state === "off") t.status = "Ready to build";
-    VC.toast(el.dataset.unsigned ? "Windows builds will ship unsigned" : DONE[need[0]] || `${need[0]} done`);
+    VC.toast(el.dataset.unsigned ? "Windows builds will ship unsigned" : NEEDS[need[0]].done);
   });
   VC.on("ship-build", (el) => {
     const s = VC.state;
@@ -378,7 +387,7 @@
     s.builds.forEach((b) => {
       if (b.state !== "run") return;
       b.secs += 1;
-      b.costCents += rateOf(b.where);
+      b.costCents += rateOf(s, b.where);
       VC.setText(`build-secs-${b.id}`, ui.dur(b.secs));
       VC.setText(`build-cost-${b.id}`, ui.money(b.costCents));
       if (!b.phases) return;
