@@ -2,7 +2,8 @@
 
 One cloud container's life: the box an agent, a check or a build works in.
 The owner never provisions one; a project gets them when work arrives and
-loses them when it stops. Times are whole seconds.
+loses them when it stops. The spare a project keeps warm for its next thread
+is in [Pool](./pool.md). Times are whole seconds.
 Why: [PRD, Containers](../product/prd.md#containers).
 
 ## Story: Start working in seconds
@@ -14,15 +15,16 @@ Why: [PRD, Containers](../product/prd.md#containers).
 ### A container is cold, provisioning, ready, busy, hibernated or destroyed
 
 It also knows whether its cache was restored, how long it has sat ready with
-nothing to do, how long it has slept, how many seconds were billed for it
-and how many runs it has taken. Its owner and the sweeper act on it.
+nothing to do, how long it has slept, how many seconds were billed for it,
+how many runs it has taken and whether the sweeper deleted it. Its owner and
+the sweeper act on it, each through events of their own.
 
 ```quint
 type Phase = Cold | Provisioning | Ready | Busy | Hibernated | Destroyed
-type Actor = Owner | Sweeper
-type Container = { phase: Phase, restored: bool, idle: int, asleep: int, billed: int, runs: int }
+type Container = { phase: Phase, restored: bool, idle: int, asleep: int, billed: int, runs: int, swept: bool }
 
-pure val initial: Container = { phase: Cold, restored: false, idle: 0, asleep: 0, billed: 0, runs: 0 }
+pure val initial: Container =
+  { phase: Cold, restored: false, idle: 0, asleep: 0, billed: 0, runs: 0, swept: false }
 ```
 
 ### A cold container is provisioned, and is ready once its cache is restored
@@ -52,10 +54,24 @@ pure def alwaysWorkingIsRestored(c: Container): bool =
   (c.phase == Ready or c.phase == Busy or c.phase == Hibernated) implies c.restored
 ```
 
-### A busy container has taken a run
+### A container being provisioned becomes ready
+
+Restoring is the platform's own step: it does not leave a container
+provisioning for ever.
 
 ```quint
-pure def alwaysBusyHasRun(c: Container): bool = c.phase == Busy implies c.runs > 0
+pure def leadsToReady(c: Container, later: Container): bool =
+  c.phase == Provisioning implies later.phase != Provisioning
+
+pure val fair_restore = "weak"
+```
+
+### A busy container has taken a run
+
+The number of runs a container has taken is never negative.
+
+```quint
+pure def alwaysBusyHasRun(c: Container): bool = c.runs >= 0 and (c.phase == Busy implies c.runs > 0)
 ```
 
 ### A container can take a second run without being provisioned again
@@ -104,6 +120,16 @@ pure def alwaysWithinLimits(c: Container): bool =
   0 <= c.idle and c.idle <= idleLimit and 0 <= c.asleep and c.asleep <= retention
 ```
 
+### An idle container is never billed past the idle limit
+
+Whatever happens to a ready container, the seconds billed for it grow by no
+more than what is left of its idle limit.
+
+```quint
+pure def stepIdleBilledToTheLimit(before: Container, after: Container): bool =
+  before.phase == Ready implies after.billed - before.billed <= idleLimit - before.idle
+```
+
 ### Nothing is billed for a container that is not awake
 
 ```quint
@@ -117,7 +143,7 @@ pure def stepOnlyAwakeIsBilled(before: Container, after: Container): bool =
 
 ```quint
 pure def stepBilledOnlyGrows(before: Container, after: Container): bool = after.billed >= before.billed
-pure def alwaysBilledIsNotNegative(c: Container): bool = c.billed >= 0 and c.runs >= 0
+pure def alwaysBilledIsNotNegative(c: Container): bool = c.billed >= 0
 ```
 
 ## Story: Clean up after me
@@ -127,24 +153,32 @@ pure def alwaysBilledIsNotNegative(c: Container): bool = c.billed >= 0 and c.run
 
 ### The owner can hibernate a ready container at any time; the sweeper only at the idle limit
 
-Waking brings it back ready, with its cache, and starts its idle time again.
+`hibernate` is the owner's event and `sleepIdle` the sweeper's. Waking brings
+the container back ready, with its cache, and starts its idle time and its
+sleep again.
 
 ```quint
-pure def canHibernate(c: Container, by: Actor): bool =
-  c.phase == Ready and (by == Owner or c.idle >= idleLimit)
-pure def hibernate(c: Container, by: Actor): Container = { ...c, phase: Hibernated, asleep: 0 }
+pure def canHibernate(c: Container): bool = c.phase == Ready
+pure def hibernate(c: Container): Container = { ...c, phase: Hibernated, asleep: 0 }
+
+pure def canSleepIdle(c: Container): bool = c.phase == Ready and c.idle >= idleLimit
+pure def sleepIdle(c: Container): Container = { ...c, phase: Hibernated, asleep: 0 }
 
 pure def canWake(c: Container): bool = c.phase == Hibernated
-pure def wake(c: Container): Container = { ...c, phase: Ready, idle: 0 }
+pure def wake(c: Container): Container = { ...c, phase: Ready, idle: 0, asleep: 0 }
 ```
 
 ### The owner can destroy a container that is not busy; the sweeper only one that has slept through the retention
 
+`destroy` is the owner's event and `sweep` the sweeper's, which records that
+the sweeper deleted the container.
+
 ```quint
-pure def canDestroy(c: Container, by: Actor): bool =
-  c.phase != Destroyed and c.phase != Busy and
-  (by == Owner or (c.phase == Hibernated and c.asleep >= retention))
-pure def destroy(c: Container, by: Actor): Container = { ...c, phase: Destroyed }
+pure def canDestroy(c: Container): bool = c.phase != Destroyed and c.phase != Busy
+pure def destroy(c: Container): Container = { ...c, phase: Destroyed }
+
+pure def canSweep(c: Container): bool = c.phase == Hibernated and c.asleep >= retention
+pure def sweep(c: Container): Container = { ...c, phase: Destroyed, swept: true }
 ```
 
 ### A run is never hibernated or destroyed under the agent doing it
@@ -157,17 +191,49 @@ pure def stepBusyIsNotInterrupted(before: Container, after: Container): bool =
 ### A container at its idle limit is put to sleep
 
 The sweeper does not leave it ready: the next thing that happens to it is a
-run, sleep or its end.
+run, sleep or its end. The owner need do nothing.
 
 ```quint
 pure def leadsToReclaimed(c: Container, later: Container): bool =
   (c.phase == Ready and c.idle >= idleLimit) implies (later.phase != Ready or later.idle < idleLimit)
 
-pure val fair_hibernate = "weak"
+pure val fair_sleepIdle = "weak"
+```
+
+### A container that has slept through the retention is deleted
+
+The sweeper does not leave it asleep: unless its owner wakes it or destroys
+it first, the sweeper deletes it.
+
+```quint
+pure def leadsToSwept(c: Container, later: Container): bool =
+  (c.phase == Hibernated and c.asleep >= retention) implies later.phase != Hibernated
+
+pure val fair_sweep = "weak"
+```
+
+### Only a container that has slept through the retention is swept
+
+A container the sweeper deleted is destroyed, and had slept the whole
+retention when it was.
+
+```quint
+pure def alwaysSweptSleptThrough(c: Container): bool =
+  c.swept implies (c.phase == Destroyed and c.asleep >= retention)
+```
+
+### A container that is not asleep or destroyed carries no past sleep
+
+So the retention counts one unbroken sleep: a container that was woken
+starts from nothing the next time it sleeps.
+
+```quint
+pure def alwaysOnlySleepersHaveSlept(c: Container): bool =
+  (c.phase != Hibernated and c.phase != Destroyed) implies c.asleep == 0
 ```
 
 ### The sweeper can delete a container nobody came back to
 
 ```quint
-pure def sometimesSweptAway(c: Container): bool = c.phase == Destroyed and c.asleep >= retention
+pure def sometimesSweptAway(c: Container): bool = c.phase == Destroyed and c.swept
 ```

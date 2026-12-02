@@ -2,18 +2,19 @@
 
 One deal key and what it does to one organization's prices: a percent key or
 an unlimited key, issued by staff and redeemed by the organization. Money is
-whole cents. Why: [PRD, Deal keys](../product/prd.md#deal-keys).
+whole cents and time is whole days. Why: [PRD, Deal keys](../product/prd.md#deal-keys).
 
 ## Story: Redeem a key
 
 > As a builder with a deal key, I want to redeem it and see exactly what it
 > takes off, so that I know what I will pay before I use anything.
 
-### A key is a percent key or an unlimited key, with a state and uses left
+### A key is a percent key or an unlimited key, with a state, uses left and days left to its end date
 
 The organization either holds this key, holds some other key, or holds none.
-For it the model keeps how much of the allowance it used this month and what
-it has been charged so far. Staff and the customer act on the key.
+For it the model keeps what it used of the allowance and paid past it this
+month, and what it has been charged and the key has taken off so far. Staff
+and the customer act on the key.
 
 ```quint
 type Kind = Percent | Unlimited
@@ -21,21 +22,22 @@ type Status = Unissued | Active | Exhausted | Expired | Revoked
 type Terms = ListPrice | PercentOff | Waived
 type Actor = Staff | Customer
 type Deal = {
-  kind: Kind, percent: int, allowance: int, status: Status, usesLeft: int,
-  held: bool, holdsOther: bool, used: int, charged: int
+  kind: Kind, percent: int, allowance: int, status: Status, usesLeft: int, daysLeft: int,
+  held: bool, holdsOther: bool, used: int, pastAllowance: int, charged: int, saved: int
 }
 
 pure val initial: Deal = {
-  kind: Percent, percent: 0, allowance: 0, status: Unissued, usesLeft: 0,
-  held: false, holdsOther: false, used: 0, charged: 0
+  kind: Percent, percent: 0, allowance: 0, status: Unissued, usesLeft: 0, daysLeft: 0,
+  held: false, holdsOther: false, used: 0, pastAllowance: 0, charged: 0, saved: 0
 }
 ```
 
 ### Without a key the plan is $15 and usage is the provider's price plus 20%
 
-A percentage of an amount is never less than nothing and never more than the
-amount. What an allowance covers of a charge is never more than the charge or
-the room left in it.
+The markup is rounded down to a whole cent, so $1.00 of usage costs $1.20. A
+percentage of an amount that is not negative is never less than nothing and
+never more than the amount. What an allowance covers of a charge is never
+more than the charge or the room left in it, when neither is negative.
 
 ```quint
 pure val planPrice = 1500
@@ -51,10 +53,7 @@ pure def share(amount: int, percent: int): int = atLeast(0, atMost(amount, amoun
 pure def covered(cost: int, room: int): int = atLeast(0, atMost(cost, room))
 
 pure def planFee(terms: Terms, percent: int): int =
-  if (terms == Waived) 0
-  else if (terms == PercentOff) planPrice - share(planPrice, percent)
-  else planPrice
-
+  if (terms == Waived) 0 else if (terms == PercentOff) planPrice - share(planPrice, percent) else planPrice
 pure def usagePrice(cost: int, terms: Terms, percent: int, room: int): int =
   if (cost <= 0) 0
   else if (terms == Waived) cost - covered(cost, room)
@@ -62,25 +61,31 @@ pure def usagePrice(cost: int, terms: Terms, percent: int, room: int): int =
   else cost + markupOn(cost)
 
 pure def lawListPriceIsCostPlusTwentyPercent(cost: int, percent: int, room: int): bool =
-  cost > 0 implies
-    (usagePrice(cost, ListPrice, percent, room) == cost + markupOn(cost) and
-     markupOn(cost) * 100 <= cost * markupPercent and planFee(ListPrice, percent) == planPrice)
+  val paid = usagePrice(cost, ListPrice, percent, room)
+  (cost > 0 implies (paid == cost + markupOn(cost) and paid * 100 <= cost * 120 and paid * 100 > cost * 120 - 100)) and
+  usagePrice(100, ListPrice, percent, room) == 120 and planFee(ListPrice, percent) == 1500
+pure def lawAShareStaysWithinTheAmount(amount: int, percent: int): bool =
+  amount >= 0 implies (0 <= share(amount, percent) and share(amount, percent) <= amount)
+pure def lawCoverStaysWithinChargeAndRoom(cost: int, room: int): bool =
+  (cost >= 0 and room >= 0) implies (0 <= covered(cost, room) and covered(cost, room) <= atMost(cost, room))
 ```
 
 ### A percent key takes its percentage off the plan fee and the markup, and never off what the provider charged
 
 The price with a percent key is never below the provider's and never above
-list price. A 100% key leaves the provider's price exactly.
+list price. What the key takes off usage is its percentage of the markup,
+rounded down to a whole cent. A 100% key leaves the provider's price exactly.
 
 ```quint
 pure def lawPercentKeyNeverDiscountsTheProvider(cost: int, percent: int, room: int): bool =
   val paid = usagePrice(cost, PercentOff, percent, room)
   cost > 0 implies (cost <= paid and paid <= cost + markupOn(cost))
-
+pure def lawPercentKeyTakesItsPercentOffTheMarkup(cost: int, percent: int, room: int): bool =
+  val off = cost + markupOn(cost) - usagePrice(cost, PercentOff, percent, room)
+  (cost > 0 and 1 <= percent and percent <= 100) implies
+    (off * 100 <= markupOn(cost) * percent and markupOn(cost) * percent < off * 100 + 100)
 pure def lawPercentKeyTakesItsPercentOffThePlan(percent: int): bool =
-  (1 <= percent and percent <= 100) implies
-    planFee(PercentOff, percent) * 100 == planPrice * (100 - percent)
-
+  (1 <= percent and percent <= 100) implies planFee(PercentOff, percent) * 100 == planPrice * (100 - percent)
 pure def lawAHundredPercentKeyLeavesTheProviderPrice(cost: int, room: int): bool =
   cost > 0 implies (usagePrice(cost, PercentOff, 100, room) == cost and planFee(PercentOff, 100) == 0)
 ```
@@ -88,7 +93,8 @@ pure def lawAHundredPercentKeyLeavesTheProviderPrice(cost: int, room: int): bool
 ### An unlimited key waives the plan fee and the markup and pays usage up to its allowance, and past it usage costs the provider's price exactly
 
 What the organization pays and what the allowance covers always add up to
-the provider's price: no markup is ever charged under this key.
+the provider's price: no markup is ever charged under this key. It pays for
+usage under the key only once this month's allowance is used up.
 
 ```quint
 pure def lawUnlimitedKeyWaivesFeeAndMarkup(cost: int, percent: int, room: int): bool =
@@ -96,6 +102,8 @@ pure def lawUnlimitedKeyWaivesFeeAndMarkup(cost: int, percent: int, room: int): 
   cost > 0 implies
     (planFee(Waived, percent) == 0 and paid + covered(cost, room) == cost and 0 <= paid and
      (room >= cost implies paid == 0) and (room <= 0 implies paid == cost))
+pure def alwaysPaysOnlyPastTheAllowance(d: Deal): bool =
+  d.pastAllowance >= 0 and (d.pastAllowance > 0 implies (d.used == d.allowance and d.allowance > 0))
 ```
 
 ### Redeeming needs an active key with uses left and an organization that holds no other key
@@ -108,10 +116,8 @@ pure def canRedeem(d: Deal, by: Actor): bool =
   by == Customer and d.status == Active and d.usesLeft > 0 and not(d.held) and not(d.holdsOther)
 pure def redeem(d: Deal, by: Actor): Deal =
   { ...d, held: true, usesLeft: d.usesLeft - 1, status: if (d.usesLeft == 1) Exhausted else Active }
-
 pure def canTakeOther(d: Deal, by: Actor): bool = by == Customer and not(d.held) and not(d.holdsOther)
 pure def takeOther(d: Deal, by: Actor): Deal = { ...d, holdsOther: true }
-
 pure def canGiveUp(d: Deal, by: Actor): bool = by == Customer and (d.held or d.holdsOther)
 pure def giveUp(d: Deal, by: Actor): Deal = { ...d, held: false, holdsOther: false }
 
@@ -120,43 +126,64 @@ pure def alwaysOneKeyAtATime(d: Deal): bool = not(d.held and d.holdsOther)
 
 ### A charge is priced by the key the organization holds, and its allowance is never overspent
 
-A key that is not held changes no price.
+A key that is not held changes no price: it takes nothing off a charge or
+the plan fee, and spends no allowance. A charge then adds the provider's
+price plus the markup; what some other key would take off is not modelled.
 
 ```quint
-pure def termsOf(d: Deal): Terms =
-  if (not(d.held)) ListPrice else if (d.kind == Percent) PercentOff else Waived
-
+pure def termsOf(d: Deal): Terms = if (not(d.held)) ListPrice else if (d.kind == Percent) PercentOff else Waived
 pure def canCharge(d: Deal, cost: int): bool = cost > 0
 pure def charge(d: Deal, cost: int): Deal =
   val room = d.allowance - d.used
   val terms = termsOf(d)
+  val paid = usagePrice(cost, terms, d.percent, room)
   { ...d, used: d.used + (if (terms == Waived) covered(cost, room) else 0),
-    charged: d.charged + usagePrice(cost, terms, d.percent, room) }
+    pastAllowance: d.pastAllowance + (if (terms == Waived) paid else 0),
+    charged: d.charged + paid, saved: d.saved + cost + markupOn(cost) - paid }
 
 pure def alwaysAllowanceIsNeverOverspent(d: Deal): bool =
-  0 <= d.used and d.used <= d.allowance and d.charged >= 0
+  0 <= d.used and d.used <= d.allowance and d.charged >= 0 and d.saved >= 0
+pure def stepOnlyAHeldKeyChangesAPrice(before: Deal, via: str, after: Deal): bool =
+  (after.saved != before.saved implies (before.held and (via == "charge" or via == "newMonth"))) and
+  (after.used > before.used implies (via == "charge" and before.held and before.kind == Unlimited))
+pure def lawAKeyNotHeldChangesNoPrice(d: Deal, cost: int): bool =
+  val after = charge(d, cost)
+  (cost > 0 and not(d.held)) implies
+    (after.charged == d.charged + cost + markupOn(cost) and after.used == d.used and after.saved == d.saved)
 ```
 
-### The allowance refills only with a new month
+### A new month charges the plan fee at the held key's price and refills the allowance, and nothing else refills it
 
-Giving a key up and redeeming it again does not.
+The fee is $15 with no key held, nothing under an unlimited key, and the
+discounted fee under a percent key. Giving a key up and redeeming it again
+refills nothing.
 
 ```quint
-pure def canNewMonth(d: Deal): bool = d.used > 0
-pure def newMonth(d: Deal): Deal = { ...d, used: 0 }
-
+pure def newMonth(d: Deal): Deal =
+  val fee = planFee(termsOf(d), d.percent)
+  { ...d, used: 0, pastAllowance: 0, charged: d.charged + fee, saved: d.saved + planPrice - fee }
 pure def stepAllowanceRefillsOnlyMonthly(before: Deal, via: str, after: Deal): bool =
   after.used < before.used implies via == "newMonth"
+pure def stepAMonthChargesThePlanFee(before: Deal, via: str, after: Deal): bool =
+  val fee = if (not(before.held)) 1500 else if (before.kind == Unlimited) 0 else planFee(PercentOff, before.percent)
+  via == "newMonth" implies (after.charged == before.charged + fee and after.used == 0)
 ```
 
 ### An organization can use up an unlimited key's allowance and go on at the provider's price
 
 ```quint
 pure def sometimesPastTheAllowance(d: Deal): bool =
-  d.held and d.kind == Unlimited and d.used == d.allowance and d.charged > 0
-
+  d.held and d.kind == Unlimited and d.used == d.allowance and d.pastAllowance > 0
 pure val eval_witness_sometimesPastTheAllowance =
-  (("issueUnlimited", 500, 1, Staff), ("redeem", Customer), ("charge", 2400, Customer))
+  (("issueUnlimited", 500, 1, 30, Staff), ("redeem", Customer), ("charge", 2400, Customer))
+```
+
+### An organization can redeem a percent key and be charged less under it
+
+```quint
+pure def sometimesPercentKeyInUse(d: Deal): bool = d.held and d.kind == Percent and d.saved > 0
+pure val eval_witness_sometimesPercentKeyInUse =
+  (("issuePercent", 50, 1, 30, Staff), ("redeem", Customer), ("charge", 500, Customer))
 ```
 
 ## Story: Issue and revoke keys
@@ -165,24 +192,23 @@ pure val eval_witness_sometimesPastTheAllowance =
 > uses and to revoke it later, so that a deal can end without touching
 > anything already billed.
 
-### Only staff issue a key: a percentage from 1 to 100 or a monthly allowance, with at least one use
+### Only staff issue a key: a percentage from 1 to 100 or a monthly allowance, with at least one use and an end date at least a day away
 
 A percent key carries no allowance, and neither does a key not yet issued.
 
 ```quint
 pure val allowanceValues = Set(0, 500, 5000)
 pure val usesValues = Set(0, 1, 2, 3)
+pure val daysValues = Set(0, 1, 7, 30)
 
-pure def canIssuePercent(d: Deal, percent: int, uses: int, by: Actor): bool =
-  by == Staff and d.status == Unissued and 1 <= percent and percent <= 100 and uses > 0
-pure def issuePercent(d: Deal, percent: int, uses: int, by: Actor): Deal =
-  { ...d, kind: Percent, percent: percent, allowance: 0, status: Active, usesLeft: uses }
-
-pure def canIssueUnlimited(d: Deal, allowance: int, uses: int, by: Actor): bool =
-  by == Staff and d.status == Unissued and allowance > 0 and uses > 0
-pure def issueUnlimited(d: Deal, allowance: int, uses: int, by: Actor): Deal =
-  { ...d, kind: Unlimited, percent: 0, allowance: allowance, status: Active, usesLeft: uses }
-
+pure def canIssuePercent(d: Deal, percent: int, uses: int, days: int, by: Actor): bool =
+  by == Staff and d.status == Unissued and 1 <= percent and percent <= 100 and uses > 0 and days > 0
+pure def issuePercent(d: Deal, percent: int, uses: int, days: int, by: Actor): Deal =
+  { ...d, kind: Percent, percent: percent, allowance: 0, status: Active, usesLeft: uses, daysLeft: days }
+pure def canIssueUnlimited(d: Deal, allowance: int, uses: int, days: int, by: Actor): bool =
+  by == Staff and d.status == Unissued and allowance > 0 and uses > 0 and days > 0
+pure def issueUnlimited(d: Deal, allowance: int, uses: int, days: int, by: Actor): Deal =
+  { ...d, kind: Unlimited, percent: 0, allowance: allowance, status: Active, usesLeft: uses, daysLeft: days }
 pure def alwaysIssuedKeyIsWellFormed(d: Deal): bool =
   if (d.status == Unissued) d.allowance == 0
   else if (d.kind == Percent) (1 <= d.percent and d.percent <= 100 and d.allowance == 0)
@@ -197,25 +223,47 @@ Other organizations redeem the same key, each taking one use.
 pure def canRedeemElsewhere(d: Deal): bool = d.status == Active and d.usesLeft > 0
 pure def redeemElsewhere(d: Deal): Deal =
   { ...d, usesLeft: d.usesLeft - 1, status: if (d.usesLeft == 1) Exhausted else Active }
-
 pure def alwaysUsesMatchState(d: Deal): bool =
-  d.usesLeft >= 0 and (d.status == Active implies d.usesLeft > 0) and
-  (d.status == Exhausted implies d.usesLeft == 0)
-
+  d.usesLeft >= 0 and (d.status == Active implies d.usesLeft > 0) and (d.status == Exhausted implies d.usesLeft == 0)
 pure def sometimesExhaustedElsewhere(d: Deal): bool = d.status == Exhausted and not(d.held)
 ```
 
 ### Only staff revoke a key, a key past its end date expires, and either way nobody holds it any more
 
+Days passing bring the end date nearer. The day it arrives the key expires
+in the same step. Time does not pass for a key that is not live.
+
 ```quint
-pure def canRevoke(d: Deal, by: Actor): bool = by == Staff and (d.status == Active or d.status == Exhausted)
+pure def live(d: Deal): bool = d.status == Active or d.status == Exhausted
+pure def canRevoke(d: Deal, by: Actor): bool = by == Staff and live(d)
 pure def revoke(d: Deal, by: Actor): Deal = { ...d, status: Revoked, held: false }
+pure def canElapse(d: Deal, days: int): bool = days > 0 and live(d)
+pure def elapse(d: Deal, days: int): Deal =
+  val left = d.daysLeft - atMost(days, d.daysLeft)
+  if (left > 0) { ...d, daysLeft: left } else { ...d, daysLeft: 0, status: Expired, held: false }
+pure def alwaysOnlyALiveKeyIsHeld(d: Deal): bool = d.held implies live(d)
+```
 
-pure def canExpire(d: Deal): bool = d.status == Active or d.status == Exhausted
-pure def expire(d: Deal): Deal = { ...d, status: Expired, held: false }
+### A key expires when its days run out and never sooner, and its end date never moves later
 
-pure def alwaysOnlyALiveKeyIsHeld(d: Deal): bool =
-  d.held implies (d.status == Active or d.status == Exhausted)
+No key is live past its end date, so none can be redeemed past it. Days
+short of the end date leave the key as it was with that many fewer left.
+
+```quint
+pure def alwaysALiveKeyHasDaysLeft(d: Deal): bool =
+  d.daysLeft >= 0 and (live(d) implies d.daysLeft > 0) and (d.status == Expired implies d.daysLeft == 0)
+pure def stepExpiresOnlyAtItsEndDate(before: Deal, via: str, after: Deal): bool =
+  ((after.status == Expired and before.status != Expired) implies via == "elapse") and
+  (before.status != Unissued implies after.daysLeft <= before.daysLeft)
+
+pure def lawDaysPassingExpireAKeyOnItsEndDate(d: Deal, days: int): bool =
+  val after = elapse(d, days)
+  (live(d) and d.daysLeft > 0 and days > 0) implies
+    (if (days < d.daysLeft) (after.status == d.status and after.held == d.held and after.daysLeft == d.daysLeft - days)
+     else (after.status == Expired and after.daysLeft == 0))
+pure def sometimesExpiredAfterUse(d: Deal): bool = d.status == Expired and d.saved > 0
+pure val eval_witness_sometimesExpiredAfterUse =
+  (("issuePercent", 50, 1, 7, Staff), ("redeem", Customer), ("charge", 500, Customer), ("elapse", 7, Customer))
 ```
 
 ### Revoking takes effect on the next charge, which is at list price
@@ -227,12 +275,13 @@ pure def alwaysDeadKeyChargesListPrice(d: Deal): bool =
 
 ### Revoking never reaches back: what was charged stays charged
 
-Only a charge changes what the organization has been charged, and only
-upwards.
+Only a usage charge or a month's plan fee changes what the organization has
+been charged, and only upwards. What a key took off is never added back.
 
 ```quint
 pure def stepRevokingNeverReachesBack(before: Deal, via: str, after: Deal): bool =
-  after.charged >= before.charged and (via != "charge" implies after.charged == before.charged)
+  after.charged >= before.charged and after.saved >= before.saved and
+  ((via != "charge" and via != "newMonth") implies after.charged == before.charged)
 ```
 
 ### A revoked or expired key stays that way, and uses never come back
@@ -248,7 +297,6 @@ pure def stepDeadKeysStayDead(before: Deal, after: Deal): bool =
 
 ```quint
 pure def sometimesRevokedAfterUse(d: Deal): bool = d.status == Revoked and d.used > 0 and not(d.held)
-
 pure val eval_witness_sometimesRevokedAfterUse =
-  (("issueUnlimited", 500, 1, Staff), ("redeem", Customer), ("charge", 100, Customer), ("revoke", Staff))
+  (("issueUnlimited", 500, 1, 30, Staff), ("redeem", Customer), ("charge", 100, Customer), ("revoke", Staff))
 ```

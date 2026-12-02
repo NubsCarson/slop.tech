@@ -24,16 +24,14 @@ pure def builtOn(target: Platform): Runner =
   if (target == Ios or target == MacOs) MacRunner
   else if (target == Windows) WindowsRunner
   else LinuxContainer
-
-pure def lawOnlyAppleTargetsBuildOnAMac(target: Platform): bool =
-  (builtOn(target) == MacRunner) iff (target == Ios or target == MacOs)
 ```
 
 ### Only the web targets ask nothing of the user
 
 iOS and Android each need the user's developer account and a first app
 record, macOS a Developer ID certificate, and Windows the user's choice of a
-signing identity or of shipping unsigned.
+signing identity or of shipping unsigned. What asks nothing is built in a
+Linux container, and what asks for one thing on a runner of its own system.
 
 ```quint
 pure def itemsFor(target: Platform): int =
@@ -41,16 +39,18 @@ pure def itemsFor(target: Platform): int =
   else if (target == Ios or target == Android) 2
   else 1
 
-pure def lawOnlyWebAsksNothing(target: Platform): bool =
-  (itemsFor(target) == 0) iff (target == Web or target == WebApp)
+pure def lawWhatAsksNothingIsBuiltInALinuxContainer(target: Platform): bool =
+  (itemsFor(target) == 0 implies builtOn(target) == LinuxContainer) and
+  (itemsFor(target) == 1 implies builtOn(target) != LinuxContainer)
 ```
 
 ### A store target starts with its checklist open, no signing key and no build
 
 It counts the checklist items left, and knows whether its signing key is
-present and released, its build, whether that build is on the test track,
-its submission and the approval for it, how many builds were submitted, and
-the device session: its idle seconds and the seconds billed.
+present and released, its build, how many builds were started and the number
+of the one on the test track (0 for none), that build's submission and its
+approval, how many builds were submitted, and the device session: its idle
+seconds, the seconds billed, the sessions opened and the recordings kept.
 
 ```quint
 type Actor = Owner | Agent
@@ -58,15 +58,15 @@ type Build = NotBuilt | Building | Signing | Built | Failed
 type Submission = NotSubmitted | AwaitingApproval | Submitted
 type Device = NoDevice | Live | Ended
 type StoreTarget = {
-  todo: int, hasKey: bool, build: Build, keyOut: bool, onTestTrack: bool,
+  todo: int, hasKey: bool, build: Build, keyOut: bool, started: int, tracked: int,
   submission: Submission, approved: bool, submissions: int,
-  device: Device, idle: int, billed: int
+  device: Device, idle: int, billed: int, opened: int, recordings: int
 }
 
 pure val initial: StoreTarget = {
-  todo: itemsFor(Ios), hasKey: false, build: NotBuilt, keyOut: false, onTestTrack: false,
+  todo: itemsFor(Ios), hasKey: false, build: NotBuilt, keyOut: false, started: 0, tracked: 0,
   submission: NotSubmitted, approved: false, submissions: 0,
-  device: NoDevice, idle: 0, billed: 0
+  device: NoDevice, idle: 0, billed: 0, opened: 0, recordings: 0
 }
 ```
 
@@ -88,16 +88,14 @@ pure def stepChecklistOnlyCountsDown(before: StoreTarget, after: StoreTarget): b
 
 ### A store build cannot start until the checklist is complete and a signing key is present
 
-So a target that has ever built has both. A new build replaces the last
-one: it leaves the test track, and a request or an approval to submit the
-old build is dropped with it.
+So a target that has ever built has both. One build runs at a time, and
+builds are numbered from 1 as they start.
 
 ```quint
 pure def underway(t: StoreTarget): bool = t.build == Building or t.build == Signing
 
 pure def canStartBuild(t: StoreTarget): bool = t.todo == 0 and t.hasKey and not(underway(t))
-pure def startBuild(t: StoreTarget): StoreTarget =
-  { ...t, build: Building, onTestTrack: false, submission: NotSubmitted, approved: false }
+pure def startBuild(t: StoreTarget): StoreTarget = { ...t, build: Building, started: t.started + 1 }
 
 pure def alwaysBuildHadWhatItNeeds(t: StoreTarget): bool =
   t.build != NotBuilt implies (t.todo == 0 and t.hasKey)
@@ -131,14 +129,41 @@ pure def alwaysKeyIsOutOnlyWhileSigning(t: StoreTarget): bool = t.keyOut iff (t.
 
 ### A build that signs goes to the test track, and no other build is there
 
+It replaces the build that was there, and starts with no request, approval
+or submission of its own. A build that has not signed is never on the track.
+
 ```quint
 pure def canFinishBuild(t: StoreTarget): bool = t.build == Signing
-pure def finishBuild(t: StoreTarget): StoreTarget = { ...t, build: Built, keyOut: false, onTestTrack: true }
+pure def finishBuild(t: StoreTarget): StoreTarget =
+  { ...t, build: Built, keyOut: false, tracked: t.started, submission: NotSubmitted, approved: false }
 
-pure def alwaysOnlyABuiltBuildIsOnTheTrack(t: StoreTarget): bool = t.onTestTrack iff (t.build == Built)
+pure def alwaysTheTrackHoldsTheLastBuildThatSigned(t: StoreTarget): bool =
+  0 <= t.tracked and t.tracked <= t.started and ((t.build == NotBuilt) iff (t.started == 0)) and
+  ((t.build == Built) iff (t.tracked == t.started and t.tracked > 0))
+```
+
+### A build that starts or fails leaves the test track as it was
+
+Only a build that signs changes what is on the track, and a build sent for
+store review stays sent until another takes its place there.
+
+```quint
+pure def stepOnlyABuildThatSignsChangesTheTrack(before: StoreTarget, after: StoreTarget): bool =
+  (after.tracked != before.tracked implies (before.build == Signing and after.build == Built)) and
+  (before.submission == Submitted implies (after.submission == Submitted or after.tracked != before.tracked))
+
+pure def sometimesFailedWithTheLastBuildStillThere(t: StoreTarget): bool =
+  t.build == Failed and t.tracked > 0 and t.submission == Submitted
+
+pure val eval_witness_sometimesFailedWithTheLastBuildStillThere = (
+  ("completeItem", Owner), ("completeItem", Owner), ("addKey", Owner), ("startBuild", Agent),
+  ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Owner),
+  ("submitForReview", Agent), ("startBuild", Agent), ("failBuild", Agent))
 ```
 
 ### A released key always comes back
+
+This assumes the signing step is not put off for ever: it finishes or fails.
 
 ```quint
 pure def leadsToKeyTakenBack(t: StoreTarget, later: StoreTarget): bool = t.keyOut implies not(later.keyOut)
@@ -152,7 +177,7 @@ Anyone on the project can ask to submit the build on the test track. Only
 the owner approves, once for each request, or declines.
 
 ```quint
-pure def canRequestReview(t: StoreTarget): bool = t.onTestTrack and t.submission == NotSubmitted
+pure def canRequestReview(t: StoreTarget): bool = t.tracked > 0 and t.submission == NotSubmitted
 pure def requestReview(t: StoreTarget): StoreTarget = { ...t, submission: AwaitingApproval }
 
 pure def canApproveReview(t: StoreTarget, by: Actor): bool =
@@ -175,8 +200,8 @@ pure val eval_witness_canDeclineReview = (
 
 ```quint
 pure def stepSubmissionUsesAnApproval(before: StoreTarget, after: StoreTarget): bool =
-  after.submissions >= before.submissions and
-  (after.submissions > before.submissions implies (before.approved and not(after.approved)))
+  after.submissions == before.submissions or
+  (after.submissions == before.submissions + 1 and before.approved and not(after.approved))
 ```
 
 ### An approval is only for the build that waits on the test track
@@ -184,7 +209,7 @@ pure def stepSubmissionUsesAnApproval(before: StoreTarget, after: StoreTarget): 
 ```quint
 pure def alwaysApprovalIsForTheWaitingBuild(t: StoreTarget): bool =
   (t.approved implies t.submission == AwaitingApproval) and
-  (t.submission != NotSubmitted implies t.onTestTrack) and t.submissions >= 0
+  (t.submission != NotSubmitted implies t.tracked > 0) and t.submissions >= 0
 ```
 
 ### A second build can be submitted, with a second approval
@@ -193,10 +218,9 @@ pure def alwaysApprovalIsForTheWaitingBuild(t: StoreTarget): bool =
 pure def sometimesSubmittedAgain(t: StoreTarget): bool = t.submission == Submitted and t.submissions >= 2
 
 pure val eval_witness_sometimesSubmittedAgain = (
-  ("completeItem", Owner), ("completeItem", Owner), ("addKey", Owner),
-  ("startBuild", Agent), ("beginSigning", Agent), ("finishBuild", Agent),
-  ("requestReview", Agent), ("approveReview", Owner), ("submitForReview", Agent),
-  ("startBuild", Agent), ("beginSigning", Agent), ("finishBuild", Agent),
+  ("completeItem", Owner), ("completeItem", Owner), ("addKey", Owner), ("startBuild", Agent),
+  ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Owner),
+  ("submitForReview", Agent), ("startBuild", Agent), ("beginSigning", Agent), ("finishBuild", Agent),
   ("requestReview", Agent), ("approveReview", Owner), ("submitForReview", Agent))
 ```
 
@@ -208,6 +232,11 @@ pure val eval_witness_sometimesSubmittedAgain = (
 
 ### Each target is tried on its own kind of device
 
+A browser for the targets that ask nothing, a simulator or an emulator for
+the two that ask for an account and an app record, a desktop for those that
+ask for one thing. The iOS Simulator needs a Mac, the Android emulator and
+the browser run on Linux, and a Windows build is tried on a desktop.
+
 ```quint
 type DeviceKind = Simulator | Emulator | Browser | Desktop
 
@@ -217,21 +246,28 @@ pure def triedOn(target: Platform): DeviceKind =
   else if (target == Web or target == WebApp) Browser
   else Desktop
 
-pure def lawPhoneTargetsAreTriedOnPhones(target: Platform): bool =
-  ((triedOn(target) == Simulator) iff (target == Ios)) and ((triedOn(target) == Emulator) iff (target == Android))
+pure def lawTheDeviceFollowsWhatTheTargetAsks(target: Platform): bool =
+  ((triedOn(target) == Browser) iff (itemsFor(target) == 0)) and
+  ((triedOn(target) == Desktop) iff (itemsFor(target) == 1)) and
+  ((triedOn(target) == Simulator or triedOn(target) == Emulator) iff (itemsFor(target) == 2))
+
+pure def lawADeviceRunsWhereItsTargetIsBuilt(target: Platform): bool =
+  (triedOn(target) == Simulator implies builtOn(target) == MacRunner) and
+  ((triedOn(target) == Emulator or triedOn(target) == Browser) implies builtOn(target) == LinuxContainer) and
+  (builtOn(target) == WindowsRunner implies triedOn(target) == Desktop)
 ```
 
 ### A run opens a session, using it starts its idle time again, and it ends when the run ends
 
 ```quint
 pure def canOpenDevice(t: StoreTarget): bool = t.device != Live
-pure def openDevice(t: StoreTarget): StoreTarget = { ...t, device: Live, idle: 0 }
+pure def openDevice(t: StoreTarget): StoreTarget = { ...t, device: Live, idle: 0, opened: t.opened + 1 }
 
 pure def canUseDevice(t: StoreTarget): bool = t.device == Live
 pure def useDevice(t: StoreTarget): StoreTarget = { ...t, idle: 0 }
 
 pure def canEndRun(t: StoreTarget): bool = t.device == Live
-pure def endRun(t: StoreTarget): StoreTarget = { ...t, device: Ended }
+pure def endRun(t: StoreTarget): StoreTarget = { ...t, device: Ended, recordings: t.recordings + 1 }
 ```
 
 ### Time passing bills a live session by the second, and closes it after 10 idle minutes
@@ -248,7 +284,8 @@ pure def canElapse(t: StoreTarget, seconds: int): bool = seconds > 0 and t.devic
 pure def elapse(t: StoreTarget, seconds: int): StoreTarget =
   val charged = atMost(seconds, idleLimit - t.idle)
   val total = t.idle + charged
-  if (total >= idleLimit) { ...t, device: Ended, idle: total, billed: t.billed + charged }
+  if (total >= idleLimit)
+    { ...t, device: Ended, idle: total, billed: t.billed + charged, recordings: t.recordings + 1 }
   else { ...t, idle: total, billed: t.billed + charged }
 ```
 
@@ -273,4 +310,22 @@ pure def stepOnlyALiveSessionIsBilled(before: StoreTarget, after: StoreTarget): 
 ```quint
 pure def sometimesEndedWithItsRun(t: StoreTarget): bool = t.device == Ended and t.idle < idleLimit and t.billed > 0
 pure def sometimesClosedAtTheIdleLimit(t: StoreTarget): bool = t.device == Ended and t.idle >= idleLimit
+```
+
+### Every session that ends leaves a recording
+
+The agent drives the device, so the recording is how the builder sees the
+app work. Sessions are counted as they open, and a session that ends, with
+its run or for idling, keeps its recording: there is one for every session
+opened, but for the one still live, and a recording is never lost.
+
+```quint
+pure def alwaysEveryEndedSessionIsRecorded(t: StoreTarget): bool =
+  t.recordings >= 0 and t.recordings == (if (t.device == Live) t.opened - 1 else t.opened)
+
+pure def stepARecordingIsNeverLost(before: StoreTarget, after: StoreTarget): bool =
+  after.recordings >= before.recordings
+
+pure def sometimesBothEndingsWereRecorded(t: StoreTarget): bool =
+  t.device == Ended and t.idle >= idleLimit and t.recordings >= 2
 ```

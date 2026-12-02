@@ -1,8 +1,8 @@
 # PRD and specs
 
-One link between a section of the PRD and a story that implements it. The
-PRD says why and the story says what; the link shows whether the two still
-agree, and which side has to catch up when they do not.
+One section of the PRD and the stories that implement it. The PRD says why
+and a story says what; each link shows whether the two still agree, and
+which side has to catch up when they do not. A story is known by its number.
 Why: [PRD, PRD and specs](../product/prd.md#prd-and-specs).
 
 ## Story: Edit the PRD and keep the specs in step
@@ -11,16 +11,22 @@ Why: [PRD, PRD and specs](../product/prd.md#prd-and-specs).
 > left behind, so that the specs never quietly disagree with the reason they
 > exist.
 
-### A link joins a PRD section and a story, and remembers the versions at which they last agreed
+### A section links to each story that implements it, and each link remembers the versions at which its two ends last agreed
 
-Each end exists or not, and has a version that counts its edits. The section
-links to the story and the story links back. A PRD starts with a section
-that has no story yet.
+The section is written or not, and has a version that counts its edits; so
+has each story. The section keeps the stories it links to, the stories that
+link back, and for each story the two versions, its own and the story's, at
+which they last agreed. A PRD starts with a section that has no story yet.
 
 ```quint
-type Link = { section: bool, story: bool, toStory: bool, toSection: bool, prdVersion: int, specVersion: int, prdAt: int, specAt: int }
+type Story = { specVersion: int, prdAt: int, specAt: int }
+type Section = { written: bool, prdVersion: int, stories: Set[int], toStories: Set[int], toSection: Set[int], versions: int -> Story }
 
-pure val initial: Link = { section: true, story: false, toStory: false, toSection: false, prdVersion: 1, specVersion: 0, prdAt: 0, specAt: 0 }
+pure val initial: Section = { written: true, prdVersion: 1, stories: Set(), toStories: Set(), toSection: Set(), versions: Map() }
+pure val unwritten: Story = { specVersion: 0, prdAt: 0, specAt: 0 }
+pure val idValues = Set(1, 2)
+
+pure def storyOf(id: int, s: Section): Story = s.versions.getOr(id, unwritten)
 ```
 
 ### A link is in step when both ends are at the versions they were reconciled at; otherwise the PRD is ahead, the spec is ahead, or both moved
@@ -28,93 +34,129 @@ pure val initial: Link = { section: true, story: false, toStory: false, toSectio
 ```quint
 type Standing = InStep | PrdAhead | SpecAhead | BothMoved
 
-pure def linked(l: Link): bool = l.toStory and l.toSection
-pure def prdMoved(l: Link): bool = l.prdVersion > l.prdAt
-pure def specMoved(l: Link): bool = l.specVersion > l.specAt
+pure def linked(s: Section, id: int): bool = s.toStories.contains(id) and s.toSection.contains(id)
+pure def prdMoved(s: Section, id: int): bool = s.prdVersion > storyOf(id, s).prdAt
+pure def specMoved(s: Section, id: int): bool = storyOf(id, s).specVersion > storyOf(id, s).specAt
 
-pure def standing(l: Link): Standing =
-  if (prdMoved(l) and specMoved(l)) BothMoved
-  else if (prdMoved(l)) PrdAhead
-  else if (specMoved(l)) SpecAhead
+pure def standing(s: Section, id: int): Standing =
+  if (prdMoved(s, id) and specMoved(s, id)) BothMoved
+  else if (prdMoved(s, id)) PrdAhead
+  else if (specMoved(s, id)) SpecAhead
   else InStep
 ```
 
 ### Editing a section or a story makes a new version of it, and versions only grow
 
 ```quint
-pure def canEditPrd(l: Link): bool = l.section
-pure def editPrd(l: Link): Link = { ...l, prdVersion: l.prdVersion + 1 }
+pure def canEditPrd(s: Section): bool = s.written
+pure def editPrd(s: Section): Section = { ...s, prdVersion: s.prdVersion + 1 }
 
-pure def canEditSpec(l: Link): bool = l.story
-pure def editSpec(l: Link): Link = { ...l, specVersion: l.specVersion + 1 }
+pure def canEditSpec(s: Section, id: int): bool = s.stories.contains(id)
+pure def editSpec(s: Section, id: int): Section =
+  { ...s, versions: s.versions.put(id, { ...storyOf(id, s), specVersion: storyOf(id, s).specVersion + 1 }) }
 
-pure def stepVersionsOnlyGrow(before: Link, after: Link): bool =
-  after.prdVersion >= before.prdVersion and after.specVersion >= before.specVersion
+pure def specGrew(before: Section, after: Section, id: int): bool = storyOf(id, after).specVersion > storyOf(id, before).specVersion
+
+pure def stepVersionsOnlyGrow(before: Section, after: Section): bool =
+  after.prdVersion >= before.prdVersion and before.stories.forall(id => storyOf(id, after).specVersion >= storyOf(id, before).specVersion)
 ```
 
-### Editing the PRD of a link in step marks it PRD ahead, and a spec change marks it spec ahead
+### The PRD's version starts at 1 and is never less
+
+Discovered by the proof: nothing else said so of a section with no story, and
+a story written from such a section would be reconciled below version 0.
 
 ```quint
-pure def stepPrdEditMarksPrdAhead(before: Link, after: Link): bool =
-  (linked(before) and linked(after) and standing(before) == InStep and after.prdVersion > before.prdVersion) implies
-    standing(after) == PrdAhead
+pure def alwaysPrdHasAVersion(s: Section): bool = s.prdVersion >= 1
+```
 
-pure def stepSpecChangeMarksSpecAhead(before: Link, after: Link): bool =
-  (linked(before) and linked(after) and standing(before) == InStep and after.specVersion > before.specVersion) implies
-    standing(after) == SpecAhead
+### Editing the PRD marks every link in step PRD ahead, and a spec change marks its link spec ahead
+
+```quint
+pure def stayedLinked(before: Section, after: Section, id: int): bool = linked(before, id) and linked(after, id)
+
+pure def stepPrdEditMarksPrdAhead(before: Section, after: Section): bool =
+  before.stories.forall(id => (stayedLinked(before, after, id) and standing(before, id) == InStep and after.prdVersion > before.prdVersion) implies
+    standing(after, id) == PrdAhead)
+
+pure def stepSpecChangeMarksSpecAhead(before: Section, after: Section): bool =
+  before.stories.forall(id => (stayedLinked(before, after, id) and standing(before, id) == InStep and specGrew(before, after, id)) implies
+    standing(after, id) == SpecAhead)
 ```
 
 ### A mark is cleared by bringing the other side up to date
 
 An agent or a person rewrites the side that is behind. That is a new version
-of it, and both ends are then recorded as reconciled where they stand. When
-both moved, either side may be the one rewritten.
+of it, and both ends of that link are then recorded as reconciled where they
+stand. When both moved, either side may be the one rewritten.
 
 ```quint
-pure def canCatchUpStory(l: Link): bool = linked(l) and prdMoved(l)
-pure def catchUpStory(l: Link): Link =
-  { ...l, specVersion: l.specVersion + 1, prdAt: l.prdVersion, specAt: l.specVersion + 1 }
+pure def canCatchUpStory(s: Section, id: int): bool = linked(s, id) and prdMoved(s, id)
+pure def catchUpStory(s: Section, id: int): Section =
+  val rewritten = storyOf(id, s).specVersion + 1
+  { ...s, versions: s.versions.put(id, { specVersion: rewritten, prdAt: s.prdVersion, specAt: rewritten }) }
 
-pure def canCatchUpPrd(l: Link): bool = linked(l) and specMoved(l)
-pure def catchUpPrd(l: Link): Link =
-  { ...l, prdVersion: l.prdVersion + 1, prdAt: l.prdVersion + 1, specAt: l.specVersion }
+pure def canCatchUpPrd(s: Section, id: int): bool = linked(s, id) and specMoved(s, id)
+pure def catchUpPrd(s: Section, id: int): Section =
+  val agreed = { ...storyOf(id, s), prdAt: s.prdVersion + 1, specAt: storyOf(id, s).specVersion }
+  { ...s, prdVersion: s.prdVersion + 1, versions: s.versions.put(id, agreed) }
 ```
 
-### A mark is never dismissed: a link comes back in step only when the side that was behind changes
+### A mark is never dismissed: it goes only when a side that was behind is rewritten
+
+The PRD stops being ahead of a story only when the story is rewritten or,
+when both moved, when the PRD is rewritten to agree with it; and the same
+the other way round. This holds whether or not the link is there through the
+step, so removing a section and writing it again dismisses nothing.
 
 ```quint
-pure def cleared(before: Link, after: Link): bool =
-  linked(before) and linked(after) and standing(before) != InStep and standing(after) == InStep
+pure def stepPrdAheadWaitsForARewrite(before: Section, after: Section): bool =
+  before.stories.forall(id => (prdMoved(before, id) and not(prdMoved(after, id))) implies
+    (specGrew(before, after, id) or (specMoved(before, id) and after.prdVersion > before.prdVersion)))
 
-pure def stepPrdAheadWaitsForTheStory(before: Link, after: Link): bool =
-  (cleared(before, after) and standing(before) == PrdAhead) implies after.specVersion > before.specVersion
-
-pure def stepSpecAheadWaitsForThePrd(before: Link, after: Link): bool =
-  (cleared(before, after) and standing(before) == SpecAhead) implies after.prdVersion > before.prdVersion
-
-pure def stepBothMovedWaitsForARewrite(before: Link, after: Link): bool =
-  (cleared(before, after) and standing(before) == BothMoved) implies
-    (after.prdVersion > before.prdVersion or after.specVersion > before.specVersion)
+pure def stepSpecAheadWaitsForARewrite(before: Section, after: Section): bool =
+  before.stories.forall(id => (specMoved(before, id) and not(specMoved(after, id))) implies
+    (after.prdVersion > before.prdVersion or (prdMoved(before, id) and specGrew(before, after, id))))
 ```
 
 ### Both ends are reconciled together, at versions they have reached
 
 ```quint
-pure def alwaysReconciledVersionsWereReached(l: Link): bool =
-  0 <= l.prdAt and l.prdAt <= l.prdVersion and 0 <= l.specAt and l.specAt <= l.specVersion
+pure def reconciledIn(before: Section, after: Section, id: int): bool =
+  storyOf(id, after).prdAt != storyOf(id, before).prdAt or storyOf(id, after).specAt != storyOf(id, before).specAt
 
-pure def stepReconciledTogether(before: Link, after: Link): bool =
-  (after.prdAt != before.prdAt or after.specAt != before.specAt) implies
-    (after.prdAt == after.prdVersion and after.specAt == after.specVersion)
+pure def alwaysReconciledVersionsWereReached(s: Section): bool =
+  s.stories.forall(id => 0 <= storyOf(id, s).prdAt and storyOf(id, s).prdAt <= s.prdVersion and
+    0 <= storyOf(id, s).specAt and storyOf(id, s).specAt <= storyOf(id, s).specVersion)
+
+pure def stepReconciledTogether(before: Section, after: Section): bool =
+  after.stories.forall(id => reconciledIn(before, after, id) implies
+    (storyOf(id, after).prdAt == after.prdVersion and storyOf(id, after).specAt == storyOf(id, after).specVersion))
 ```
 
-### Both sides can move before anyone reconciles them, and an edited link can come back in step
+### A new version of the PRD is ahead of every story but one it was rewritten to agree with
+
+The stories of a section share its text, so none stays quietly in step when
+that text changes for another. A new version of the PRD is ahead of every
+linked story, except a story that was ahead of it and that it was rewritten
+to catch up with. One step reconciles at most one link.
 
 ```quint
-pure def sometimesBothMoved(l: Link): bool = linked(l) and standing(l) == BothMoved
+pure def stepNewPrdVersionReachesEveryStory(before: Section, after: Section): bool =
+  after.prdVersion > before.prdVersion implies
+    after.stories.forall(id => (linked(after, id) and not(prdMoved(after, id))) implies (linked(before, id) and specMoved(before, id)))
 
-pure def sometimesBackInStep(l: Link): bool =
-  linked(l) and standing(l) == InStep and l.prdVersion >= 2 and l.specVersion >= 2
+pure def stepOneLinkIsReconciledAtATime(before: Section, after: Section): bool =
+  after.stories.forall(a => after.stories.forall(b => (reconciledIn(before, after, a) and reconciledIn(before, after, b)) implies a == b))
+```
+
+### Both sides can move before anyone reconciles them, an edited link can come back in step, and one story can be left behind while another is in step
+
+```quint
+pure def sometimesBothMoved(s: Section): bool = s.stories.exists(id => linked(s, id) and standing(s, id) == BothMoved)
+pure def sometimesBackInStep(s: Section): bool = s.stories.exists(id => linked(s, id) and standing(s, id) == InStep and s.prdVersion >= 2 and storyOf(id, s).specVersion >= 2)
+pure def sometimesOneStoryLeftBehind(s: Section): bool =
+  s.stories.exists(a => s.stories.exists(b => linked(s, a) and linked(s, b) and standing(s, a) == InStep and standing(s, b) == PrdAhead))
 ```
 
 ## Story: Follow a link both ways
@@ -123,72 +165,137 @@ pure def sometimesBackInStep(l: Link): bool =
 > that implements it and from a story back to its reason, so that I can see
 > why every rule exists and what every section has become.
 
-### A section links to its story exactly when the story links back, and a link has both its ends
+### A section links to a story exactly when the story links back, and a link has both its ends
 
 ```quint
-pure def alwaysLinkGoesBothWays(l: Link): bool = l.toStory == l.toSection
-pure def alwaysLinkHasBothEnds(l: Link): bool = l.toStory implies (l.section and l.story)
+pure def alwaysLinkGoesBothWays(s: Section): bool = s.toStories.subseteq(s.toSection) and s.toSection.subseteq(s.toStories)
+pure def alwaysLinkHasBothEnds(s: Section): bool = s.toStories.forall(id => s.written and s.stories.contains(id))
 ```
 
 ### A section with no story says so and offers to write one
 
-Writing the story from its section links the two.
+A section says it has no story when it links to none. While a section is
+written every story of it is linked, so one that says it has no story has
+none waiting either. Any story not yet written can be written from its
+section, at its first version, which links the two.
 
 ```quint
-pure def unlinked(l: Link): bool = l.section and not(l.toStory)
+pure def hasNoStory(s: Section): bool = s.written and s.toStories.size() == 0
+pure def canWriteStory(s: Section, id: int): bool = s.written and not(s.stories.contains(id))
+pure def writeStory(s: Section, id: int): Section =
+  { ...s, stories: s.stories.union(Set(id)), toStories: s.toStories.union(Set(id)), toSection: s.toSection.union(Set(id)),
+    versions: s.versions.put(id, { specVersion: 1, prdAt: s.prdVersion, specAt: 1 }) }
 
-pure def canWriteStory(l: Link): bool = l.section and not(l.story)
-pure def writeStory(l: Link): Link =
-  { ...l, story: true, toStory: true, toSection: true, specVersion: l.specVersion + 1, prdAt: l.prdVersion, specAt: l.specVersion + 1 }
-
-pure def alwaysUnlinkedSectionOffersTheStory(l: Link): bool = unlinked(l) implies canWriteStory(l)
+pure def alwaysWrittenSectionLinksItsStories(s: Section): bool = s.written implies s.stories.subseteq(s.toStories)
+pure def alwaysSectionWithNoStoryHasNoneWaiting(s: Section): bool = hasNoStory(s) implies s.stories.size() == 0
 ```
 
-### A new link starts in step
+### A story written from its section starts linked and in step
 
 ```quint
-pure def stepNewLinkStartsInStep(before: Link, after: Link): bool =
-  (not(linked(before)) and linked(after)) implies standing(after) == InStep
+pure def stepWrittenStoryStartsInStep(before: Section, after: Section): bool =
+  after.stories.forall(id => not(before.stories.contains(id)) implies (linked(after, id) and standing(after, id) == InStep))
 ```
 
-### Removing a story removes its link, and its section says again that it has no story
+### Removing a story removes its link and no other, and leaves its section as it was
+
+Every other story keeps its link and its versions, so the section says again
+that it has no story only when the one removed was its last.
 
 ```quint
-pure def canRemoveStory(l: Link): bool = l.story
-pure def removeStory(l: Link): Link = { ...l, story: false, toStory: false, toSection: false }
+pure def canRemoveStory(s: Section, id: int): bool = s.stories.contains(id)
+pure def removeStory(s: Section, id: int): Section =
+  { ...s, stories: s.stories.exclude(Set(id)), toStories: s.toStories.exclude(Set(id)), toSection: s.toSection.exclude(Set(id)) }
 
-pure def stepRemovedStoryTakesItsLink(before: Link, after: Link): bool =
-  (before.story and not(after.story)) implies (not(linked(after)) and (after.section implies unlinked(after)))
+pure def untouched(before: Section, after: Section, id: int): bool =
+  after.stories.contains(id) and after.toStories.contains(id) == before.toStories.contains(id) and storyOf(id, after) == storyOf(id, before)
+
+pure def stepRemovedStoryTakesOnlyItsLink(before: Section, after: Section): bool =
+  before.stories.forall(id => not(after.stories.contains(id)) implies
+    (not(after.toStories.contains(id)) and after.written == before.written and after.prdVersion == before.prdVersion and
+      before.stories.forall(other => other == id or untouched(before, after, other))))
 ```
 
-### Removing a section leaves its story, marked as having no reason
+### Removing a section leaves its stories, each marked as having no reason
+
+Each keeps its versions: removing a section reconciles nothing.
 
 ```quint
-pure def hasNoReason(l: Link): bool = l.story and not(l.toSection)
+pure def hasNoReason(s: Section, id: int): bool = s.stories.contains(id) and not(s.toSection.contains(id))
 
-pure def canRemoveSection(l: Link): bool = l.section
-pure def removeSection(l: Link): Link = { ...l, section: false, toStory: false, toSection: false }
+pure def canRemoveSection(s: Section): bool = s.written
+pure def removeSection(s: Section): Section = { ...s, written: false, toStories: Set(), toSection: Set() }
 
-pure def stepRemovedSectionLeavesItsStory(before: Link, after: Link): bool =
-  (before.section and not(after.section)) implies
-    (after.story == before.story and (after.story implies hasNoReason(after)))
+pure def stepRemovedSectionLeavesItsStories(before: Section, after: Section): bool =
+  (before.written and not(after.written)) implies before.stories.forall(id => hasNoReason(after, id) and storyOf(id, after) == storyOf(id, before))
 ```
 
 ### A story with no reason gets one when its section is written
 
-Writing a section that is missing makes a new version of the PRD. If a story
-is waiting for it, the two are linked, in step. Short of removing the story,
-nothing else takes the mark away.
+Writing a section that is missing makes a new version of the PRD. Every
+story waiting for it is linked again, PRD ahead: the section is new text no
+story has been brought up to, so a link comes back in step only when its
+story is caught up. Short of removing the story, nothing else gives a reason.
 
 ```quint
-pure def canWriteSection(l: Link): bool = not(l.section)
-pure def writeSection(l: Link): Link =
-  { ...l, section: true, toStory: l.story, toSection: l.story, prdVersion: l.prdVersion + 1, prdAt: l.prdVersion + 1, specAt: l.specVersion }
+pure def canWriteSection(s: Section): bool = not(s.written)
+pure def writeSection(s: Section): Section = { ...s, written: true, prdVersion: s.prdVersion + 1, toStories: s.stories, toSection: s.stories }
+
+pure def stepWrittenSectionLinksTheWaitingStories(before: Section, after: Section): bool =
+  before.stories.forall(id => (hasNoReason(before, id) and after.written and after.stories.contains(id)) implies (linked(after, id) and prdMoved(after, id)))
+
+pure def stepNoReasonWaitsForTheSection(before: Section, after: Section): bool =
+  before.stories.forall(id => (hasNoReason(before, id) and not(hasNoReason(after, id))) implies
+    (not(after.stories.contains(id)) or (not(before.written) and after.written and after.prdVersion > before.prdVersion)))
 ```
 
-### A story can outlive its section, and a section can lose its story
+### A story can outlive its section, a section can lose its story, and one story can go while another stays
 
 ```quint
-pure def sometimesStoryWithoutReason(l: Link): bool = hasNoReason(l)
-pure def sometimesSectionLostItsStory(l: Link): bool = unlinked(l) and l.specVersion >= 1
+pure def sometimesStoryWithoutReason(s: Section): bool = s.stories.exists(id => hasNoReason(s, id))
+pure def sometimesSectionLostItsStory(s: Section): bool = hasNoStory(s) and storyOf(1, s).specVersion >= 1
+pure def sometimesOneStoryGoneAnotherKept(s: Section): bool = linked(s, 2) and not(s.stories.contains(1)) and storyOf(1, s).specVersion >= 1
+```
+
+## Story: See whether each rule holds
+
+> As anyone reading a project's specs, I want one state beside each rule
+> (proved, simulated, failing or not yet checked), so that I know how far to
+> trust a rule without reading the log of a check.
+
+### Each rule shows one state: proved, simulated, failing or not yet checked
+
+A rule counts its edits and remembers which edit its last check read and
+what it found: the rule broken, holding on simulated traces, or holding by
+proof. A new rule is at its first edit, unchecked, so it is not yet checked.
+
+```quint
+type RuleState = Proved | Simulated | Failing | NotYetChecked
+type Found = Broken | HeldOnTraces | HeldByProof
+type Rule = { edits: int, checkedAt: int, found: Found }
+
+pure val ruleValues = Set({ edits: 1, checkedAt: 0, found: HeldByProof }, { edits: 1, checkedAt: 1, found: HeldByProof },
+  { edits: 2, checkedAt: 2, found: Broken }, { edits: 3, checkedAt: 3, found: HeldOnTraces })
+
+pure def ruleState(rule: Rule): RuleState =
+  if (rule.checkedAt < rule.edits) NotYetChecked
+  else if (rule.found == Broken) Failing
+  else if (rule.found == HeldByProof) Proved
+  else Simulated
+```
+
+### A new or edited rule is not yet checked, and a check shows what it found of the rule as it now reads
+
+Whatever the last check found, it found it of the old text. Only a proof of
+the rule as it now reads shows it proved.
+
+```quint
+pure def editRule(rule: Rule): Rule = { ...rule, edits: rule.edits + 1 }
+pure def checkRule(rule: Rule, found: Found): Rule = { ...rule, checkedAt: rule.edits, found: found }
+
+pure def lawNewRuleIsNotYetChecked(found: Found): bool = ruleState({ edits: 1, checkedAt: 0, found: found }) == NotYetChecked
+pure def lawEditedRuleIsNotYetChecked(rule: Rule): bool = rule.checkedAt <= rule.edits implies ruleState(editRule(rule)) == NotYetChecked
+pure def lawCheckShowsWhatItFound(rule: Rule, found: Found): bool =
+  ruleState(checkRule(rule, found)) == (if (found == Broken) Failing else if (found == HeldByProof) Proved else Simulated)
+pure def lawProvedTakesAProofOfTheRuleAsItReads(rule: Rule): bool = ruleState(rule) == Proved implies (rule.found == HeldByProof and rule.checkedAt >= rule.edits)
 ```

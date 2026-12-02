@@ -106,7 +106,8 @@ pure def dropTask(g: Goal, unblocks: int, by: Actor): Goal =
 ### A goal is done only when no task is left and the checks pass on the result
 
 When the checks fail the goal runs on: the chat adds a task to fix what
-they found.
+they found. A task can be added at any time while the goal runs, and it
+is ready at once.
 
 ```quint
 pure def canFinishGoal(g: Goal, passed: bool): bool =

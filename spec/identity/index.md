@@ -15,7 +15,8 @@ under watch with their role and what is running for them. Why:
 A member is someone with a seat: an Owner, Admin, Developer or Billing
 member. The watched person is an outsider until invited and removed after
 leaving; the counts include them while they are a member, and no count is
-negative. A reviewer comments without an account, so none is counted.
+negative. A reviewer comments without an account, so none is counted and
+the watched person is never one. Nobody goes back to being an outsider.
 Whoever acts is known by their role.
 
 ```quint
@@ -43,12 +44,19 @@ pure def headcount(role: Role, o: Org): int =
 pure def alwaysWatchedMemberIsCounted(o: Org): bool =
   o.admins >= 0 and o.developers >= 0 and o.billers >= 0 and
   (seated(o.watched) implies headcount(o.watched, o) >= 1)
+
+pure def alwaysWatchedIsNeverAReviewer(o: Org): bool = o.watched != Reviewer
+
+pure def stepNobodyBecomesAnOutsider(before: Org, after: Org): bool =
+  after.watched == Outsider implies before.watched == Outsider
 ```
 
 ### Each role may do what its row of the permission table says, and nothing else
 
 An Owner may do everything, and only an Owner deletes the organization. A
-Reviewer only comments. Someone who is not in the table may do nothing.
+Reviewer only comments. Someone who is not in the table may do nothing. Read
+this way an Admin approves production but does not build, preview or ask for
+it, and no member but an Owner comments as a reviewer does.
 
 ```quint
 pure def may(role: Role, permission: Permission): bool =
@@ -164,6 +172,9 @@ pure val eval_witness_sometimesEveryRoleFilled =
 > left behind.
 
 ### Only a member has sessions, containers and cloud boxes
+
+Any member may have them, whatever their role: the permission table does not
+decide what runs for a person.
 
 ```quint
 pure def running(resource: Resource, o: Org): int =
