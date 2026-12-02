@@ -1,0 +1,1992 @@
+{
+  "version": 1,
+  "specs": {
+    "spec/agents/index.md": {
+      "@document": [
+        "2219ce49ff93"
+      ],
+      "## Story: Bring my own subscriptions": [
+        "dc30442c50d1"
+      ],
+      "Story: Bring my own subscriptions / New work runs on my machine, in my cloud box or by a key, or it waits": [
+        "52ae3acdecc8",
+        "68356dd21b1a"
+      ],
+      "Story: Bring my own subscriptions / Only I sign in, on my machine or in my cloud box, and only I add a second account of the same vendor": [
+        "6eefb8ef50d9",
+        "a4ecb2fe972f",
+        "0e18d72ec4b7"
+      ],
+      "Story: Bring my own subscriptions / New work is on an account I am signed in to, or by the key": [
+        "e3b0c44298fc",
+        "2b886a6d2f5b",
+        "fd86df622acb"
+      ],
+      "Story: Bring my own subscriptions / VibeCloud never holds a subscription login": [
+        "20b3977a659d",
+        "640f59a93414",
+        "fd86df622acb"
+      ],
+      "Story: Bring my own subscriptions / The login goes when I sign out or when its box is deleted, and work falls back to the key": [
+        "faf4d2e51e91",
+        "b50c87bc653b",
+        "fd86df622acb"
+      ],
+      "Story: Bring my own subscriptions / A cloud box holds a vendor's login only while VibeCloud offers it under that vendor's terms": [
+        "f475262e5a74",
+        "44f68aabee75",
+        "dde7ce4134b7"
+      ],
+      "Story: Bring my own subscriptions / Work by a key spends up to a cap that only I set, and never past it": [
+        "e3b0c44298fc",
+        "3b5fbe92021c",
+        "0e18d72ec4b7"
+      ],
+      "Story: Bring my own subscriptions / I can work in my cloud box on my subscription, or by my key": [
+        "e3b0c44298fc",
+        "37e5b5aa1ed9",
+        "0e18d72ec4b7"
+      ],
+      "## Story: See my limits": [
+        "f306d2b3cf31"
+      ],
+      "Story: See my limits / Each account shows the percent of its window that is used, from 0 to 100": [
+        "14f8bf1b47b4",
+        "b0ce05a5249e",
+        "0e18d72ec4b7"
+      ],
+      "Story: See my limits / Only its owner starts a turn on an account, and only while its window has room": [
+        "ee2925112967",
+        "061d347f5304",
+        "22d5c0983b63"
+      ],
+      "Story: See my limits / VibeCloud never sends a prompt to hold or start a window": [
+        "e3b0c44298fc",
+        "b806f6dfc075",
+        "0e18d72ec4b7"
+      ],
+      "Story: See my limits / A reset empties the window": [
+        "0baf8a8e63cd",
+        "0150873d5243",
+        "22d5c0983b63"
+      ],
+      "## Story: Keep working when a limit hits": [
+        "6c73bfe5bdc6"
+      ],
+      "Story: Keep working when a limit hits / I choose the account new work uses, among those I am signed in to that have room": [
+        "e851572b145a",
+        "47767b047d8d",
+        "3070eeffb34d"
+      ],
+      "Story: Keep working when a limit hits / At a limit new work follows the order I set: another vendor with room and the key up to its cap, then the reset": [
+        "baa6d93329cd",
+        "c7a4f21bacba",
+        "b3b35eb0dc02"
+      ],
+      "Story: Keep working when a limit hits / Work waits only when no other vendor and no key has room": [
+        "4f313167d22f",
+        "8f7ad5b4c98e",
+        "ac451aeffaee"
+      ],
+      "Story: Keep working when a limit hits / A running turn is never moved": [
+        "e3b0c44298fc",
+        "ef52777fada5",
+        "0e18d72ec4b7"
+      ],
+      "Story: Keep working when a limit hits / Moving to my second account of the same vendor asks first, and each move uses up one yes": [
+        "073c8a422803",
+        "94061a6817c0",
+        "b3b35eb0dc02"
+      ],
+      "Story: Keep working when a limit hits / Waiting work resumes on my subscription once its window has room, and not before": [
+        "5e0760ba79ba",
+        "568df175b2ae",
+        "b3b35eb0dc02"
+      ],
+      "Story: Keep working when a limit hits / Work can move to the other vendor, fall back to the key, wait, or move to my second account": [
+        "2e31a5745b16",
+        "2e3499f8e3c9",
+        "ac451aeffaee"
+      ]
+    },
+    "spec/approvals/index.md": {
+      "@document": [
+        "85ecbff5250a"
+      ],
+      "## Story: Answer from anywhere": [
+        "a0bf0caa02a9"
+      ],
+      "Story: Answer from anywhere / A request is a question or an approval, and waits until it is settled": [
+        "32b61d900ddc",
+        "e1787bca1fea"
+      ],
+      "Story: Answer from anywhere / A channel is paired once, by the owner, from a signed-in session": [
+        "baaa197f452a",
+        "ba8df52f9332",
+        "1c4a516193c0"
+      ],
+      "Story: Answer from anywhere / An agent raises one question or one approval, and only an approval can be risky": [
+        "9e506faa1417",
+        "45b76e4dfe45",
+        "e4c4203defeb"
+      ],
+      "Story: Answer from anywhere / Nothing is sent to a channel that is not paired, and a pending request is sent as soon as it may be": [
+        "e3b0c44298fc",
+        "b1ede5a6d740",
+        "e4c4203defeb"
+      ],
+      "Story: Answer from anywhere / During quiet hours only an urgent request is sent, and the rest arrive when they end": [
+        "7cce566f47b6",
+        "2ed1d47e10a8",
+        "e4c4203defeb"
+      ],
+      "Story: Answer from anywhere / A question is answered by the owner's reply on a channel it was sent to, or in a session": [
+        "5f75e583c7de",
+        "deb90621a04e",
+        "e4c4203defeb"
+      ],
+      "Story: Answer from anywhere / A question can be answered from Telegram, and quiet hours can hold a request back": [
+        "e3b0c44298fc",
+        "56f5003aa93e",
+        "1c4a516193c0"
+      ],
+      "## Story: Step up for anything risky": [
+        "3d1328e631a4"
+      ],
+      "Story: Step up for anything risky / By default production deploys, store submissions, deletions, secret changes and any spend above $5 need approval": [
+        "2761d04555d3",
+        "199e1075401e",
+        "1c4a516193c0"
+      ],
+      "Story: Step up for anything risky / What needs approval is the owner's setting": [
+        "7bcbeb506e2d",
+        "66398b7dba44",
+        "1c4a516193c0"
+      ],
+      "Story: Step up for anything risky / Only the owner presents a passkey, on the approval page of a pending risky approval": [
+        "a630e9b3790e",
+        "ef9d4a8037fb",
+        "7e86e78fe7f3"
+      ],
+      "Story: Step up for anything risky / Only the owner gives or refuses an approval, and gives a risky one only in a session, after the passkey": [
+        "66dece208a13",
+        "cdc6d4cd61b3",
+        "b5f40e55487c"
+      ],
+      "Story: Step up for anything risky / A risky approval is never given by a text reply": [
+        "0ca29bc807a6",
+        "041d2a607c3f",
+        "8818f7c69de5"
+      ],
+      "Story: Step up for anything risky / An approval expires after 24 hours, and a question waits as long as it takes": [
+        "02ed47815908",
+        "fb0fd5953e4d",
+        "1c4a516193c0"
+      ],
+      "Story: Step up for anything risky / Once answered, given, refused or expired, a request is never settled again": [
+        "25787ca5c922",
+        "144590fcb581",
+        "1c4a516193c0"
+      ],
+      "Story: Step up for anything risky / An approval is for one action": [
+        "45a6b8e688a7",
+        "97d869c4bf41",
+        "1c4a516193c0"
+      ],
+      "Story: Step up for anything risky / A risky action can be done after a passkey, a plain approval given by a reply, and an unanswered one expires": [
+        "e3b0c44298fc",
+        "cc89c04ba4f2",
+        "7e86e78fe7f3"
+      ]
+    },
+    "spec/billing/prices.md": {
+      "@document": [
+        "0eb054367c0b"
+      ],
+      "## Arithmetic of a bill": [
+        "e3b0c44298fc"
+      ],
+      "Arithmetic of a bill / Usage costs what the provider charged plus 20%, rounded down to the cent": [
+        "a1352d46e62f",
+        "7f794126d208"
+      ],
+      "Arithmetic of a bill / A line of the bill is the provider's price and the markup apart, and never more than the wallet held": [
+        "9c79fa4d877f",
+        "319dcd349926",
+        "db03cdd2649f"
+      ],
+      "Arithmetic of a bill / An alert is due at 50%, 80% and 100% of a cap, and its level never falls as spend grows": [
+        "e3b0c44298fc",
+        "9f686a2208dd"
+      ]
+    },
+    "spec/billing/index.md": {
+      "@document": [
+        "0fffe68b2fa4"
+      ],
+      "## Story: Know what everything costs": [
+        "8c9ec402df03"
+      ],
+      "Story: Know what everything costs / A wallet holds prepaid money, trial credit, the month's spend and its cap": [
+        "1bbda3769e25",
+        "84c0d2a0a34a"
+      ],
+      "Story: Know what everything costs / A charge takes its price from trial credit first, then the plan's included usage, then the balance, and never more than the wallet holds": [
+        "d01f2b236ebe",
+        "c63617c5cd21",
+        "db0c984307b9"
+      ],
+      "Story: Know what everything costs / Inference on the user's own subscription or key is charged nothing": [
+        "f02e0e54f1dd",
+        "6931b49721b7",
+        "02e473e28098"
+      ],
+      "Story: Know what everything costs / The balance, the trial credit and the month's spend are never negative": [
+        "e3b0c44298fc",
+        "793f29e6b22c",
+        "54aaa915094c"
+      ],
+      "Story: Know what everything costs / The month's spend grows by exactly what charges took from the wallet": [
+        "5f9da8dfcf1d",
+        "507dd6f01cbc",
+        "02e473e28098"
+      ],
+      "Story: Know what everything costs / Each charge adds its line to the month's spend, and the month's markup is never more than 20% of the provider's price": [
+        "2fff76c4ce5c",
+        "b0ec191b6f8d",
+        "02e473e28098"
+      ],
+      "Story: Know what everything costs / A fixed fee is charged only after its price was shown and accepted": [
+        "8b57c1626600",
+        "e392b34722ac",
+        "02e473e28098"
+      ],
+      "Story: Know what everything costs / The plan is $15 a builder a month and includes $5 of usage for each, and reviewers are free": [
+        "8bbe7270e6e2",
+        "9929478f6e66",
+        "54aaa915094c"
+      ],
+      "## Story: Never be surprised by a bill": [
+        "c280be9c2dc8"
+      ],
+      "Story: Never be surprised by a bill / A top-up is at least $10": [
+        "e3b0c44298fc",
+        "54bbd0660831",
+        "02e473e28098"
+      ],
+      "Story: Never be surprised by a bill / Automatic top-up adds $25 when the wallet holds under $5, and only if it is turned on": [
+        "34ca4a016dc2",
+        "ae57c09bf31a",
+        "6a92a8adcd7f"
+      ],
+      "Story: Never be surprised by a bill / The balance goes down only by a charge or the plan, and up only by a top-up": [
+        "e3b0c44298fc",
+        "e6f8c252725e",
+        "54aaa915094c"
+      ],
+      "Story: Never be surprised by a bill / Every change to the money sets the pauses, production and the hours empty again from what the wallet then holds": [
+        "e3b0c44298fc",
+        "bd95822b3dd9",
+        "aa52ca265f2b"
+      ],
+      "Story: Never be surprised by a bill / Builds and previews are paused exactly when the month's spend has reached the cap or the wallet is empty": [
+        "550408314460",
+        "d661178ced58",
+        "02e473e28098"
+      ],
+      "Story: Never be surprised by a bill / A project's builds and previews are paused exactly when its own spend has reached its own cap, or everyone's are": [
+        "fd848c2b40f6",
+        "91f4050e6409",
+        "02e473e28098"
+      ],
+      "Story: Never be surprised by a bill / Production stays up until the wallet is empty and for 72 hours after, then stops": [
+        "e3b0c44298fc",
+        "cede524746cf",
+        "02e473e28098"
+      ],
+      "Story: Never be surprised by a bill / A warning is due when the wallet empties and each day after: three before production stops": [
+        "dabba69df440",
+        "c70528af0819",
+        "02e473e28098"
+      ],
+      "Story: Never be surprised by a bill / A new month clears the spend of the organization and the project, ends the month's plan and its included usage, and makes a paid fee due again": [
+        "55c9d3f44d62",
+        "5acc6190df21",
+        "02e473e28098"
+      ],
+      "Story: Never be surprised by a bill / Only raising a cap, topping up or a new month resumes builds, and only topping up restarts production": [
+        "e3b0c44298fc",
+        "429d24e34c51",
+        "ec5a702a499c"
+      ],
+      "Story: Never be surprised by a bill / Alerts go out at 50%, 80% and 100% of the cap, and never go quiet as spend grows": [
+        "d3beac528125",
+        "5248d07111b1",
+        "721089c13b12"
+      ],
+      "## Story: Try before paying": [
+        "568f9ada408c"
+      ],
+      "Story: Try before paying / A new organization starts with $5 of trial credit for 30 days, and nothing paid in": [
+        "ef1037dfd243",
+        "2dbc2913a017",
+        "9c5710c5f207"
+      ],
+      "Story: Try before paying / The trial stops when its credit reaches zero or on day 30, whichever comes first": [
+        "fd0b2cefd285",
+        "1dd376d93c2c",
+        "02e473e28098"
+      ],
+      "Story: Try before paying / The trial never holds more than $5 or lasts more than 30 days, and it only runs down": [
+        "e3b0c44298fc",
+        "afc999f74614",
+        "fef2c6aae88a"
+      ],
+      "Story: Try before paying / A builder can use the product on trial credit alone": [
+        "e3b0c44298fc",
+        "bddcf46352f1",
+        "54aaa915094c"
+      ]
+    },
+    "spec/builds/index.md": {
+      "@document": [
+        "f74b040b18fa"
+      ],
+      "## Story: Build for every screen": [
+        "ed9819959a51"
+      ],
+      "Story: Build for every screen / An app is built for the web, as an installable web app, and for iOS, Android, macOS and Windows": [
+        "398fc871a02c",
+        "5374ce251244"
+      ],
+      "Story: Build for every screen / Only the web targets ask nothing of the user": [
+        "a16cba6a2a41",
+        "93a45286344c",
+        "1f8922cad59c"
+      ],
+      "Story: Build for every screen / A store target starts with its checklist open, no signing key and no build": [
+        "5775d1a5722d",
+        "038bd4533e6c",
+        "abd896261530"
+      ],
+      "Story: Build for every screen / Only the owner ticks off a checklist item or adds the signing key": [
+        "fc00394ffe6c",
+        "854dfecebc77",
+        "6e713a45fbbe"
+      ],
+      "Story: Build for every screen / A store build cannot start until the checklist is complete and a signing key is present": [
+        "374b56917dad",
+        "1dcdc7047c5d",
+        "6e713a45fbbe"
+      ],
+      "Story: Build for every screen / A build can start once the owner has done their part": [
+        "e3b0c44298fc",
+        "0043f0206c05",
+        "6e713a45fbbe"
+      ],
+      "## Story: Reach the store": [
+        "94d5c30ef454"
+      ],
+      "Story: Reach the store / The signing key is released only to the step that signs, and taken back when that step ends": [
+        "0b43b96170ee",
+        "3c8e9d50a0bf",
+        "26b457d15407"
+      ],
+      "Story: Reach the store / A build that signs goes to the test track, and no other build is there": [
+        "78b330be3fc9",
+        "5001e20a3894",
+        "6e713a45fbbe"
+      ],
+      "Story: Reach the store / A build that starts or fails leaves the test track as it was": [
+        "8ccdd453643a",
+        "348e62542db6",
+        "6e713a45fbbe"
+      ],
+      "Story: Reach the store / A released key always comes back": [
+        "cc0d5ba1fba0",
+        "4241c0b465e5",
+        "6e713a45fbbe"
+      ],
+      "Story: Reach the store / Submitting for review waits for the owner's approval": [
+        "dd067db4689e",
+        "a5185d84dc24",
+        "6e713a45fbbe"
+      ],
+      "Story: Reach the store / Every submission uses up one approval": [
+        "e3b0c44298fc",
+        "6420824abd9e",
+        "6e713a45fbbe"
+      ],
+      "Story: Reach the store / An approval is only for the build that waits on the test track": [
+        "e3b0c44298fc",
+        "76fd79e27a58",
+        "6e713a45fbbe"
+      ],
+      "Story: Reach the store / A second build can be submitted, with a second approval": [
+        "e3b0c44298fc",
+        "5fb33ccfa497",
+        "6e713a45fbbe"
+      ],
+      "## Story: Try it on a device I don't own": [
+        "eff93e0a71d9"
+      ],
+      "Story: Try it on a device I don't own / Each target is tried on its own kind of device": [
+        "8c21c5a70d0e",
+        "9029cddcd9da",
+        "abd896261530"
+      ],
+      "Story: Try it on a device I don't own / A run opens a session, using it starts its idle time again, and it ends when the run ends": [
+        "e3b0c44298fc",
+        "dad85ddf24c8",
+        "6e713a45fbbe"
+      ],
+      "Story: Try it on a device I don't own / Time passing bills a live session by the second, and closes it after 10 idle minutes": [
+        "c26682d25e12",
+        "5f07d5c2bc10",
+        "6e713a45fbbe"
+      ],
+      "Story: Try it on a device I don't own / A live session has been idle for less than the limit": [
+        "e3b0c44298fc",
+        "e2d713f4ff64",
+        "39f03b8847aa"
+      ],
+      "Story: Try it on a device I don't own / Only a live session is billed, one second for each second it stayed open": [
+        "e3b0c44298fc",
+        "c9968383a482",
+        "6e713a45fbbe"
+      ],
+      "Story: Try it on a device I don't own / A session can end with its run, or be closed for idling": [
+        "e3b0c44298fc",
+        "bda0b57da257",
+        "39f03b8847aa"
+      ],
+      "Story: Try it on a device I don't own / Every session that ends leaves a recording": [
+        "3d4498ac05ea",
+        "8137d06453d7",
+        "39f03b8847aa"
+      ]
+    },
+    "spec/cache/index.md": {
+      "@document": [
+        "911c10ef9f5f"
+      ],
+      "## Story: Never install twice": [
+        "6e85f8344a48"
+      ],
+      "Story: Never install twice / An entry is absent, cached, expired or evicted": [
+        "f3f5ff531fcb",
+        "e5f0d4ae2837"
+      ],
+      "Story: Never install twice / An entry is stored under the hash of what produced it, and its content always matches that hash": [
+        "e3b0c44298fc",
+        "d28bb7dfca17",
+        "2baa018a3abc"
+      ],
+      "Story: Never install twice / What is cached is restored, not produced again": [
+        "5f912eea1528",
+        "225d7cf75a2e",
+        "2baa018a3abc"
+      ],
+      "Story: Never install twice / Only a cached entry is restored, and a restore counts as a use": [
+        "e3b0c44298fc",
+        "3577101d65ac",
+        "2baa018a3abc"
+      ],
+      "Story: Never install twice / An entry that exists was written, and its counts are never negative": [
+        "e3b0c44298fc",
+        "9e4e09ffe328",
+        "2baa018a3abc"
+      ],
+      "Story: Never install twice / One write can serve many restores": [
+        "e3b0c44298fc",
+        "faf07a7b7bdb",
+        "2baa018a3abc"
+      ],
+      "## Story: Keep my cache mine": [
+        "1595b1f01dd3"
+      ],
+      "Story: Keep my cache mine / VibeCloud itself writes only public packages and toolchains, and the organization's own runs write every kind": [
+        "2d6a8ce8a4cf",
+        "a0878cd0fac0",
+        "2baa018a3abc"
+      ],
+      "Story: Keep my cache mine / A writer stores an entry that is not cached, when its content matches its hash and it fits in the quota": [
+        "07e5514dc999",
+        "505309715ea7",
+        "42e10ca80ba0"
+      ],
+      "Story: Keep my cache mine / The organization restores its own entries, a check on a merged change only trusted ones, and another organization only shared ones": [
+        "0a5a0c28834b",
+        "6dea88c0d4a6",
+        "0fe07adafc65"
+      ],
+      "Story: Keep my cache mine / A shared entry is a public package or toolchain that VibeCloud fetched, and nothing else is shared": [
+        "e3b0c44298fc",
+        "c43b7c7b66bc",
+        "0fe07adafc65"
+      ],
+      "Story: Keep my cache mine / An entry another organization restored is shared": [
+        "e3b0c44298fc",
+        "08c527c3669c",
+        "2baa018a3abc"
+      ],
+      "Story: Keep my cache mine / A cached entry was written by someone allowed to write it": [
+        "9ee2fb47e4a1",
+        "d4cdeed54783",
+        "0fe07adafc65"
+      ],
+      "Story: Keep my cache mine / A trusted run's proof result is restored by a later check on a merged change": [
+        "e3b0c44298fc",
+        "3464647d08eb",
+        "2baa018a3abc"
+      ],
+      "Story: Keep my cache mine / An ordinary run's proof result is restored by a later ordinary run": [
+        "e3b0c44298fc",
+        "3d3fa90a8b0b",
+        "2baa018a3abc"
+      ],
+      "Story: Keep my cache mine / Another organization restores a toolchain VibeCloud fetched": [
+        "e3b0c44298fc",
+        "f0701d81f14c",
+        "2baa018a3abc"
+      ],
+      "## Story: Forget what nobody uses": [
+        "9396079c5efd"
+      ],
+      "Story: Forget what nobody uses / Build outputs and installed packages are kept 14 days unused, everything else 30": [
+        "e3b0c44298fc",
+        "cbb40c0e8148",
+        "2baa018a3abc"
+      ],
+      "Story: Forget what nobody uses / Days unused grow with time, for a cached entry, up to its limit": [
+        "e3b0c44298fc",
+        "1ea768bc163d",
+        "4f5e47746f86"
+      ],
+      "Story: Forget what nobody uses / Days unused are never negative and never pass the entry's limit": [
+        "e3b0c44298fc",
+        "ee9b5c7c8195",
+        "4f5e47746f86"
+      ],
+      "Story: Forget what nobody uses / Only the sweeper expires an entry, and only one unused to its limit": [
+        "e3b0c44298fc",
+        "8cb3056e3dee",
+        "4f5e47746f86"
+      ],
+      "Story: Forget what nobody uses / An entry unused to its limit is expired, unless it is restored or evicted first": [
+        "b455a39a465b",
+        "3b13e26ff577",
+        "4f5e47746f86"
+      ],
+      "Story: Forget what nobody uses / An organization holds at most 20 GB: making room for an entry evicts just enough": [
+        "7c16050ac091",
+        "e01b6904885d",
+        "2baa018a3abc"
+      ],
+      "Story: Forget what nobody uses / The sweeper evicts an entry only to make room, and only when no other entry has gone unused longer": [
+        "c2f5827dfbb4",
+        "4f841eccfe83",
+        "fefbee945b2a"
+      ],
+      "Story: Forget what nobody uses / The organization's other entries are stored and expired within the same quota": [
+        "bee26423da5c",
+        "4d3a4605a6bf",
+        "fefbee945b2a"
+      ],
+      "Story: Forget what nobody uses / A cached entry ends only by expiry at its limit or by an eviction that frees room": [
+        "e3b0c44298fc",
+        "288d9cfe857b",
+        "5e4ab1127381"
+      ],
+      "Story: Forget what nobody uses / The sweeper can forget an entry nobody restored": [
+        "e3b0c44298fc",
+        "c718820c2dbe",
+        "2baa018a3abc"
+      ],
+      "Story: Forget what nobody uses / An entry can be evicted for room before its limit": [
+        "e3b0c44298fc",
+        "4160d7075a38",
+        "4f5e47746f86"
+      ],
+      "Story: Forget what nobody uses / An organization can hold exactly its quota, this entry and others together": [
+        "e3b0c44298fc",
+        "1b6664474221",
+        "fefbee945b2a"
+      ],
+      "Story: Forget what nobody uses / An expired entry can be produced and cached again": [
+        "e3b0c44298fc",
+        "500d81ec1ad5",
+        "2baa018a3abc"
+      ]
+    },
+    "spec/chat/index.md": {
+      "@document": [
+        "386a186c24cb"
+      ],
+      "## Story: Talk to one chat per project": [
+        "4a5048428601"
+      ],
+      "Story: Talk to one chat per project / A thread is not started, working, waiting on me, ready for review or done": [
+        "88baadc923a0",
+        "6341b70efff7"
+      ],
+      "Story: Talk to one chat per project / The project chat or the person starts a thread, never an agent, and it starts working with one agent": [
+        "84c704637f66",
+        "31e949b0e23b",
+        "4fa5ff44b1e1"
+      ],
+      "Story: Talk to one chat per project / The person can steer a thread that is working or ready for review, and it goes back to work": [
+        "8016c6119761",
+        "6a8d2e80504d",
+        "4fa5ff44b1e1"
+      ],
+      "Story: Talk to one chat per project / A thread is handed in for review only when nothing it started is still running": [
+        "053145fd9bae",
+        "9b32e2932fc9",
+        "4fa5ff44b1e1"
+      ],
+      "Story: Talk to one chat per project / The person can close a thread without merging it, and everything under it stops": [
+        "96f96709f224",
+        "81b262f28cdc",
+        "4fa5ff44b1e1"
+      ],
+      "Story: Talk to one chat per project / A thread that is done stays done, and a started thread is never unstarted": [
+        "e3b0c44298fc",
+        "56d961f067ef",
+        "4fa5ff44b1e1"
+      ],
+      "Story: Talk to one chat per project / A thread the person steered can be handed in for review": [
+        "e3b0c44298fc",
+        "0ac30a9384ca",
+        "4fa5ff44b1e1"
+      ],
+      "## Story: See what is running": [
+        "0f1ca0e60256"
+      ],
+      "Story: See what is running / A thread has one agent at most": [
+        "ab11f499058e",
+        "1ad717884622",
+        "4fa5ff44b1e1"
+      ],
+      "Story: See what is running / The project chat puts an agent back on a working thread that has none": [
+        "e3b0c44298fc",
+        "925506c854b6",
+        "4fa5ff44b1e1"
+      ],
+      "Story: See what is running / Only the agent on a working thread starts sub-agents and commands": [
+        "e3b0c44298fc",
+        "eb26a6e72010",
+        "4fa5ff44b1e1"
+      ],
+      "Story: See what is running / Anything running can be stopped, and stopping the agent stops what it started": [
+        "94bfb20320a5",
+        "14b4925d23fd",
+        "4fa5ff44b1e1"
+      ],
+      "Story: See what is running / A sub-agent or a command runs only under an agent": [
+        "e3b0c44298fc",
+        "ce4ee45db13e",
+        "4fa5ff44b1e1"
+      ],
+      "Story: See what is running / Nothing runs under a thread that is not started, ready for review or done": [
+        "e3b0c44298fc",
+        "bc9ee28d0906",
+        "4fa5ff44b1e1"
+      ],
+      "Story: See what is running / What is running is never counted below zero": [
+        "abbfeb813c11",
+        "c0da8a895c50",
+        "4fa5ff44b1e1"
+      ],
+      "Story: See what is running / An agent, a sub-agent and a command can run under one thread at once": [
+        "e3b0c44298fc",
+        "37ff0777c584",
+        "4fa5ff44b1e1"
+      ],
+      "Story: See what is running / Everything under a working thread can be stopped while the thread stays open": [
+        "e3b0c44298fc",
+        "acfd8671f23f",
+        "4fa5ff44b1e1"
+      ],
+      "## Story: Decide what waits on me": [
+        "bf8ed43b4ca6"
+      ],
+      "Story: Decide what waits on me / A thread stops only for a question or an approval, and only the person's answer sends it back to work": [
+        "4d5d0046689b",
+        "6854af27b156",
+        "4fa5ff44b1e1"
+      ],
+      "Story: Decide what waits on me / A waiting thread leaves waiting only by the person's answer or by being closed": [
+        "e3b0c44298fc",
+        "3f3170d27d50",
+        "4fa5ff44b1e1"
+      ],
+      "Story: Decide what waits on me / A thread waits on the person exactly when it has a question or needs an approval": [
+        "e3b0c44298fc",
+        "4f87282aba58",
+        "4fa5ff44b1e1"
+      ],
+      "Story: Decide what waits on me / Checks pass only on work that was handed in": [
+        "56adb809b6b7",
+        "3ad422d57474",
+        "4fa5ff44b1e1"
+      ],
+      "Story: Decide what waits on me / Failing checks send a thread back to work, and an agent starts on it": [
+        "2037fa9c9860",
+        "a244aa2c3301",
+        "4fa5ff44b1e1"
+      ],
+      "Story: Decide what waits on me / A thread whose checks failed can be handed in again and pass them": [
+        "e3b0c44298fc",
+        "fca705926366",
+        "4fa5ff44b1e1"
+      ],
+      "Story: Decide what waits on me / Only the person turns auto-merge on or off": [
+        "e3b0c44298fc",
+        "39ef338dd5e4",
+        "4fa5ff44b1e1"
+      ],
+      "Story: Decide what waits on me / The person merges a thread that is ready for review; the project chat only with auto-merge on and checks passed": [
+        "e3b0c44298fc",
+        "2a96a3149ea5",
+        "4fa5ff44b1e1"
+      ],
+      "Story: Decide what waits on me / A thread is merged without the person only from review, with auto-merge on and checks passed": [
+        "e3b0c44298fc",
+        "22f76102d61b",
+        "4fa5ff44b1e1"
+      ],
+      "Story: Decide what waits on me / A merged thread is done, and one merged without the person had passing checks": [
+        "e3b0c44298fc",
+        "02e1a674cd8e",
+        "4fa5ff44b1e1"
+      ],
+      "Story: Decide what waits on me / A thread can wait on the person for an approval": [
+        "e3b0c44298fc",
+        "cbe6a75cacc6",
+        "4fa5ff44b1e1"
+      ],
+      "Story: Decide what waits on me / A thread whose checks pass can merge without the person once auto-merge is on": [
+        "e3b0c44298fc",
+        "3d144a742750",
+        "4fa5ff44b1e1"
+      ]
+    },
+    "spec/checks/index.md": {
+      "@document": [
+        "02c2d686cbb5"
+      ],
+      "## Story: Check every change": [
+        "ed6e1936f34d"
+      ],
+      "Story: Check every change / A run takes a push through ten stages in order, and is running, passed, failed or cancelled": [
+        "092c2d5ca13c",
+        "42cf22ab3193"
+      ],
+      "Story: Check every change / A stage runs only when every stage before it passed": [
+        "4f7cf7f07589",
+        "aee7d8d9aba8",
+        "354403d58e90"
+      ],
+      "Story: Check every change / A stage that fails ends the run where it stands": [
+        "2dae5b4380e0",
+        "afcc2ff0b08a",
+        "354403d58e90"
+      ],
+      "Story: Check every change / A run passes only when all ten stages passed": [
+        "e3b0c44298fc",
+        "b90891f7bcc9",
+        "354403d58e90"
+      ],
+      "Story: Check every change / The position only advances, one stage at a time, and never past the last stage": [
+        "e3b0c44298fc",
+        "0b2d558ee760",
+        "354403d58e90"
+      ],
+      "Story: Check every change / Every run ends: it passes, fails or is cancelled": [
+        "2ca6630271c0",
+        "33aa51e2cc7f",
+        "354403d58e90"
+      ],
+      "Story: Check every change / A run can pass all ten stages": [
+        "e3b0c44298fc",
+        "b65ed44a9237",
+        "354403d58e90"
+      ],
+      "Story: Check every change / A run can fail at its proofs, with the six stages before them passed": [
+        "e3b0c44298fc",
+        "d331e38d4600",
+        "354403d58e90"
+      ],
+      "Story: Check every change / A failed run is opened in its thread, at the stage that failed": [
+        "9bb68cb7dee5",
+        "61db5cf7d24a",
+        "354403d58e90"
+      ],
+      "Story: Check every change / Every failed run is opened in its thread": [
+        "c1ccfb9aabd6",
+        "a13ffb8dcfe3",
+        "354403d58e90"
+      ],
+      "Story: Check every change / A run that failed at its proofs can be opened there": [
+        "e3b0c44298fc",
+        "9c02443e7f7d",
+        "354403d58e90"
+      ],
+      "## Story: Stop paying for stale runs": [
+        "29d3747d7caa"
+      ],
+      "Story: Stop paying for stale runs / A newer push to the same branch cancels a run that is still running": [
+        "2f559033ab4c",
+        "50272456baf4",
+        "354403d58e90"
+      ],
+      "Story: Stop paying for stale runs / Only a cancelled run has a stage cut off": [
+        "e3b0c44298fc",
+        "fd4694bddb05",
+        "354403d58e90"
+      ],
+      "Story: Stop paying for stale runs / A stage whose inputs did not change is reused from the cache and bills nothing": [
+        "18ab250e6eb0",
+        "00bb93b760bb",
+        "354403d58e90"
+      ],
+      "Story: Stop paying for stale runs / Seconds are billed only for stages that really ran": [
+        "825c081c03b8",
+        "c2b31db09a48",
+        "354403d58e90"
+      ],
+      "Story: Stop paying for stale runs / What was billed is never taken back": [
+        "e3b0c44298fc",
+        "d5623bbe0211",
+        "354403d58e90"
+      ],
+      "Story: Stop paying for stale runs / A finished run never changes, except that a failed one is opened": [
+        "acfc9e541f04",
+        "fb14a3fa8a9a",
+        "354403d58e90"
+      ],
+      "Story: Stop paying for stale runs / Nothing happens to a passed or cancelled run": [
+        "b74b38c8c5ed",
+        "6d8fc2307f22",
+        "6b4f6bcb58c4"
+      ],
+      "Story: Stop paying for stale runs / A run can be cancelled part way, with stages still to run": [
+        "e3b0c44298fc",
+        "ac61c2f863c2",
+        "354403d58e90"
+      ],
+      "Story: Stop paying for stale runs / A cancel can cut a stage off, and can land before anything was billed": [
+        "e3b0c44298fc",
+        "7fa6fe5c8682",
+        "354403d58e90"
+      ],
+      "Story: Stop paying for stale runs / A run whose inputs did not change passes and bills nothing": [
+        "e3b0c44298fc",
+        "8eb3d0f30edc",
+        "354403d58e90"
+      ]
+    },
+    "spec/containers/index.md": {
+      "@document": [
+        "787153a4d7e2"
+      ],
+      "## Story: Start working in seconds": [
+        "36a9bffc79f3"
+      ],
+      "Story: Start working in seconds / A container is cold, provisioning, ready, busy, hibernated or destroyed": [
+        "9dcec281da02",
+        "f37e47dfbcb9"
+      ],
+      "Story: Start working in seconds / A cold container is provisioned, and is ready once its cache is restored": [
+        "e3b0c44298fc",
+        "044883c1ffb0",
+        "5d94dc719b3f"
+      ],
+      "Story: Start working in seconds / Only a ready container takes a run, and gives it back when the run ends": [
+        "e3b0c44298fc",
+        "e30f12abf444",
+        "5d94dc719b3f"
+      ],
+      "Story: Start working in seconds / A container that can work has its cache restored": [
+        "e3b0c44298fc",
+        "4ccfa8625649",
+        "5d94dc719b3f"
+      ],
+      "Story: Start working in seconds / A container being provisioned becomes ready": [
+        "1432a993808d",
+        "ee6986a0a784",
+        "5d94dc719b3f"
+      ],
+      "Story: Start working in seconds / A busy container has taken a run": [
+        "1405f5d918fb",
+        "e8d2086159ba",
+        "5d94dc719b3f"
+      ],
+      "Story: Start working in seconds / A container can take a second run without being provisioned again": [
+        "e3b0c44298fc",
+        "e4468fae12bb",
+        "5d94dc719b3f"
+      ],
+      "## Story: Pay only for seconds that work": [
+        "6a2f08739184"
+      ],
+      "Story: Pay only for seconds that work / An idle container is billed for at most ten minutes, and a sleeping one is kept for seven days": [
+        "e3b0c44298fc",
+        "90846a3c7a5b"
+      ],
+      "Story: Pay only for seconds that work / Time passing bills a busy container in full and an idle one up to the idle limit": [
+        "528acb7caabe",
+        "a99907531a46",
+        "7653aa52dc34"
+      ],
+      "Story: Pay only for seconds that work / Idle time never passes the idle limit, and sleep never passes the retention": [
+        "e3b0c44298fc",
+        "7fa9d1d2bb93",
+        "7653aa52dc34"
+      ],
+      "Story: Pay only for seconds that work / An idle container is never billed past the idle limit": [
+        "35b98e37df97",
+        "a12932ec6ae4",
+        "7653aa52dc34"
+      ],
+      "Story: Pay only for seconds that work / Nothing is billed for a container that is not awake": [
+        "e3b0c44298fc",
+        "45a9164a7aaa",
+        "5d94dc719b3f"
+      ],
+      "Story: Pay only for seconds that work / What was billed is never taken back, and never negative": [
+        "e3b0c44298fc",
+        "646868de09ac",
+        "5d94dc719b3f"
+      ],
+      "## Story: Clean up after me": [
+        "ceb4c279d227"
+      ],
+      "Story: Clean up after me / The owner can hibernate a ready container at any time; the sweeper only at the idle limit": [
+        "38b200143251",
+        "7a0a4d512b1c",
+        "7653aa52dc34"
+      ],
+      "Story: Clean up after me / The owner can destroy a container that is not busy; the sweeper only one that has slept through the retention": [
+        "065f770c6ab6",
+        "574a191c1132",
+        "7653aa52dc34"
+      ],
+      "Story: Clean up after me / A run is never hibernated or destroyed under the agent doing it": [
+        "e3b0c44298fc",
+        "c72939a89252",
+        "5d94dc719b3f"
+      ],
+      "Story: Clean up after me / A container at its idle limit is put to sleep": [
+        "e1b016e3b969",
+        "dd1892fecad1",
+        "7653aa52dc34"
+      ],
+      "Story: Clean up after me / A container that has slept through the retention is deleted": [
+        "5262caaa7564",
+        "9165ca268b69",
+        "7653aa52dc34"
+      ],
+      "Story: Clean up after me / Only a container that has slept through the retention is swept": [
+        "c76d22aa0bb7",
+        "2272e7ca52ad",
+        "7653aa52dc34"
+      ],
+      "Story: Clean up after me / A container that is not asleep or destroyed carries no past sleep": [
+        "96257b00aa72",
+        "edf3e4b9d8bd",
+        "5d94dc719b3f"
+      ],
+      "Story: Clean up after me / The sweeper can delete a container nobody came back to": [
+        "e3b0c44298fc",
+        "50e9478e2796",
+        "5d94dc719b3f"
+      ]
+    },
+    "spec/containers/pool.md": {
+      "@document": [
+        "3396dcaeef64"
+      ],
+      "## Story: Start working in seconds": [
+        "36a9bffc79f3"
+      ],
+      "Story: Start working in seconds / A project is active while it started a thread less than the idle limit ago": [
+        "d7cd4046e12d",
+        "eecb348a6e0d",
+        "85e3fe90b7b5"
+      ],
+      "Story: Start working in seconds / A thread that starts takes the spare when there is one": [
+        "602c4df04699",
+        "323f8f4763f7",
+        "a7bdb1cc3e5d"
+      ],
+      "Story: Start working in seconds / Only an active project with no spare is given one": [
+        "e3b0c44298fc",
+        "4343e93aa285",
+        "a7bdb1cc3e5d"
+      ],
+      "Story: Start working in seconds / A project never keeps more than one spare": [
+        "e3b0c44298fc",
+        "6b04614507d0",
+        "a7bdb1cc3e5d"
+      ],
+      "Story: Start working in seconds / An active project with no spare gets one": [
+        "a0bf52ffda9a",
+        "c7b4a2462507",
+        "a7bdb1cc3e5d"
+      ],
+      "Story: Start working in seconds / A thread can start on the spare": [
+        "e3b0c44298fc",
+        "1239f2a58ad3",
+        "a7bdb1cc3e5d"
+      ],
+      "## Story: Clean up after me": [
+        "ceb4c279d227"
+      ],
+      "Story: Clean up after me / Time passing counts how long the project has been quiet and the spare has waited": [
+        "310252563792",
+        "08118b148364",
+        "5d09db60e144"
+      ],
+      "Story: Clean up after me / The sweeper puts the spare to sleep only at the idle limit": [
+        "e3b0c44298fc",
+        "0613933b9374",
+        "a7bdb1cc3e5d"
+      ],
+      "Story: Clean up after me / A spare at its idle limit is put to sleep": [
+        "fb3e0762e687",
+        "a171783389b3",
+        "a7bdb1cc3e5d"
+      ],
+      "Story: Clean up after me / The waits never pass the idle limit, and only a spare waits": [
+        "e3b0c44298fc",
+        "8bc38178d1a8",
+        "a7bdb1cc3e5d"
+      ],
+      "Story: Clean up after me / The spare has waited no longer than the project has been quiet": [
+        "d71332db7065",
+        "d3e206dda18e",
+        "a7bdb1cc3e5d"
+      ],
+      "Story: Clean up after me / The spare leaves only for a thread, or once the project is no longer active": [
+        "e3b0c44298fc",
+        "031364f2b615",
+        "a7bdb1cc3e5d"
+      ],
+      "Story: Clean up after me / A project that went quiet can be left with nothing warm": [
+        "e3b0c44298fc",
+        "31ed93399924",
+        "a7bdb1cc3e5d"
+      ]
+    },
+    "spec/handoff/index.md": {
+      "@document": [
+        "bbe1383cba09"
+      ],
+      "## Story: Connect the agent I already use": [
+        "1e8dd5a77bab"
+      ],
+      "Story: Connect the agent I already use / A thread's work is signed out, showing a code or signed in, and is driven by nobody, my machine or the cloud": [
+        "c3712a91f93a",
+        "78912153f8c6"
+      ],
+      "Story: Connect the agent I already use / Sign-in from a terminal shows a device code, and only the person confirms it": [
+        "e3b0c44298fc",
+        "11f2901565db",
+        "0344d31e2e79"
+      ],
+      "Story: Connect the agent I already use / A code that is not confirmed expires and signs nobody in": [
+        "e3b0c44298fc",
+        "a8423ac3caad",
+        "0344d31e2e79"
+      ],
+      "Story: Connect the agent I already use / Nothing happens to a thread before sign-in": [
+        "e3b0c44298fc",
+        "e9bd0292cf5b",
+        "0344d31e2e79"
+      ],
+      "Story: Connect the agent I already use / Nothing that happens to a thread signs its owner out": [
+        "e3b0c44298fc",
+        "a9b2473de1b1",
+        "0344d31e2e79"
+      ],
+      "Story: Connect the agent I already use / Only the person signs a harness in to its vendor, on their machine or in their cloud box": [
+        "883e00656885",
+        "3cf3073eaef6",
+        "0344d31e2e79"
+      ],
+      "Story: Connect the agent I already use / The person puts a signed-in harness in charge of a thread that nobody drives": [
+        "d9ee862eeec9",
+        "b4ae8582c3b8",
+        "52e07c2e217b"
+      ],
+      "Story: Connect the agent I already use / A login goes when the person signs out or VibeCloud deletes the cloud box, and a thread it was driving waits for a driver": [
+        "83fd6fa2a800",
+        "0de8906ed9d5",
+        "52e07c2e217b"
+      ],
+      "Story: Connect the agent I already use / The agent on my machine can drive a thread": [
+        "e3b0c44298fc",
+        "9fff98bf6c54",
+        "0344d31e2e79"
+      ],
+      "Story: Connect the agent I already use / A heavy command the driving agent asks for runs in the project's container, wherever the agent is": [
+        "0780361ab16d",
+        "1a2eaa1d7f8f",
+        "0344d31e2e79"
+      ],
+      "## Story: Start on my machine, continue in the browser": [
+        "93c912a7fa06"
+      ],
+      "Story: Start on my machine, continue in the browser / Only the thread's one driver takes a turn or commits": [
+        "dc4f48f81845",
+        "b7dc2301a5a7",
+        "762e0ee7cc64"
+      ],
+      "Story: Start on my machine, continue in the browser / The harness on my machine, while signed in, says when its vendor has its own handoff to its own cloud": [
+        "e3b0c44298fc",
+        "872101812eef",
+        "0344d31e2e79"
+      ],
+      "Story: Start on my machine, continue in the browser / The person hands a thread to the other place, where they have already signed in or where the vendor's own handoff takes it": [
+        "0d1eb2236126",
+        "ef5c1fcdc4f7",
+        "52e07c2e217b"
+      ],
+      "Story: Start on my machine, continue in the browser / Where the vendor has its own handoff to its own cloud, a handoff from my machine to the cloud is the vendor's, and no other is": [
+        "90b8287fc687",
+        "38d18243bb8c",
+        "0344d31e2e79"
+      ],
+      "Story: Start on my machine, continue in the browser / A handoff carries the branch, the uncommitted changes and a note, and never a login": [
+        "a1ee1a2b96c3",
+        "69fbc424063a",
+        "0344d31e2e79"
+      ],
+      "Story: Start on my machine, continue in the browser / A thread has one history, which only grows, whoever drives it": [
+        "9e688e780a0a",
+        "172a91c21413",
+        "0344d31e2e79"
+      ],
+      "Story: Start on my machine, continue in the browser / The driver is a harness the person signed in where it runs, or one in the vendor's own cloud": [
+        "e3b0c44298fc",
+        "0ee36a8bf615",
+        "52e07c2e217b"
+      ],
+      "Story: Start on my machine, continue in the browser / A thread that has a driver is left without one only when the login it runs on goes": [
+        "8dcf1bfbe39f",
+        "af03e38b4898",
+        "52e07c2e217b"
+      ],
+      "Story: Start on my machine, continue in the browser / Work started on my machine continues in the cloud with its uncommitted changes": [
+        "e3b0c44298fc",
+        "d67800ff3b31",
+        "0344d31e2e79"
+      ],
+      "Story: Start on my machine, continue in the browser / Changes made on my machine can be committed from the cloud": [
+        "e3b0c44298fc",
+        "a9df47bb0225",
+        "0344d31e2e79"
+      ],
+      "Story: Start on my machine, continue in the browser / Work continued in the cloud comes back to my machine with its uncommitted changes": [
+        "e3b0c44298fc",
+        "454921e35462",
+        "0344d31e2e79"
+      ]
+    },
+    "spec/hosting/index.md": {
+      "@document": [
+        "8ff49062e302"
+      ],
+      "## Story: Preview every change": [
+        "9d189b57ede7"
+      ],
+      "Story: Preview every change / An app has a newest pushed version, a newest checked version, a production version and every version production has run": [
+        "9b4feb395580",
+        "c8b9e24d281c"
+      ],
+      "Story: Preview every change / Every push is a new version, and the newest push is deployed to the preview when its checks pass": [
+        "c27ffef0ade5",
+        "8647b7a3c8bc",
+        "95a30836b99b"
+      ],
+      "Story: Preview every change / Days since the last deploy are counted while the preview is live, up to seven": [
+        "0f5600caca5f",
+        "0319fbea3ff6",
+        "95a30836b99b"
+      ],
+      "Story: Preview every change / A preview expires seven days after its last deploy, and never sooner": [
+        "e3b0c44298fc",
+        "3f34678e573a",
+        "1822308ce09c"
+      ],
+      "Story: Preview every change / Deploying again revives the preview and starts its seven days again": [
+        "e3b0c44298fc",
+        "ff5a200ae8bd",
+        "95a30836b99b"
+      ],
+      "Story: Preview every change / An app has a preview exactly when one of its versions has passed its checks": [
+        "9aa2ac02f9b1",
+        "affb86d25199",
+        "95a30836b99b"
+      ],
+      "Story: Preview every change / A preview left seven days is expired": [
+        "9698f7b1735f",
+        "436c6c3557b8",
+        "1822308ce09c"
+      ],
+      "Story: Preview every change / A preview nobody deploys to expires": [
+        "e3b0c44298fc",
+        "64fb2fddd119",
+        "1822308ce09c"
+      ],
+      "## Story: Ship to production safely": [
+        "75292f58a610"
+      ],
+      "Story: Ship to production safely / An Owner, an Admin or a Developer asks for the checked version to go to production": [
+        "8a7d2ff18ac2",
+        "66f8fe8782a1",
+        "95a30836b99b"
+      ],
+      "Story: Ship to production safely / Only an Owner or an Admin approves a pending request": [
+        "e3b0c44298fc",
+        "247a957f21e4",
+        "0ab299224382"
+      ],
+      "Story: Ship to production safely / An Owner or an Admin can refuse a pending request, which can then be asked again": [
+        "e3b0c44298fc",
+        "6ac4625c2f4a",
+        "0ab299224382"
+      ],
+      "Story: Ship to production safely / An approval lasts one day": [
+        "9595e2d35c63",
+        "70ba3295dab4",
+        "95a30836b99b"
+      ],
+      "Story: Ship to production safely / Production takes the checked version once its approval is given": [
+        "445b962e6e43",
+        "7d1e5e332f8b",
+        "95a30836b99b"
+      ],
+      "Story: Ship to production safely / Nothing reaches production that has not passed checks and been approved by an Owner or Admin": [
+        "6ac128e35246",
+        "fe2dedfd5757",
+        "0ab299224382"
+      ],
+      "Story: Ship to production safely / An open approval is for a checked version newer than production, and a given one came from an Owner or Admin": [
+        "e3b0c44298fc",
+        "0dd448e8e985",
+        "0ab299224382"
+      ],
+      "Story: Ship to production safely / Production never runs a version newer than the checked one, nor the checked one a version that was not pushed": [
+        "e3b0c44298fc",
+        "36ac55f79d92",
+        "95a30836b99b"
+      ],
+      "Story: Ship to production safely / Every version production has run is a real version no newer than the checked one, and the one it runs now is among them": [
+        "e3b0c44298fc",
+        "72f3932f250a",
+        "95a30836b99b"
+      ],
+      "Story: Ship to production safely / Version numbers only grow": [
+        "27d86f0d68a2",
+        "fb6bcf2324c1",
+        "95a30836b99b"
+      ],
+      "Story: Ship to production safely / Production can run an approved version while a newer push is still unchecked": [
+        "e3b0c44298fc",
+        "914b13a0b8e3",
+        "95a30836b99b"
+      ],
+      "## Story: Take it back": [
+        "659bb35025e7"
+      ],
+      "Story: Take it back / Any earlier production version is restored in one step": [
+        "aaeb2fe87448",
+        "3f13225ffdf5",
+        "0ab299224382"
+      ],
+      "Story: Take it back / A rollback puts production on another version it has run, and only an Owner or Admin makes one": [
+        "e3b0c44298fc",
+        "ca3db33cda69",
+        "0ab299224382"
+      ],
+      "Story: Take it back / A rollback can be undone in one step": [
+        "f09de1d8b32a",
+        "7f4f5344a98a",
+        "95a30836b99b"
+      ],
+      "Story: Take it back / No version production has run is forgotten": [
+        "7efc50f0bc31",
+        "7d018b5dd908",
+        "95a30836b99b"
+      ],
+      "Story: Take it back / The production database takes migrations and writes once a version is live": [
+        "e3b0c44298fc",
+        "da9b8a5e46b9",
+        "95a30836b99b"
+      ],
+      "Story: Take it back / A code rollback never rolls back the database": [
+        "e3b0c44298fc",
+        "9b1561eb13a9",
+        "95a30836b99b"
+      ],
+      "Story: Take it back / The database is SQLite until Postgres is asked for, and the move keeps every change": [
+        "681f0dfa0880",
+        "b030fd87fb3d",
+        "95a30836b99b"
+      ],
+      "Story: Take it back / Data and rollbacks exist only once a version has shipped": [
+        "e3b0c44298fc",
+        "a19aec3ab874",
+        "95a30836b99b"
+      ],
+      "Story: Take it back / Production can be rolled back with the data written since kept": [
+        "e3b0c44298fc",
+        "73a8a8bb95fd",
+        "95a30836b99b"
+      ],
+      "Story: Take it back / After a rollback production can be more than one release behind the newest": [
+        "e29959f50674",
+        "7b50c7378d52",
+        "95a30836b99b"
+      ],
+      "## Story: Keep secrets in their environment": [
+        "d33b5e6208c0"
+      ],
+      "Story: Keep secrets in their environment / An Owner or an Admin sets a secret by name for the preview or for production, and its value is never shown again": [
+        "1999d0908a6c",
+        "963721c9ffa0",
+        "0ab299224382"
+      ],
+      "Story: Keep secrets in their environment / A secret reaches only the environment it was set for": [
+        "0326ca0377aa",
+        "f11fd3e8493c",
+        "95a30836b99b"
+      ],
+      "Story: Keep secrets in their environment / One name can be set in both environments while another is production's alone": [
+        "e3b0c44298fc",
+        "82ae4a3790f5",
+        "95a30836b99b"
+      ],
+      "## Story: Use my own domain": [
+        "bb451bec55a1"
+      ],
+      "Story: Use my own domain / An Owner or an Admin adds a domain by name, and it serves once its one DNS record is seen": [
+        "e3b0c44298fc",
+        "3a56b9c5b379",
+        "0ab299224382"
+      ],
+      "Story: Use my own domain / A certificate that comes due is renewed without anyone asking": [
+        "e3b0c44298fc",
+        "8e1c3cdf4483",
+        "95a30836b99b"
+      ],
+      "Story: Use my own domain / A domain serves only after its record was seen, and then keeps serving under the name typed": [
+        "c07a438f0181",
+        "4d03510f3d13",
+        "95a30836b99b"
+      ]
+    },
+    "spec/identity/index.md": {
+      "@document": [
+        "00a8870b266a"
+      ],
+      "## Story: Work as a team": [
+        "a4544e6294d2"
+      ],
+      "Story: Work as a team / An organization counts the people in each role and watches one person": [
+        "3db020157777",
+        "87ad1b6f9e7c"
+      ],
+      "Story: Work as a team / Each role may do what its row of the permission table says, and nothing else": [
+        "1dc51d79e739",
+        "f6a9ac38c31a",
+        "bd84ee3c1eda"
+      ],
+      "Story: Work as a team / Running the team, building and paying are separate powers": [
+        "ea3f107c3ccf",
+        "6aacb942a098",
+        "117672a18d0c"
+      ],
+      "Story: Work as a team / Only an Owner or an Admin changes who is a member, and only an Owner makes or removes an Owner": [
+        "e3b0c44298fc",
+        "7eb4788fb761",
+        "1ae07c885714"
+      ],
+      "Story: Work as a team / A person joins in a seat given by a member who may give it": [
+        "85cd353aede0",
+        "040fc279ea3a",
+        "36d292e53c9b"
+      ],
+      "Story: Work as a team / A member's role can be changed by someone who may give the new role and take the old one": [
+        "e3b0c44298fc",
+        "cd15cdbccf23",
+        "2041294bdd6d"
+      ],
+      "Story: Work as a team / An organization always has an owner: the last one cannot leave or be demoted": [
+        "e3b0c44298fc",
+        "5b1867d4e04d",
+        "ab0bdc1c205b"
+      ],
+      "Story: Work as a team / A team can have someone in every role": [
+        "e3b0c44298fc",
+        "2343338d499e",
+        "bd84ee3c1eda"
+      ],
+      "## Story: Remove someone completely": [
+        "04eaf6c8beb3"
+      ],
+      "Story: Remove someone completely / Only a member has sessions, containers and cloud boxes": [
+        "fb59b3ebf48d",
+        "fae41c1af124",
+        "bd84ee3c1eda"
+      ],
+      "Story: Remove someone completely / Only an Owner or an Admin removes a member, only an Owner removes an Owner, and anyone but the last owner may leave": [
+        "2739e4c55440",
+        "9ff6a98ffef9",
+        "ab0bdc1c205b"
+      ],
+      "Story: Remove someone completely / Removing a member ends their sessions, containers and cloud boxes at once": [
+        "e3b0c44298fc",
+        "1859758facc6",
+        "bd84ee3c1eda"
+      ],
+      "Story: Remove someone completely / Nothing starts for someone who is not a member": [
+        "e3b0c44298fc",
+        "78deeb0a9732",
+        "bd84ee3c1eda"
+      ],
+      "Story: Remove someone completely / A removed member may do nothing and appoint nobody": [
+        "e3b0c44298fc",
+        "b1a29e9fdaad",
+        "36d292e53c9b"
+      ],
+      "Story: Remove someone completely / A member can be removed, leaving nothing running behind": [
+        "e3b0c44298fc",
+        "2ece06e2b537",
+        "bd84ee3c1eda"
+      ]
+    },
+    "spec/index.md": {
+      "@document": [
+        "e1c93a088436"
+      ]
+    },
+    "spec/keys/index.md": {
+      "@document": [
+        "ad88cd32482b"
+      ],
+      "## Story: Redeem a key": [
+        "b8d463196dae"
+      ],
+      "Story: Redeem a key / A key is a percent key or an unlimited key, with a state, uses left and days left to its end date": [
+        "eef7f91a4048",
+        "55819b68ca87"
+      ],
+      "Story: Redeem a key / Without a key the plan is $15 and usage is the provider's price plus 20%": [
+        "fd9d645d623b",
+        "6832d7c39bac",
+        "3c6874ee95bf"
+      ],
+      "Story: Redeem a key / A percent key takes its percentage off the plan fee and the markup, and never off what the provider charged": [
+        "d48dc2c11354",
+        "fcf6f453fb3f",
+        "acc5411326bc"
+      ],
+      "Story: Redeem a key / An unlimited key waives the plan fee and the markup and pays usage up to its allowance, and past it usage costs the provider's price exactly": [
+        "c893b9427dc3",
+        "666cb26469d7",
+        "acc5411326bc"
+      ],
+      "Story: Redeem a key / Redeeming needs an active key with uses left and an organization that holds no other key": [
+        "238d6d7b68a2",
+        "3bd933a88bc9",
+        "3c6874ee95bf"
+      ],
+      "Story: Redeem a key / A charge is priced by the key the organization holds, and its allowance is never overspent": [
+        "8e74147c64a9",
+        "4e9909157631",
+        "acc5411326bc"
+      ],
+      "Story: Redeem a key / A new month charges the plan fee at the held key's price and refills the allowance, and nothing else refills it": [
+        "b96ba24fffcd",
+        "adc0be768c98",
+        "c5ea66a3cae4"
+      ],
+      "Story: Redeem a key / An organization can use up an unlimited key's allowance and go on at the provider's price": [
+        "e3b0c44298fc",
+        "316f51eccd79",
+        "3c6874ee95bf"
+      ],
+      "Story: Redeem a key / An organization can redeem a percent key and be charged less under it": [
+        "e3b0c44298fc",
+        "ae6748a73cd1",
+        "3c6874ee95bf"
+      ],
+      "## Story: Issue and revoke keys": [
+        "7bb398daed5f"
+      ],
+      "Story: Issue and revoke keys / Only staff issue a key: a percentage from 1 to 100 or a monthly allowance, with at least one use and an end date at least a day away": [
+        "ead8fc2e9e83",
+        "5fb54977ba5e",
+        "3c6874ee95bf"
+      ],
+      "Story: Issue and revoke keys / A key with no uses left is exhausted and cannot be redeemed": [
+        "39bc5bc791f4",
+        "73ec623e8cfa",
+        "3c6874ee95bf"
+      ],
+      "Story: Issue and revoke keys / Only staff revoke a key, a key past its end date expires, and either way nobody holds it any more": [
+        "dd4ae80e5371",
+        "df6e0e69e01d",
+        "acc5411326bc"
+      ],
+      "Story: Issue and revoke keys / A key expires when its days run out and never sooner, and its end date never moves later": [
+        "ad63f9f1095b",
+        "74433efb64bd",
+        "d63d8a4270c3"
+      ],
+      "Story: Issue and revoke keys / Revoking takes effect on the next charge, which is at list price": [
+        "e3b0c44298fc",
+        "2f9618c56bdc",
+        "c5ea66a3cae4"
+      ],
+      "Story: Issue and revoke keys / Revoking never reaches back: what was charged stays charged": [
+        "4504a2bac9ec",
+        "fcb69216d156",
+        "3c6874ee95bf"
+      ],
+      "Story: Issue and revoke keys / A revoked or expired key stays that way, and uses never come back": [
+        "e3b0c44298fc",
+        "7a7e7909c219",
+        "3c6874ee95bf"
+      ],
+      "Story: Issue and revoke keys / A key can be revoked after an organization used it": [
+        "e3b0c44298fc",
+        "a1be14fec5f9",
+        "3c6874ee95bf"
+      ]
+    },
+    "spec/prd/index.md": {
+      "@document": [
+        "b5f60a17fc9b"
+      ],
+      "## Story: Edit the PRD and keep the specs in step": [
+        "75bb5b48deae"
+      ],
+      "Story: Edit the PRD and keep the specs in step / A section links to each story that implements it, and each link remembers the versions at which its two ends last agreed": [
+        "0b5e96b5e48a",
+        "884dc1ff6c4f"
+      ],
+      "Story: Edit the PRD and keep the specs in step / A link is in step when both ends are at the versions they were reconciled at; otherwise the PRD is ahead, the spec is ahead, or both moved": [
+        "e3b0c44298fc",
+        "995967293f05",
+        "96857f015ce7"
+      ],
+      "Story: Edit the PRD and keep the specs in step / Editing a section or a story makes a new version of it, and versions only grow": [
+        "e3b0c44298fc",
+        "45eb2c290a34",
+        "96857f015ce7"
+      ],
+      "Story: Edit the PRD and keep the specs in step / The PRD's version starts at 1 and is never less": [
+        "9a9f4dd1eb14",
+        "ae12c49a6813",
+        "96857f015ce7"
+      ],
+      "Story: Edit the PRD and keep the specs in step / Editing the PRD marks every link in step PRD ahead, and a spec change marks its link spec ahead": [
+        "e3b0c44298fc",
+        "b28ca56e93a2",
+        "09b4bce174d9"
+      ],
+      "Story: Edit the PRD and keep the specs in step / A mark is cleared by bringing the other side up to date": [
+        "22d0387e5a85",
+        "47007e756096",
+        "ba2930ec7d95"
+      ],
+      "Story: Edit the PRD and keep the specs in step / A mark is never dismissed: it goes only when a side that was behind is rewritten": [
+        "1b5dec4cb896",
+        "9483c65a5d68",
+        "09b4bce174d9"
+      ],
+      "Story: Edit the PRD and keep the specs in step / Both ends are reconciled together, at versions they have reached": [
+        "e3b0c44298fc",
+        "48689794c9ae",
+        "96857f015ce7"
+      ],
+      "Story: Edit the PRD and keep the specs in step / A new version of the PRD is ahead of every story but one it was rewritten to agree with": [
+        "503fff3623c1",
+        "761044bc3c38",
+        "7ce834012c29"
+      ],
+      "Story: Edit the PRD and keep the specs in step / Both sides can move before anyone reconciles them, an edited link can come back in step, and one story can be left behind while another is in step": [
+        "e3b0c44298fc",
+        "722df639e55a",
+        "ba2930ec7d95"
+      ],
+      "## Story: Follow a link both ways": [
+        "ec251c2b3258"
+      ],
+      "Story: Follow a link both ways / A section links to a story exactly when the story links back, and a link has both its ends": [
+        "e3b0c44298fc",
+        "6f9ee76a1d2b",
+        "96857f015ce7"
+      ],
+      "Story: Follow a link both ways / A section with no story says so and offers to write one": [
+        "52f18c765612",
+        "4302f16f25a7",
+        "96857f015ce7"
+      ],
+      "Story: Follow a link both ways / A story written from its section starts linked and in step": [
+        "e3b0c44298fc",
+        "f2ab1ce4ae75",
+        "ba2930ec7d95"
+      ],
+      "Story: Follow a link both ways / Removing a story removes its link and no other, and leaves its section as it was": [
+        "3b512d56cdd4",
+        "289eb9c54536",
+        "96857f015ce7"
+      ],
+      "Story: Follow a link both ways / Removing a section leaves its stories, each marked as having no reason": [
+        "de6d14a8fd99",
+        "ba38e84f498a",
+        "96857f015ce7"
+      ],
+      "Story: Follow a link both ways / A story with no reason gets one when its section is written": [
+        "6a128f388174",
+        "a8dfc60aa00c",
+        "a4681ea8ffef"
+      ],
+      "Story: Follow a link both ways / A story can outlive its section, a section can lose its story, and one story can go while another stays": [
+        "e3b0c44298fc",
+        "928ba36c98fc",
+        "d845b1a61f6d"
+      ],
+      "## Story: See whether each rule holds": [
+        "e511f0ed347f"
+      ],
+      "Story: See whether each rule holds / Each rule shows one state: proved, simulated, failing or not yet checked": [
+        "12bcee5f633b",
+        "45c8c8c219f7"
+      ],
+      "Story: See whether each rule holds / A new or edited rule is not yet checked, and a check shows what it found of the rule as it now reads": [
+        "28f3679e630e",
+        "54ca1cc6db4c",
+        "8a013141f0f6"
+      ]
+    },
+    "spec/projects/index.md": {
+      "@document": [
+        "5995253d5539"
+      ],
+      "## Story: Start a project from a prompt": [
+        "dee210cb225e"
+      ],
+      "Story: Start a project from a prompt / A project is absent, provisioning, active, deleted or purged": [
+        "fc6f5ad71469",
+        "7b1bc9d40e21"
+      ],
+      "Story: Start a project from a prompt / A member creates a project from a name or a prompt, and nothing else is asked": [
+        "e3b0c44298fc",
+        "f7b47f5b9ef2",
+        "83dcaadf6222"
+      ],
+      "Story: Start a project from a prompt / The repository, cache namespace, preview environment and first container are provisioned one after another, and the project is active once all four are there": [
+        "17382197aa3b",
+        "f097387b99de",
+        "83dcaadf6222"
+      ],
+      "Story: Start a project from a prompt / Provisioning never waits on the member": [
+        "bd22ebd1f081",
+        "4d16e84abdd2",
+        "83dcaadf6222"
+      ],
+      "Story: Start a project from a prompt / A project still provisioning has a part yet to set up, an active or deleted one has had all four set up, and an absent one has none": [
+        "c6e2765e3388",
+        "22d5ab994e3d",
+        "b4d69d62c2e9"
+      ],
+      "Story: Start a project from a prompt / Only a member starts work, and only in an active project": [
+        "f9889056c27d",
+        "d7463b66f031",
+        "83dcaadf6222"
+      ],
+      "Story: Start a project from a prompt / A project created from a name or a prompt alone can be at work": [
+        "e3b0c44298fc",
+        "b606b3206f37",
+        "83dcaadf6222"
+      ],
+      "## Story: Keep my work mine": [
+        "8fda73fb5a3c"
+      ],
+      "Story: Keep my work mine / A member can clone the repository at any time from the day the project is active until it is purged": [
+        "930391619f23",
+        "d10f90820f27",
+        "b4d69d62c2e9"
+      ],
+      "Story: Keep my work mine / A member turns the mirror to their own GitHub on and off, and a mirrored project is reviewed there": [
+        "00da29977624",
+        "3cf3a954b23b",
+        "b4d69d62c2e9"
+      ],
+      "Story: Keep my work mine / A member can export an active project whenever they ask": [
+        "290659ea6356",
+        "c8761585d3c1",
+        "83dcaadf6222"
+      ],
+      "Story: Keep my work mine / An export holds the repository, the data and a deploy file, and leaves none of them out": [
+        "c7433a6aaccb",
+        "c9edc4e2bebb"
+      ],
+      "Story: Keep my work mine / Deleting a project stops everything it runs at once and keeps its repository, its data and its mirror setting": [
+        "17545d1a8f83",
+        "69482835a815",
+        "b4d69d62c2e9"
+      ],
+      "Story: Keep my work mine / A deleted project's repository, data and mirror setting are kept for 30 days, unchanged until the purge": [
+        "f8466562c553",
+        "100a3fe29009",
+        "83dcaadf6222"
+      ],
+      "Story: Keep my work mine / A member restores a deleted project within 30 days, and it comes back whole": [
+        "85dc1fa4a410",
+        "cae5f55d4fbb",
+        "49540800eb94"
+      ],
+      "Story: Keep my work mine / After 30 days the sweeper purges a deleted project, and a purged project is gone for ever": [
+        "e6702f089229",
+        "a1879e147f92",
+        "ca0512eb64c6"
+      ],
+      "Story: Keep my work mine / A deleted project can come back with its mirror, and one left alone after an export is purged": [
+        "e3b0c44298fc",
+        "0b46eb0f35b5",
+        "83dcaadf6222"
+      ]
+    },
+    "spec/review/index.md": {
+      "@document": [
+        "1a22d087d767"
+      ],
+      "## Story: Share a prototype with a client": [
+        "bcd647077860"
+      ],
+      "Story: Share a prototype with a client / A prototype has a newest version, a share link, named reviewers, comments and verdicts": [
+        "2df1ca4d003f",
+        "b54265e4334c"
+      ],
+      "Story: Share a prototype with a client / An agent publishes a new version, which resolves the comments whose threads merged into it and starts with no verdicts": [
+        "0e88eaa81220",
+        "fb0c8970db66",
+        "eee755d9add6"
+      ],
+      "Story: Share a prototype with a client / No version is overwritten: the version number goes up one at a time and never back": [
+        "e3b0c44298fc",
+        "d4e4e06ee6a1",
+        "eee755d9add6"
+      ],
+      "Story: Share a prototype with a client / The builder turns the share link on and off": [
+        "e3b0c44298fc",
+        "c9804bb3aa50",
+        "eee755d9add6"
+      ],
+      "Story: Share a prototype with a client / The link has no expiry unless the builder sets one, and opens only while it is on and has not expired": [
+        "ddb7d6e5cc87",
+        "35944c1f000d",
+        "eee755d9add6"
+      ],
+      "Story: Share a prototype with a client / A reviewer gets in by giving a name, with no account": [
+        "a7e17840a323",
+        "dbf53ea40bb0",
+        "ea134233b45e"
+      ],
+      "Story: Share a prototype with a client / The first version is number one, and nothing is counted below zero": [
+        "e3b0c44298fc",
+        "718cde23b64a",
+        "eee755d9add6"
+      ],
+      "Story: Share a prototype with a client / A client can be in through the link, and a link a client used can expire": [
+        "e3b0c44298fc",
+        "58be8b022bb5",
+        "ea134233b45e"
+      ],
+      "## Story: Comment and approve as a client": [
+        "c1c6b497eba7"
+      ],
+      "Story: Comment and approve as a client / Only a reviewer who gave a name comments, through a link that opens": [
+        "c5e006876da1",
+        "b2c21c306ed6",
+        "ea134233b45e"
+      ],
+      "Story: Comment and approve as a client / A named reviewer replies to a comment, through a link that opens": [
+        "e3b0c44298fc",
+        "11907b4b7bb6",
+        "3599bd10df8f"
+      ],
+      "Story: Comment and approve as a client / The builder sends an open comment to an agent as a thread": [
+        "e3b0c44298fc",
+        "f8d0be7c2e44",
+        "eee755d9add6"
+      ],
+      "Story: Comment and approve as a client / Each named reviewer gives at most one verdict on the newest version: approved, or changes wanted": [
+        "93b38df83cba",
+        "2ab06a4c95b3",
+        "ea134233b45e"
+      ],
+      "Story: Comment and approve as a client / Nobody gets in, comments, replies or gives a verdict through a link that is off or expired": [
+        "e3b0c44298fc",
+        "53237b6ffcf4",
+        "3599bd10df8f"
+      ],
+      "Story: Comment and approve as a client / Verdicts belong to a version: a new version starts with none, and nothing else takes a verdict back": [
+        "e3b0c44298fc",
+        "db612d62d3a4",
+        "eee755d9add6"
+      ],
+      "Story: Comment and approve as a client / A comment is resolved only by a new version, after it was sent to an agent, and no comment is ever lost": [
+        "f755e3fe118d",
+        "2e9ab9eec8b7",
+        "3599bd10df8f"
+      ],
+      "Story: Comment and approve as a client / When a new version resolves comments, their reviewers are told, and nobody is told otherwise": [
+        "40ab25893c96",
+        "373a0696d666",
+        "eee755d9add6"
+      ],
+      "Story: Comment and approve as a client / A version is approved when a verdict was given, none wants changes and no comment is unresolved": [
+        "31d565f41792",
+        "d20bd46232d6",
+        "eee755d9add6"
+      ],
+      "Story: Comment and approve as a client / A client can ask for changes, and can approve the version that answers their comment": [
+        "e3b0c44298fc",
+        "15e3a58aac83",
+        "6ccad39d39b0"
+      ]
+    },
+    "spec/swarm/index.md": {
+      "@document": [
+        "12368a433529"
+      ],
+      "## Story: Give a goal and let it run": [
+        "6eb122a233be"
+      ],
+      "Story: Give a goal and let it run / A goal counts its tasks as blocked, ready, running, retrying, ready for review, waiting on me, stopped, merged or dropped": [
+        "2c3a1a3c184f",
+        "b16629d2eb70",
+        "d20be1932c45"
+      ],
+      "Story: Give a goal and let it run / Planning splits a goal that had no tasks into tasks, at least one of which can start at once": [
+        "bfea3df99d0d",
+        "b7f5c9694499",
+        "dce80a789bad"
+      ],
+      "Story: Give a goal and let it run / A failed task is retried once, then waits on me until I send it back for another try": [
+        "2f58c3a85c6d",
+        "8af0af7e1af8",
+        "dce80a789bad"
+      ],
+      "Story: Give a goal and let it run / A task whose work is finished is handed in for review and gives up its place": [
+        "e3b0c44298fc",
+        "efe7ffe8ddd3",
+        "41ee2d598814"
+      ],
+      "Story: Give a goal and let it run / I merge a task that is ready for review; the chat only with auto-merge on and the task's checks passed": [
+        "2546d9162ef7",
+        "68002f9a74f6",
+        "b83067c7b56d"
+      ],
+      "Story: Give a goal and let it run / Merging a task, or my dropping one that waits on me or is ready for review, releases the tasks that depended on it": [
+        "34000001ed22",
+        "93e7f65dd934",
+        "dce80a789bad"
+      ],
+      "Story: Give a goal and let it run / A goal is done only when no task is left and the checks pass on the result": [
+        "e3b0c44298fc",
+        "e9d33888d821",
+        "dce80a789bad"
+      ],
+      "Story: Give a goal and let it run / The checks run on the result once no task is left, and adding a task discards what they said": [
+        "0919b65d78bb",
+        "9cc04d38a1c5",
+        "dce80a789bad"
+      ],
+      "Story: Give a goal and let it run / While a goal runs, a blocked task has another ahead of it that is ready, running, ready for review or waiting on me": [
+        "e3b0c44298fc",
+        "64ff7379b01f",
+        "dce80a789bad"
+      ],
+      "Story: Give a goal and let it run / No task is lost: a merged or dropped task stays so, and no count is negative": [
+        "e3b0c44298fc",
+        "caaf397918e2",
+        "dce80a789bad"
+      ],
+      "Story: Give a goal and let it run / A goal can finish with one task merged and another dropped": [
+        "e3b0c44298fc",
+        "69091f091b00",
+        "b83067c7b56d"
+      ],
+      "Story: Give a goal and let it run / A goal whose tasks depend on one another can finish, the chat merging what auto-merge allows": [
+        "e3b0c44298fc",
+        "4473d826e851",
+        "dce80a789bad"
+      ],
+      "## Story: Work in parallel, always": [
+        "f6ca6c843daf"
+      ],
+      "Story: Work in parallel, always / A project never runs more tasks at once than its parallel limit, 8 unless the project sets another": [
+        "38e1b9623690",
+        "5cdd868fbaad",
+        "f522811bb2a3"
+      ],
+      "Story: Work in parallel, always / While a goal runs it is told how many places the rest of its project holds, never more than are free": [
+        "e3b0c44298fc",
+        "0672f73f4a65",
+        "dce80a789bad"
+      ],
+      "Story: Work in parallel, always / Every ready task starts at once, up to the places that are free": [
+        "71103f86bb50",
+        "d9ccdef7a1a7",
+        "dce80a789bad"
+      ],
+      "Story: Work in parallel, always / A ready task does not wait while there is room for it": [
+        "e3b0c44298fc",
+        "51ac717e6a61",
+        "6dd78ffb556d"
+      ],
+      "Story: Work in parallel, always / Every task that has started has a branch of its own": [
+        "e3b0c44298fc",
+        "f40052ac38cb",
+        "dce80a789bad"
+      ],
+      "Story: Work in parallel, always / Only I stop a goal, and its running tasks stop and keep their branches": [
+        "9de1d7cdd05d",
+        "a43b954fbd7b",
+        "dce80a789bad"
+      ],
+      "Story: Work in parallel, always / No branch is deleted, whether the goal runs, is stopped or finishes": [
+        "e3b0c44298fc",
+        "519e3455ec11",
+        "dce80a789bad"
+      ],
+      "Story: Work in parallel, always / Tasks can wait for a place when eight are already running": [
+        "e3b0c44298fc",
+        "6c9ca24e95c3",
+        "dce80a789bad"
+      ],
+      "Story: Work in parallel, always / Under a lower limit, tasks can wait while the goal and the rest of the project hold every place": [
+        "e3b0c44298fc",
+        "8913e5576e6e",
+        "dce80a789bad"
+      ],
+      "Story: Work in parallel, always / A stopped goal keeps the branches of the tasks it stopped": [
+        "e3b0c44298fc",
+        "4dc43f54dc7d",
+        "dce80a789bad"
+      ]
+    }
+  },
+  "contracts": {},
+  "unproved": {}
+}
