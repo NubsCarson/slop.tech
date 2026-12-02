@@ -1,0 +1,21 @@
+{
+  "name": "vibecloud",
+  "private": true,
+  "type": "module",
+  "description": "VibeCloud: build, ship and run apps from any coding agent. Built on vibestack.",
+  "engines": {
+    "node": ">=26"
+  },
+  "packageManager": "pnpm@10.24.0",
+  "devDependencies": {
+    "vibestack": "https://github.com/lalalune/vibestack/releases/latest/download/vibestack.tgz"
+  },
+  "scripts": {
+    "check": "spec check",
+    "gen": "spec gen",
+    "accept": "spec accept",
+    "new": "spec new",
+    "studio": "spec studio",
+    "postinstall": "vibestack link"
+  }
+}

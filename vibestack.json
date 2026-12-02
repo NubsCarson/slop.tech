@@ -1,0 +1,8 @@
+{
+  "mode": "specs-only",
+  "spec": {
+    "exclude": [
+      "product"
+    ]
+  }
+}
