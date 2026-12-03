@@ -7,11 +7,11 @@
 const VC_MARKUP = 0.2;
 
 const VC_VENDORS = {
-  claude: { name: "Claude", harness: "Claude Code", short: "Cl", windows: "5-hour and weekly", usageSource: "status line" },
-  codex: { name: "Codex", harness: "Codex CLI", short: "Cx", windows: "5-hour and weekly", usageSource: "app-server" },
-  antigravity: { name: "Antigravity", harness: "agy", short: "Ag", windows: "5-hour and weekly", usageSource: "status line" },
-  grok: { name: "Grok Build", harness: "grok", short: "Gk", windows: "weekly", usageSource: "vendor page" },
-  muse: { name: "Muse", harness: "muse", short: "Mu", windows: "5-hour and weekly", usageSource: "muse usage" },
+  claude: { name: "Claude", harness: "Claude Code", short: "Cl", maker: "Anthropic", windows: "5-hour and weekly", usageSource: "status line" },
+  codex: { name: "Codex", harness: "Codex CLI", short: "Cx", maker: "OpenAI", windows: "5-hour and weekly", usageSource: "app-server" },
+  antigravity: { name: "Antigravity", harness: "agy", short: "Ag", maker: "Google", windows: "5-hour and weekly", usageSource: "status line" },
+  grok: { name: "Grok Build", harness: "grok", short: "Gk", maker: "xAI", windows: "weekly", usageSource: "vendor page" },
+  muse: { name: "Muse", harness: "muse", short: "Mu", maker: "Meta", windows: "5-hour and weekly", usageSource: "muse usage" },
 };
 
 /* The public price list. provider is list price in dollars; the page adds the markup as its own column. */
@@ -60,15 +60,12 @@ const VC_BUILD_RATE = (where, boxes) => VC_RATES[/^mac/.test(where) ? "M4, 8 cor
 const VC_SEED = {
   ui: {
     project: "harbor", rail: false, drawer: null, dialog: null, dialogArg: null, focus: null,
-    thread: "root", buildMode: "build", draft: "", prompt: "",
-    prdSection: "booking", prdEdit: false, specFile: "booking", specRule: null, specView: "stories",
+    thread: "root", buildMode: "build", draft: "", prompt: "", menu: null, reveal: null, dealOpen: null, prdStory: null,
+    prdSection: "booking", prdEdit: null,
     designVersion: 4, pin: 2, reviewName: "", reviewDraft: "", reviewMode: "comment",
-    runsTab: "checks", run: "r-482", device: "ios",
-    shipTab: "hosting", env: "production", shipTarget: "ios",
-    repoTab: "changes", change: "t4",
-    agentsTab: "accounts", connectAgent: "claude", connectWhere: "local",
-    keyDraft: "", prefsTab: "notify", adminTab: "keys", newKey: { kind: "percent", percent: 50, capCents: 5000, uses: 25, label: "" },
-    signinStep: "choose", onboardStep: 1, newProject: { name: "", prompt: "", start: "browser", from: "prompt", repo: null },
+    keyDraft: "",
+    signinStep: "choose", newProject: { name: "", prompt: "", start: "browser", from: "prompt", repo: null },
+    connect: {},
   },
 
   me: { name: "Mara Okafor", email: "mara@tidewater.example", signedIn: true, staff: true },
@@ -79,31 +76,32 @@ const VC_SEED = {
   /* where: "local" = the vendor's own harness on a paired computer, signed in by its owner; "box" = the same harness in a cloud box only that person signs in to;
      "key" = an API key the user holds, used in cloud containers; "metered" = VibeCloud buys inference at list price plus markup. */
   accounts: [
-    { id: "a1", vendor: "claude", label: "Mara, Max", where: "local", device: "MacBook Pro", owner: "mara@tidewater.example",
+    { id: "a1", vendor: "claude", label: "Claude Max", where: "local", device: "MacBook Pro", owner: "mara@tidewater.example",
       windows: [{ name: "5 hours", used: 0.78, resetsMin: 128 }, { name: "Week", used: 0.46, resetsMin: 4380 }] },
-    { id: "a2", vendor: "codex", label: "Mara, ChatGPT Pro", where: "local", device: "MacBook Pro", owner: "mara@tidewater.example",
+    { id: "a2", vendor: "codex", label: "ChatGPT Pro", where: "local", device: "MacBook Pro", owner: "mara@tidewater.example",
       windows: [{ name: "Week", used: 0.31, resetsMin: 6100 }] },
-    { id: "a3", vendor: "antigravity", label: "Mara, AI Ultra", where: "local", device: "Studio Mac mini", owner: "mara@tidewater.example",
+    { id: "a3", vendor: "antigravity", label: "AI Ultra", where: "local", device: "Studio Mac mini", owner: "mara@tidewater.example",
       windows: [{ name: "5 hours", used: 0.12, resetsMin: 210 }, { name: "Week", used: 0.08, resetsMin: 6100 }] },
-    { id: "a4", vendor: "claude", label: "Studio API key", where: "key", device: "Cloud containers", spentCents: 1420, capCents: 5000, windows: [] },
-    { id: "a5", vendor: "codex", label: "VibeCloud metered", where: "metered", device: "Cloud containers", spentCents: 0, capCents: 2500, windows: [] },
-    { id: "a6", vendor: "claude", label: "Mara, work seat", where: "box", device: "Cloud box", owner: "mara@tidewater.example",
+    { id: "a4", vendor: "claude", label: "Studio API key", where: "key", device: "Cloud containers", last4: "4f2a", spentCents: 1420, capCents: 5000, windows: [] },
+    { id: "a5", vendor: "codex", label: "Codex pay as you go", where: "metered", device: "Cloud containers", spentCents: 0, capCents: 2500, windows: [] },
+    { id: "a6", vendor: "claude", label: "Claude work seat", where: "box", device: "Cloud box", owner: "mara@tidewater.example",
       windows: [{ name: "5 hours", used: 0.22, resetsMin: 204 }, { name: "Week", used: 0.35, resetsMin: 7300 }] },
   ],
-  /* When a limit hits, new work goes to the first account in order that still has room. */
+  /* When a limit hits, new work goes to the first account in order that still has room. The order is the person's: each organization holds it over the accounts it has. */
   failover: { order: ["a1", "a2", "a3", "a6", "a4", "a5"], lastSwitch: { from: "a1", to: "a2", thread: "Deposit and refund rules", minutesAgo: 190 } },
-  /* The three ways an agent thinks, and which vendors permit each (PRD, "Vendor terms"). */
+  /* Where an agent runs, who pays for its thinking (line), and which vendors permit each way (PRD, "Vendor terms"). Pay as you go is never offered on a trial. */
   ways: [
-    { id: "local", name: "My machine", icon: "desktop", billed: "Your subscription", adds: "0%", note: "", open: Object.keys(VC_VENDORS) },
-    { id: "box", name: "My cloud box", icon: "cloud", billed: "Your subscription", adds: "0%", note: "The box bills as a container", open: ["claude"] },
-    { id: "key", name: "A key", icon: "key", billed: "Your key, or ours at list price", adds: `0% or ${VC_MARKUP * 100}%`, note: "", open: Object.keys(VC_VENDORS) },
+    { id: "local", name: "Your computer", line: "your subscription · +0%", icon: "desktop", billed: "Your subscription", adds: "0%", note: "", open: Object.keys(VC_VENDORS) },
+    { id: "box", name: "Your cloud box", line: `your subscription · $${(VC_RATES["4 vCPU, 8 GB"] / 100).toFixed(2)} an hour while awake`, rate: `$${(VC_RATES["4 vCPU, 8 GB"] / 100).toFixed(2)} an hour while awake`, icon: "cloud", billed: "Your subscription", adds: "0%", note: "", open: ["claude"] },
+    { id: "key", name: "Your API key", line: "+0%", icon: "key", billed: "Your key", adds: "0%", note: "", open: Object.keys(VC_VENDORS) },
+    { id: "metered", name: "Pay as you go", line: `list price +${VC_MARKUP * 100}%`, icon: "meter", billed: "Our key at list price", adds: `${VC_MARKUP * 100}%`, note: "", open: Object.keys(VC_VENDORS) },
   ],
   /* Connecting an agent from its terminal: the device code, what to type per vendor, and what to say first. */
   connect: {
-    code: "HBRK-4471", link: "vibecloud.example/device",
+    code: "HBRK-4471", boxCode: "KQ7M-2290", link: "vibecloud.example/device",
     says: ["Build a booking page for my yoga studio with class passes", "Run the checks and give me the preview link", "What has this project cost this month?"],
     installs: {
-      claude: { cmd: "/plugin install vibecloud", sign: ">", or: "Claude Desktop: Settings, Connectors, add VibeCloud" },
+      claude: { cmd: "/plugin install vibecloud", sign: ">", or: "Claude Desktop: Settings → Connectors → add VibeCloud" },
       codex: { cmd: "vibecloud connect codex", sign: "$", or: "ChatGPT: add the VibeCloud app" },
       antigravity: { cmd: "vibecloud connect antigravity", sign: "$" },
       grok: { cmd: "vibecloud connect grok", sign: "$" },
@@ -130,10 +128,13 @@ const VC_SEED = {
   here: "harbor",
   projects: [
     { id: "harbor", short: "hb", name: "Harbor Booking", client: "Port of Astoria", running: 3, waiting: 2, spentCents: 0, url: "book.portofastoria.example", targets: ["web", "ios", "android"],
+      autoMerge: false, maxParallel: 8, accounts: {},
       spine: { chat: ["run", "3 working"], prd: ["wait", "3 out of step with the specs"], specs: ["run", "checking"], design: ["wait", "2 open comments"], runs: ["run", "check running"], ship: ["ok", "production healthy"] } },
     { id: "fieldnotes", short: "fn", name: "Fieldnotes", client: "Tidewater", running: 0, waiting: 1, spentCents: 0, capCents: 500, url: "fieldnotes.vibecloud.example", targets: ["ios", "android"],
+      autoMerge: false, maxParallel: 8, accounts: {},
       spine: { chat: ["wait", "1 approval"], prd: ["ok", "in step"], specs: ["ok", "all proved"], design: ["ok", "approved"], runs: ["ok", "last check passed"], ship: ["wait", "store builds wait on the cap"] } },
     { id: "ledgerline", short: "ll", name: "Ledgerline", client: "Tidewater", running: 0, waiting: 0, spentCents: 0, url: "ledger.tidewater.example", targets: ["web"],
+      autoMerge: true, maxParallel: 8, accounts: {},
       spine: { chat: ["ok", "idle"], prd: ["ok", "in step"], specs: ["ok", "all proved"], design: ["ok", "approved"], runs: ["ok", "last check passed"], ship: ["ok", "production healthy"] } },
   ],
   deleted: [],
@@ -172,7 +173,7 @@ const VC_SEED = {
         { from: "agent", text: "Tide tables and the double-booking fix are merged. The daily report is ready for you to look at.", card: { kind: "review", thread: "t4" } },
         { from: "me", text: "Start the store builds now, don't wait for me on the report." },
         { from: "agent", text: "Started both. The Claude subscription is at 78% of its 5-hour window; when it fills, the next thread opens on Codex.", card: { kind: "limit", account: "a1" } },
-        { from: "agent", card: { kind: "inbox" } },
+        { from: "agent", needs: true },
     ],
     t1: [
         { from: "agent", text: "Dragging a stay now updates the berth and keeps its dates. I added a rule: a stay may only move to a berth long enough for the boat." },
@@ -185,7 +186,7 @@ const VC_SEED = {
     t3: [{ from: "agent", text: "Signing with the Port of Astoria team certificate. Archive is compiling; upload to TestFlight follows." }],
     t4: [
         { from: "agent", text: "The report lists today's arrivals, departures and unpaid deposits. Preview is live." },
-        { from: "agent", text: "All checks passed. 2 new rules: 1 proved, 1 simulated.", card: { kind: "review", thread: "t4" } },
+        { from: "agent", text: "Checks passed. 2 new rules: 1 proved, 1 tested.", card: { kind: "review", thread: "t4" } },
     ],
     t7: [{ from: "agent", text: "Bundle is building. I'll run the smoke test on a Pixel 9 emulator, then upload to the internal track." }],
     t5: [{ from: "agent", text: "Merged. Tide height at arrival shows on each booking." }],
@@ -194,8 +195,8 @@ const VC_SEED = {
   /* What waits on the person. An approval names the kind it is (approve, a key of prefs.approve); a spend approval names the one cap it sets and how much more it lets be spent (cents). */
   inbox: [
     { id: "i1", project: "harbor", thread: "t2", kind: "question", title: "Deposit refund rule", detail: "Full refund up to 48 hours before arrival, or prorate?", done: false, minutesAgo: 14 },
-    { id: "i2", project: "harbor", thread: "t4", kind: "deploy", approve: "production", title: "Deploy the daily report to production", detail: "book.portofastoria.example, checks passed, 2 new rules: 1 proved, 1 simulated", done: false, minutesAgo: 20 },
-    { id: "i3", project: "fieldnotes", thread: null, kind: "spend", approve: "spend", capCents: 2000, title: "Raise the Fieldnotes cap to $20.00", detail: "", done: false, minutesAgo: 205 },
+    { id: "i2", project: "harbor", thread: "t4", kind: "deploy", approve: "production", title: "Deploy the daily report to production", detail: "book.portofastoria.example, checks passed, 2 new rules: 1 proved, 1 tested", done: false, minutesAgo: 20 },
+    { id: "i3", project: "fieldnotes", thread: null, kind: "spend", approve: "spend", capCents: 2000, title: "Store builds paused at the cap", detail: "", done: false, minutesAgo: 205 },
   ],
 
   /* PRD sections and the stories they are linked to, both ways. sync: "ok" in step, "prd" the PRD moved since the spec, "spec" the spec moved since the PRD, "none" no story yet. */
@@ -282,7 +283,7 @@ const VC_SEED = {
     comments: [
       { n: 1, x: 14, y: 24, by: "Dale Whitcombe", text: "Can unpaid deposits sort to the top? That's who I call first.", state: "sent", thread: "t4", minutesAgo: 38 },
       { n: 2, x: 68, y: 22, by: "Dale Whitcombe", text: "We say \"slip\", not \"berth\", on anything a boater sees.", state: "open", thread: null, minutesAgo: 36 },
-      { n: 3, x: 80, y: 74, by: "Rin Takeda", text: "Print view is exactly right.", state: "resolved", thread: null, minutesAgo: 52 },
+      { n: 3, x: 80, y: 74, by: "Rin Takeda", text: "Print view is exactly right.", state: "resolved", noChange: true, thread: null, minutesAgo: 52 },
     ],
   },
 
@@ -308,8 +309,8 @@ const VC_SEED = {
   /* Hosting: what is live, per environment. */
   envs: [
     { id: "production", name: "Production", url: "book.portofastoria.example", state: "ok", version: "v41", deployedMin: 1440, by: "Mara Okafor" },
-    { id: "preview-t4", name: "Preview: daily report", url: "daily-report.harbor.preview.vibecloud.example", state: "ok", version: "v42-rc", deployedMin: 24, by: "Claude Code" },
-    { id: "preview-t1", name: "Preview: berth drag", url: "berth-drag.harbor.preview.vibecloud.example", state: "run", version: "v43-rc", deployedMin: 0, by: "Claude Code" },
+    { id: "preview-t4", name: "Preview: daily report", url: "daily-report.harbor.preview.vibecloud.example", state: "ok", version: "v42", deployedMin: 24, by: "Claude Code" },
+    { id: "preview-t1", name: "Preview: berth drag", url: "berth-drag.harbor.preview.vibecloud.example", state: "run", version: "v43", deployedMin: 0, by: "Claude Code" },
   ],
   resources: [
     { kind: "Frontend", what: "Static assets", detail: "412 files, 3.1 MB", state: "ok", monthCents: 0, icon: "globe" },
@@ -326,7 +327,7 @@ const VC_SEED = {
     { v: "v40", what: "Fix double booking on back-to-back stays", minutesAgo: 2840, by: "Mara Okafor", state: "ok" },
     { v: "v39", what: "Checkout with deposit", minutesAgo: 4300, by: "Jonas Lind", state: "ok", migration: true },
   ],
-  secrets: [{ name: "STRIPE_SECRET_KEY", env: "Production", setMin: 12000 }, { name: "STRIPE_WEBHOOK_SECRET", env: "Production", setMin: 12000 }, { name: "NOAA_TOKEN", env: "All", setMin: 1600 }],
+  secrets: [{ name: "STRIPE_SECRET_KEY", env: "Production", setMin: 12000 }, { name: "STRIPE_WEBHOOK_SECRET", env: "Production", setMin: 12000 }, { name: "NOAA_TOKEN", env: "Both", setMin: 1600 }],
   targets: [
     { id: "web", name: "Web", icon: "globe", state: "ok", status: "Live", detail: "book.portofastoria.example", needs: [] },
     { id: "pwa", name: "Installable web app", icon: "phone", state: "ok", status: "Live", detail: "Add to Home Screen, offline shell", needs: [] },
@@ -444,10 +445,10 @@ const VC_SEED = {
   roles: [["Owner", "Everything, including deleting the organization"], ["Admin", "Members, secrets, domains, production"], ["Developer", "Build, preview, request production"], ["Billing", "Usage, cards, invoices, caps"], ["Reviewer", "Comment on shared prototypes, no account"]],
   /* The record: who did what, when and from which channel (web, phone, telegram, agent, staff). Kept 12 months. */
   audit: [
-    { icon: "key", what: "Set NOAA_TOKEN for All", by: "Jonas Lind", channel: "web", minutesAgo: 1600 },
+    { icon: "key", what: "Set NOAA_TOKEN in every environment", by: "Jonas Lind", channel: "web", minutesAgo: 1600 },
     { icon: "shield", what: "Approved deleting 3 old previews", by: "Mara Okafor", channel: "phone", minutesAgo: 2880 },
     { icon: "team", what: "Ana Souza: Billing", by: "Mara Okafor", channel: "web", minutesAgo: 7100 },
-    { icon: "key", what: "Set PUSH_KEY for All", by: "Jonas Lind", channel: "web", minutesAgo: 3000 },
+    { icon: "key", what: "Set PUSH_KEY in every environment", by: "Jonas Lind", channel: "web", minutesAgo: 3000 },
     { icon: "key", what: "Set STRIPE_WEBHOOK_SECRET for Production", by: "Mara Okafor", channel: "web", minutesAgo: 12000 },
     { icon: "key", what: "Set STRIPE_SECRET_KEY for Production", by: "Mara Okafor", channel: "web", minutesAgo: 12000 },
     { icon: "key", what: "Set STRIPE_SECRET_KEY for Production", by: "Mara Okafor", channel: "web", minutesAgo: 26000 },
@@ -457,7 +458,8 @@ const VC_SEED = {
   notices: [],
 
   prefs: {
-    channels: [{ id: "push", name: "This phone", on: true }, { id: "telegram", name: "Telegram", on: true }, { id: "email", name: "Email", on: false }],
+    theme: "system",
+    channels: [{ id: "push", name: "Phone", on: true }, { id: "telegram", name: "Telegram", on: true }, { id: "email", name: "Email", on: false }],
     phones: [{ name: "iPhone", pairedDays: 38 }], telegram: "@mara_okafor",
     quiet: { on: true, from: "22:00", to: "07:00" },
     approve: { production: "always", stores: "ask", desktop: "ask", deletes: "ask", restores: "always", secrets: "ask", spendCents: 500 },
@@ -573,7 +575,7 @@ VC_SEED.records.fieldnotes = {
     root: [
       { from: "me", text: "Crews lose signal on the outer docks. Queue notes offline and sync them when it returns, photos included." },
       { from: "agent", text: "Both pieces are merged. The first iOS and Android builds wait on the spend cap." },
-      { from: "agent", card: { kind: "inbox" } },
+      { from: "agent", needs: true },
     ],
     f1: [{ from: "agent", text: "Merged. A note written with no signal is queued and sent in order when the phone is back online." }],
     f2: [{ from: "agent", text: "Merged. Photos wait in the same queue as their note." }],
@@ -627,7 +629,7 @@ VC_SEED.records.fieldnotes = {
   devices: VC_IDLE_DEVICES().map((d) => (d.id === "ios" || d.id === "android"
     ? Object.assign(d, { thread: "f2", state: "ok", secs: d.id === "ios" ? 1320 : 1080, by: "Claude Code", steps: ["Open Fieldnotes", "Turn off the signal", "Write a note with 3 photos", "Turn the signal on", "See it sent"], step: 5, costCents: d.id === "ios" ? 264 : 216, day: 1 })
     : d)),
-  envs: [{ id: "preview-f2", name: "Preview: photos on a note", url: "photos.fieldnotes.preview.vibecloud.example", state: "ok", version: "v3-rc", deployedMin: 1500, by: "Claude Code" }],
+  envs: [{ id: "preview-f2", name: "Preview: photos on a note", url: "photos.fieldnotes.preview.vibecloud.example", state: "ok", version: "v3", deployedMin: 1500, by: "Claude Code" }],
   resources: [
     { kind: "Frontend", what: "Static assets", detail: "", state: "ok", monthCents: 0, icon: "globe" },
     { kind: "Backend", what: "Worker", detail: "", cpuMs: 4, state: "ok", monthCents: 0, icon: "bolt" },
@@ -637,7 +639,7 @@ VC_SEED.records.fieldnotes = {
   ],
   traffic: Array(30).fill(0),
   deploys: [],
-  secrets: [{ name: "PUSH_KEY", env: "All", setMin: 3000 }],
+  secrets: [{ name: "PUSH_KEY", env: "Both", setMin: 3000 }],
   targets: [
     { id: "ios", name: "iOS", icon: "apple", state: "wait", status: "Build 1 waits on the cap", detail: "TestFlight, then App Store", needs: [["Apple Developer membership", true], ["App Store Connect API key", true], ["App record created", true], ["Privacy answers", true]] },
     { id: "android", name: "Android", icon: "android", state: "wait", status: "Build 1 waits on the cap", detail: "Internal track", needs: [["Play Console account", true], ["Play API access", true], ["App record created", true]] },
@@ -829,7 +831,7 @@ const VC_FRESH = (p, prompt, owner, drafted = true) => {
     runs: [{ id: "r-1", title: "First version", thread: "root", trigger: "push", state: "ok", secs: 96, costCents: VC_RUN_CENTS(96), cacheHit: 0, box: `${p.short}-c1`, cached: [], env: "preview-root", day: VC_SEED.billing.day, stages: VC_STAGES(`${slug}.preview`, [9, 2, 2, 8, 3, 6, 21, 18, 21, 6]) }],
     runTraces: {},
     devices: VC_IDLE_DEVICES(),
-    envs: [{ id: "preview-root", name: "Preview", url: `${slug}.preview.vibecloud.example`, state: "ok", version: "v1-rc", deployedMin: 0, by: owner }],
+    envs: [{ id: "preview-root", name: "Preview", url: `${slug}.preview.vibecloud.example`, state: "ok", version: "v1", deployedMin: 0, by: owner }],
     resources: [
       { kind: "Frontend", what: "Static assets", detail: "6 files", state: "ok", monthCents: 0, icon: "globe" },
       { kind: "Backend", what: "Worker", detail: "0k requests", cpuMs: 3, state: "ok", monthCents: 0, icon: "bolt" },
@@ -949,7 +951,7 @@ const VC_DERIVE = (o) => {
   Object.assign(raise, { cents: raise.capCents - fieldnotes.capCents, spentCents: fieldnotes.spentCents, atCents: fieldnotes.capCents, detail: `The store builds need ${VC.ui.usd(needs)} more` });
 
   /* Mara's own trial, the other organization she belongs to. */
-  const tide = { id: "tideclock", short: "tc", name: "Tide clock", client: "Mara Okafor", org: "mara-okafor", running: 0, waiting: 0, spentCents: 0, url: "tide-clock.vibecloud.example", targets: ["web"],
+  const tide = { id: "tideclock", short: "tc", name: "Tide clock", client: "Mara Okafor", org: "mara-okafor", running: 0, waiting: 0, spentCents: 0, url: "tide-clock.vibecloud.example", targets: ["web"], autoMerge: false, maxParallel: 8, accounts: {},
     spine: { chat: ["ok", "idle"], prd: ["ok", "in step"], specs: ["ok", "2 rules proved"], design: ["off", "no prototype"], runs: ["ok", "last check passed"], ship: ["ok", "preview live"] } };
   const own = {
     org: { name: "Mara Okafor", plan: "Trial", seats: 1 },

@@ -68,7 +68,8 @@ pure val initial: StoreTarget = {
 ### Only a person, never the agent, ticks off a checklist item or adds the signing key
 
 The key is generated or uploaded once and kept encrypted for the
-organization. The checklist only counts down, and never below zero.
+organization. The checklist only counts down, and never below zero. On
+screen the checklist is "Your part".
 
 ```quint
 pure def canCompleteItem(t: StoreTarget, by: Actor): bool = by == Person and t.todo > 0
@@ -110,7 +111,9 @@ pure def sometimesBuildStarted(t: StoreTarget): bool = t.build == Building
 
 ### The signing key is released only to the step that signs, and taken back when that step ends
 
-A build can fail before or while it signs; either way the key is back.
+A build archives the app before it signs, a step shown on screen as
+"packaging". A build can fail before or while it signs; either way the key
+is back.
 
 ```quint
 pure def canBeginSigning(t: StoreTarget): bool = t.build == Building
@@ -263,6 +266,11 @@ pure val eval_witness_sometimesSubmittedAgain = (
 > a browser or a desktop I do not own, and to pay only for the seconds it is
 > open, so that I see it work on a phone I never bought.
 
+A session is opened from its target in Ship, with "Try on iPhone", "Try on
+Android", "Try on Mac" or "Try on PC", or by an agent in a thread, and it is
+shown on that target. The agent drives the device; the person can only stop
+the session, or try again, which opens a new one.
+
 ### Each target is tried on its own kind of device
 
 The iOS Simulator needs a Mac, the Android emulator and the browser run on
@@ -341,7 +349,8 @@ pure def sometimesClosedAtTheIdleLimit(t: StoreTarget): bool = t.device == Ended
 ### Every session that ends leaves a recording
 
 The agent drives the device, so the recording is how the builder sees the
-app work. A recording is never lost.
+app work: the target shows it as "Watch recording". A recording is never
+lost.
 
 ```quint
 pure def alwaysEveryEndedSessionIsRecorded(t: StoreTarget): bool =

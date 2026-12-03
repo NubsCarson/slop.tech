@@ -1,7 +1,8 @@
 # Identity and teams
 
 One organization's membership: how many people hold each role, and one person
-under watch with their role and what is running for them. Why:
+under watch with their role, what is running for them and what their account
+holds. Why:
 [PRD, Identity and teams](../product/prd.md#identity-and-teams).
 
 ## Story: Work as a team
@@ -19,7 +20,8 @@ negative. A reviewer comments without an account, so none is counted and
 the watched person is never one. Nobody goes back to being an outsider.
 Whoever acts is known by their role; VibeCloud's staff act as Staff and hold
 no seat. The organization is also active, deleted or purged, may be
-suspended, and counts the entries in its record.
+suspended, and counts the entries in its record. The watched person's
+account holds their passkeys and agent logins, and may be deleted.
 
 ```quint
 type Role = Owner | Admin | Developer | Billing | Reviewer | Outsider | Removed | Staff
@@ -30,13 +32,15 @@ type Phase = Active | Deleted | Purged
 type Org = {
   owners: int, admins: int, developers: int, billers: int,
   watched: Role, sessions: int, containers: int, boxes: int,
-  phase: Phase, daysDeleted: int, finalInvoice: bool, suspended: bool, recorded: int
+  phase: Phase, daysDeleted: int, finalInvoice: bool, suspended: bool, recorded: int,
+  passkeys: int, agentLogins: int, accountDeleted: bool
 }
 
 pure val initial: Org = {
   owners: 1, admins: 0, developers: 0, billers: 0,
   watched: Outsider, sessions: 0, containers: 0, boxes: 0,
-  phase: Active, daysDeleted: 0, finalInvoice: false, suspended: false, recorded: 0
+  phase: Active, daysDeleted: 0, finalInvoice: false, suspended: false, recorded: 0,
+  passkeys: 1, agentLogins: 1, accountDeleted: false
 }
 
 pure def seated(role: Role): bool =
@@ -119,7 +123,7 @@ pure def lawOnlyOwnersAppointOwners(actor: Role, role: Role): bool =
 
 Whoever acts must hold their own role in this organization. Another person
 is admitted, or the watched person is invited, also back after removal.
-Nobody joins a deleted organization.
+Nobody joins a deleted organization, and a deleted account is never invited.
 
 ```quint
 pure def entitled(by: Role, role: Role, o: Org): bool = appoints(by, role) and headcount(by, o) > 0
@@ -138,7 +142,7 @@ pure def admit(o: Org, role: Role, by: Role): Org =
   { ...joined, recorded: o.recorded + 1 }
 
 pure def canInvite(o: Org, role: Role, by: Role): bool =
-  o.phase == Active and not(seated(o.watched)) and seated(role) and entitled(by, role, o)
+  o.phase == Active and not(o.accountDeleted) and not(seated(o.watched)) and seated(role) and entitled(by, role, o)
 pure def invite(o: Org, role: Role, by: Role): Org =
   val joined = adjust(role, 1, o)
   { ...joined, watched: role, recorded: o.recorded + 1 }
@@ -173,17 +177,22 @@ pure def stepLastOwnerStays(before: Org, after: Org): bool =
 
 ### Every change of who is a member or what role they hold is recorded, and only an Owner or an Admin reads the record
 
-Staff suspending or reinstating the organization is recorded too. Nothing
-else adds to the record and nothing takes from it. The record is kept 12
-months.
+Deleting the account of a member leaves the organization, so it is
+recorded too, as is staff suspending or reinstating the organization.
+Nothing else adds to the record and nothing takes from it. The record is
+kept 12 months. On screen the record is Team › Activity, and its Members
+kind covers invite, role change, remove, leave and account deletion.
 
 ```quint
 pure def recordedEvent(via: str): bool =
   via == "admit" or via == "invite" or via == "changeRole" or via == "remove" or
   via == "leave" or via == "dismiss" or via == "suspend" or via == "reinstate"
 
+pure def addsToTheRecord(before: Org, via: str): bool =
+  recordedEvent(via) or (via == "deleteAccount" and seated(before.watched))
+
 pure def stepEveryMembershipChangeIsRecorded(before: Org, via: str, after: Org): bool =
-  if (recordedEvent(via)) after.recorded == before.recorded + 1 else after.recorded == before.recorded
+  if (addsToTheRecord(before, via)) after.recorded == before.recorded + 1 else after.recorded == before.recorded
 
 pure def lawOnlyOwnersAndAdminsReadTheRecord(role: Role): bool = may(role, ReadRecord) iff runsTheTeam(role)
 ```
@@ -320,6 +329,61 @@ pure def sometimesPurged(o: Org): bool = o.phase == Purged
 
 pure val eval_witness_sometimesPurged =
   (("closeOrganization", Owner), ("elapse", 30, Owner), ("purge", Owner))
+```
+
+## Story: Delete my account
+
+> As a person, I want to delete my account, so that nothing of mine stays.
+
+### Deleting my account leaves every organization, ends my sessions, containers and cloud boxes, and deletes my passkeys and agent logins at once
+
+In an organization where I hold a seat I leave it, as if I had left; where
+I hold none there is nothing to leave. A deleted account stays deleted: it
+holds no seat, passkey or agent login again. On screen this is Your account
+› Delete my account.
+
+```quint
+pure def deleteAccount(o: Org): Org =
+  val left = if (seated(o.watched)) cleared(o.watched, o) else o
+  { ...left, accountDeleted: true, passkeys: 0, agentLogins: 0 }
+
+pure def alwaysADeletedAccountHoldsNothing(o: Org): bool =
+  o.passkeys >= 0 and o.agentLogins >= 0 and
+  (o.accountDeleted implies (not(seated(o.watched)) and o.passkeys == 0 and o.agentLogins == 0))
+
+pure def stepDeletingMyAccountEndsEverything(before: Org, via: str, after: Org): bool =
+  (before.accountDeleted implies after.accountDeleted) and
+  (via == "deleteAccount" implies
+    (after.accountDeleted and not(seated(after.watched)) and after.sessions == 0 and
+     after.containers == 0 and after.boxes == 0 and after.passkeys == 0 and after.agentLogins == 0))
+```
+
+### Deleting my account is refused while I am the last owner of an organization
+
+Another owner must be appointed first. An account already deleted cannot be
+deleted again.
+
+```quint
+pure def canDeleteAccount(o: Org): bool = not(o.accountDeleted) and not(soleOwner(o))
+
+pure def stepTheLastOwnerKeepsTheirAccount(before: Org, via: str, after: Org): bool =
+  via == "deleteAccount" implies not(soleOwner(before))
+```
+
+### Deleting an account is recorded in each organization it left
+
+```quint
+pure def stepAccountDeletionIsRecorded(before: Org, via: str, after: Org): bool =
+  (via == "deleteAccount" and seated(before.watched)) implies after.recorded == before.recorded + 1
+```
+
+### A member can delete their account
+
+```quint
+pure def sometimesMemberDeletedTheirAccount(o: Org): bool = o.accountDeleted and o.watched == Removed
+
+pure val eval_witness_sometimesMemberDeletedTheirAccount =
+  (("invite", Developer, Owner), ("deleteAccount", Owner))
 ```
 
 ## Story: Suspend an organization

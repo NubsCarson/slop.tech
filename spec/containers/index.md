@@ -3,7 +3,8 @@
 One cloud container's life: the box an agent, a check or a build works in.
 No member ever provisions one; a project gets them when work arrives and
 loses them when it stops. The spare a project keeps warm for its next thread
-is in [Pool](./pool.md). Times are whole seconds.
+is in [Pool](./pool.md). Times are whole seconds. On screen a container is
+a machine, listed in Project settings › Machines.
 Why: [PRD, Containers](../product/prd.md#containers).
 
 ## Story: Start working in seconds
@@ -100,6 +101,9 @@ pure def sometimesReused(c: Container): bool = c.phase == Busy and c.runs >= 2
 > awake, never while it sleeps, and never for idling past a limit I can see,
 > so that a forgotten container costs nothing.
 
+The idle limit and the retention are fixed: no member sets them, and the
+screen states them as facts.
+
 ### An idle container is billed for at most ten minutes, and a sleeping one is kept for seven days
 
 ```quint
@@ -164,6 +168,11 @@ pure def alwaysBilledIsNotNegative(c: Container): bool = c.billed >= 0
 
 > As a builder, I want idle containers put to sleep and forgotten ones
 > deleted without my asking, so that I never manage infrastructure.
+
+On screen a member puts a ready machine to sleep with "Sleep now" and
+destroys one with "Delete", both on its row in Project settings › Machines;
+"Delete" is not shown on a busy machine. What the sweeper did is shown as
+"Cleaned up".
 
 ### A member can put a ready container to sleep at any time; the sweeper only at the idle limit
 

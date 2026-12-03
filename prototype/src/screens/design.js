@@ -1,32 +1,32 @@
 (() => {
   const { ui, esc } = VC;
 
-  /* A thread started from a client's comment names it (comment); the thread that draws a project's first screen says so (screen). */
-  Object.assign(VC_SEED.ui, { reviewDrop: null, reviewReply: "", reviewNameDraft: "" });
+  Object.assign(VC_SEED.ui, { reviewDrop: null, reviewReply: "", reviewNameDraft: "", reviewEmailDraft: "", reviewAsk: null, reviewSince: null, reviewEmailAsk: false });
 
   VC.css(`
-.design-grid { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr) 21rem; align-items: start; }
-@media (max-width: 64rem) { .design-grid { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 40rem) { .design-wide > .design-frame { width: 46rem; } .design-wide { mask-image: linear-gradient(to right, #000 85%, transparent); } }
+.design-grid { display: grid; gap: 2rem; grid-template-columns: minmax(0, 1fr) 21rem; align-items: start; }
+@media (max-width: 64rem) { .design-grid { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; } }
 .design-frame { container-type: inline-size; aspect-ratio: 16 / 10; border: 1px solid var(--border); }
 .design-frame .pin { padding: 0; cursor: pointer; z-index: 1; }
+.design-frame .pin[aria-current="true"] { outline: 2px solid var(--foreground); outline-offset: 2px; }
 .design-changed { outline: 0.15em dashed var(--ok); outline-offset: 0.25em; background: color-mix(in oklch, var(--ok) 10%, var(--card)); }
 i.design-changed { position: absolute; width: 24%; height: 18%; transform: translate(-50%, -50%); outline-offset: 0; border-radius: 0.5rem; background: color-mix(in oklch, var(--ok) 10%, transparent); pointer-events: none; }
-.design-frame .pin[aria-current="true"] { outline: 2px solid var(--foreground); outline-offset: 2px; }
 .design-n { position: static; margin: 0; box-shadow: none; flex: none; display: inline-block; }
-.design-thumbs { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
-.design-thumb { position: relative; padding: 0.5rem; display: flex; flex-direction: column; gap: 0.375rem; }
-.design-cover { position: absolute; inset: 0; border: 0; background: none; border-radius: var(--radius); }
+.design-side { display: flex; flex-direction: column; gap: 1.5rem; min-width: 0; }
+.design-review { display: flex; flex-direction: column; gap: 1rem; }
+.design-review hr { border: 0; border-top: 1px solid var(--border); margin: 0; }
+.design-vmenu { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.25rem 0.375rem; margin-left: -0.375rem; border-radius: calc(var(--radius) - 2px); font: 600 1rem/1.2 var(--mono); }
+.design-vmenu:hover { background: var(--muted); }
+.design-url { font-size: 0.75rem; color: var(--muted-foreground); }
+.design-c { display: flex; flex-direction: column; gap: 0.5rem; }
 .design-c[aria-current="true"] { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
-.design-c-head { display: flex; align-items: center; gap: 0.5rem; width: 100%; min-width: 0; padding: 0; border: 0; background: none; text-align: left; }
-.design-mark { width: 1.25rem; height: 1.25rem; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--card); background: var(--input); }
-.design-mark.ok { background: var(--ok); }
-.design-mark.wait { background: var(--warn); }
-.design-mark.off { background: none; box-shadow: inset 0 0 0 1.5px var(--input); }
-.design-mark.lg { width: 2rem; height: 2rem; }
-.design-off { opacity: 0.5; }
-.design-link > code { font-size: 0.75rem; white-space: normal; overflow-wrap: anywhere; }
-
+.design-c-head { display: flex; align-items: center; gap: 0.5rem; width: 100%; min-width: 0; padding: 0; border: 0; background: none; text-align: left; color: inherit; }
+.design-c .reply { display: flex; gap: 0.5rem; align-items: flex-start; font-size: 0.8125rem; }
+.design-c-acts { display: flex; flex-wrap: wrap; gap: 0.5rem; padding-top: 0.25rem; }
+.design-group { display: flex; flex-direction: column; gap: 0.75rem; }
+@media (max-width: 767px) { .design-frame .pin { width: 1.25rem; height: 1.25rem; margin: -0.625rem 0 0 -0.625rem; line-height: 1.25rem; font-size: 0.625rem; } }
+.design-viewing { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8125rem; }
+.design-empty { display: grid; place-items: center; border-style: dashed; background: none; }
 .design-hm { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--background); font-size: 1.6cqw; line-height: 1.3; }
 .design-hm * { min-width: 0; }
 .design-hm b { font-weight: 600; }
@@ -63,17 +63,14 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
 .design-sk-phones { flex: 1; min-height: 0; display: flex; justify-content: center; gap: 3em; padding: 2.4em 2em; }
 .design-sk-phone { flex: 0 1 16em; display: flex; flex-direction: column; gap: 0.8em; padding: 1.4em 1.1em; background: var(--card); border: 1px solid var(--border); border-radius: 2.2em; overflow: hidden; }
 .design-sk-badge { margin-left: auto; padding: 0 0.6em; border-radius: 1em; background: var(--warn); color: var(--card); font: 500 0.9em/1.5 var(--mono); }
-.design-empty { display: grid; place-items: center; border-style: dashed; background: none; }
 `);
 
   const WEEK = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  /* A column of the calendar as a date: column 1 is today, the day the bill is on. */
   const dayOf = (d) => {
     const at = new Date(2026, 11, VC_SEED.billing.day - 1 + d);
     return `${WEEK[at.getDay()]} ${at.getDate()}`;
   };
   const BERTHS = ["A-01", "A-03", "A-06", "B-02", "B-07", "C-14", "C-02", "C-09", "D-04", "D-11"];
-  /* A stay: berth row, arrival day, nights, boat, deposit paid. Today is day 1. */
   const STAYS = [
     [0, 0, 1, "Marlin", true], [0, 3, 3, "Tern", true], [0, 8, 4, "Auk", true],
     [1, 1, 3, "Sea Otter", false], [1, 6, 5, "Skua", true],
@@ -86,7 +83,6 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
     [8, 0, 4, "Avocet", true], [8, 5, 7, "Godwit", true],
     [9, 2, 2, "Merlin", true], [9, 5, 4, "Scoter", true], [9, 12, 2, "Brant", true],
   ];
-  /* An arrival: hour, clock, boat, feet, berth, deposit in cents, paid. */
   const ARRIVALS = [
     [9.5, "09:30", "Kittiwake", 32, "C-14", 4800, true],
     [10.25, "10:15", "Sea Otter", 41, "A-03", 5800, false],
@@ -133,7 +129,6 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
     <span class="design-hm-stat"><b>${ARRIVALS.length}</b><span class="q">arrivals</span></span><span class="design-hm-stat"><b>${DEPARTURES.length}</b><span class="q">departures</span></span><span class="design-hm-stat"><b>${ARRIVALS.filter((a) => !a[6]).length}</b><span class="q">unpaid</span></span>
     <span class="design-hm-btn">${em("doc", 1.1)}Print</span></div>`;
 
-  /* Harbor Booking's own screen, drawn to scale inside a canvas. Each version shows what had been built by then and what its fixed comments asked for, the panel a comment changed marked in the version that changed it. */
   const PANEL = { 1: "arrivals", 2: "calendar", 4: "arrivals" };
   const harbor = (version, fixed, overlay) => {
     const fixes = VC.state.design.versions.filter((v) => v.n <= version).flatMap((v) => v.fixes);
@@ -155,7 +150,6 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
       <div class="design-hm-body">${body}</div></div>${overlay}</div>`;
   };
 
-  /* Any other app, sketched from its design screen: a version shows one panel more than the one before, on phones for a phone app. */
   const sketch = (s, version, overlay) => {
     const p = VC.project();
     const sc = s.design.screen;
@@ -188,7 +182,6 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
       <div class="design-hm-bar">${em("receipt", 1.3)}<b>Ledgerline</b><b>Invoices</b><span class="q">Boaters</span><span class="q">Statements</span><span class="q" style="margin-left:auto">Tidewater</span></div>
       <div class="design-hm-body">${head}<div class="design-hm-cols" style="grid-template-columns:${cols}">${invoices}${refunds ? `<div class="design-hm-col">${paid}${back}</div>` : ""}${pdf ? statement : ""}</div></div></div>${overlay}</div>`;
   };
-  /* Each version marks where it changed what a comment asked for: the panel it changed on Harbor Booking's screen, else the place the comment was pinned. */
   VC.mock = (s, version, pinned = "") => {
     const fixed = s.design.comments.filter((c) => c.fixedIn === version);
     const at = (list) => `${list.map((c) => `<i class="design-changed" style="left:${c.x}%;top:${c.y}%" title="Changed for comment ${c.n}"></i>`).join("")}${pinned}`;
@@ -196,10 +189,10 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
     return s.design.canvas === "ledgerline" ? ledger(version, at(fixed)) : sketch(s, version, at(fixed));
   };
 
-  const STATE = { approved: ["ok", "Approved", "check"], changes: ["wait", "Changes wanted", "undo"], open: ["wait", "Comments open", "comment"], none: ["off", "No verdict yet", ""] };
-  const COMMENT = { open: ["wait", "Open"], resolved: ["ok", "Resolved"] };
-  /* A comment sent to an agent reads as its thread does; green is kept for resolved. */
-  const SENT = { working: ["run", "With an agent"], waiting: ["wait", "The agent has a question"], review: ["wait", "Fix ready to merge"] };
+
+  const VERDICT = { approved: ["ok", "Approved"], changes: ["wait", "Changes wanted"], open: ["off", "Waiting for review"], none: ["off", "Waiting for review"] };
+  const THREAD = { working: ["run", "With an agent"], waiting: ["wait", "The agent has a question"], review: ["ok", "Fix ready to merge"] };
+  const MINE = { approved: ["ok", "approved"], changes: ["wait", "asked for changes"] };
 
   const commentsOn = (s, n) => s.design.comments.filter((c) => c.v === n);
   const stateOf = (s, n) => {
@@ -210,21 +203,30 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
     if (commentsOn(s, n).some((c) => c.state !== "resolved")) return "open";
     return given.length ? "approved" : "none";
   };
-  const mark = (state, cls = "") => {
-    const [tone, label, icon] = STATE[state || "none"];
-    return `<span class="design-mark ${tone} ${cls}" role="img" aria-label="${label}" title="${label}">${icon ? ui.icon(icon, cls ? 18 : 12) : ""}</span>`;
-  };
+  const seen = (s, r) => r.seenV ?? Math.max(0, ...s.design.versions.filter((v) => v.minutesAgo >= r.lastSeenMin).map((v) => v.n));
+  const threadOf = (s, c) => c.thread && s.threads.find((x) => x.id === c.thread);
+  const merged = (t) => t.state === "done" && /^Merged/.test(t.summary);
+
   const pins = (s, n) => commentsOn(s, n).map((c) => `<button type="button" class="pin${c.state === "resolved" ? " done" : ""}" style="left:${c.x}%;top:${c.y}%" data-act="design-pin" data-n="${c.n}" aria-current="${s.ui.pin === c.n}" aria-label="Comment ${c.n}, ${esc(c.by)}">${c.n}</button>`).join("");
-  const comment = (s, c, foot = "") => {
+  const comment = (s, c, foot = "", client = false) => {
     const on = s.ui.pin === c.n;
-    const t = c.state === "sent" && s.threads.find((x) => x.id === c.thread);
-    const [tone, label] = COMMENT[c.state] || (t && SENT[t.state]) || COMMENT.open;
-    return `<li class="card stack design-c" aria-current="${on}">
+    const t = c.state === "sent" && threadOf(s, c);
+    const mark = !t ? "" : client ? ui.dot("run", "Being changed") : THREAD[t.state] ? ui.dot(...THREAD[t.state]) : "";
+    return `<li class="card design-c" id="comment-${c.n}" aria-current="${on}">
       <button type="button" class="design-c-head" data-act="design-pin" data-n="${c.n}" aria-expanded="${on}"><span class="pin design-n${c.state === "resolved" ? " done" : ""}" aria-hidden="true">${c.n}</span><strong class="clip grow">${esc(c.by)}</strong>
-        ${c.fixedIn ? `<span class="small tone-ok nowrap">Fixed in v${c.fixedIn}</span>` : `<span class="quiet small num">${ui.ago(c.minutesAgo)}</span>`}${ui.dot(tone, label)}</button>
+        ${c.state === "resolved" ? "" : `<span class="quiet small num">${ui.ago(c.minutesAgo)}</span>`}${mark}</button>
       <p${c.state === "resolved" ? ' class="quiet"' : ""}>${esc(c.text)}</p>
-      ${c.replies.map((r) => `<div class="row top small">${ui.avatar(r.by)}<p class="grow">${esc(r.text)}</p></div>`).join("")}
+      ${c.replies.map((r) => `<div class="reply">${ui.avatar(r.by)}<p class="grow">${esc(r.text)}</p></div>`).join("")}
       ${on ? foot : ""}</li>`;
+  };
+  const groups = (s, list, foot, { agent = true } = {}) => {
+    const open = list.filter((c) => c.state === "open" || (!agent && c.state === "sent"));
+    const sent = agent ? list.filter((c) => c.state === "sent") : [];
+    const done = list.filter((c) => c.state === "resolved");
+    const ul = (items) => `<ul class="design-group" aria-label="Comments">${items.map((c) => comment(s, c, foot(c), !agent)).join("")}</ul>`;
+    return `${open.length ? ul(open) : ""}
+      ${sent.length ? `<div class="design-group"><span class="field-label">With an agent</span>${ul(sent)}</div>` : ""}
+      ${done.length ? ui.disclosure(`resolved-${s.here}`, `Resolved (${done.length})`, ul(done), { open: done.some((c) => c.n === s.ui.pin) || undefined }) : ""}`;
   };
   const spine = (s) => {
     const p = s.projects.find((x) => x.id === s.here);
@@ -232,34 +234,44 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
     const n = s.design.versions[0].n;
     const open = commentsOn(s, n).filter((c) => c.state !== "resolved").length;
     const state = stateOf(s, n);
-    p.spine.design = state === "approved" ? ["ok", "approved"] : open ? ["wait", `${open} open comment${open === 1 ? "" : "s"}`] : state === "changes" ? ["wait", "changes wanted"] : ["off", "no verdict yet"];
+    p.spine.design = state === "approved" ? ["ok", "approved"] : open ? ["wait", `${ui.plural(open, "open comment")}`] : state === "changes" ? ["wait", "changes wanted"] : ["off", "waiting for review"];
   };
-  VC.review = { commentsOn, pins, comment, spine };
+  VC.review = { commentsOn, pins, comment, groups, spine, seen, MINE };
 
   const vendor = (s, t) => s.vendors[VC.account(t.account).vendor];
   const gist = (text) => text.split(/(?<=[.?!])\s/)[0].replace(/\.$/, "");
-  const merged = (t) => t.state === "done" && /^Merged/.test(t.summary);
 
   const actions = (s, c) => {
     if (c.state === "resolved") return "";
-    const t = c.thread && s.threads.find((x) => x.id === c.thread);
+    const t = threadOf(s, c);
     const live = t && (t.state !== "done" || merged(t));
-    return `${t ? `<div class="well row small">${ui.mark(VC.account(t.account).vendor)}<span class="clip grow">${esc(t.comment === c.n ? vendor(s, t).harness : t.title)}</span></div>` : ""}
-      <div class="row wrap">${live ? "" : ui.btn("Send to an agent", "design-send", { kind: "primary", size: "sm", icon: "send", data: { n: c.n } })}
-        ${live && t.state === "review" ? ui.btn("Merge", "merge-thread", { kind: "primary", size: "sm", data: { id: t.id } }) : ""}
-        ${t ? ui.btn("Open thread", "open-thread", { size: "sm", icon: "chat", data: { id: t.id } }) : ""}
-        ${ui.btn("Resolve", "design-resolve", { size: "sm", icon: "check", data: { n: c.n } })}</div>`;
+    const open = t ? ui.btn("Open thread", null, { go: `chat/${t.id}`, kind: "ghost", size: "sm" }) : "";
+    if (!live) return `<div class="design-c-acts">${ui.btn("Send to an agent", "design-send", { kind: "primary", size: "sm", icon: "send", data: { n: c.n } })}${ui.btn("No change needed", "design-no-change", { kind: "ghost", size: "sm", data: { n: c.n } })}</div>`;
+    return `<div class="design-c-acts">${t.state === "review" ? ui.btn("Merge", "merge-thread", { kind: "primary", size: "sm", data: { id: t.id } }) : ""}${open}</div>`;
   };
 
-  const share = (s) => {
-    const sh = s.design.share;
-    const link = `https://${sh.url}`;
-    return `<section class="card stack" aria-label="Share">
-      <div class="row"><label class="row grow" for="design-share">${ui.icon("link")}<strong>Share link</strong></label><input type="checkbox" class="switch" id="design-share" data-model="design.share.on"${sh.on ? " checked" : ""}></div>
-      <div class="cmd design-link${sh.on ? "" : " design-off"}"><code>${esc(sh.url)}</code><button type="button" class="btn ghost icon sm" data-act="copy" data-text="${esc(link)}" aria-label="Copy link"${sh.on ? "" : " disabled"}>${ui.icon("copy", 14)}</button></div>
-      <div class="row between wrap"><div class="row small"><span class="quiet">Expires</span>${ui.seg("design.share.expires", [["never", "Never"], ["7", "7 days"], ["30", "30 days"]], { label: "Link expires" })}</div>
-        <span class="row tight quiet" title="Views">${ui.icon("eye", 14)}<span class="num">${sh.views}</span><span class="sr">views</span></span></div>
-      ${ui.btn("Open as a client", null, { go: "review", icon: "arrow" })}
+  const versionMenu = (s, v) => ui.menu("design-version", {
+    kind: "plain design-vmenu", align: "left", label: `Version ${v.n}, pick a version`,
+    button: `v${v.n}${ui.icon("down", 14)}`,
+    items: s.design.versions.map((x) => ({ label: `v${x.n} · ${ui.ago(x.minutesAgo)} · ${x.note}`, act: "design-version", data: { n: x.n }, current: x === v })),
+  });
+
+  const review = (s, v) => {
+    const d = s.design;
+    const sh = d.share;
+    const newest = v === d.versions[0];
+    const [tone, word] = VERDICT[stateOf(s, v.n)];
+    const reviewers = newest ? d.reviewers.map((r) => `<div class="row">${ui.avatar(r.name)}<span class="clip grow">${esc(r.name)}</span>${seen(s, r) < v.n ? `<span class="small quiet nowrap">hasn't seen v${v.n}</span>` : ""}${ui.dot(...(MINE[r.verdict] || ["off", "no verdict"]))}</div>`).join("") : "";
+    return `<section class="card design-review" aria-label="Review">
+      <div class="row between">${versionMenu(s, v)}<span class="row small">${ui.dot(tone, word)}<span>${word}</span></span></div>
+      ${reviewers ? `<div class="stack">${reviewers}</div>` : ""}
+      <hr>
+      <div class="stack">
+        <div class="row"><label class="grow" for="design-share">Client link</label><input type="checkbox" class="switch" id="design-share" data-model="design.share.on"${sh.on ? " checked" : ""}></div>
+        ${sh.on ? `<span class="clip mono design-url" title="https://${esc(sh.url)}">${esc(sh.url)}</span>
+          <div class="row">${ui.btn("Copy link", "copy", { size: "sm", icon: "copy", data: { text: `https://${sh.url}` } })}<a class="row tight small" href="#review" data-go="review">Preview${ui.icon("out", 14)}</a></div>` : ""}
+        ${ui.disclosure(`design-link-${s.here}`, "Link settings", `<div class="row between wrap">${ui.seg("design.share.expires", [["never", "Never"], ["7", "7 days"], ["30", "30 days"]], { label: "Link expires" })}<span class="small quiet num">${ui.plural(sh.views, "view")}</span></div>`)}
+      </div>
     </section>`;
   };
 
@@ -269,34 +281,21 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
       const d = s.design;
       if (!d.versions.length) return first(s);
       const v = d.versions.find((x) => x.n === s.ui.designVersion) || d.versions[0];
-      const list = commentsOn(s, v.n);
-      const state = stateOf(s, v.n);
-      const thumb = (x) => `<div class="card pick design-thumb" aria-current="${x === v}">
-        ${VC.mock(s, x.n)}
-        <span class="row tight small"><span class="num">v${x.n}</span>${ui.dot(...STATE[stateOf(s, x.n)])}<span class="quiet right">${ui.ago(x.minutesAgo)}</span></span>
-        <span class="clip quiet tiny" style="display:block">${esc(x.note)}</span>
-        <button type="button" class="design-cover" data-act="design-version" data-n="${x.n}" aria-pressed="${x === v}" aria-label="Version ${x.n}, ${esc(x.note)}, by ${esc(x.by)}"></button></div>`;
+      const newest = d.versions[0];
       return `<div class="page"><div class="design-grid">
         <div class="stack">
-          <div class="scroll-x design-wide">${VC.mock(s, v.n, pins(s, v.n))}</div>
-          <div class="design-thumbs" role="group" aria-label="Versions">${d.versions.map(thumb).join("")}</div>
+          ${v === newest ? "" : `<div class="design-viewing"><span>Viewing v${v.n}</span><span class="quiet">·</span><button type="button" class="plain link" data-act="design-version" data-n="${newest.n}">Back to v${newest.n}</button></div>`}
+          ${VC.mock(s, v.n, pins(s, v.n))}
         </div>
-        <div class="stack">
-          <section class="card stack" aria-label="Review of version ${v.n}">
-            <div class="row">${mark(state, "lg")}<h2 class="grow">${STATE[state][1]}</h2><span class="num quiet">v${v.n}</span></div>
-            ${v === d.versions[0] ? d.reviewers.map((r) => `<div class="row">${ui.avatar(r.name)}<span class="clip grow">${esc(r.name)}</span><span class="quiet small">${ui.ago(r.lastSeenMin)}</span>${mark(r.verdict)}</div>`).join("") : ""}
-          </section>
-          ${list.length ? `<ul class="stack" aria-label="Comments">${list.map((c) => comment(s, c, actions(s, c))).join("")}</ul>` : ""}
-          ${share(s)}
-        </div></div></div>`;
+        <div class="design-side">${review(s, v)}${groups(s, commentsOn(s, v.n), (c) => actions(s, c))}</div>
+      </div></div>`;
     },
   });
 
-  /* Before there is a prototype: the canvas waits for the thread that draws the first screen. */
   const first = (s) => {
     const t = s.threads.find((x) => x.screen && x.state !== "done");
     return `<div class="page"><div class="canvas design-frame design-empty" aria-label="No prototype yet"><div class="stack" style="align-items:center">${ui.icon("design", 40)}
-      ${t ? `<button type="button" class="btn" data-act="open-thread" data-id="${t.id}">${ui.dot(t.state === "review" ? "ok" : "run", t.state)}<span>${esc(t.title)}</span></button>`
+      ${t ? `<a class="row" href="#chat/${t.id}" data-go="chat/${t.id}">${ui.dot(t.state === "review" ? "ok" : "run", t.state === "review" ? "ready for review" : "working")}<span>${esc(t.title)}</span></a>`
         : ui.btn("Draw the first screen", "design-first", { kind: "primary", icon: "play" })}</div></div></div>`;
   };
   VC.on("design-first", () => {
@@ -306,7 +305,11 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
     VC.toast(`Thread started: ${t.title}`);
   });
 
-  VC.on("design-pin", (el) => { VC.state.ui.pin = Number(el.dataset.n); VC.state.ui.reviewDrop = null; });
+  VC.on("design-pin", (el) => {
+    const u = VC.state.ui;
+    u.pin = Number(el.dataset.n);
+    u.reviewDrop = null;
+  });
   VC.on("design-version", (el) => {
     const s = VC.state;
     s.ui.designVersion = Number(el.dataset.n);
@@ -317,19 +320,20 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
   VC.on("design-send", (el) => {
     const s = VC.state;
     const c = s.design.comments.find((x) => x.n === Number(el.dataset.n));
+    if (VC.project().capPaused) { VC.toast("Paused at the cap. Nothing new starts"); return; }
     const t = VC.startThread(s, { title: gist(c.text), branch: `review-${c.n}`, diff: [18, 6], comment: c.n,
       messages: [{ from: "me", text: `${c.by} on version ${c.v} of the prototype: "${c.text}"` }, { from: "agent", text: "On it. Changing the prototype and the rule behind it." }] });
     c.state = "sent";
     c.thread = t.id;
-    VC.toast(`Sent to ${vendor(s, t).name}`);
+    VC.toast("Sent to an agent");
   });
 
-  VC.on("design-resolve", (el) => {
+  VC.on("design-no-change", (el) => {
     const s = VC.state;
     const c = s.design.comments.find((x) => x.n === Number(el.dataset.n));
-    c.state = "resolved";
+    Object.assign(c, { state: "resolved", noChange: true });
     spine(s);
-    VC.toast(`Comment ${c.n} resolved`);
+    VC.toast(`Comment ${c.n}: no change needed`);
   });
 
   const publish = (s, t, fixed) => {
@@ -340,14 +344,13 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
     d.versions.unshift({ n, minutesAgo: 0, by: vendor(s, t).harness, note: gist(fixed[0].text), fixes: fixed.map((c) => c.n) });
     d.comments.forEach((c) => { if (c.v === prev.n && c.state !== "resolved") c.v = n; });
     fixed.forEach((c) => { c.state = "resolved"; c.fixedIn = n; });
-    d.reviewers.forEach((r) => { r.verdict = null; });
+    d.reviewers.forEach((r) => { r.seenV = seen(s, r); r.verdict = null; });
     if (s.ui.designVersion === prev.n) s.ui.designVersion = n;
-    const folder = s.repo.files.find((f) => f[0] === "prototype/");
+    const folder = ((s.repo && s.repo.files) || []).find((f) => f[0] === "prototype/");
     if (folder) folder[1] = `version ${n}`;
     (s.messages.root ||= []).push({ from: "agent", text: `Version ${n} of the prototype published, reviewers told.` });
   };
 
-  /* A merged thread publishes the next version of the prototype: its first screen, or the fix for the comments sent to it. */
   VC.tick((s) => {
     let changed = false;
     s.threads.forEach((t) => {

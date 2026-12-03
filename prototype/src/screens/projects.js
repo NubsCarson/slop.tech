@@ -1,60 +1,78 @@
 (() => {
   const { ui, esc } = VC;
   VC.css(`
-.projects-card { gap: 1rem; }
+.projects-start { display: flex; flex-direction: column; gap: 0.625rem; max-width: 40rem; }
+.projects-start .composer.line input { padding-block: 0.375rem; }
+.projects-from { display: flex; gap: 1.25rem; padding-left: 0.75rem; }
+.projects-from button { color: var(--muted-foreground); font-size: 0.8125rem; }
+.projects-from button:hover { color: var(--foreground); text-decoration: underline; }
+.projects-card { position: relative; display: flex; flex-direction: column; gap: 0.5rem; padding: 1.25rem; transition: border-color var(--fast); }
+.projects-card:hover { border-color: var(--input); }
 .projects-card .name { font-size: 1rem; letter-spacing: -0.01em; }
-.projects-card .money { font-weight: 500; }
-.projects-pipe { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0.1875rem; }
-.projects-pipe > span { display: flex; flex-direction: column; gap: 0.5rem; color: var(--muted-foreground); }
-.projects-pipe > span::before { content: ""; height: 0.25rem; border-radius: 2px; background: var(--border); }
-.projects-pipe > .ok::before { background: var(--ok); }
-.projects-pipe > .run::before { background: var(--brand); animation: pulse 1.4s ease-in-out infinite; }
-.projects-pipe > .wait::before { background: var(--warn); }
-.projects-pipe > .fail::before { background: var(--destructive); }
-.projects-pipe > .run { color: var(--brand); }
-.projects-pipe > .wait { color: var(--warn); }
-.projects-pipe > .fail { color: var(--destructive); }
-.projects-pipe > .off { color: var(--input); }
-.card.projects-new { border-style: dashed; background: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; min-height: 9.5rem; color: var(--muted-foreground); }
-.card.projects-new:hover { color: var(--foreground); }
-.projects-deleted { color: var(--muted-foreground); }
-@media (prefers-reduced-motion: reduce) { .projects-pipe > .run::before { animation: none; } }
+.projects-card .name::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.projects-card a { position: relative; z-index: 1; align-self: flex-start; max-width: 100%; }
+.projects-card .foot { margin-top: 0.5rem; }
+.projects-deleted > div { display: flex; align-items: center; gap: 0.75rem; }
 `);
 
-  const TARGET = { web: ["Web", "globe"], pwa: ["Installable web app", "phone"], ios: ["iOS", "apple"], android: ["Android", "android"], macos: ["macOS", "desktop"], windows: ["Windows", "desktop"] };
-  /* The six places of a project, in order, each colored by its state. */
-  const pipeline = (p) => `<span class="projects-pipe">${VC.SPINE.map(([key, label, icon]) => {
-    const [tone, text] = p.spine[key] || ["off", "nothing yet"];
-    return `<span class="${tone}" role="img" aria-label="${label}: ${esc(text)}" title="${label}: ${esc(text)}">${ui.icon(icon, 14)}</span>`;
-  }).join("")}</span>`;
-
-  const count = (icon, n, tone, label) => (n ? `<span class="row tight ${tone}" title="${n} ${label}">${ui.icon(icon, 14)}<span class="num">${n}</span><span class="sr">${label}</span></span>` : "");
-
-  const card = (s, p) => `<button type="button" class="card pick stack projects-card" data-act="open-project" data-id="${p.id}">
-      <span class="row between top"><span class="stack tight"><strong class="name clip">${esc(p.name)}</strong><span class="small quiet clip">${esc(p.client)}</span></span>${ui.money(p.spentCents)}</span>
-      ${pipeline(p)}
-      <span class="row between"><span class="row loose">${count("agents", p.running, "tone-brand", "agents working")}${count("bell", p.waiting, "tone-warn", "waiting on you")}</span>
-        <span class="row quiet">${p.targets.map((id) => `<span role="img" aria-label="Ships to ${TARGET[id][0]}" title="${TARGET[id][0]}">${ui.icon(TARGET[id][1])}</span>`).join("")}</span></span>
-    </button>`;
-
-  const waiting = (s) => {
-    const open = s.inbox.filter((i) => !i.done);
-    if (!open.length) return "";
-    return `<section class="card flush list wait-list" aria-label="Waiting on you">${open.map((i) => ui.waitRow(s, i)).join("")}</section>`;
+  /* A project's one line, from its most urgent state: what waits on the person, what is paused, what works, what is live. */
+  const status = (s, p) => {
+    const r = VC.records(p.id);
+    const asks = s.inbox.filter((i) => !i.done && i.project === p.id);
+    const prod = r && r.envs.find((e) => e.id === "production");
+    if (asks.length === 1 && asks[0].kind === "deploy") return ["wait", "Deploy waiting on you"];
+    if (asks.length === 1 && asks[0].kind === "spend") return ["wait", "Store builds paused at the cap"];
+    if (asks.length) return ["wait", `${asks.length} waiting on you`];
+    if (p.capPaused) return ["wait", "Paused at the cap"];
+    if (p.running) return ["run", `${p.running} working`];
+    if (prod && prod.state === "stopped") return ["fail", "Production stopped"];
+    if (prod) return ["ok", "Live"];
+    return ["off", "Not live yet"];
+  };
+  const rank = (s, p) => {
+    const [tone] = status(s, p);
+    return tone === "wait" || tone === "fail" ? 0 : tone === "run" ? 1 : 2;
+  };
+  const order = (s) => {
+    const recent = s.ui.recent || [];
+    const seen = (p) => (recent.includes(p.id) ? recent.indexOf(p.id) : recent.length + s.projects.indexOf(p));
+    return [...s.projects].sort((a, b) => rank(s, a) - rank(s, b) || seen(a) - seen(b));
   };
 
-  /* A deleted project waits here until its days run out. */
-  const deleted = (s) => (s.deleted.length ? `<section class="card flush list projects-deleted" aria-label="Deleted projects">${s.deleted.map((p) => `<div>${ui.icon("trash")}<span class="clip grow">${esc(p.name)}</span>
-      <span class="num small nowrap" title="Left to restore it">${ui.plural(p.daysLeft, "day")}</span>${ui.btn("Restore", "restore-project", { size: "sm", icon: "undo", data: { id: p.id } })}</div>`).join("")}</section>` : "");
+  const card = (s, p) => {
+    const r = VC.records(p.id);
+    const prod = r && r.envs.find((e) => e.id === "production");
+    const [tone, words] = status(s, p);
+    return `<article class="card projects-card">
+      <button type="button" class="plain name" data-act="open-project" data-id="${p.id}"><strong class="clip">${esc(p.name)}</strong></button>
+      ${p.client && !s.org.name.startsWith(p.client) ? `<span class="small quiet clip">${esc(p.client)}</span>` : ""}
+      <span class="row small${tone === "wait" ? " tone-warn" : tone === "fail" ? " tone-fail" : ""}">${ui.dot(tone, words)}<span class="clip">${esc(words)}</span></span>
+      <span class="row between small foot">${prod ? `<a class="clip mono" href="https://${esc(prod.url)}" target="_blank" rel="noopener">${esc(prod.url)}</a>` : "<span></span>"}<span class="quiet nowrap"><span class="money">${ui.usd(p.spentCents)}</span> this month</span></span>
+    </article>`;
+  };
+
+  const deleted = (s) => (s.deleted.length ? ui.disclosure("projects-deleted", `Deleted (${s.deleted.length})`, `<div class="stack projects-deleted">${s.deleted.map((p) => `<div><span class="clip">${esc(p.name)}</span><span class="quiet">·</span><button type="button" class="plain link" data-act="restore-project" data-id="${p.id}">Restore</button><span class="quiet">·</span><span class="small quiet nowrap">${ui.plural(p.daysLeft, "day")} left</span></div>`).join("")}</div>`) : "");
 
   VC.screen("projects", {
     shell: "app", title: "Projects",
-    render: (s) => `<div class="page">
-        ${waiting(s)}
-        <div class="grid">${s.projects.map((p) => card(s, p)).join("")}
-          <button type="button" class="card pick projects-new" data-act="new-project">${ui.icon("plus", 20)}<span>New project</span></button>
+    render: (s) => {
+      const waits = VC.waiting(s, null);
+      return `<div class="page">
+        <div class="projects-start">
+          ${ui.composer({ id: "projects-prompt", model: "ui.newProject.prompt", placeholder: "What do you want to build?", verb: "Start", submit: "projects-start", line: true })}
+          <div class="projects-from"><button type="button" class="plain" data-act="new-project" data-from="github">Import from GitHub</button><button type="button" class="plain" data-act="new-project" data-from="push">From your terminal</button></div>
         </div>
+        ${waits.length ? `<section class="stack" aria-labelledby="projects-waiting"><h2 id="projects-waiting">Waiting on you</h2>${ui.waitList(s, waits, null)}</section>` : ""}
+        ${s.projects.length ? `<div class="grid">${order(s).map((p) => card(s, p)).join("")}</div>` : ""}
         ${deleted(s)}
-      </div>`,
+      </div>`;
+    },
+  });
+
+  VC.on("projects-start", () => {
+    const np = VC.state.ui.newProject;
+    if (!np.prompt.trim()) { VC.state.ui.focus = "projects-prompt"; return; }
+    Object.assign(np, { from: "prompt", name: "", start: "browser" });
+    VC.act("create-project");
   });
 })();

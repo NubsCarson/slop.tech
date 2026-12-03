@@ -1,125 +1,98 @@
 (() => {
   const { ui, esc } = VC;
   VC.css(`
-.team-who { flex: 1 1 11rem; }
-.team-grid th, .team-grid td { text-align: center; padding-inline: 0.5rem; }
-.team-grid th:first-child, .team-grid td:first-child { text-align: left; padding-left: 1rem; }
-.team-grid td svg { margin-inline: auto; }
-.team-grid .team-mine { background: var(--accent); }
-.team-short { display: none; }
-@media (max-width: 40rem) {
-  .team-grid th, .team-grid td { padding-inline: 0.375rem; }
-  .team-grid th:first-child, .team-grid td:first-child { padding-left: 0.75rem; }
-  .team-long { display: none; }
-  .team-short { display: inline; }
-}
-.team-ends { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
-.team-record > div { flex-wrap: wrap; }
-.team-record .what { flex: 1 1 14rem; min-width: 0; }
-.team-kinds { min-width: 0; }
-@media (max-width: 40rem) { .team-kinds .seg { flex-wrap: wrap; } }
+.team-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; padding: 0.75rem 1rem; border-top: 1px solid var(--border); }
+.team-row:first-child { border-top: 0; }
+.team-role { display: inline-flex; align-items: center; gap: 0.25rem; }
+.team-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.125rem 1rem; padding: 0.75rem 1rem; border-top: 1px solid var(--border); }
+.team-entry:first-child { border-top: 0; }
+.team-roles .way { align-items: flex-start; flex-wrap: nowrap; }
+.team-roles .way > .stack { flex: 1 1 auto; min-width: 0; }
+.team-members { padding: 0; }
 `);
 
-  Object.assign(VC_SEED.ui, { invite: { email: "", role: "Developer" }, auditKind: "all", auditShown: 6 });
-  VC_SEED.permissions = [
-    ["Comment on prototypes", ["Owner", "Admin", "Developer", "Billing", "Reviewer"]],
-    ["Build and preview", ["Owner", "Admin", "Developer"]],
-    ["Request production", ["Owner", "Admin", "Developer"]],
-    ["Approve production", ["Owner", "Admin"]],
-    ["Secrets and domains", ["Owner", "Admin"]],
-    ["Members", ["Owner", "Admin"]],
-    ["Usage, cards, invoices, caps", ["Owner", "Billing"]],
-    ["Delete the organization", ["Owner"]],
-    ["Needs an account", ["Owner", "Admin", "Developer", "Billing"]],
-  ];
+  Object.assign(VC_SEED.ui, { invite: { email: "", role: "Developer" }, auditKind: "all", auditShown: 8, teamTab: "members", orgDraft: "" });
 
-  /* Deploys come from each project's Ship; everything else lands in s.audit where it happens. The record reads by kind, newest first, a page at a time, back 12 months. */
-  const CHANNELS = { web: ["globe", "Browser"], phone: ["phone", "Phone"], telegram: ["send", "Telegram"], agent: ["agents", "Agent"], staff: ["shield", "Staff"] };
-  const RECORDERS = ["Owner", "Admin"];
-  const KINDS = [["all", "All"], ["approvals", "Approvals"], ["deploys", "Deploys"], ["secrets", "Secrets"], ["roles", "Roles"], ["keys", "Keys"], ["staff", "Staff"]];
-  const PAGE = 6;
-  const kindOf = (r) => (r.channel === "staff" ? "staff" : r.icon === "ship" ? "deploys" : /^Redeemed /.test(r.what) ? "keys" : r.icon === "team" ? "roles" : /^(Set|Removed) [A-Z0-9_]+ (for|from) /.test(r.what) ? "secrets" : r.icon === "shield" ? "approvals" : "other");
+  const CHANNELS = { web: "Browser", phone: "Phone", telegram: "Telegram", agent: "Agent", staff: "Staff" };
+  const MANAGERS = ["Owner", "Admin"];
+  const KINDS = [["all", "All activity"], ["approvals", "Approvals"], ["deploys", "Deploys"], ["secrets", "Secrets"], ["members", "Members"], ["keys", "Keys"], ["staff", "Staff"]];
+  const PAGE = 8;
+  const MEMBERS = /^(Invited |Removed [A-Z][a-z]+ [A-Z]|Left |Deleted the account )|^[^:]+: (Owner|Admin|Developer|Billing)$/;
+  const kindOf = (r) => (r.channel === "staff" ? "staff"
+    : r.icon === "ship" ? "deploys"
+      : /deal key|^Redeemed /.test(r.what) ? "keys"
+        : r.icon === "team" || MEMBERS.test(r.what) ? "members"
+          : /^(Set|Removed) [A-Z0-9_]+ (for|from|in) /.test(r.what) ? "secrets"
+            : r.icon === "shield" ? "approvals" : "other");
   const record = (s, kind = "all") => [...s.audit, ...s.projects.flatMap((p) => VC.records(p.id).deploys.map((d) => ({ icon: "ship", what: `Deployed ${d.v} of ${p.name}, ${d.what}`, by: d.by, channel: "web", minutesAgo: d.minutesAgo })))]
     .filter((r) => r.minutesAgo <= 365 * 1440 && (kind === "all" || kindOf(r) === kind)).sort((a, b) => a.minutesAgo - b.minutesAgo);
   const note = (s, icon, what) => s.audit.unshift({ icon, what, by: s.me.name, channel: "web", minutesAgo: 0 });
 
   const BUILDERS = ["Owner", "Admin", "Developer"];
   const seatCents = (s) => VC.applyKey(s.billing.key, { plan: s.billing.planCents, provider: 0, markup: 0 }).plan;
-  const memberRoles = (s) => s.roles.map((r) => r[0]).filter((r) => r !== "Reviewer");
+  const memberRoles = (s) => s.roles.filter(([r]) => r !== "Reviewer");
   const member = (s, email) => s.team.find((m) => m.email === email);
+  const mine = (s) => (member(s, s.me.email) || {}).role;
   const lastOwner = (s, m) => m.role === "Owner" && !m.pending && s.team.filter((x) => x.role === "Owner" && !x.pending).length === 1;
   const countSeats = (s) => { s.org.seats = s.team.filter((m) => !m.pending && BUILDERS.includes(m.role)).length; };
-  const needsOwner = (s) => `${s.org.name} needs an owner. Make someone else an owner first.`;
-  /* What removing a member ends: their signed-in sessions, the awake containers of threads on their own agent logins, and their cloud boxes. */
+  const needsOwner = (s) => `${s.org.name} needs another owner first`;
+  const RANK = { Owner: 0, Admin: 1, Developer: 2, Billing: 3 };
+  const sorted = (s) => [...s.team].sort((a, b) => (a.pending ? 1 : 0) - (b.pending ? 1 : 0) || RANK[a.role] - RANK[b.role]);
+  /* What removing a member ends: their signed-in sessions, the awake machines of threads on their own agent logins, and their cloud boxes. */
   const ends = (s, m) => {
-    const theirs = (id) => VC.account(id).owner === m.email;
-    const containers = s.projects.flatMap((p) => {
+    const theirs = (id) => (VC.account(id) || {}).owner === m.email;
+    const machines = s.projects.flatMap((p) => {
       const r = VC.records(p.id);
       return r.containers.filter((c) => c.state !== "hibernated" && r.threads.some((t) => t.id === c.thread && theirs(t.account)));
     }).length;
-    return { sessions: m.email === s.me.email ? s.prefs.sessions.length : 0, containers, boxes: s.accounts.filter((a) => a.where === "box" && a.owner === m.email).length };
+    return { sessions: m.email === s.me.email ? s.prefs.sessions.length : 0, machines, boxes: s.accounts.filter((a) => a.where === "box" && a.owner === m.email).length };
   };
-  const isOwner = (s) => (member(s, s.me.email) || {}).role === "Owner";
-  /* Deleting the organization: everything stops today, the data waits 30 days as a deleted project's does, then goes, with the final invoice. */
   const back = (s) => (s.billing.trial ? 0 : Math.max(0, VC.wallet(s).balance));
-  const card = (s) => (s.billing.card || "card").toLowerCase();
-  const clients = (s) => s.projects.flatMap((p) => VC.records(p.id).design.reviewers.map((r) => ({ r, p })));
-  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : word.endsWith("x") ? "es" : "s"}`;
+  const purgeDay = (s) => new Date(2026, 11, s.billing.day + 30).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
-  const memberRow = (s, m) => `<div class="row wrap">
-      ${ui.avatar(m.name, "lg")}
-      <div class="stack tight team-who"><strong class="clip">${esc(m.name)}</strong>${m.pending ? "" : `<span class="small quiet clip">${esc(m.email)}</span>`}</div>
-      ${m.pending ? `<span class="row tight small">${ui.dot("wait", "invited")}<span>Invited</span></span>` : `<span class="num small quiet">${ui.ago(m.lastMin)}</span>`}
-      <div class="seg" role="group" aria-label="Role of ${esc(m.name)}">${memberRoles(s).map((r) => `<button type="button" data-act="set-role" data-email="${esc(m.email)}" data-role="${r}" aria-pressed="${m.role === r}">${r}</button>`).join("")}</div>
-      ${ui.btn("", "ask-remove", { kind: "ghost icon", icon: "trash", label: `${m.pending ? "Cancel the invite to" : "Remove"} ${m.name}`, data: { email: m.email } })}
-    </div>`;
-
-  const grid = (s) => {
-    const mine = (member(s, s.me.email) || {}).role;
-    const count = (role) => (role === "Reviewer" ? clients(s).filter(({ r }) => !r.off).length : s.team.filter((m) => m.role === role).length);
-    return `<div class="scroll-x"><table class="table team-grid">
-      <thead><tr><th aria-label="May"></th>${s.roles.map(([role, what]) => `<th class="${role === mine ? "team-mine" : ""}" title="${role}: ${esc(what)}" aria-label="${role}, ${count(role)}"><strong><span class="team-long">${role}</span><span class="team-short">${role[0]}</span></strong> <span class="num">${count(role)}</span></th>`).join("")}</tr></thead>
-      <tbody>${s.permissions.map(([what, roles]) => `<tr><td>${esc(what)}</td>${s.roles.map(([role]) => `<td class="${role === mine ? "team-mine" : ""}" aria-label="${roles.includes(role) ? "yes" : "no"}">${roles.includes(role) ? ui.icon("check") : ""}</td>`).join("")}</tr>`).join("")}</tbody>
-    </table></div>`;
+  const roleMenu = (s, m) => {
+    const me = m.email === s.me.email;
+    const manage = MANAGERS.includes(mine(s));
+    const leave = me && !lastOwner(s, m);
+    if (!manage && !leave) return `<span class="small quiet">${esc(m.role)}</span>`;
+    const out = m.pending ? manage && "Cancel invite" : me ? leave && "Leave team" : manage && !lastOwner(s, m) && "Remove from team";
+    const items = [
+      ...(manage ? memberRoles(s).map(([r, what]) => ({ label: r, sub: what, act: "set-role", data: { email: m.email, role: r }, current: m.role === r })) : []),
+      manage && out && "sep",
+      out && { label: out, act: "ask-remove", data: { email: m.email }, danger: true },
+    ];
+    return ui.menu(`role-${m.email}`, { kind: "btn ghost sm team-role", label: `${m.name}, ${m.role}`, button: `<span>${esc(m.role)}</span>${ui.icon("down", 14)}`, items });
   };
 
-  const audit = (s) => {
-    const kind = s.ui.auditKind;
-    const all = record(s, kind);
+  const memberRow = (s, m) => `<div class="team-row">${ui.avatar(m.pending ? m.email : m.name, "lg")}
+      <div class="stack tight"><strong class="clip">${esc(m.pending ? m.email : m.name)}</strong><span class="small quiet clip">${m.pending ? "Invited" : esc(m.email)}</span></div>
+      ${roleMenu(s, m)}</div>`;
+
+  const members = (s) => {
+    const people = s.team.filter((m) => !m.pending).length;
+    return `<div class="row between"><span>${ui.plural(people, "member")}</span>${MANAGERS.includes(mine(s)) ? ui.btn("Invite", "open-invite", { kind: "primary", icon: "plus" }) : ""}</div>
+      <section class="card team-members" aria-label="Members">${sorted(s).map((m) => memberRow(s, m)).join("")}</section>
+      ${mine(s) === "Owner" ? `<div class="row end" style="margin-top:2rem">${ui.btn(`Delete ${s.org.name}`, "open-delete-org", { kind: "ghost danger" })}</div>` : ""}`;
+  };
+
+  const activity = (s) => {
+    const all = record(s, s.ui.auditKind);
     const shown = all.slice(0, s.ui.auditShown);
-    return `<div class="list team-record"><div class="row between wrap"><div class="team-kinds">${ui.seg("ui.auditKind", KINDS.filter(([k]) => k === kind || record(s, k).length).map(([k, label]) => [k, `${label} ${record(s, k).length}`]), { label: "Kind" })}</div>${ui.btn("Export", "team-export", { kind: "ghost", size: "sm", icon: "download" })}</div>${shown.map((r) => {
-    const [icon, channel] = CHANNELS[r.channel];
-    return `<div class="row"><span class="quiet">${ui.icon(r.icon)}</span><div class="stack tight what"><span class="clip">${esc(r.what)}</span><span class="small quiet clip">${esc(r.by)}</span></div>
-      <span class="row tight small quiet" title="${channel}"><span role="img" aria-label="${channel}">${ui.icon(icon, 14)}</span><span class="num">${ui.ago(r.minutesAgo)}</span></span></div>`;
-  }).join("")}
-    ${all.length > shown.length ? `<div class="row between"><span class="small quiet num">${shown.length} of ${all.length}</span>${ui.btn("Older", "team-older", { size: "sm", icon: "down" })}</div>` : ""}</div>`;
+    return `<div class="row between wrap"><label><span class="sr">Show</span><select class="select" id="team-kind" data-model="ui.auditKind" data-model-live style="width:auto">${KINDS.map(([k, label]) => `<option value="${k}"${k === s.ui.auditKind ? " selected" : ""}>${label}</option>`).join("")}</select></label>
+        ${ui.btn("Export CSV", "team-export", { kind: "ghost", icon: "download" })}</div>
+      <section class="card flush" aria-label="Activity">${shown.map((r) => `<div class="team-entry"><span>${esc(r.what)}</span><span class="num small quiet">${ui.ago(r.minutesAgo)}</span><span class="small quiet">${esc(r.by)} · ${CHANNELS[r.channel] || "Browser"}</span></div>`).join("") || `<div class="team-entry quiet">Nothing yet</div>`}</section>
+      ${all.length > shown.length ? `<div class="row">${ui.btn("Show older", "team-older", { kind: "ghost" })}</div>` : ""}`;
   };
-
-  const reviewers = (s) => `<div class="list"><div class="small quiet">Client reviewers</div>${clients(s).map(({ r, p }) => `<div class="row wrap">${ui.avatar(r.name, "lg")}
-      <div class="stack tight team-who"><strong class="clip">${esc(r.name)}</strong><span class="small quiet clip">${esc(r.org)}</span></div>
-      <span class="row"><button type="button" class="btn ghost sm" data-act="open-project" data-id="${p.id}">${ui.icon("eye", 14)}<span>${esc(p.name)}</span></button>
-        <span class="num small quiet">${ui.ago(r.lastSeenMin)}</span>
-        <input type="checkbox" class="switch" data-act="toggle-reviewer" data-project="${p.id}" data-name="${esc(r.name)}" aria-label="${esc(r.name)} can open ${esc(p.name)}"${r.off ? "" : " checked"}></span>
-    </div>`).join("")}</div>`;
 
   VC.screen("team", {
     shell: "app", title: "Team",
+    enter: (s, r) => { s.ui.teamTab = r.seg === "activity" ? "activity" : "members"; },
     render: (s) => {
-      const open = clients(s).filter(({ r }) => !r.off).length;
-      return `<div class="page">
-        <div class="row between wrap">
-          <div class="row loose wrap">
-            <div class="stack tight"><span class="big">${s.org.seats}</span><span class="small quiet">builder${s.org.seats === 1 ? "" : "s"}</span></div>
-            <div class="stack tight"><span class="big">${ui.money(s.org.seats * seatCents(s))}</span><span class="small quiet">a month</span></div>
-            <div class="stack tight"><span class="big">${open}</span><span class="small quiet">reviewer${open === 1 ? "" : "s"}, free</span></div>
-          </div>
-          ${ui.btn("Invite", "open-invite", { kind: "primary", icon: "plus" })}
-        </div>
-        <section class="card flush list" aria-label="Members">${s.team.map((m) => memberRow(s, m)).join("")}</section>
-        <section class="card flush" aria-label="What each role may do">${grid(s)}</section>
-        <section class="card flush" aria-label="Client reviewers">${reviewers(s)}</section>
-        ${RECORDERS.includes((member(s, s.me.email) || {}).role) ? `<section class="card flush" aria-label="Record">${audit(s)}</section>` : ""}
-        ${isOwner(s) ? `<section class="row end" aria-label="Delete the organization">${ui.btn("Delete organization", "open-delete-org", { kind: "danger", size: "sm", icon: "trash" })}</section>` : ""}
+      const audit = MANAGERS.includes(mine(s));
+      const tab = audit && s.ui.teamTab === "activity" ? "activity" : "members";
+      return `<div class="page narrow">
+        ${audit ? `<div><div class="seg" role="group" aria-label="Team">${[["members", "Members"], ["activity", "Activity"]].map(([id, label]) => `<button type="button" data-go="team/${id}" aria-pressed="${tab === id}">${label}</button>`).join("")}</div></div>` : ""}
+        <div class="stack loose">${tab === "activity" ? activity(s) : members(s)}</div>
       </div>`;
     },
   });
@@ -132,8 +105,8 @@
     if (lastOwner(s, m)) { VC.toast(needsOwner(s)); return; }
     m.role = role;
     countSeats(s);
-    note(s, "team", `${m.name}: ${role}`);
-    VC.toast(`${m.name}: ${role}`);
+    note(s, "team", `${m.pending ? m.email : m.name}: ${role}`);
+    VC.toast(`${m.pending ? m.email : m.name} is now ${role}`);
   });
 
   VC.on("ask-remove", (el) => {
@@ -142,6 +115,7 @@
     if (lastOwner(s, m)) { VC.toast(needsOwner(s)); return; }
     if (m.pending) {
       s.team = s.team.filter((x) => x !== m);
+      note(s, "team", `Removed the invite to ${m.email}`);
       VC.toast(`Invite to ${m.email} cancelled`);
       return;
     }
@@ -150,94 +124,88 @@
   });
 
   VC.dialog("remove-member", {
-    title: "Remove member",
+    get title() { const s = VC.state; const m = member(s, s.ui.dialogArg); return !m ? "Remove" : m.email === s.me.email ? `Leave ${s.org.name}` : `Remove ${m.name}`; },
     render: (s) => {
       const m = member(s, s.ui.dialogArg);
+      if (!m) return "";
       const e = ends(s, m);
-      const tile = (n, icon, label) => `<div class="well stack tight" style="align-items:center">${ui.icon(icon)}<span class="big">${n}</span><span class="small quiet">${label}</span></div>`;
-      return `<div class="stack">
-        <div class="row">${ui.avatar(m.name, "lg")}<div class="stack tight grow"><strong class="clip">${esc(m.name)}</strong><span class="small quiet clip">${esc(m.email)}</span></div><span class="small">${esc(m.role)}</span></div>
-        ${e.sessions + e.containers + e.boxes ? `<div class="team-ends" role="group" aria-label="Ends at once">${tile(e.sessions, "desktop", e.sessions === 1 ? "session" : "sessions")}${tile(e.containers, "box", e.containers === 1 ? "container" : "containers")}${tile(e.boxes, "cloud", e.boxes === 1 ? "cloud box" : "cloud boxes")}</div>` : ""}
-        <div class="row between wrap"><span class="num small quiet">${BUILDERS.includes(m.role) ? `−${ui.usd(seatCents(s))} a month` : ""}</span>
-          <div class="row">${ui.btn("Cancel", "close-dialog")}${ui.confirm("Remove", "remove-member", { key: "deletes", icon: "trash", data: { email: m.email }, what: `Remove ${m.name}` })}</div></div>
-      </div>`;
+      const me = m.email === s.me.email;
+      const ended = [[e.sessions, "session"], [e.machines, "machine"], [e.boxes, "cloud box"]].filter(([n]) => n).map(([n, word]) => ui.plural(n, word));
+      const seat = BUILDERS.includes(m.role) ? ` The bill drops by ${ui.dollars(seatCents(s))} a month.` : "";
+      const text = `${me ? "You lose" : `${m.name} loses`} access to ${s.org.name} now.${ended.length ? ` ${ended.join(", ")} end${ended.length === 1 && !/s$/.test(ended[0]) ? "s" : ""}.` : ""}${seat}`;
+      return ui.consequence({ text, button: me ? "Leave" : "Remove", act: "remove-member", data: { email: m.email }, key: "deletes", what: me ? `Leave ${s.org.name}` : `Remove ${m.name}` });
     },
   });
 
   VC.on("remove-member", (el) => {
     const s = VC.state;
     const m = member(s, el.dataset.email);
-    const e = ends(s, m);
+    if (!m) return;
+    const me = m.email === s.me.email;
     s.team = s.team.filter((x) => x !== m);
     countSeats(s);
-    note(s, "trash", `Removed ${m.name}`);
+    note(s, "team", me ? `Left ${s.org.name}` : `Removed ${m.name}`);
     s.ui.dialog = null;
-    const ended = [[e.sessions, "session"], [e.containers, "container"], [e.boxes, "cloud box"]].filter(([n]) => n).map(([n, word]) => plural(n, word));
-    VC.toast(`Removed ${m.name}${ended.length ? `. Ended ${ended.join(", ")}` : ""}`);
+    VC.toast(me ? `You left ${s.org.name}` : `Removed ${m.name}`);
+    if (me) VC.go("projects");
   });
 
   VC.on("open-invite", () => { VC.state.ui.invite = { email: "", role: "Developer" }; VC.state.ui.dialog = "invite"; });
   VC.dialog("invite", {
-    title: "Invite",
-    render: (s) => `<form class="stack" data-submit="invite" novalidate>
-        <label class="field"><span>Email</span><input class="input" id="team-invite-email" type="email" data-model="ui.invite.email" value="${esc(s.ui.invite.email)}" placeholder="name@studio.example" autocomplete="off"></label>
-        ${ui.seg("ui.invite.role", memberRoles(s).map((r) => [r, r]), { label: "Role" })}
-        <div class="row between"><span class="num small quiet">${BUILDERS.includes(s.ui.invite.role) ? `+${ui.usd(seatCents(s))} a month` : "Free"}</span>${ui.btn("Send invite", "invite", { kind: "primary", icon: "send" })}</div>
+    get title() { return `Invite to ${VC.state.org.name}`; },
+    render: (s) => `<form class="stack loose" data-submit="invite" novalidate>
+        <label class="field"><span>Email</span><input class="input" id="team-invite-email" type="email" data-model="ui.invite.email" value="${esc(s.ui.invite.email)}" autocomplete="off"></label>
+        <div class="ways team-roles" role="radiogroup" aria-label="Role">${memberRoles(s).map(([r, what]) => `<button type="button" role="radio" class="way" aria-checked="${s.ui.invite.role === r}" data-act="set" data-path="ui.invite.role" data-value="${r}"><span class="way-radio" aria-hidden="true"></span><span class="stack tight"><strong>${r}</strong><span class="small quiet">${esc(what)}</span></span></button>`).join("")}</div>
+        <div class="row end"><span class="num small quiet">${BUILDERS.includes(s.ui.invite.role) ? `+${ui.dollars(seatCents(s))} a month` : "Free"}</span><button type="submit" class="btn primary">${ui.icon("send")}<span>Send invite</span></button></div>
       </form>`,
   });
   VC.on("invite", () => {
     const s = VC.state;
     const email = s.ui.invite.email.trim().toLowerCase();
     if (!/^\S+@\S+\.\S+$/.test(email)) { VC.toast("Enter an email address"); return; }
-    if (member(s, email)) { VC.toast(`${email} is already here`); return; }
+    if (member(s, email)) { VC.toast(`${email} is already on the team`); return; }
     s.team.push({ name: email, email, role: s.ui.invite.role, lastMin: 0, pending: true });
     s.ui.dialog = null;
-    note(s, "send", `Invited ${email} as ${s.ui.invite.role}`);
+    note(s, "team", `Invited ${email} as ${s.ui.invite.role}`);
     VC.toast(`Invited ${email} as ${s.ui.invite.role}`);
   });
 
   VC.on("open-delete-org", () => { VC.state.ui.orgDraft = ""; VC.state.ui.dialog = "delete-org"; });
   VC.dialog("delete-org", {
-    get title() { return `Delete ${VC.state.org.name}?`; },
+    get title() { return `Delete ${VC.state.org.name}`; },
     render: (s) => {
-      const awake = s.projects.flatMap((p) => VC.records(p.id).containers).filter((c) => c.state === "busy" || c.state === "ready").length;
-      const live = s.projects.filter((p) => p.spine.ship[0] === "ok").length;
+      const machines = s.projects.flatMap((p) => VC.records(p.id).containers).filter((c) => c.state === "busy" || c.state === "ready").length;
+      const live = s.projects.filter((p) => VC.records(p.id).envs.some((e) => e.id === "production")).length;
+      const refund = back(s);
+      const text = `${ui.plural(s.projects.length, "project")} and ${ui.plural(machines, "machine")} stop now, and ${ui.plural(live, "app")} go${live === 1 ? "es" : ""} offline. Everything is kept 30 days, then deleted on ${purgeDay(s)} with the final invoice of ${ui.usd(VC.bill(s).total)}${refund ? ` and ${ui.usd(refund)} back to your card` : ""}.`;
+      const ok = s.ui.orgDraft.trim() === s.org.name;
       return `<form class="stack loose" data-submit="delete-org">
-        ${ui.deletion({ stops: [[s.projects.length, "projects stop"], [awake, "containers stop"], [live, "apps go offline"]], purge: ui.purgeDay(s), then: [["receipt", VC.bill(s).total, "final invoice"], ...(back(s) ? [["undo", back(s), `back to ${card(s)}`]] : [])] })}
-        <label class="field"><span>Type ${esc(s.org.name)}</span><input class="input" id="team-delete-org" data-model="ui.orgDraft" value="${esc(s.ui.orgDraft)}" autocomplete="off" spellcheck="false"></label>
-        <div class="row end">${ui.btn("Cancel", "close-dialog")}<button type="submit" class="btn danger">${ui.icon("key")}<span>Delete with passkey</span></button></div>
+        <p>${esc(text)}</p>
+        <label class="field"><span>Type ${esc(s.org.name)}</span><input class="input" id="team-delete-org" data-model="ui.orgDraft" data-model-live value="${esc(s.ui.orgDraft)}" autocomplete="off" spellcheck="false"></label>
+        <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ok ? ui.passkey("delete-org", {}, `Delete ${s.org.name}`, "", { label: `Delete ${s.org.name}`, kind: "destructive" }) : ""}</div>
       </form>`;
     },
   });
   VC.on("delete-org", () => {
     const s = VC.state;
     if (s.ui.orgDraft.trim() !== s.org.name) { VC.toast(`Type ${s.org.name} to delete it`); return; }
-    const invoice = VC.bill(s).total;
-    const refund = back(s);
+    const name = s.org.name;
     s.containers.forEach((c) => { if (c.state !== "hibernated") Object.assign(c, { state: "hibernated", rate: 0, asleepMin: 0 }); });
     s.inbox.forEach((i) => { i.done = true; });
     s.deleted.push(...s.projects.map((p) => ({ ...p, running: 0, waiting: 0, daysLeft: 30 })));
     s.projects = [];
     s.org.deleted = { daysLeft: 30 };
-    s.audit.unshift({ icon: "trash", what: `Deleted ${s.org.name}`, by: s.me.name, channel: "web", minutesAgo: 0 });
+    note(s, "trash", `Deleted ${name}`);
     s.ui.dialog = null;
     s.me.signedIn = false;
-    VC.toast(`${s.org.name} deleted. Restore it within 30 days; the final invoice of ${ui.usd(invoice)}${refund ? ` and ${ui.usd(refund)} back to ${card(s)} follow` : " follows"} on ${ui.purgeDay(s)}`);
-    VC.go("signin");
+    VC.toast(`${name} deleted. It can be restored for 30 days`);
+    VC.go("signin?mode=in");
   });
 
   VC.on("team-export", () => {
     const s = VC.state;
     const n = record(s, s.ui.auditKind).length;
-    const what = s.ui.auditKind === "all" ? "" : `${KINDS.find(([k]) => k === s.ui.auditKind)[1].toLowerCase()}, `;
-    VC.toast(`Record sent to ${s.me.email} as CSV: ${n} ${n === 1 ? "entry" : "entries"}, ${what}12 months`);
+    VC.toast(`${n} ${n === 1 ? "entry" : "entries"} exported as CSV`);
   });
   VC.on("team-older", () => { VC.state.ui.auditShown += PAGE; });
-
-  VC.on("toggle-reviewer", (el) => {
-    const p = VC.state.projects.find((x) => x.id === el.dataset.project);
-    const r = VC.records(p.id).design.reviewers.find((x) => x.name === el.dataset.name);
-    r.off = !r.off;
-    VC.toast(r.off ? `${r.name} can no longer open ${p.name}` : `${r.name} can open ${p.name} again`);
-  });
 })();

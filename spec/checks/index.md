@@ -11,6 +11,11 @@ Why: [PRD, Checks](../product/prd.md#checks).
 > to preview deploy, stopping at the first failure, so that I know a change
 > is sound before anyone sees it.
 
+On screen the checks of a thread sit under its Checks, and the stages are
+named Set up, Generate, Model, Simulate, Replay, Types, Proofs, Tests,
+Click-through and Deploy preview: restore is shown as Set up, page
+exploration as Click-through and preview deploy as Deploy preview.
+
 ### A run takes a push through ten stages in order, and is running, passed, failed or cancelled
 
 The stages are restore, generate, model, simulate, replay, types, proofs,
@@ -115,8 +120,9 @@ pure def sometimesFailedAtProofs(r: Run): bool = r.result == Failed and upNext(r
 ### A failed run is opened in its thread, at the stage that failed
 
 It is opened once and stays where it stopped, so the thread has the trace or
-the failing rule of that stage. Only a failed run is opened. The thread
-records it as failed checks, and an agent starts on it
+the failing rule of that stage, and its Checks open at that stage. Only a
+failed run is opened. The thread records it as failed checks, and an agent
+starts on it
 ([Chat](../chat/index.md#failing-checks-send-a-thread-back-to-work-and-an-agent-starts-on-it)).
 
 ```quint
@@ -155,6 +161,8 @@ pure val eval_witness_sometimesOpenedAtProofs = (
 > replaces it, and unchanged stages reused instead of run again, so that I
 > pay only for checks that still matter.
 
+Only a newer push cancels a run; no one cancels or re-runs one by hand.
+
 ### A newer push to the same branch cancels a run that is still running
 
 The stage the cancel cuts off is billed for the seconds it had run, as its
@@ -177,7 +185,7 @@ pure def alwaysOnlyACancelCutsOff(r: Run): bool = r.cutOff implies r.result == C
 
 ### A stage whose inputs did not change is reused from the cache and bills nothing
 
-It counts as passed, as if it had run.
+It counts as passed, as if it had run, and is shown as reused, free.
 
 ```quint
 pure def canReuseStage(r: Run): bool = r.result == Running

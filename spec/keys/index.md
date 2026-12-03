@@ -1,7 +1,7 @@
 # Deal keys
 
 One deal key and what it does to one organization's prices: a percent key or
-an unlimited key, issued by staff and redeemed by the organization. Money is
+a free-usage key, issued by staff and redeemed by the organization. Money is
 whole cents and time is whole days. Why: [PRD, Deal keys](../product/prd.md#deal-keys).
 
 ## Story: Redeem a key
@@ -9,13 +9,16 @@ whole cents and time is whole days. Why: [PRD, Deal keys](../product/prd.md#deal
 > As a builder with a deal key, I want to redeem it and see exactly what it
 > takes off, so that I know what I will pay before I use anything.
 
-### A key is a percent key or an unlimited key, with a state, uses left and days left to its end date
+On screen, redeeming is **Apply**, behind a "Have a deal key?" link, and a
+free-usage key is shown as Free usage.
+
+### A key is a percent key or a free-usage key, with a state, uses left and days left to its end date
 
 The organization either holds this key, holds some other key, or holds none.
 For it the model keeps how many builders it pays for, what it used of the
 allowance and paid past it this month, and what it has been charged while
 holding this key or none and the key has taken off so far. Staff and the
-customer act on the key.
+customer act on the key. The model names a free-usage key's kind `Unlimited`.
 
 ```quint
 type Kind = Percent | Unlimited
@@ -89,7 +92,7 @@ pure def lawPercentKeyTakesItsPercentOffThePlan(percent: int): bool =
   (1 <= percent and percent <= 100) implies planFee(PercentOff, percent) * 100 == planPrice * (100 - percent)
 ```
 
-### An unlimited key waives the plan fee and the markup and pays usage up to its allowance, and past it usage costs the provider's price exactly
+### A free-usage key waives the plan fee and the markup and pays usage up to its allowance, and past it usage costs the provider's price exactly
 
 What the organization pays and what the allowance covers always add up to
 the provider's price: no markup is ever charged under this key. It pays for
@@ -156,7 +159,7 @@ pure def lawAKeyNotHeldChangesNoPrice(d: Deal, cost: int): bool =
 ### A new month charges the plan fee at the held key's price and refills the allowance, and nothing else refills it
 
 The fee is charged for each builder: $15 a builder with no key held, nothing
-under an unlimited key, and the discounted fee under a percent key. While the
+under a free-usage key, and the discounted fee under a percent key. While the
 organization holds another key, its fee is not counted here. Giving a key up
 and redeeming it again refills nothing.
 
@@ -173,7 +176,7 @@ pure def stepAMonthChargesThePlanFee(before: Deal, via: str, after: Deal): bool 
   via == "newMonth" implies (after.charged == before.charged + fee and after.used == 0)
 ```
 
-### An organization can use up an unlimited key's allowance and go on at the provider's price
+### An organization can use up a free-usage key's allowance and go on at the provider's price
 
 ```quint
 pure def sometimesPastTheAllowance(d: Deal): bool =

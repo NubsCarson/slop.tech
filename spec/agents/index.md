@@ -1,10 +1,11 @@
 # Agents and subscriptions
 
 What one person's new work in one project runs on: their own subscription, in
-the vendor's harness on their machine or in their own cloud box, or a key; and
-where it goes when a limit hits. The logins, windows and key are the person's,
-the same in each of their projects; the account chosen and the order are the
-project's. Two vendors stand for all of them, and the person
+the vendor's harness on their computer or in their own cloud box, or a key; and
+where it goes when a limit hits. The logins, windows, key and the order when a
+limit hits are the person's, the same in each of their projects; only the
+account new work uses is the project's, such as the choice between two of the
+person's accounts of one vendor. Two vendors stand for all of them, and the person
 may hold a second account with the first. Usage is a percent of a window;
 key spend is in cents. Why: [PRD, Agents and subscriptions](../product/prd.md#agents-and-subscriptions).
 
@@ -14,7 +15,13 @@ key spend is in cents. Why: [PRD, Agents and subscriptions](../product/prd.md#ag
 > for, signed in by me through the vendor's own flow, so that I pay nothing
 > twice and my logins stay mine.
 
-### New work runs on my machine, in my cloud box or by a key, or it waits
+On screen the ways are named your computer (the vendor's harness on a computer
+I paired), your cloud box, and, for the key, your API key or pay as you go; a
+key's cap is shown as its monthly limit. Pairing a computer is the your-computer
+path: the computer shows a device code, and I confirm it on the same VibeCloud
+page that confirms an agent's sign-in.
+
+### New work runs on my computer, in my cloud box or by a key, or it waits
 
 ```quint
 type Actor = Owner | Teammate | VibeCloud
@@ -34,7 +41,7 @@ pure val initial: Work = { way: ByKey, account: FirstA, reason: Started, loginA:
   keyCap: 0, turn: false }
 ```
 
-### Only I sign in, on my machine or in my cloud box, and only I add a second account of the same vendor
+### Only I sign in, on my computer or in my cloud box, and only I add a second account of the same vendor
 
 I sign in with each vendor separately, and in a cloud box only where VibeCloud
 offers it for that vendor. If the account new work uses is signed out, new work
@@ -85,7 +92,7 @@ pure def alwaysHarnessRunsWhereTheLoginIs(w: Work): bool =
 ### The login goes when I sign out or when its box is deleted, and new work moves to my other vendor or the key
 
 VibeCloud deletes a box's login with the box, or when the member leaves; a
-login on my machine is mine alone to remove. A teammate cannot remove either,
+login on my computer is mine alone to remove. A teammate cannot remove either,
 and nobody removes one under a running turn. My second account and any question
 about it go with the first vendor's login. Work on the other vendor is not
 touched; work on this one moves to the other vendor if I am signed in with it,
@@ -233,7 +240,8 @@ pure def resetWindow(w: Work, by: Actor, account: Account): Work =
 ### I choose, for each project, the account new work uses, among those I am signed in to that have room
 
 Only I choose, and not under a running turn. My choice settles any question
-about my second account.
+about my second account. On screen it is the project's "New work uses" setting,
+in its project settings.
 
 ```quint
 pure def canChooseAccount(w: Work, by: Actor, account: Account): bool =
@@ -244,7 +252,8 @@ pure def chooseAccount(w: Work, by: Actor, account: Account): Work =
 
 ### At a limit new work follows the order I set: another vendor with room and the key up to its cap, then the reset
 
-Another vendor comes first unless I put the key first; only I set the order.
+Another vendor comes first unless I put the key first; only I set the order,
+and it is the same in each of my projects.
 Another vendor has room only if I am signed in with it, and its account is never
 my second with the same vendor. Only VibeCloud sends work on, and work at a
 limit never stays anywhere but where my order puts it: last of all, waiting.

@@ -11,6 +11,12 @@ Why: [PRD, PRD and specs](../product/prd.md#prd-and-specs).
 > left behind, so that the specs never quietly disagree with the reason they
 > exist.
 
+On screen, a section whose text is ahead of a story says "Story out of date"
+("Stories out of date" for several), and "Send to an agent" starts the work
+that rewrites the story; a section a story has moved ahead of says "PRD out
+of date", and "Add to the PRD" brings the incoming rules into its text. These
+are the PRD ahead and the spec ahead of the model, which they leave unchanged.
+
 ### A section links to each story that implements it, and each link remembers the versions at which its two ends last agreed
 
 The section is written or not, and has a version that counts its edits; so
@@ -163,6 +169,10 @@ pure def sometimesOneStoryLeftBehind(s: Section): bool =
 > that implements it and from a story back to its reason, so that I can see
 > why every rule exists and what every section has become.
 
+The PRD shows each story under the section it implements, so following a
+link from a section opens its stories, and following one from a story opens
+its section.
+
 ### A section links to a story exactly when the story links back, and a link has both its ends
 
 ```quint
@@ -174,7 +184,8 @@ pure def alwaysLinkHasBothEnds(s: Section): bool = s.toStories.forall(id => s.wr
 
 A section says it has no story when it links to none. While a section is
 written every story of it is linked. Any story not yet written can be written
-from its section, at its first version, which links the two.
+from its section, at its first version, which links the two. On screen the
+section says "No story yet" and offers "Write the story".
 
 ```quint
 pure def hasNoStory(s: Section): bool = s.written and s.toStories.size() == 0
@@ -212,9 +223,11 @@ pure def stepRemovedStoryTakesOnlyItsLink(before: Section, after: Section): bool
       before.stories.forall(other => other == id or untouched(before, after, other))))
 ```
 
-### Removing a section leaves its stories, each marked as having no reason
+### Removing a section leaves its stories, each marked as having no PRD section
 
-Each keeps its versions: removing a section reconciles nothing.
+Each keeps its versions: removing a section reconciles nothing. The model
+calls such a story one with no reason; the PRD lists these stories together
+under "Stories with no PRD section".
 
 ```quint
 pure def hasNoReason(s: Section, id: int): bool = s.stories.contains(id) and not(s.toSection.contains(id))
@@ -226,12 +239,13 @@ pure def stepRemovedSectionLeavesItsStories(before: Section, after: Section): bo
   (before.written and not(after.written)) implies before.stories.forall(id => hasNoReason(after, id) and storyOf(id, after) == storyOf(id, before))
 ```
 
-### A story with no reason gets one when its section is written
+### A story with no PRD section gets one when its section is written
 
 Writing a section that is missing makes a new version of the PRD. Every
 story waiting for it is linked again, PRD ahead: the section is new text no
 story has been brought up to, so a link comes back in step only when its
-story is caught up. Short of removing the story, nothing else gives a reason.
+story is caught up. Short of removing the story, nothing else gives it a PRD
+section.
 
 ```quint
 pure def canWriteSection(s: Section): bool = not(s.written)
@@ -256,14 +270,18 @@ pure def sometimesOneStoryGoneAnotherKept(s: Section): bool = linked(s, 2) and n
 ## Story: See whether each rule holds
 
 > As anyone reading a project's specs, I want one state beside each rule
-> (proved, simulated, failing or not yet checked), so that I know how far to
-> trust a rule without reading the log of a check.
+> (proved, tested, failing or not checked), so that I know how far to trust a
+> rule without reading the log of a check.
 
-### Each rule shows one state: proved, simulated, failing or not yet checked
+Rules are checked on every push; there is no action to check them by hand.
+
+### Each rule shows one state: proved, tested, failing or not checked
 
 A rule counts its edits and remembers which edit its last check read and
 what it found: the rule broken, holding on simulated traces, or holding by
-proof. A new rule is at its first edit, unchecked, so it is not yet checked.
+proof. A new rule is at its first edit, unchecked, so it is not checked.
+Tested means held on simulated runs, not proved; the model names that state
+Simulated, and the state of a rule not checked NotYetChecked.
 
 ```quint
 type RuleState = Proved | Simulated | Failing | NotYetChecked

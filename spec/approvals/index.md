@@ -226,11 +226,15 @@ pure def canPresentPasskey(a: Ask, by: Actor, origin: Channel): bool =
 pure def presentPasskey(a: Ask, by: Actor, origin: Channel): Ask = { ...a, passkey: true }
 ```
 
-### Only the person asked gives or refuses an approval, and gives a risky one only in a session, after the passkey
+### Only the person asked gives or declines an approval, and gives a risky one only in a session, after the passkey
 
-Refusing is always safe, so a reply is enough to refuse. Who may be asked
+Declining is always safe, so a reply is enough to decline; in the model,
+declining is `refuse` and a declined request is `Refused`. Who may be asked
 follows the organization's roles: a production deploy or a database restore
 is approved by an Owner or an Admin ([PRD, Identity and teams](../product/prd.md#identity-and-teams)).
+Only an agent raises a request, so a passkey dialog the person opened for
+their own action is not one: it offers Cancel, and cancelling declines
+nothing and leaves no record.
 
 ```quint
 pure def canApprove(a: Ask, by: Actor, channel: Channel): bool =
@@ -246,7 +250,7 @@ pure def refuse(a: Ask, by: Actor, channel: Channel): Ask = { ...a, status: Refu
 ### The person unpairs a channel from a signed-in session, and a pending request is no longer sent to it or settled from it
 
 A lost phone is unpaired from a session, so a reply from it can no longer
-answer or refuse.
+answer or decline.
 
 ```quint
 pure def canUnpairChannel(a: Ask, by: Actor, origin: Channel, channel: Channel): bool =
@@ -264,7 +268,7 @@ pure val eval_witness_sometimesUnpairedWhilePending = (
 ### A risky approval is never given by a text reply
 
 What is risky is what needs approval by default, whatever the user's
-setting says now. Only an approval is risky, given, refused or expired; only
+setting says now. Only an approval is risky, given, declined or expired; only
 a question is answered; and a passkey is presented only for a risky approval.
 
 ```quint
@@ -304,7 +308,7 @@ pure val eval_witness_sometimesGivenButExpiredUnused = (("raiseApproval", Agent,
   ("presentPasskey", Person, Session), ("approve", Person, Session), ("elapse", 24, Person))
 ```
 
-### Once answered, given, refused or expired, a request is never settled again
+### Once answered, given, declined or expired, a request is never settled again
 
 The one move left is that a given approval not yet used can expire.
 

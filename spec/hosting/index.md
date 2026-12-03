@@ -15,7 +15,7 @@ Why: [PRD, Hosting](../product/prd.md#hosting).
 ### An app has a newest pushed version, a newest checked version, a production version and every version production has run
 
 It also knows which thread pushed last; whether a production approval is
-pending or given, which role gave it and how many requests were refused;
+pending or given, which role gave it and how many requests were declined;
 today; which threads have a preview, and whether each is live and on which
 day it was last deployed; which database it has, how many changes that has
 taken, the restore points taken and a restored copy waiting to be swapped
@@ -184,7 +184,10 @@ pure def canApprove(a: App, by: Role): bool = mayApprove(by) and a.approval == P
 pure def approve(a: App, by: Role): App = { ...a, approval: Given, approver: by }
 ```
 
-### An Owner or an Admin can refuse a pending request, which can then be asked again
+### An Owner or an Admin can decline a pending request, which can then be asked again
+
+Declining closes the request and counts it (the model calls this refusing).
+Production does not change, and the same version can be asked for again.
 
 ```quint
 pure def canRefuseApproval(a: App, by: Role): bool = mayApprove(by) and a.approval == Pending
@@ -459,7 +462,8 @@ pure val eval_witness_sometimesSkippedBack = (
 ### A fixed fee is accepted, once its monthly price was shown, by whoever may start what it pays for
 
 Postgres and a long-running service by an Owner or a Developer, a custom
-domain by an Owner or an Admin. Each is accepted once.
+domain by an Owner or an Admin. Each is accepted once. On screen a fixed fee
+is called a monthly fee.
 
 ```quint
 pure def mayStart(fee: FixedFee, by: Role): bool = if (fee == DomainFee) mayApprove(by) else mayBuild(by)

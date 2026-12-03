@@ -1,7 +1,7 @@
 # Handoff
 
 One thread's work, and the one harness that drives it: the agent the person
-already uses, on their machine, in their cloud box, on their key in the cloud
+already uses, on their computer, in their cloud box, on their key in the cloud
 or in its vendor's own cloud. Turns, commits, changes and heavy commands are
 counted, not kept. Why:
 [PRD, Connect your agent](../product/prd.md#connect-your-agent) and
@@ -13,16 +13,16 @@ counted, not kept. Why:
 > command and a short code, so that I build on VibeCloud from where I
 > already work and my vendor login never leaves its harness.
 
-### The person's terminal is signed out, showing a code or signed in, and a thread is driven by nobody, my machine or the cloud
+### The person's terminal is signed out, showing a code or signed in, and a thread is driven by nobody, my computer or the cloud
 
 It also knows where the person has signed a harness in to its vendor,
 whether VibeCloud offers a cloud box for that vendor, whether the person has
 a key for work in the cloud, whether that vendor has its own handoff to its
 own cloud, whether the cloud that drives is the vendor's and whether the
-machine that drives has gone quiet. It counts its commits, its uncommitted
+computer that drives has gone quiet. It counts its commits, its uncommitted
 changes and how many of those the driver was handed, its history's entries,
 its handoffs, and the heavy commands run in the project's container, with how
-many my machine asked for. The person, the two harnesses and VibeCloud act on
+many my computer asked for. The person, the two harnesses and VibeCloud act on
 it.
 
 ```quint
@@ -45,6 +45,9 @@ pure val initial: Work = {
 ```
 
 ### Sign-in from a terminal shows a device code, and only the person confirms it
+
+The person confirms the code on a VibeCloud page, after signing in there;
+the page names the agent, the computer and the person.
 
 ```quint
 pure def canRequestCode(w: Work): bool = w.access == SignedOut
@@ -124,10 +127,10 @@ pure def startDriving(w: Work, place: Driver, by: Actor): Work =
 
 The person removes either login. VibeCloud removes only the cloud box's, with
 the box or when the member leaves, and neither harness removes one. What the
-harness on my machine said of its vendor goes with its login. A thread in the
+harness on my computer said of its vendor goes with its login. A thread in the
 vendor's own cloud runs on neither login and stays there, and a thread in the
 cloud whose box login goes falls back to the person's key when they have one.
-A thread that waits has no machine to go quiet.
+A thread that waits has no computer to go quiet.
 
 ```quint
 pure def canRemoveVendorLogin(w: Work, place: Driver, by: Actor): bool =
@@ -140,7 +143,7 @@ pure def removeVendorLogin(w: Work, place: Driver, by: Actor): Work =
   { ...removed, driver: left, machineAway: w.machineAway and left == Local }
 ```
 
-### The agent on my machine can drive a thread
+### The agent on my computer can drive a thread
 
 ```quint
 pure def sometimesMyAgentDrives(w: Work): bool = w.driver == Local
@@ -153,8 +156,8 @@ pure val eval_witness_sometimesMyAgentDrives =
 ### A heavy command the driving agent asks for runs in the project's container, wherever the agent is
 
 An install, a check, a build, a test run or a dev server. Only the harness
-that drives the thread asks, and not while its machine has gone quiet. Each
-is one more run of the container, also when my machine asked for it: a
+that drives the thread asks, and not while its computer has gone quiet. Each
+is one more run of the container, also when my computer asked for it: a
 laptop is never the limit.
 
 ```quint
@@ -177,19 +180,24 @@ pure val eval_witness_sometimesHeavyFromMyMachine =
    ("startDriving", Local, Person), ("runHeavyCommand", LocalHarness))
 ```
 
-## Story: Start on my machine, continue in the browser
+## Story: Start on my computer, continue in the browser
 
-> As a builder, I want to hand a thread from the harness on my machine to
+> As a builder, I want to hand a thread from the harness on my computer to
 > one in the cloud and back, with its branch, its uncommitted changes and a
 > note of what was being done, so that closing my laptop never stops the
 > work and my logins stay where I signed in.
+
+When the computer that drives a thread goes quiet, the offer to continue in
+the cloud is the thread's pinned strip and an item in Waiting on you. Its
+confirm lists what moves, the branch, the uncommitted changes and a note,
+and never a login. The thread's ⋯ menu offers the move back to my computer.
 
 ### Only the thread's one driver takes a turn or commits
 
 A turn adds an entry to the history and may leave changes uncommitted, never
 a negative number of them. A commit needs something uncommitted and leaves
 nothing uncommitted; it adds a commit to the branch, not an entry to the
-history. A machine that has gone quiet does neither until it is back.
+history. A computer that has gone quiet does neither until it is back.
 
 ```quint
 pure def canTakeTurn(w: Work, edits: int, by: Actor): bool =
@@ -203,7 +211,7 @@ pure def commitChanges(w: Work, by: Actor): Work =
   { ...w, commits: w.commits + 1, uncommitted: 0, carried: 0 }
 ```
 
-### The harness on my machine, while signed in, says when its vendor has its own handoff to its own cloud
+### The harness on my computer, while signed in, says when its vendor has its own handoff to its own cloud
 
 ```quint
 pure def canOfferVendorHandoff(w: Work, by: Actor): bool =
@@ -217,7 +225,7 @@ pure def alwaysOfferNeedsMachineLogin(w: Work): bool = w.vendorHandsOff implies 
 
 The handoff is one more entry in the history: the note of what was being
 done. The new driver is handed every uncommitted change. A vendor's own
-handoff goes from my machine to its cloud and needs no login in my cloud box.
+handoff goes from my computer to its cloud and needs no login in my cloud box.
 
 ```quint
 pure def vendorTakes(target: Driver, w: Work): bool =
@@ -231,11 +239,11 @@ pure def handOff(w: Work, target: Driver, by: Actor): Work =
     entries: w.entries + 1, handoffs: w.handoffs + 1, machineAway: false }
 ```
 
-### When the machine that drives a thread goes quiet, the thread offers to continue in the cloud wherever a handoff to the cloud is allowed
+### When the computer that drives a thread goes quiet, the thread offers to continue in the cloud wherever a handoff to the cloud is allowed
 
-VibeCloud notices when the machine that drives a thread goes quiet, as when
+VibeCloud notices when the computer that drives a thread goes quiet, as when
 its laptop closes, and the harness on it clears that when it is back. Only a
-thread my machine drives can have its machine go quiet.
+thread my computer drives can have its computer go quiet.
 
 ```quint
 pure def canLeaveMachine(w: Work, by: Actor): bool =
@@ -257,7 +265,7 @@ pure val eval_witness_sometimesOffersTheCloudWhenTheLaptopCloses =
    ("offerVendorHandoff", LocalHarness), ("startDriving", Local, Person), ("leaveMachine", VibeCloud))
 ```
 
-### Where the vendor has its own handoff to its own cloud, a handoff from my machine to the cloud is the vendor's, and no other is
+### Where the vendor has its own handoff to its own cloud, a handoff from my computer to the cloud is the vendor's, and no other is
 
 VibeCloud starts the vendor's handoff whenever there is one, even when the
 person is also signed in in their cloud box. Only a thread the cloud drives
@@ -334,7 +342,7 @@ pure val eval_witness_sometimesWaitingWithItsWork =
    ("startDriving", Local, Person), ("takeTurn", 2, LocalHarness), ("removeVendorLogin", Local, Person))
 ```
 
-### Work started on my machine continues in the cloud with its uncommitted changes
+### Work started on my computer continues in the cloud with its uncommitted changes
 
 ```quint
 pure def sometimesContinuedInTheCloud(w: Work): bool = w.driver == Cloud and w.carried > 0
@@ -345,7 +353,7 @@ pure val eval_witness_sometimesContinuedInTheCloud =
    ("takeTurn", 2, LocalHarness), ("handOff", Cloud, Person))
 ```
 
-### Work started on my machine continues in the cloud on my key
+### Work started on my computer continues in the cloud on my key
 
 ```quint
 pure def sometimesContinuedOnMyKey(w: Work): bool =
@@ -357,7 +365,7 @@ pure val eval_witness_sometimesContinuedOnMyKey =
    ("takeTurn", 2, LocalHarness), ("handOff", Cloud, Person))
 ```
 
-### Work continued in the cloud comes back to my machine with its uncommitted changes
+### Work continued in the cloud comes back to my computer with its uncommitted changes
 
 ```quint
 pure def sometimesBackOnMyMachine(w: Work): bool = w.driver == Local and w.carried > 0 and w.handoffs >= 2

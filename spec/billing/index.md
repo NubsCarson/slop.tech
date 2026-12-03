@@ -10,6 +10,10 @@ arithmetic is in [prices](./prices.md). Why: [PRD, Billing](../product/prd.md#bi
 > As the person paying, I want every charge to be the provider's price plus
 > one markup I was shown, so that I can check any line of my bill myself.
 
+The page that shows this is Billing. Each line of the month's receipt shows
+the provider's price, the markup and what I pay, and a past month's invoice
+is that month's receipt.
+
 ### A wallet holds prepaid money, trial credit, the month's spend and its cap
 
 It also holds whether the trial was granted, the usage left in the month's
@@ -116,7 +120,9 @@ database or a custom domain, is quoted apart from usage before it starts:
 the quote is the provider's price for a month, and the wallet keeps it. An
 accepted fee is charged that price and its markup, to the project, once a
 month and only while production is up. Dropping it ends it: it must be
-quoted and accepted again before it is charged again.
+quoted and accepted again before it is charged again. On screen a fixed fee
+is a monthly fee: it is accepted only where it starts, in Ship, and listed
+in the drawer of its line of the receipt.
 
 ```quint
 pure def canQuoteFee(w: Wallet, cost: int): bool = w.fee == Unquoted and cost > 0
@@ -182,6 +188,11 @@ pure def sometimesPlanPaidWithBillingMembers(w: Wallet): bool = w.paidFor > 0 an
 > As the person paying, I want a monthly cap, alerts on the way to it and a
 > wallet that only I or my own setting can refill, so that no bill is ever a
 > surprise.
+
+While builds are paused or the wallet is empty, each waiting thread shows
+the one action that lifts it: raise the cap, or top up. While production is
+stopping or stopped, every screen of the organization says so, with a
+top-up.
 
 ### A top-up is at least $10
 

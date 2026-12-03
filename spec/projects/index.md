@@ -12,6 +12,11 @@ Why: [PRD, Projects and repositories](../product/prd.md#projects-and-repositorie
 > else, so that I am working on my app before I have thought about a
 > repository, a cache or a server.
 
+On screen, a prompt typed on the home page before sign-up is kept through
+sign-up and never asked for again: once the person has connected their
+agent, the project is made from it and opens in its chat, with the prompt as
+the first message.
+
 ### A project is absent, provisioning, active, deleted or purged
 
 An Owner or Builder is a member whose role may Build in identity's table; a
@@ -130,6 +135,11 @@ pure def sometimesAtWork(p: Project): bool = p.phase == Active and p.running > 0
 
 > As a builder, I want to clone, mirror, export and delete my project
 > whenever I choose, so that nothing I make is locked inside VibeCloud.
+
+On screen, cloning, the mirror and the export are in the project's settings
+under Code, where the mirror is labeled "Sync to GitHub", and deleting is
+under Delete. A deleted project is restored from the deleted projects listed
+on the projects page.
 
 ### A member can clone the repository from the moment it is set up until the project is purged
 

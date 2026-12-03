@@ -1,0 +1,114 @@
+/* The Demo tray: prototype-only drivers outside #app, never specified or built. Each item is a [data-demo] control that runs the VC action "demo-<name>". */
+(() => {
+  const { ui, esc } = VC;
+  VC.css(`
+.demo { position: fixed; z-index: 70; left: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column-reverse; align-items: flex-start; gap: 0.5rem; font: 400 0.8125rem/1.4 var(--sans); }
+.demo > button { border: 1px dashed var(--input); background: var(--card); color: var(--muted-foreground); border-radius: 2rem; padding: 0.25rem 0.75rem; font-weight: 500; box-shadow: var(--shadow); }
+.demo > button[aria-expanded="true"] { color: var(--foreground); }
+.demo-items { display: flex; flex-direction: column; min-width: 14rem; padding: 0.25rem; border: 1px dashed var(--input); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow); }
+.demo-items > button { border: 0; background: none; text-align: left; padding: 0.4375rem 0.625rem; border-radius: calc(var(--radius) - 2px); color: var(--foreground); }
+.demo-items > button:hover { background: var(--muted); }
+.demo-phone { display: flex; justify-content: center; }
+.demo-phone .phone { margin: 0; }
+.demo-phone .composer { flex-direction: row; align-items: center; padding: 0.375rem; }
+.demo-phone .composer input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; padding-left: 0.375rem; }
+@media (min-width: 1024px) { body:has(#app .rail) .demo { left: calc(var(--rail) + 12px); } }
+@media (max-width: 767px) {
+  .demo { left: 0; bottom: auto; top: 38%; flex-direction: row; align-items: flex-start; }
+  .demo > button { writing-mode: vertical-rl; border-left: 0; border-radius: 0 0.375rem 0.375rem 0; padding: 0.5rem 0; width: 0.875rem; font-size: 0.5625rem; line-height: 1; box-shadow: none; }
+}
+`);
+
+  let open = false;
+  const waitingOn = () => document.querySelector("#app [data-connect-wait]");
+  const macbook = (s) => s.bridges.find((b) => b.name === "MacBook Pro");
+
+  const ITEMS = [
+    ["phone", () => "Phone view", () => true],
+    ["push", () => "Simulate the push", () => true],
+    ["limit", () => "Simulate a limit", () => true],
+    ["sleep", (s) => `${macbook(s).online ? "Sleep" : "Wake"} MacBook Pro`, (s) => !!macbook(s)],
+    ["run-out", () => "Simulate running out", (s) => !s.billing.stop && !s.billing.trial],
+    ["skip-stop", () => "Skip to the stop", (s) => !!s.billing.stop && !s.billing.stop.stopped],
+    ["confirm-code", () => "Confirm the code", (s, at) => (waitingOn() && waitingOn().dataset.connectWait !== "add") || (at === "connect" && s.ui.connectStage === 1)],
+    ["say-build", () => "Say what to build", (s, at) => at === "connect" && s.ui.connectStage === 2],
+    ["finish-pairing", () => "Finish pairing", () => waitingOn() && waitingOn().dataset.connectWait === "add"],
+    ["builder", () => "Open as builder", (s, at) => at === "review"],
+  ];
+
+  const paint = (s, at) => {
+    let tray = document.getElementById("demo");
+    if (!tray) {
+      document.body.insertAdjacentHTML("beforeend", '<div class="demo" id="demo" aria-label="Demo"></div>');
+      tray = document.getElementById("demo");
+    }
+    const items = ITEMS.filter(([, , when]) => when(s, at));
+    tray.innerHTML = `<button type="button" data-demo-toggle aria-expanded="${open}">Demo</button>
+      ${open ? `<div class="demo-items" role="menu">${items.map(([name, label]) => `<button type="button" role="menuitem" data-demo="${name}">${esc(label(s))}</button>`).join("")}</div>` : ""}`;
+  };
+  VC.afterRender(paint);
+
+  document.addEventListener("click", (ev) => {
+    if (ev.target.closest("[data-demo-toggle]")) { open = !open; paint(VC.state, VC.current()); return; }
+    const item = ev.target.closest("[data-demo]");
+    if (!item) return;
+    open = false;
+    const before = location.hash;
+    VC.act(`demo-${item.dataset.demo}`);
+    if (location.hash === before) VC.render();
+  });
+
+  const finish = (key) => {
+    const c = VC.state.ui.connect[key];
+    VC.act(`connected-${key}`, { vendor: c.vendor, way: c.way });
+  };
+
+  VC.on("demo-phone", () => { VC.state.ui.dialog = "demo-phone"; });
+  VC.on("demo-push", () => {
+    VC.state.ui.newProject.from = "push";
+    VC.act("create-project");
+  });
+  VC.on("demo-limit", () => VC.act("agents-simulate"));
+  VC.on("demo-sleep", () => VC.act("agents-sleep", { id: macbook(VC.state).id }));
+  VC.on("demo-run-out", () => {
+    VC.state.billing.autoTopUp.on = false;
+    VC.act("usage-run-out");
+  });
+  VC.on("demo-skip-stop", () => VC.act("usage-skip-stop"));
+  VC.on("demo-confirm-code", () => {
+    const wait = waitingOn();
+    if (wait && wait.dataset.connectWait !== "add") finish(wait.dataset.connectWait);
+    else if (VC.current() === "connect") VC.act("connect-next");
+  });
+  VC.on("demo-say-build", () => VC.act("connect-next"));
+  VC.on("demo-finish-pairing", () => finish("add"));
+  VC.on("demo-builder", () => VC.go("design"));
+
+  /* The phone: what reached it, newest first, each opening what it asks for, and a message to the conversation in view. */
+  VC.dialog("demo-phone", {
+    title: "Phone",
+    render: (s) => {
+      const p = VC.project();
+      const telegram = s.prefs.telegram && s.prefs.channels.some((x) => x.id === "telegram" && x.on);
+      const where = (i) => esc((s.projects.find((x) => x.id === i.project) || s.org).name);
+      const options = (i) => {
+        const r = i.project && VC.records(i.project);
+        const m = r && (r.messages[i.thread] || []).find((x) => x.card && x.card.kind === "question");
+        return m ? m.card.options : [];
+      };
+      const item = (i) => (i.kind === "question" && telegram
+        ? `<div class="card stack tight" style="padding:0.625rem"><span class="row tiny quiet">${ui.icon("send", 12)}<span>Telegram</span><span class="right">${ui.ago(i.minutesAgo)}</span></span><strong class="small">${esc(i.title)}</strong>
+            <div class="row wrap">${options(i).map((o) => ui.btn(o, "answer", { size: "sm", data: { project: i.project, thread: i.thread, text: o } })).join("")}</div></div>`
+        : `<button type="button" class="card pick stack tight" style="padding:0.625rem" data-act="${{ question: "inbox-answer", wallet: "open-top-up" }[i.kind] || "approve"}" data-id="${i.id}" data-channel="phone"><span class="row tiny quiet">${ui.icon(VC.needs(i.approve, i.cents) ? "shield" : "cloud", 12)}<span>${where(i)}</span><span class="right">${ui.ago(i.minutesAgo)}</span></span><strong class="small">${esc(i.title)}</strong></button>`);
+      const notice = (n) => `<button type="button" class="card pick stack tight" style="padding:0.625rem" data-act="open-pin" data-project="${n.project}" data-pin="${n.pin}"><span class="row tiny quiet">${ui.icon("comment", 12)}<span>${where(n)}</span><span class="right">${ui.ago(n.minutesAgo)}</span></span><span class="small">${esc(n.title)}</span></button>`;
+      const feed = [...s.inbox.filter((i) => !i.done).map((i) => [i.minutesAgo, item(i)]), ...s.notices.slice(0, 3).map((n) => [n.minutesAgo, notice(n)])].sort((a, b) => a[0] - b[0]).map(([, html]) => html);
+      return `<div class="demo-phone"><div class="phone"><div class="phone-body" style="padding:0.75rem;gap:0.5rem">
+          <div class="row between tiny quiet"><span class="num">9:41</span><span>VibeCloud</span></div>
+          ${feed.join("") || `<p class="small quiet">Nothing waits on you</p>`}
+          <div class="well small row push">${ui.dot(p.running ? "run" : "off", p.running ? "working" : "idle")}<span class="clip grow">${esc(p.name)} · ${p.running ? `${p.running} working` : "idle"}</span></div>
+          <form class="composer" data-submit="send"><label class="sr" for="phone-input">Message ${esc(p.name)}</label><input id="phone-input" data-model="ui.draft" value="${esc(s.ui.draft)}" placeholder="Message ${esc(p.name)}" autocomplete="off">
+            <button type="submit" class="btn primary icon sm" aria-label="Send">${ui.icon("send", 12)}</button></form>
+        </div></div></div>`;
+    },
+  });
+})();

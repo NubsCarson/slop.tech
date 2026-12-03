@@ -15,6 +15,10 @@ at a time; sub-agents and commands are counted, not named. Why:
 The composer is in Plan or Build. In Plan the project chat only plans; in
 Build it turns the plan into threads.
 
+On screen the threads are grouped as Needs you (those waiting on me and
+those ready for review), Working and Done. That grouping is only how they are
+shown: a thread's states are the ones below.
+
 ### A thread is not started, working, waiting on me, ready for review or done
 
 It also knows what it waits for, how many agents, sub-agents and commands
@@ -124,6 +128,9 @@ pure val eval_witness_sometimesSteeredThenHandedIn =
 > under a thread, and to stop any of them, so that nothing runs that I did
 > not mean to run.
 
+What is running is one list per project, opened from the "N running" button
+that every project screen shows while anything runs.
+
 ### A thread has one agent at most
 
 A thread has exactly one driver at a time. More workers under it are the
@@ -216,6 +223,9 @@ pure def sometimesStoppedButOpen(t: Thread): bool = t.stage == Working and t.age
 > cannot answer or needs an approval it may not give itself, and merging to
 > be my call, so that I am asked rarely and nothing lands without me unless
 > I allowed it.
+
+On screen auto-merge is called "Merge when checks pass", and it is set only in
+the project's settings.
 
 ### A thread stops only for a question or an approval, and only the person's answer sends it back to work
 
@@ -327,4 +337,38 @@ pure def sometimesMergedWithoutThePerson(t: Thread): bool = t.unattended
 pure val eval_witness_sometimesMergedWithoutThePerson =
   (("setAutoMerge", true, Person), ("startThread", ProjectChat), ("handIn", Agent),
    ("recordChecks", true, Checks), ("mergeThread", ProjectChat))
+```
+
+### Merging all ready threads is the person merging, one after another, each thread that is ready for review with checks passed; a thread that cannot merge stays ready for review and the rest are not merged
+
+The person merges them in the order given, in one action. A thread that is
+not ready for review, or whose checks have not passed, is left as it is. A
+thread cannot merge when its merge does not go through; it and every thread
+after it are left as they were.
+
+```quint
+type Queued = { thread: Thread, mergesCleanly: bool }
+type Batch = { threads: List[Thread], stopped: bool }
+
+pure def canMergeReady(t: Thread, by: Actor): bool = by == Person and t.stage == Review and t.checksPassed
+pure def mergeReady(t: Thread, by: Actor): Thread = mergeThread(t, Person)
+
+pure val noneMergedYet: Batch = { threads: List(), stopped: false }
+
+pure def mergeAllReady(queue: List[Queued]): List[Thread] =
+  queue.foldl(noneMergedYet, (b, q) =>
+    if (b.stopped or not(canMergeReady(q.thread, Person))) { ...b, threads: b.threads.append(q.thread) }
+    else if (q.mergesCleanly) { ...b, threads: b.threads.append(mergeReady(q.thread, Person)) }
+    else { threads: b.threads.append(q.thread), stopped: true }
+  ).threads
+
+pure val readyThread: Thread = { ...initial, stage: Review, checksPassed: true }
+pure val queueValues = Set(
+  List({ thread: readyThread, mergesCleanly: true }, { thread: initial, mergesCleanly: true },
+       { thread: readyThread, mergesCleanly: false }, { thread: readyThread, mergesCleanly: true }),
+  List({ thread: readyThread, mergesCleanly: true }, { thread: readyThread, mergesCleanly: true })
+)
+
+pure val eval_witness_canMergeReady =
+  (("startThread", ProjectChat), ("handIn", Agent), ("recordChecks", true, Checks), ("mergeReady", Person))
 ```

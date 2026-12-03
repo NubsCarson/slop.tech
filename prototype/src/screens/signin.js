@@ -1,71 +1,67 @@
 (() => {
   const { ui, esc } = VC;
-  const STEPS = ["Agent", "Connect", "Project"];
-  Object.assign(VC_SEED.ui, { signinEmail: "", signinMode: "in", onboardConnected: null, startKey: "" });
-  const week = () => [{ name: "Week", used: 0.05, resetsMin: 10080 }];
-  /* What each way of connecting reports, and the account it leaves behind when the person has none of that kind. */
-  const MADE = {
-    local: (v, me, device) => ({ says: `${v.harness} connected from ${device}`, account: { label: `${me}, ${v.name}`, device, windows: week() } }),
-    box: (v, me) => ({ says: `${v.harness} signed in, in your box`, account: { label: `${me}, ${v.name} box`, device: "Cloud box", windows: week() } }),
-    key: (v) => ({ says: `${v.name} key saved for your containers`, account: { label: `${v.name} API key`, device: "Cloud containers", spentCents: 0, capCents: 2500, windows: [] } }),
-    metered: (v) => ({ says: `${v.name} metered through VibeCloud`, account: { label: `${v.name} metered`, device: "Cloud containers", spentCents: 0, capCents: 2500, windows: [] } }),
-  };
+  Object.assign(VC_SEED.ui, { signinEmail: "", signinMode: "in", startDone: null, deviceDone: null });
+  const PROVIDERS = ["GitHub", "Google", "Apple"];
+  const VOUCHED = "theo.park@example.com";
 
   VC.css(`
-.public-body > .page.signin-page { max-width: 24rem; gap: 1.25rem; padding-top: clamp(0.5rem, 4vw, 3rem); }
-.signin-trial { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
+.public-body > .page.signin { max-width: 24rem; gap: 2rem; padding-top: clamp(1rem, 6vw, 4rem); }
+.public-body > .page.signin.device { max-width: 28rem; }
+.public-body > .page.start { max-width: 36rem; gap: 2rem; padding-top: clamp(1rem, 5vw, 3rem); }
+.signin-trial { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; font-size: 1.25rem; font-weight: 600; letter-spacing: -0.01em; }
 .signin-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
-.public-body > .page.start-page { max-width: 52rem; gap: 1.5rem; }
-.start-steps .step > button { display: flex; align-items: center; gap: 0.5rem; padding: 0; border: 0; background: none; text-align: left; color: var(--muted-foreground); }
-.start-steps .step.run > button, .start-steps .step.ok > button { color: var(--foreground); }
-.start-steps .step.run > button { font-weight: 600; }
-.start-ways { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); }
-.start-ways > .card { display: flex; flex-direction: column; gap: 0.75rem; }
-.start-adds { flex: none; text-align: right; }
-.start-page textarea { min-height: 5.5rem; font-size: 1rem; }
+.signin-ids { display: flex; flex-direction: column; gap: 1rem; }
+.signin-ids .btn.lg { width: 100%; justify-content: center; }
+.signin-email { display: flex; gap: 0.5rem; }
+.signin-email .input { flex: 1; min-width: 0; }
+.device-card { display: flex; flex-direction: column; gap: 1.5rem; padding: 1.5rem; }
+.device-code { font: 500 clamp(1.75rem, 8vw, 2.5rem)/1 var(--mono); letter-spacing: 0.04em; text-align: center; }
+.start-done { display: flex; align-items: center; gap: 0.5rem; }
+.start textarea { min-height: 5.5rem; font-size: 1rem; }
 `);
 
-  const open = (s, way, agent) => s.ways.find((w) => w.id === way).open.includes(agent);
+  const route = () => VC.route();
 
-  /* Two doors. Sign in returns a person to their organizations and projects; Start free makes a new person a trial organization, once an emailed link
-     or a provider (GitHub, Google, Apple) has confirmed the address. A deal key typed on the way in is kept. */
-  const PROVIDERS = ["GitHub", "Google", "Apple"];
-  const sent = (s, act) => `<div class="card stack"><div class="row">${ui.dot("run", "waiting")}<span class="grow clip">Link sent to <strong>${esc(s.ui.signinEmail)}</strong></span></div>
-      <div class="row">${ui.btn("Open the link", act, { kind: "primary", icon: "link", data: { how: "the emailed link" } })}${ui.btn("Another way", "set", { kind: "ghost", data: { path: "ui.signinStep", value: "choose" } })}</div></div>`;
-  const emailForm = (s) => `<form class="row" data-submit="signin-email"><label class="sr" for="signin-email">Email</label><input class="input" type="email" id="signin-email" data-model="ui.signinEmail" value="${esc(s.ui.signinEmail)}" placeholder="you@example.com" autocomplete="email"><button type="submit" class="btn">Email a link</button></form>`;
+  const ids = (s, act, passkey) => `<div class="signin-ids">
+      ${passkey ? `<button type="button" class="btn primary lg" data-act="${act}" data-how="a passkey">${ui.icon("key")}<span>Sign in with passkey</span></button>` : ""}
+      <div class="signin-three">${PROVIDERS.map((p) => ui.btn(p, act, { data: { how: p } })).join("")}</div>
+      <form class="signin-email" data-submit="signin-email"><label class="sr" for="signin-email">Email</label><input class="input" type="email" id="signin-email" data-model="ui.signinEmail" value="${esc(s.ui.signinEmail)}" placeholder="you@example.com" autocomplete="email"><button type="submit" class="btn">Email me a link</button></form>
+    </div>`;
+  const sent = (s, act) => `<div class="stack"><strong>Check your email</strong><span class="small quiet clip">${esc(s.ui.signinEmail)}</span>
+      <div class="row">${ui.btn("Open the link", act, { kind: "primary", data: { how: "the emailed link" } })}${ui.btn("Back", "set", { kind: "ghost", data: { path: "ui.signinStep", value: "choose" } })}</div></div>`;
+  const doors = (s, act, passkey) => (s.ui.signinStep === "sent" ? sent(s, act) : ids(s, act, passkey));
+
+  const device = (s, r) => {
+    const p = r.params;
+    const harness = s.vendors[p.agent || (s.ui.connect.connect || {}).vendor || "claude"].harness;
+    const computer = p.device || "MacBook Air";
+    if (!s.me.signedIn) return `<div class="page signin device"><h1>Confirm sign-in</h1>${doors(s, "signin-back", true)}</div>`;
+    if (s.ui.deviceDone === p.code) return `<div class="page signin device"><h1>Confirm sign-in</h1><div class="row">${ui.dot("ok", "approved")}<span>You can go back to your terminal.</span></div></div>`;
+    const asks = p.pair ? `<strong>${esc(p.pair)}</strong> wants to run ${esc(harness)} for <strong class="nowrap">${esc(s.me.name)}</strong>`
+      : `<strong>${esc(harness)} on ${esc(computer)}</strong> wants to sign in as <strong class="nowrap">${esc(s.me.name)}</strong>`;
+    const data = { code: p.code, back: p.back, pair: p.pair };
+    return `<div class="page signin device"><h1>Confirm sign-in</h1>
+      <div class="card device-card"><p>${asks}</p><div class="device-code">${esc(p.code)}</div>
+        <div class="row end">${ui.btn("Cancel", "device-cancel", { kind: "ghost", data: { back: p.back } })}${ui.passkey("device-approve", data, p.pair ? `Pair ${p.pair}` : `Sign in ${harness} on ${computer}`, "", { label: "Approve" })}</div></div>
+    </div>`;
+  };
 
   VC.screen("signin", {
     shell: "public", title: "Sign in",
+    enter: (s, r) => {
+      const mode = r.params.mode === "join" ? "join" : "in";
+      if (mode !== s.ui.signinMode) s.ui.signinStep = "choose";
+      s.ui.signinMode = mode;
+    },
     render: (s) => {
-      if (s.me.signedIn) {
-        const orgs = [s.org, ...s.orgs.map((o) => o.org)];
-        return `<div class="page signin-page"><h1>Signed in</h1>
-          <div class="card row">${ui.avatar(s.me.name, "lg")}<div class="stack tight grow"><strong class="clip">${esc(s.me.name)}</strong><span class="small quiet clip">${esc(s.me.email)}</span></div></div>
-          <div class="card flush list" aria-label="Your organizations">${orgs.map((o) => `<button type="button" data-act="org-open" data-name="${esc(o.name)}">${ui.icon("team")}<span class="grow clip">${esc(o.name)}</span><span class="small quiet">${esc(o.plan)}</span>${ui.icon("arrow", 14)}</button>`).join("")}</div>
-          <div class="row wrap">${ui.btn("Start free", "org-new", { kind: "primary", icon: "plus" })}${ui.btn("Set up an agent", null, { go: "start" })}${ui.btn("Sign out", "signin-out", { kind: "ghost" })}</div>
-        </div>`;
-      }
+      const r = route();
+      if (r.params.code) return device(s, r);
       const join = s.ui.signinMode === "join";
-      const doors = `<div class="row">${ui.seg("ui.signinMode", [["in", "Sign in"], ["join", "Start free"]], { label: "Sign in or start free" })}</div>`;
-      if (!join) {
-        return `<div class="page signin-page">${doors}
-          ${s.ui.signinStep === "sent" ? sent(s, "signin-back") : `<div class="stack">
-            <button type="button" class="btn primary lg" data-act="signin-back" data-how="a passkey">${ui.icon("key")}<span>Passkey</span></button>
-            <div class="signin-three">${PROVIDERS.map((p) => ui.btn(p, "signin-back", { data: { how: p } })).join("")}</div>
-            ${emailForm(s)}</div>`}
-        </div>`;
-      }
-      return `<div class="page signin-page">${doors}
-        <div class="signin-trial" role="img" aria-label="Trial: $5 of usage, 30 days, no card">
-          <span class="stack tight"><span class="big">$5</span><span class="small quiet">of usage</span></span>
-          <span class="stack tight"><span class="big">30</span><span class="small quiet">days</span></span>
-          <span class="stack tight"><span class="big">0</span><span class="small quiet">cards</span></span>
-        </div>
-        ${s.ui.prompt.trim() ? `<div class="msg me"><div class="body clip">${esc(s.ui.prompt)}</div></div>` : ""}
-        ${s.ui.signinStep === "sent" ? sent(s, "signin-join") : `<div class="stack">
-            <div class="signin-three">${PROVIDERS.map((p) => ui.btn(p, "signin-join", { data: { how: p } })).join("")}</div>
-            ${emailForm(s)}
-          </div>`}
+      const prompt = s.ui.prompt.trim();
+      return `<div class="page signin"><h1>${join ? "Start free" : "Sign in"}</h1>
+        ${prompt ? `<div class="msg me"><div class="body">${esc(prompt)}</div></div>` : ""}
+        ${join ? `<div class="signin-trial" role="img" aria-label="Trial: $5 of usage, 30 days, no card"><span>$5 of usage</span><span>30 days</span><span>No card</span></div>` : ""}
+        ${doors(s, join ? "signin-join" : "signin-back", !join)}
         ${ui.deal.field(s, "signin-key")}
       </div>`;
     },
@@ -98,43 +94,130 @@
     s.prefs.channels.forEach((c) => { c.on = c.id === "email"; });
     s.ui.project = null;
   };
-  const VOUCHED = { GitHub: "theo.park@example.com", Google: "theo.park@example.com", Apple: "theo.park@example.com" };
 
-  const arrive = (s, how, to) => {
-    Object.assign(s.ui, { signinStep: "choose", onboardStep: 1, onboardConnected: null });
-    if (s.ui.prompt.trim()) { s.ui.newProject.prompt = s.ui.prompt; s.ui.prompt = ""; }
-    VC.toast(how);
-    VC.go(to);
+  const keep = (s) => {
+    s.ui.signinStep = "choose";
+    if (s.ui.prompt.trim()) { s.ui.newProject = { ...s.ui.newProject, prompt: s.ui.prompt, from: "prompt" }; s.ui.prompt = ""; }
   };
   VC.on("signin-back", (el) => {
     const s = VC.state;
-    const prompt = s.ui.prompt.trim();
     s.me.signedIn = true;
-    arrive(s, `Signed in with ${el.dataset.how}`, "projects");
+    VC.toast(`Signed in with ${el.dataset.how}`);
+    if (route().params.code) { s.ui.signinStep = "choose"; return; }
+    const prompt = s.ui.prompt.trim();
+    keep(s);
+    VC.go("projects");
     if (prompt) s.ui.dialog = "new-project";
   });
-  VC.on("signin-join", (el) => {
+  VC.on("signin-join", () => {
     const s = VC.state;
-    const email = s.ui.signinStep === "sent" ? s.ui.signinEmail.trim() : VOUCHED[el.dataset.how];
+    const email = s.ui.signinStep === "sent" ? s.ui.signinEmail.trim() : VOUCHED;
     join(s, email);
-    arrive(s, `${email} confirmed. Trial started`, "start");
+    keep(s);
+    s.ui.startDone = null;
+    VC.toast(`${email} confirmed. Trial started`);
+    VC.go("start");
   });
   VC.on("signin-email", () => {
     const s = VC.state;
     if (!/^\S+@\S+\.\S+$/.test(s.ui.signinEmail.trim())) { VC.toast("Type your email first"); return; }
     s.ui.signinStep = "sent";
   });
-  VC.on("signin-out", () => { VC.state.me.signedIn = false; VC.state.ui.signinMode = "in"; VC.toast("Signed out"); });
-  VC.on("signin-mode", (el) => { Object.assign(VC.state.ui, { signinMode: el.dataset.mode, signinStep: "choose" }); VC.go("signin"); });
+  VC.on("signin-mode", (el) => VC.go(`signin?mode=${el.dataset.mode === "join" ? "join" : "in"}`));
 
-  /* A person in several organizations moves between them; projects, the meter, Usage and Team follow. Start free while signed in adds one. */
+  /* One confirm for every device code: an agent signing in from a terminal, or a computer being paired to run an agent. */
+  VC.on("device-approve", (el) => {
+    const s = VC.state;
+    const { code, back, pair } = el.dataset;
+    if (!pair && s.ui.connectStage === 1) s.ui.connectStage = 2;
+    VC.toast(pair ? `${pair} paired` : "Signed in. You can go back to your terminal");
+    if (back) VC.go(back);
+    else s.ui.deviceDone = code;
+  });
+  VC.on("device-cancel", (el) => {
+    VC.toast("Sign-in cancelled");
+    VC.go(el.dataset.back || "projects");
+  });
+
+  /* #start: a new person connects their agent once. With a kept prompt the project is made from it at once; without one, the composer follows. */
+  const SLOT = { vendor: "claude", way: "local", step: 1, box: 0, apiKey: "", limit: 25, bridge: null };
+  const vendorIn = (s, text) => Object.keys(s.vendors).find((id) => new RegExp(`\\b(${s.vendors[id].name}|${s.vendors[id].harness})\\b`, "i").test(text));
+  const pickVendor = (s, key, vendor) => {
+    if (!vendor || !s.vendors[vendor]) return;
+    s.ui.connect[key] = { ...SLOT, ...(s.ui.connect[key] || {}), vendor, step: 1, box: 0 };
+  };
+
+  const LABEL = { local: (v) => `${v.name} subscription`, box: (v) => `${v.name} subscription`, key: (v) => `${v.maker} API key`, metered: (v) => `${v.name} pay as you go` };
+  const DEVICE = { box: "Cloud box", key: "Cloud machines", metered: "Cloud machines" };
+  const addAccount = (s, d) => {
+    const v = s.vendors[d.vendor];
+    let device = DEVICE[d.way];
+    if (d.way === "local") {
+      const bridge = s.bridges.find((b) => b.id === d.bridge) || s.bridges.find((b) => b.online) || s.bridges[s.bridges.push({ id: `b${s.bridges.length + 1}`, name: "MacBook Air", os: "macOS", online: true, lastSeenMin: 0 }) - 1];
+      device = bridge.name;
+    }
+    const metered = d.way === "key" || d.way === "metered";
+    const found = s.accounts.find((a) => a.vendor === d.vendor && a.where === d.way && a.device === device);
+    const a = found || s.accounts[s.accounts.push({ id: `a${Math.max(0, ...s.accounts.map((x) => Number(x.id.slice(1)) || 0)) + 1}`, vendor: d.vendor, label: LABEL[d.way](v), where: d.way, device, owner: s.me.email,
+      ...(metered ? { spentCents: 0, capCents: Number(d.limitCents) || 2500, windows: [], ...(d.key ? { last4: String(d.key).slice(-4) } : {}) } : { windows: [{ name: "Week", used: 0.05, resetsMin: 10080 }] }) }) - 1];
+    if (!s.failover.order.includes(a.id)) s.failover.order.push(a.id);
+    return a;
+  };
+
+  VC.on("connected-start", (el, ev, d) => {
+    const s = VC.state;
+    const a = addAccount(s, d || el.dataset);
+    VC.toast(`${s.vendors[a.vendor].harness} connected`);
+    s.ui.connect.start = { ...s.ui.connect.start, step: 1, box: 0, apiKey: "" };
+    if (s.ui.newProject.prompt.trim()) {
+      Object.assign(s.ui, { startDone: null, buildMode: "build" });
+      Object.assign(s.ui.newProject, { start: "browser", from: "prompt", repo: null });
+      VC.act("create-project");
+      return;
+    }
+    s.ui.startDone = { vendor: a.vendor, where: a.device };
+  });
+  VC.on("start-create", () => {
+    const s = VC.state;
+    const before = s.projects.length;
+    s.ui.newProject.start = "browser";
+    s.ui.buildMode = "build";
+    VC.act("create-project");
+    if (s.projects.length > before) s.ui.startDone = null;
+  });
+
+  const composer = () => ui.composer({ id: "start-prompt", model: "ui.newProject.prompt", label: "What do you want to build?", placeholder: "A booking page for my yoga studio with class passes", verb: "Start", submit: "start-create" });
+
+  VC.screen("start", {
+    shell: "public", title: "Connect your agent",
+    enter: (s, r) => {
+      if (!s.me.signedIn) { s.ui.signinMode = "join"; history.replaceState(null, "", "#signin?mode=join"); return; }
+      pickVendor(s, "start", r.params.agent || vendorIn(s, s.ui.newProject.prompt || ""));
+    },
+    render: (s) => {
+      const done = s.ui.startDone;
+      const prompt = s.ui.newProject.prompt.trim();
+      if (done) {
+        return `<div class="page start"><h1>What do you want to build?</h1>
+          <div class="start-done small">${ui.dot("ok", "connected")}<span>${esc(s.vendors[done.vendor].harness)}${done.where ? ` · ${esc(done.where)}` : ""}</span></div>
+          ${ui.projectFrom ? ui.projectFrom(s, composer()) : composer()}
+        </div>`;
+      }
+      return `<div class="page start"><h1>Connect your agent</h1>
+        ${prompt ? `<div class="msg me"><div class="body">${esc(prompt)}</div></div>` : ""}
+        ${ui.connectAgent(s, "start")}
+      </div>`;
+    },
+  });
+
+  /* A person in several organizations moves between them; projects, the meter, Billing and Team follow. */
   VC.dialog("orgs", {
     title: "Organizations",
     render: (s) => {
       const orgs = [{ ...s.org, here: true, projects: s.projects.length, spent: s.billing.spentCents }, ...s.orgs.map((o) => ({ ...o.org, projects: o.projects.length, spent: o.billing.spentCents }))];
       return `<div class="stack"><div class="card flush list">${orgs.map((o) => `<button type="button" data-act="org-open" data-name="${esc(o.name)}" aria-label="${esc(o.name)}"${o.here ? ' aria-current="true"' : ""}>
           ${ui.dot(o.here ? "ok" : "off", o.here ? "open" : "")}<span class="stack tight grow"><strong class="clip">${esc(o.name)}</strong><span class="small quiet">${esc(o.plan)}, ${ui.plural(o.projects, "project")}</span></span>${ui.money(o.spent)}</button>`).join("")}</div>
-        ${ui.btn("Start free", "org-new", { icon: "plus" })}</div>`;
+        ${ui.btn("New organization", "org-new", { kind: "ghost", icon: "plus" })}</div>`;
     },
   });
   VC.on("org-open", (el) => {
@@ -153,85 +236,5 @@
     s.ui.dialog = null;
     VC.toast(`${name} started: $5 of usage for 30 days`);
     VC.go("projects");
-  });
-
-  const legend = (s) => `<div class="row small quiet"><span class="mark connect-off" aria-hidden="true">${esc(s.vendors.codex.short)}</span><span>Needs the vendor's approval</span></div>`;
-
-  const ways = (s) => `<div class="start-ways" role="group" aria-label="How your agent thinks">${s.ways.map((w) => {
-      const adds = w.id === "key" ? [["0%", "your key"], [ui.deal.pct(ui.deal.terms(s).rate), "ours"]] : [[w.adds, ""]];
-      return `<button type="button" class="card pick" data-act="start-way" data-id="${w.id}" aria-pressed="${w.id === s.ui.connectWhere}">
-        <span class="row">${ui.icon(w.icon, 20)}<strong>${w.name}</strong></span>
-        <span class="row between top"><span class="stack tight"><span class="tiny quiet">Billed</span><span>${w.billed}</span></span>
-          <span class="stack tight start-adds"><span class="tiny quiet">VibeCloud adds</span><span class="row top end">${adds.map(([n, of]) => `<span class="stack tight"><span class="big">${n}</span>${of ? `<span class="tiny quiet">${of}</span>` : ""}</span>`).join("")}</span></span></span>
-        ${w.note ? `<span class="small quiet">${w.note}</span>` : ""}
-        <span class="row tight push" role="img" aria-label="${Object.entries(s.vendors).map(([id, v]) => `${v.name}: ${w.open.includes(id) ? "allowed" : "needs the vendor's approval"}`).join(", ")}">${Object.keys(s.vendors).map((id) => ui.mark(id, w.open.includes(id) ? "" : "connect-off")).join("")}</span>
-      </button>`;
-    }).join("")}</div>
-    ${legend(s)}`;
-
-  const connect = (s) => {
-    const id = s.ui.connectAgent;
-    const v = s.vendors[id];
-    const way = s.ui.connectWhere;
-    const done = s.ui.onboardConnected;
-    const status = (text, label, where) => (done
-      ? `<div class="row">${ui.dot("ok", "connected")}<strong>${esc(done)}</strong></div>`
-      : `<div class="row between wrap"><span class="row">${ui.dot("run", "waiting")}<span>${text}</span></span>${ui.btn(label, "start-connected", { kind: "primary", data: { where } })}</div>`);
-    const body = way === "local" ? `${ui.cmd(s.connect.installs[id].cmd)}
-        <div class="row between wrap base"><span class="quiet">${s.connect.link}</span><span class="row"><span class="big">${s.connect.code}</span><button type="button" class="btn ghost icon sm" data-act="copy" data-text="${s.connect.code}" aria-label="Copy the code">${ui.icon("copy", 14)}</button></span></div>
-        ${status("Waiting for the code", "Enter the code", "local")}`
-      : way === "box" ? `<div class="row">${ui.icon("cloud", 20)}<div class="stack tight grow"><strong class="mono">box-${esc(s.me.name.split(" ")[0].toLowerCase())}</strong><span class="small quiet">4 vCPU, 8 GB, yours alone</span></div><span>${ui.money(ui.deal.pays(s, "Container, 4 vCPU and 8 GB"), { precise: true })}<span class="small quiet"> / hour awake</span></span></div>
-        ${status(`Waiting for ${esc(v.name)}`, `Sign in to ${v.name}`, "box")}`
-      : done ? status()
-      : `<form class="row" data-submit="start-key"><label class="sr" for="start-key">${esc(v.name)} API key</label><input class="input mono" type="password" id="start-key" data-model="ui.startKey" value="${esc(s.ui.startKey)}" placeholder="${esc(v.name)} API key" autocomplete="off"><button type="submit" class="btn primary">Save key</button></form>
-        ${s.billing.trial ? "" : `<div class="row wrap"><span class="small quiet">or</span>${ui.btn(`Use ours at list price + ${ui.deal.pct(ui.deal.terms(s).rate)}`, "start-connected", { data: { where: "metered" } })}</div>`}`;
-    return `${ui.agentPicker(s, "start-agent", way)}${s.ways.find((w) => w.id === way).open.length < Object.keys(s.vendors).length ? legend(s) : ""}<div class="card stack">${body}</div>`;
-  };
-
-  const project = (s) => {
-    const a = VC.account(s.failover.order[0]);
-    return ui.projectFrom(s, `<form class="composer" data-submit="create-project"><label class="sr" for="start-prompt">What are you building?</label>
-      <textarea id="start-prompt" data-model="ui.newProject.prompt" placeholder="A booking page for my yoga studio with class passes">${esc(s.ui.newProject.prompt)}</textarea>
-      <div class="row between wrap"><div class="row wrap">${ui.seg("ui.buildMode", [["plan", "Plan"], ["build", "Build"]], { label: "Mode" })}<span class="row tight small">${ui.mark(a.vendor)}<span class="clip">${esc(a.label)}</span></span></div><button type="submit" class="btn primary right">${ui.icon("arrow")}<span>Create</span></button></div>
-    </form>`);
-  };
-
-  VC.screen("start", {
-    shell: "public", title: "Start",
-    render: (s) => {
-      const step = s.ui.onboardStep;
-      const v = s.vendors[s.ui.connectAgent];
-      return `<div class="page start-page">
-        <ol class="steps start-steps" aria-label="Setup">${STEPS.map((label, i) => `<li class="step ${i + 1 < step ? "ok" : i + 1 === step ? "run" : ""}"><button type="button" data-act="set" data-path="ui.onboardStep" data-value="${i + 1}"${i + 1 === step ? ' aria-current="step"' : ""}${i + 1 > step ? " disabled" : ""}><span class="num">${i + 1}</span><span>${label}</span></button></li>`).join("")}</ol>
-        <h1>${["How should your agent think?", `Connect ${esc(v.name)}`, "What are you building?"][step - 1]}</h1>
-        ${step === 1 ? ways(s) : step === 2 ? connect(s) : project(s)}
-        ${step < 3 ? `<div class="row">${step > 1 ? ui.btn("Back", "set", { kind: "ghost", icon: "back", data: { path: "ui.onboardStep", value: step - 1 } }) : ""}<span class="right">${ui.btn("Continue", "set", { kind: "primary", icon: "arrow", disabled: step === 2 && !s.ui.onboardConnected, data: { path: "ui.onboardStep", value: step + 1 } })}</span></div>` : ""}
-      </div>`;
-    },
-  });
-
-  VC.on("start-way", (el) => {
-    const s = VC.state;
-    s.ui.connectWhere = el.dataset.id;
-    s.ui.onboardConnected = null;
-    if (!open(s, el.dataset.id, s.ui.connectAgent)) s.ui.connectAgent = s.ways.find((w) => w.id === el.dataset.id).open[0];
-  });
-  VC.on("start-agent", (el) => { VC.state.ui.connectAgent = el.dataset.id; VC.state.ui.onboardConnected = null; });
-  const connected = (s, where) => {
-    const vendor = s.ui.connectAgent;
-    if (where === "local" && !s.bridges.length) s.bridges.push({ id: "b1", name: "MacBook Air", os: "macOS", online: true, sessions: 1, lastSeenMin: 0 });
-    const made = MADE[where](s.vendors[vendor], s.me.name.split(" ")[0], (s.bridges[0] || {}).name);
-    const a = s.accounts.find((x) => x.vendor === vendor && x.where === where)
-      || s.accounts[s.accounts.push({ id: `a${Math.max(...s.accounts.map((x) => Number(x.id.slice(1)))) + 1}`, vendor, where, ...made.account }) - 1];
-    s.failover.order = [a.id, ...s.failover.order.filter((x) => x !== a.id)];
-    s.ui.onboardConnected = made.says;
-    VC.toast(made.says);
-  };
-  VC.on("start-connected", (el) => connected(VC.state, el.dataset.where));
-  VC.on("start-key", () => {
-    const s = VC.state;
-    if (!s.ui.startKey.trim()) { VC.toast("Paste the key first"); return; }
-    s.ui.startKey = "";
-    connected(s, "key");
   });
 })();

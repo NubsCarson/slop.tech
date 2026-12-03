@@ -1,0 +1,316 @@
+(() => {
+  const { ui, esc } = VC;
+  VC.css(`
+.settings { display: grid; grid-template-columns: 10rem minmax(0, 48rem); gap: 3rem; justify-content: center; align-items: start; }
+.settings-index { position: sticky; top: 0; display: flex; flex-direction: column; gap: 1px; }
+.settings-index a { padding: 0.375rem 0.625rem; border-radius: calc(var(--radius) - 2px); color: var(--muted-foreground); }
+.settings-index a:hover { background: var(--muted); color: var(--foreground); text-decoration: none; }
+.settings-index a[aria-current="true"] { color: var(--foreground); background: var(--accent); font-weight: 500; }
+.settings-body { display: flex; flex-direction: column; gap: 3rem; min-width: 0; }
+.settings-body > section { scroll-margin-top: 1rem; display: flex; flex-direction: column; gap: 0.875rem; }
+.settings-body > section > h2 { font-size: 1rem; }
+.settings-body > #settings-delete { margin-top: 2rem; padding-top: 2rem; border-top: 1px solid var(--border); }
+@media (max-width: 1023px) { .settings { grid-template-columns: minmax(0, 48rem); } .settings-index { display: none; } }
+.set-rows > .set-row { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; min-height: 3.25rem; }
+.set-row > .set-label { flex: 1 1 12rem; min-width: 0; }
+.set-row > .set-ctl { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+.set-row .select { width: auto; max-width: 100%; }
+.set-name { display: inline-flex; align-items: center; gap: 0.375rem; font-weight: 500; }
+.list > .set-export { flex-direction: column; align-items: stretch; }
+.set-num { font: 500 1rem/1 var(--mono); padding: 0.25rem 0.5rem; border-radius: calc(var(--radius) - 2px); border: 1px dashed var(--input); background: none; color: inherit; cursor: pointer; }
+.set-num:hover { border-style: solid; }
+.set-hover { opacity: 0; }
+.set-rows > :hover .set-hover, .set-rows > :focus-within .set-hover { opacity: 1; }
+@media (hover: none) { .set-hover { opacity: 1; } }
+.set-secret { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.75rem; padding: 1rem; }
+.set-secret > .full { grid-column: 1 / -1; }
+.set-mach { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.2fr) 8.5rem 4.5rem 7rem; gap: 0.75rem; align-items: center; }
+.set-mach.head { font-size: 0.75rem; color: var(--muted-foreground); padding-block: 0.5rem; }
+.set-mach > * { min-width: 0; }
+.set-mach > .set-cost { text-align: right; }
+.set-mach > .set-acts { display: flex; justify-content: flex-end; gap: 0.25rem; }
+.set-idle { display: flex; align-items: center; gap: 0.5rem; }
+.set-idle > .meter { flex: 1; min-width: 2rem; }
+.set-asleep { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0.75rem; align-items: center; }
+@media (max-width: 40rem) {
+  .set-mach.head { display: none; }
+  .set-mach { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "what thread cost" "state state acts"; row-gap: 0.375rem; }
+  .set-mach > .set-what { grid-area: what; } .set-mach > .set-thread { grid-area: thread; } .set-mach > .set-state { grid-area: state; } .set-mach > .set-cost { grid-area: cost; } .set-mach > .set-acts { grid-area: acts; }
+  .set-asleep { grid-template-columns: minmax(0, 1fr) auto; }
+  .set-asleep > .set-when { grid-column: 1; grid-row: 2; }
+  .set-asleep > .set-acts { grid-row: 1 / 3; grid-column: 2; }
+  .set-id { display: none; }
+}
+.set-files .kids { margin-left: 0.5rem; }
+.set-commit { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0.75rem; align-items: center; }
+@media (max-width: 40rem) { .set-commit { grid-template-columns: minmax(0, 1fr) auto; } .set-commit > .mono { display: none; } }
+`);
+
+  const NAMES = { "Warm spare": "Spare for the next thread" };
+  const awake = (c) => c.state === "busy" || c.state === "ready";
+  const approver = () => ["Owner", "Admin"].includes(VC.role());
+  const idx = (s) => s.projects.findIndex((p) => p.id === s.here);
+  const nameOf = (c) => NAMES[c.role] || c.role;
+
+  Object.assign(VC_SEED.ui, { settingsSection: "general", settingsName: null, settingsParallel: false, secretAdd: false, secret: { name: "", value: "", env: "Production" } });
+
+  const row = (label, ctl, opts = {}) => `<div class="set-row"${opts.id ? ` id="${opts.id}"` : ""}><div class="set-label stack tight">${label}${opts.sub ? `<span class="small quiet">${opts.sub}</span>` : ""}</div><div class="set-ctl">${ctl}</div></div>`;
+
+  const general = (s) => {
+    const p = VC.project();
+    const at = idx(s);
+    const editing = s.ui.settingsName != null;
+    const name = editing
+      ? `<form class="row wrap" data-submit="settings-name-save"><label class="sr" for="settings-name">Name</label><input class="input" id="settings-name" data-model="ui.settingsName" value="${esc(s.ui.settingsName)}" autocomplete="off">${ui.btn("Cancel", "settings-name-cancel", { kind: "ghost", size: "sm" })}<button type="submit" class="btn primary sm">Save</button></form>`
+      : `<span class="set-name">${esc(p.name)}</span>${ui.btn("Rename", "settings-name-edit", { kind: "ghost", size: "sm", label: `Rename ${p.name}` })}`;
+    const n = p.maxParallel || 8;
+    const parallel = s.ui.settingsParallel
+      ? ui.stepper("settings-parallel", `<span class="num" style="min-width:1.5rem;text-align:center">${n}</span>`, "the number at once", { downDisabled: n <= 1, upDisabled: n >= 16 })
+      : `<button type="button" class="set-num" data-act="set" data-path="ui.settingsParallel" data-value="true" aria-label="At most ${n} at once, change">${n}</button>`;
+    const mine = VC.personal(s).accounts;
+    const vendors = Object.keys(s.vendors).filter((v) => mine.filter((a) => a.vendor === v).length > 1);
+    const choice = (v) => {
+      const list = s.failover.order.map((id) => mine.find((a) => a.id === id)).filter((a) => a && a.vendor === v);
+      const current = (p.accounts || {})[v] || list[0].id;
+      return row(`<span>New work uses</span>`, `<label class="sr" for="settings-uses-${v}">${esc(s.vendors[v].name)} account for new work</label><select class="select" id="settings-uses-${v}" data-model="projects.${at}.accounts.${v}">${list.map((a) => `<option value="${a.id}"${a.id === current ? " selected" : ""}>${esc(s.vendors[v].name)}: ${esc(a.label)}</option>`).join("")}</select>`);
+    };
+    return `<div class="card flush list set-rows">
+      ${row("<span>Name</span>", name)}
+      ${row(`<label for="settings-merge">Merge when checks pass</label>`, `<input type="checkbox" class="switch" id="settings-merge" data-act="settings-auto-merge"${p.autoMerge ? " checked" : ""}>`)}
+      ${row(`<span class="row tight">At most ${parallel} at once</span>`, "")}
+      ${vendors.map(choice).join("")}
+    </div>`;
+  };
+
+  const secrets = (s) => {
+    const d = s.ui.secret;
+    const may = approver();
+    return `${s.secrets.length ? `<div class="card flush list set-rows">${s.secrets.map((x) => `<div class="set-row"><span class="mono small grow clip">${esc(x.name)}</span><span class="small quiet nowrap">${esc(x.env)}</span><span class="num small quiet">${ui.ago(x.setMin)}</span>
+        ${may ? ui.btn("", "open-dialog", { kind: "ghost icon sm set-hover", icon: "trash", label: `Remove ${x.name}`, data: { name: "settings-secret-remove", arg: `${x.name}|${x.env}` } }) : ""}</div>`).join("")}</div>` : ""}
+      ${!may ? "" : s.ui.secretAdd ? `<form class="card set-secret" data-submit="settings-secret-save">
+          <label class="field"><span>Name</span><input class="input mono" id="settings-secret-name" data-model="ui.secret.name" value="${esc(d.name)}" placeholder="STRIPE_SECRET_KEY" autocomplete="off" spellcheck="false"></label>
+          <label class="field"><span>Value</span><input class="input mono" type="password" data-model="ui.secret.value" value="${esc(d.value)}" autocomplete="off"></label>
+          <div class="full row between wrap">${ui.seg("ui.secret.env", [["Production", "Production"], ["Previews", "Previews"], ["Both", "Both"]], { label: "Environment" })}
+            <span class="row">${ui.btn("Cancel", "set", { kind: "ghost", data: { path: "ui.secretAdd", value: "false" } })}<button type="submit" class="btn primary">${VC.needs("secrets") ? ui.icon("shield") : ""}<span>Save</span></button></span></div>
+        </form>` : `<div>${ui.btn("Add secret", "settings-secret-add", { kind: "ghost", icon: "plus" })}</div>`}`;
+  };
+
+  const idleLine = (s, c) => {
+    const limit = s.containerPolicy.idleMin * 60;
+    return `${ui.meter(c.idleSecs, limit, c.idleSecs > limit * 0.8 ? "warn" : "", `Idle ${ui.dur(c.idleSecs)} of ${s.containerPolicy.idleMin} minutes`)}<span class="small nowrap">${Math.floor(c.idleSecs / 60)}m <span class="quiet">of ${s.containerPolicy.idleMin}m</span></span>`;
+  };
+  const machineRow = (s, c) => {
+    const t = s.threads.find((x) => x.id === c.thread);
+    const state = c.state === "busy" ? `<span class="row small">${ui.dot("run", "busy")}<span>Busy</span></span>`
+      : `<span class="set-idle" data-tick="mach-idle-${c.id}">${idleLine(s, c)}</span>`;
+    return `<div class="set-mach">
+      <span class="set-what stack tight" title="${esc(c.id)}, ${esc(c.size)}"><span class="clip">${esc(nameOf(c))}</span><span class="mono tiny quiet set-id">${esc(c.id)}</span></span>
+      <span class="set-thread small clip">${t ? `<a href="#chat/${t.id}" data-go="chat/${t.id}">${esc(t.title)}</a>` : ""}</span>
+      <span class="set-state stack tight">${state}${c.start === "cold" ? `<span class="row tiny tone-warn">${ui.dot("wait", "cold start")}Cold start, ${c.startSecs} s</span>` : ""}</span>
+      <span class="set-cost money small">${ui.cents(c.rate)}</span>
+      <span class="set-acts">${c.state === "ready" ? ui.btn("Sleep now", "settings-sleep", { kind: "ghost", size: "sm", data: { id: c.id } }) : ""}${c.state === "busy" ? "" : ui.btn("", "open-dialog", { kind: "ghost icon sm", icon: "trash", label: `Delete ${nameOf(c)} ${c.id}`, data: { name: "settings-machine-delete", arg: c.id } })}</span>
+    </div>`;
+  };
+  const machines = (s) => {
+    const p = VC.project();
+    const pol = s.containerPolicy;
+    const up = s.containers.filter(awake).sort((a, b) => b.rate - a.rate);
+    const asleep = s.containers.filter((c) => c.state === "hibernated");
+    const perHour = up.reduce((n, c) => n + c.rate, 0);
+    const snaps = s.containers.filter((c) => c.start === "snapshot").map((c) => c.startSecs).sort((a, b) => a - b);
+    const start = snaps.length ? snaps[Math.floor(snaps.length / 2)] : 3;
+    const spares = s.containers.filter((c) => c.role === "Warm spare").length;
+    const saved = s.sweeps.reduce((n, x) => n + (x.savedCents || 0), 0);
+    const sweep = (x) => `<div><span class="num small quiet" style="width:2.5rem">${ui.ago(x.minutesAgo)}</span><span class="grow small">${esc(x.what)}</span>${x.savedCents ? `<span class="money small tone-ok">${ui.cents(x.savedCents)}</span>` : ""}</div>`;
+    return `<div class="row base wrap" style="gap:0.25rem 1.25rem"><span><span class="big">${up.length}</span> <span class="quiet">of ${p.maxParallel || 8} awake</span></span><span><span class="big money">${ui.usd(perHour)}</span> <span class="quiet">an hour</span></span>
+        <span class="small quiet" title="${ui.dur(s.cache.savedMin * 60)} not spent installing">starts in ${start} s, ${Math.round(s.cache.hitRate * 100)}% from cache</span></div>
+      ${up.length ? `<div class="card flush list"><div class="set-mach head" aria-hidden="true"><span>What</span><span>Thread</span><span>State</span><span class="set-cost">Per hour</span><span></span></div>${up.map((c) => machineRow(s, c)).join("")}</div>` : ""}
+      ${asleep.length ? ui.disclosure(`settings-asleep-${s.here}`, `Asleep, free (${asleep.length})`, `<div class="card flush list">${asleep.map((c) => `<div class="set-asleep"><span class="stack tight" title="${esc(c.id)}, ${esc(c.size)}"><span class="clip">${esc(nameOf(c))}</span><span class="mono tiny quiet set-id">${esc(c.id)}</span></span>
+          <span class="set-when small quiet nowrap">Asleep ${ui.ago(c.asleepMin || 0)} · deleted in ${ui.until(Math.max(0, pol.keepDays * 1440 - (c.asleepMin || 0)))}</span>
+          <span class="set-acts row tight">${ui.btn("Wake", "settings-wake", { kind: "ghost", size: "sm", data: { id: c.id } })}${ui.btn("", "open-dialog", { kind: "ghost icon sm", icon: "trash", label: `Delete ${nameOf(c)} ${c.id}`, data: { name: "settings-machine-delete", arg: c.id } })}</span></div>`).join("")}</div>`) : ""}
+      <p class="small quiet">Idle machines sleep after ${pol.idleMin} min and are deleted after ${ui.plural(pol.keepDays, "day")} asleep; ${spares || 1} spare kept ready.</p>
+      ${s.sweeps.length ? `<div class="stack tight"><div class="row between"><strong class="small">Cleaned up</strong><span class="small quiet">Saved <span class="money">${ui.usd(saved)}</span> this month</span></div>
+        <div class="card flush list">${s.sweeps.slice(0, 3).map(sweep).join("")}</div>
+        ${s.sweeps.length > 3 ? ui.disclosure(`settings-swept-${s.here}`, "Show more", `<div class="card flush list">${s.sweeps.slice(3).map(sweep).join("")}</div>`) : ""}</div>` : ""}`;
+  };
+
+  const LINKS = { "spec/": "prd", "prototype/": "design", "alchemy.run.ts": "ship" };
+  const code = (s) => {
+    const r = s.repo;
+    const files = r.files.map(([path, note]) => {
+      const dir = path.endsWith("/");
+      const label = `<code>${esc(path)}</code>`;
+      return `<div class="row">${ui.icon(dir ? "folder" : "doc", 14)}${LINKS[path] ? `<a href="#${LINKS[path]}" data-go="${LINKS[path]}">${label}</a>` : label}<span class="small quiet clip grow">${esc(note)}</span></div>`;
+    }).join("");
+    const commits = r.commits.slice(0, 10).map((c) => {
+      const t = s.threads.find((x) => x.id === c.thread);
+      return `<div class="set-commit"><span class="stack tight"><span class="clip">${esc(c.what)}</span>${t ? `<a class="small clip" href="#chat/${t.id}" data-go="chat/${t.id}">${esc(t.title)}</a>` : ""}</span><span class="small quiet num">${ui.ago(c.minutesAgo)}</span><span class="mono tiny quiet">${esc(c.id)}</span></div>`;
+    }).join("");
+    const packing = typeof r.exported === "number";
+    const sync = r.mirror.on
+      ? `<input type="checkbox" class="switch" id="settings-sync" data-act="settings-sync" checked>`
+      : s.github.installed ? `<input type="checkbox" class="switch" id="settings-sync" data-act="settings-sync">` : ui.btn("Connect GitHub", "settings-sync", { size: "sm" });
+    const exported = r.exported === "ready" && r.export
+      ? `<div class="stack"><div class="row">${ui.icon("download")}<span class="stack tight grow"><code class="small clip">${esc(r.export.file)}</code><span class="small quiet num">${ui.bytes(r.export.mb)}</span></span>${ui.btn("Download", "settings-download", { size: "sm", icon: "download", data: { file: r.export.file } })}</div>${ui.cmd("pnpm cli deploy")}</div>`
+      : "";
+    return `<div class="row">${ui.cmd(`git clone ${r.clone}`).replace('class="cmd"', 'class="cmd grow"')}<span class="small quiet num nowrap">${ui.bytes(r.sizeMb)}</span></div>
+      <div class="stack tight">${ui.disclosure(`settings-files-${s.here}`, "Files", `<div class="tree set-files">${files}</div>`)}${ui.disclosure(`settings-history-${s.here}`, "History", `<div class="card flush list">${commits}</div>`)}</div>
+      <div class="card flush list set-rows">
+        ${row(`<label${r.mirror.on || s.github.installed ? ' for="settings-sync"' : ""}>Sync to GitHub</label>`, sync, { sub: `<span class="mono">${esc(r.mirror.target)}</span>${r.mirror.on ? "<br>Pull requests on GitHub are where changes are reviewed." : ""}` })}
+        ${row("<span>Export a copy</span>", packing ? `<span class="row small">${ui.dot("run", "packing")}<span>Packing…</span></span>` : ui.btn("Export", "settings-export", { size: "sm", icon: "download" }))}
+        ${exported ? `<div class="set-export">${exported}</div>` : ""}
+      </div>`;
+  };
+
+  const del = (s) => (approver() ? `<div>${ui.btn(`Delete ${VC.project().name}`, "open-dialog", { kind: "ghost danger", icon: "trash", data: { name: "delete-project" } })}</div>` : "");
+
+  const SECTIONS = { general, secrets, machines, code, delete: del };
+
+  VC.screen("settings", {
+    shell: "app", title: "Project settings",
+    enter: (s, r) => {
+      s.ui.settingsSection = SECTIONS[r.seg] ? r.seg : "general";
+      s.ui.reveal = r.seg && SECTIONS[r.seg] ? `settings-${r.seg}` : null;
+    },
+    render: (s) => {
+      const at = s.ui.settingsSection || "general";
+      const shown = VC.SETTINGS.filter(([id]) => id !== "delete" || approver());
+      return `<div class="settings">
+        <nav class="settings-index" aria-label="Sections">${shown.map(([id, label]) => `<a href="#settings/${id}" data-go="settings/${id}" aria-current="${id === at}">${esc(label)}</a>`).join("")}</nav>
+        <div class="settings-body">${shown.map(([id, label]) => `<section id="settings-${id}" aria-labelledby="settings-${id}-h"><h2 id="settings-${id}-h"${id === "delete" ? ' class="sr"' : ""}>${esc(label)}</h2>${SECTIONS[id](s)}</section>`).join("")}</div>
+      </div>`;
+    },
+  });
+
+  VC.on("settings-name-edit", () => { VC.state.ui.settingsName = VC.project().name; VC.state.ui.focus = "settings-name"; });
+  VC.on("settings-name-cancel", () => { VC.state.ui.settingsName = null; });
+  VC.on("settings-name-save", () => {
+    const s = VC.state;
+    const name = (s.ui.settingsName || "").trim();
+    s.ui.settingsName = null;
+    if (!name || name === VC.project().name) return;
+    VC.project().name = name;
+    VC.toast(`Renamed to ${name}`);
+  });
+  VC.on("settings-auto-merge", () => {
+    const p = VC.project();
+    p.autoMerge = !p.autoMerge;
+    VC.toast(p.autoMerge ? "Changes merge when their checks pass" : "Merging waits for you");
+  });
+  VC.on("settings-parallel", (el) => {
+    const p = VC.project();
+    p.maxParallel = Math.max(1, Math.min(16, (p.maxParallel || 8) + Number(el.dataset.dir)));
+  });
+
+  VC.on("settings-secret-add", () => { Object.assign(VC.state.ui, { secretAdd: true, focus: "settings-secret-name" }); });
+  VC.on("settings-secret-save", (el) => {
+    const s = VC.state;
+    const d = s.ui.secret;
+    const name = d.name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+    if (!name || !d.value) { VC.toast("A secret needs a name and a value"); return; }
+    const where = d.env === "Both" ? "in every environment" : `for ${d.env}`;
+    if (VC.ask("secrets", "settings-secret-save", el.dataset, { title: `Set ${name} ${where}` })) return;
+    s.secrets = s.secrets.filter((x) => x.name !== name || (d.env !== "Both" && x.env !== d.env && x.env !== "Both")).concat({ name, env: d.env, setMin: 0 });
+    s.audit.unshift({ icon: "key", what: `Set ${name} ${where}`, by: s.me.name, channel: "web", minutesAgo: 0 });
+    Object.assign(s.ui, { secret: { name: "", value: "", env: d.env }, secretAdd: false, dialog: null });
+    VC.toast(`${name} set ${where}`);
+  });
+  VC.dialog("settings-secret-remove", {
+    get title() { return `Remove ${(VC.state.ui.dialogArg || "").split("|")[0]}`; },
+    render: (s) => {
+      const [name, env] = s.ui.dialogArg.split("|");
+      return ui.consequence({ text: "The next deploy runs without it.", button: "Remove", act: "settings-secret-remove", data: { name, env }, key: "secrets", what: `Remove ${name}` });
+    },
+  });
+  VC.on("settings-secret-remove", (el) => {
+    const s = VC.state;
+    const { name, env } = el.dataset;
+    s.secrets = s.secrets.filter((x) => !(x.name === name && x.env === env));
+    s.audit.unshift({ icon: "trash", what: `Removed ${name} ${env === "Both" ? "from every environment" : `from ${env}`}`, by: s.me.name, channel: "web", minutesAgo: 0 });
+    s.ui.dialog = null;
+    VC.toast(`Removed ${name}`);
+  });
+
+  const find = (s, id) => s.containers.find((c) => c.id === id);
+  const sleep = (c) => Object.assign(c, { state: "hibernated", rate: 0, idleSecs: 0, asleepMin: 0 });
+  const remove = (s, c) => {
+    s.containers = s.containers.filter((x) => x.id !== c.id);
+    s.threads.filter((t) => t.container === c.id).forEach((t) => { t.container = null; });
+    s.containersDeleted = (s.containersDeleted || 0) + 1;
+  };
+  VC.on("settings-sleep", (el) => {
+    const c = find(VC.state, el.dataset.id);
+    sleep(c);
+    VC.toast(`${nameOf(c)} is asleep`);
+  });
+  VC.on("settings-wake", (el) => {
+    const s = VC.state;
+    const c = find(s, el.dataset.id);
+    const limit = VC.project().maxParallel || 8;
+    if (s.containers.filter(awake).length >= limit) { VC.toast(`At most ${limit} at once`); return; }
+    Object.assign(c, { state: "ready", rate: s.rates[c.size], idleSecs: 0, asleepMin: 0, start: "snapshot", startSecs: 3 });
+    VC.toast(`${nameOf(c)} is awake`);
+  });
+  VC.dialog("settings-machine-delete", {
+    get title() { const c = find(VC.state, VC.state.ui.dialogArg); return c ? `Delete ${nameOf(c)}` : "Delete"; },
+    render: (s) => {
+      const c = find(s, s.ui.dialogArg);
+      if (!c) return "";
+      const t = s.threads.find((x) => x.id === c.thread);
+      return ui.consequence({ text: t ? `${t.title} keeps its branch; its next turn starts a new machine.` : "Nothing is working in it.", button: "Delete", act: "settings-machine-delete", data: { id: c.id }, key: "deletes", what: `Delete ${nameOf(c)} ${c.id}` });
+    },
+  });
+  VC.on("settings-machine-delete", (el) => {
+    const s = VC.state;
+    const c = find(s, el.dataset.id);
+    s.ui.dialog = null;
+    if (!c || c.state === "busy") return;
+    remove(s, c);
+    VC.toast(`Deleted ${nameOf(c)}`);
+  });
+
+  VC.on("settings-sync", () => {
+    const s = VC.state;
+    const m = s.repo.mirror;
+    if (!s.github.installed) s.github.installed = true;
+    m.on = !m.on;
+    VC.toast(m.on ? `Syncing to ${m.target}` : "Sync to GitHub stopped");
+  });
+  VC.on("settings-export", () => {
+    VC.state.repo.exported = 5;
+    VC.state.repo.export = null;
+  });
+  VC.on("settings-download", (el) => VC.toast(`Downloading ${el.dataset.file}`));
+
+  /* With Sync to GitHub on, pull requests on GitHub are where a change is reviewed and merged; VibeCloud's checks report to them. */
+  ui.mergeOrPull = (s, t, icon = "") => {
+    if (!s.repo.mirror.on) return ui.btn("Merge", "merge-thread", { kind: "primary", size: "sm", icon, data: { id: t.id } });
+    const n = 30 + (Number(String(t.id).replace(/\D/g, "")) || 0);
+    return `<a class="btn primary sm" href="https://github.com/${esc(s.repo.mirror.target.replace("github.com/", ""))}/pull/${n}" target="_blank" rel="noopener">${ui.icon("branch")}<span>Open pull request #${n}</span></a>`;
+  };
+
+  /* Idle machines sleep, machines asleep long enough are deleted, and an export is packed for a few seconds. */
+  VC.tick((s) => {
+    const pol = s.containerPolicy;
+    const done = [];
+    s.containers.slice().forEach((c) => {
+      if (c.state === "ready" && c.idleSecs >= pol.idleMin * 60) {
+        sleep(c);
+        done.push(`Put ${c.id} to sleep after ${ui.plural(pol.idleMin, "idle minute")}`);
+      } else if (c.state === "hibernated" && (c.asleepMin || 0) >= pol.keepDays * 1440) {
+        remove(s, c);
+        done.push(`Deleted ${c.id}, asleep for ${ui.plural(pol.keepDays, "day")}`);
+      } else if (c.state === "ready") VC.setText(`mach-idle-${c.id}`, idleLine(s, c));
+    });
+    done.forEach((what) => s.sweeps.unshift({ minutesAgo: 0, what, savedCents: 0 }));
+    let redraw = done.length > 0;
+    if (typeof s.repo.exported === "number" && (s.repo.exported -= 1) <= 0) {
+      const db = s.resources.find((x) => x.kind === "Database");
+      s.repo.export = { file: `${s.repo.clone.replace(/^.*\/|\.git$/g, "")}-export.tar.gz`, mb: s.repo.sizeMb + (db && db.gb ? Math.round(db.gb * 1000) : 0) };
+      s.repo.exported = "ready";
+      VC.toast("Export ready");
+      redraw = true;
+    }
+    if (redraw && VC.current() === "settings") VC.render();
+  }, { each: true });
+})();
