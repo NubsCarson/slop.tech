@@ -12,8 +12,8 @@ importers:
         specifier: 1.65.0
         version: 1.65.0
       vibestack:
-        specifier: https://github.com/lalalune/vibestack/releases/latest/download/vibestack.tgz
-        version: https://github.com/lalalune/vibestack/releases/latest/download/vibestack.tgz
+        specifier: https://github.com/lalalune/vibestack/releases/download/v0.3.2/vibestack-0.3.2.tgz
+        version: https://github.com/lalalune/vibestack/releases/download/v0.3.2/vibestack-0.3.2.tgz
 
 packages:
 
@@ -787,9 +787,9 @@ packages:
   universal-user-agent@6.0.1:
     resolution: {integrity: sha512-yCzhz6FN2wU1NiiQRogkTQszlQSlpWaw8SvVegAc+bDxbzHgh1vX8uIe8OYyMH6DwH+sdTJsgMl36+mSMdRJIQ==}
 
-  vibestack@https://github.com/lalalune/vibestack/releases/latest/download/vibestack.tgz:
-    resolution: {tarball: https://github.com/lalalune/vibestack/releases/latest/download/vibestack.tgz}
-    version: 0.3.0
+  vibestack@https://github.com/lalalune/vibestack/releases/download/v0.3.2/vibestack-0.3.2.tgz:
+    resolution: {tarball: https://github.com/lalalune/vibestack/releases/download/v0.3.2/vibestack-0.3.2.tgz}
+    version: 0.3.2
     engines: {node: '>=26'}
     hasBin: true
     peerDependencies:
@@ -1857,7 +1857,7 @@ snapshots:
 
   universal-user-agent@6.0.1: {}
 
-  vibestack@https://github.com/lalalune/vibestack/releases/latest/download/vibestack.tgz:
+  vibestack@https://github.com/lalalune/vibestack/releases/download/v0.3.2/vibestack-0.3.2.tgz:
     dependencies:
       '@antithesishq/bombadil': 0.7.10
       '@informalsystems/quint': 0.33.1
