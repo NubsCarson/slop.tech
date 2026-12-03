@@ -57,7 +57,8 @@
     const label = `Check ${r.id}: ${passed} of ${r.stages.length} stages passed${at ? `, ${at[0]} ${at[1] === "fail" ? "failed" : at[3]}` : ""}`;
     return `<div class="card specs-check">
       <a href="#runs" data-act="specs-open-run" data-id="${r.id}" aria-label="${esc(label)}" title="${esc(label)}">
-        ${at ? `<span class="row tight small" aria-hidden="true">${ui.dot(at[1], at[1] === "run" ? "running" : "failed")}<span class="clip">${esc(r.title)}</span><span class="quiet nowrap">· ${esc(at[0])} ${esc(at[1] === "fail" ? "failed" : at[3])}</span></span>` : ""}
+        ${at ? `<span class="row tight small" aria-hidden="true">${ui.dot(at[1], at[1] === "run" ? "running" : "failed")}<span class="clip">${esc(r.title)}</span><span class="quiet nowrap">· ${esc(at[0])} ${esc(at[1] === "fail" ? "failed" : at[3])}</span></span>`
+          : `<span class="row tight small" aria-hidden="true">${ui.dot(passed === r.stages.length ? "ok" : "off", passed === r.stages.length ? "passed" : "stopped")}<span class="clip">${esc(r.title)}</span><span class="quiet nowrap">· ${passed}/${r.stages.length} passed</span></span>`}
         <span class="specs-bars">${r.stages.map((x) => `<i class="${x[1]}"></i>`).join("")}</span></a>
       ${r.state === "run" ? "" : ui.btn("Run checks", "specs-run", { kind: "primary", icon: "play", data: { id: r.id } })}
     </div>`;
@@ -140,21 +141,22 @@
       const c = colorOf(e);
       if (e.from === e.to) {
         const y = cy(e.from);
-        return `${line(`M${R} ${y - 10}C${R + 40} ${y - 26} ${R + 40} ${y + 26} ${R + 6} ${y + 11.5}`, c)}${head(R, y + 10, Math.atan2(-15, -36), c)}${words(R + 40, y - 3, e, "start", true)}`;
+        return [`${line(`M${R} ${y - 10}C${R + 40} ${y - 26} ${R + 40} ${y + 26} ${R + 6} ${y + 11.5}`, c)}${head(R, y + 10, Math.atan2(-15, -36), c)}`, words(R + 40, y - 3, e, "start", true)];
       }
       if (e.to === e.from + 1) {
         const y1 = top(e.from) + NH, y2 = top(e.to);
-        return `${line(`M${X} ${y1}V${y2 - 6}`, c)}${head(X, y2, Math.PI / 2, c)}${words(X + 10, (y1 + y2) / 2 - 3, e, "start", true)}`;
+        return [`${line(`M${X} ${y1}V${y2 - 6}`, c)}${head(X, y2, Math.PI / 2, c)}`, words(X + 10, (y1 + y2) / 2 - 3, e, "start", true)];
       }
       const span = Math.abs(e.to - e.from), k = span > 1 ? 10 : -10, bulge = span > 1 ? 76 : 48;
       const y1 = cy(e.from) + k, y2 = cy(e.to) + k, mid = (y1 + y2) / 2, a = Math.atan2(y2 - mid, 2 * bulge);
-      return `${line(`M${L} ${y1}Q${L - 2 * bulge} ${n(mid)} ${n(L - 5 * Math.cos(a))} ${n(y2 - 5 * Math.sin(a))}`, c)}${head(L, y2, a, c)}${words(L - bulge, mid - 3, e, "middle", true, "halo")}`;
+      return [`${line(`M${L} ${y1}Q${L - 2 * bulge} ${n(mid)} ${n(L - 5 * Math.cos(a))} ${n(y2 - 5 * Math.sin(a))}`, c)}${head(L, y2, a, c)}`, words(L - bulge, mid - 3, e, "middle", true, "halo")];
     };
     const start = d.start ? `<circle cx="${R + 22}" cy="${cy(d.start)}" r="4" fill="currentColor"/>${line(`M${R + 18} ${cy(d.start)}H${R + 6}`, "currentColor")}${head(R, cy(d.start), Math.PI, "currentColor")}`
       : `<circle cx="${X}" cy="${TOP - 22}" r="4" fill="currentColor"/>${line(`M${X} ${TOP - 18}V${TOP - 6}`, "currentColor")}${head(X, TOP, Math.PI / 2, "currentColor")}`;
     const H = top(d.states.length - 1) + NH + 12;
+    const drawn = d.edges.map(edge);
     return `<svg class="specs-diagram tall" viewBox="0 0 ${W} ${H}" fill="none" stroke-linecap="round" role="img" aria-label="${esc(label)}">
-      ${d.edges.map(edge).join("")}${start}${d.states.map((name, i) => box(L, top(i), NW, NH, name)).join("")}</svg>`;
+      ${drawn.map(([path]) => path).join("")}${drawn.map(([, text]) => text).join("")}${start}${d.states.map((name, i) => box(L, top(i), NW, NH, name)).join("")}</svg>`;
   };
 
   const diagram = (spec) => {
@@ -193,6 +195,7 @@
   const standing = (s) => {
     const rules = allRules(s);
     const ok = rules.filter((r) => r.state === "ok").length;
+    if (!rules.length) return ["off", "no stories yet"];
     if (rules.some((r) => r.state === "run")) return ["run", "checking"];
     if (rules.some((r) => r.state === "fail")) return ["fail", "a rule is failing"];
     return ok === rules.length ? ["ok", "all proved"] : ["ok", `${ok} of ${rules.length} proved`];

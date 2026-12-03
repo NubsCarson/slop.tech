@@ -20,7 +20,8 @@
 .repo-delta > i + i { background: var(--destructive); }
 .repo-track { flex: none; width: 6rem; }
 .repo-steps .step { min-width: 4.25rem; flex: 1 0 0; }
-@media (max-width: 40rem) { .repo-steps .step { min-width: 0; padding-right: 0; } .repo-steps .step > span { display: none; } }
+.repo-sum { display: none; }
+@media (max-width: 40rem) { .repo-steps .step { min-width: 0; padding-right: 0; } .repo-steps .step > span { display: none; } .repo-sum { display: inline; } }
 .repo-path { display: flex; }
 .repo-diff { display: grid; border-radius: 0; padding-inline: 0; }
 .repo-diff > span { padding-inline: 1rem; }
@@ -106,7 +107,7 @@
     return `<div class="card stack">
       ${run ? `<div class="steps repo-steps" role="img" aria-label="Checks: ${run.stages.map((st) => `${STAGES[st[0]]} ${st[1]}`).join(", ")}">${run.stages.map(([name, tone, secs, detail]) => `<div class="step ${tone}" title="${esc(detail)}"><span class="small clip">${STAGES[name]}</span><span class="tiny quiet num">${secs ? ui.dur(secs) : "&nbsp;"}</span></div>`).join("")}</div>` : ""}
       ${at ? `<p class="small ${at[1] === "fail" ? "tone-fail" : "tone-brand"}"><strong>${STAGES[at[0]]}</strong> ${esc(at[3])}</p>` : ""}
-      <div class="row wrap small">${run ? `<a href="#runs" data-act="repo-run" data-id="${run.id}" class="mono">${run.id}</a>${s.repo.mirror.on ? `<span class="quiet">reported to pull request #${pull(s, t).n}</span>` : ""}` : ""}
+      <div class="row wrap small">${run ? `<span class="repo-sum num">${run.stages.filter((st) => st[1] === "ok").length} of ${run.stages.length} passed · ${ui.dur(run.secs)}</span><a href="#runs" data-act="repo-run" data-id="${run.id}" class="mono">${run.id}</a>${s.repo.mirror.on ? `<span class="quiet">reported to pull request #${pull(s, t).n}</span>` : ""}` : ""}
         ${env ? `<a href="#ship" data-act="open-env" data-id="${env.id}" class="row tight right clip">${ui.icon("globe", 14)}<span class="clip">${esc(env.url)}</span></a>` : ""}</div>
     </div>`;
   };
@@ -198,7 +199,9 @@
 
   VC.screen("repo", {
     shell: "project", title: "Repository",
-    render: (s) => `<div class="page"><div>${ui.seg("ui.repoTab", TABS, { label: "Repository" })}</div>
+    render: (s) => `<div class="page">
+      <h1>Repository</h1>
+      <div>${ui.seg("ui.repoTab", TABS, { label: "Repository" })}</div>
       ${{ changes: changesTab, files: filesTab, history: historyTab, yours: yoursTab }[s.ui.repoTab](s)}</div>`,
   });
 

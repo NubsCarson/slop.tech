@@ -7,10 +7,11 @@
   VC.css(`
 .design-grid { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr) 21rem; align-items: start; }
 @media (max-width: 64rem) { .design-grid { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 40rem) { .design-wide > .design-frame { width: 46rem; } }
+@media (max-width: 40rem) { .design-wide > .design-frame { width: 46rem; } .design-wide { mask-image: linear-gradient(to right, #000 85%, transparent); } }
 .design-frame { container-type: inline-size; aspect-ratio: 16 / 10; border: 1px solid var(--border); }
 .design-frame .pin { padding: 0; cursor: pointer; z-index: 1; }
-.design-changed { position: absolute; width: 24%; height: 18%; transform: translate(-50%, -50%); border: 2px dashed var(--ok); border-radius: 0.5rem; background: color-mix(in oklch, var(--ok) 10%, transparent); pointer-events: none; }
+.design-changed { outline: 0.15em dashed var(--ok); outline-offset: 0.25em; background: color-mix(in oklch, var(--ok) 10%, var(--card)); }
+i.design-changed { position: absolute; width: 24%; height: 18%; transform: translate(-50%, -50%); outline-offset: 0; border-radius: 0.5rem; background: color-mix(in oklch, var(--ok) 10%, transparent); pointer-events: none; }
 .design-frame .pin[aria-current="true"] { outline: 2px solid var(--foreground); outline-offset: 2px; }
 .design-n { position: static; margin: 0; box-shadow: none; flex: none; display: inline-block; }
 .design-thumbs { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
@@ -95,9 +96,12 @@
   ];
   const DEPARTURES = [["08:00", "Petrel", "B-02"], ["11:00", "Marlin", "A-01"], ["12:00", "Saltwind", "C-09"]];
   const tide = (hour) => 1.4 + Math.cos(((hour - 10.7) / 12.42) * 2 * Math.PI);
+  const clock = (hour) => `${String(Math.floor(hour) % 24).padStart(2, "0")}:${String(Math.round((hour % 1) * 60)).padStart(2, "0")}`;
+  const highWater = (hour) => clock(10.7 + Math.ceil((hour - 10.7) / 12.42) * 12.42);
   const em = (name, size) => ui.icon(name).replace(/width="\d+" height="\d+"/, `width="${size}em" height="${size}em"`);
 
-  const calendar = (rows, days, word, deposits) => `<div class="design-hm-panel g"><b>${word} calendar</b>
+  const changed = (hit) => (hit ? " design-changed" : "");
+  const calendar = (rows, days, word, deposits, hit) => `<div class="design-hm-panel g${changed(hit)}"><b>${word} calendar</b>
     <div class="design-hm-cal" style="grid-template-columns:3.6em repeat(${days},1fr);grid-template-rows:auto repeat(${rows},1fr)">
       <i class="today" style="grid-column:3;grid-row:1/-1"></i>
       ${Array.from({ length: days }, (_, d) => `<span class="day" style="grid-column:${d + 2};grid-row:1">${dayOf(d)}</span>`).join("")}
@@ -105,8 +109,8 @@
       ${STAYS.filter(([r, a]) => r < rows && a < days).map(([r, a, n, boat, paid]) => `<span class="stay${deposits && !paid ? " due" : ""}" style="grid-row:${r + 2};grid-column:${a + 2}/span ${Math.min(n, days - a)}">${boat}</span>`).join("")}
     </div></div>`;
 
-  const arrive = (list) => `<div class="design-hm-panel"><b>Arrivals</b><div class="design-hm-list">${list.map(([hour, at, boat, feet, berth, , paid]) =>
-    `<div><span class="n q">${at}</span><span class="g"><b>${boat}</b> <span class="q">${feet} ft</span></span><span class="n">${berth}</span><span class="n q">${tide(hour).toFixed(1)} m</span><i class="design-hm-dep${paid ? "" : " due"}"></i></div>`).join("")}</div></div>`;
+  const arrive = (list, tides, hit) => `<div class="design-hm-panel${changed(hit)}"><b>Arrivals</b><div class="design-hm-list">${list.map(([hour, at, boat, feet, berth, , paid]) =>
+    `<div><span class="n q">${at}</span><span class="g"><b>${boat}</b> <span class="q">${feet} ft</span></span><span class="n">${berth}</span><span class="n q">${tide(hour).toFixed(1)} m</span>${tides ? `<span class="n q">HW ${highWater(hour)}</span>` : ""}<i class="design-hm-dep${paid ? "" : " due"}"></i></div>`).join("")}</div></div>`;
 
   const depart = `<div class="design-hm-panel"><b>Departures</b><div class="design-hm-list">${DEPARTURES.map(([at, boat, berth]) =>
     `<div><span class="n q">${at}</span><b class="g">${boat}</b><span class="n">${berth}</span></div>`).join("")}</div></div>`;
@@ -129,19 +133,23 @@
     <span class="design-hm-stat"><b>${ARRIVALS.length}</b><span class="q">arrivals</span></span><span class="design-hm-stat"><b>${DEPARTURES.length}</b><span class="q">departures</span></span><span class="design-hm-stat"><b>${ARRIVALS.filter((a) => !a[6]).length}</b><span class="q">unpaid</span></span>
     <span class="design-hm-btn">${em("doc", 1.1)}Print</span></div>`;
 
-  /* Harbor Booking's own screen, drawn to scale inside a canvas. Each version shows what had been built by then, and what its fixed comments asked for. */
-  const harbor = (version, overlay = "") => {
+  /* Harbor Booking's own screen, drawn to scale inside a canvas. Each version shows what had been built by then and what its fixed comments asked for, the panel a comment changed marked in the version that changed it. */
+  const PANEL = { 1: "arrivals", 2: "calendar", 4: "arrivals" };
+  const harbor = (version, fixed, overlay) => {
     const fixes = VC.state.design.versions.filter((v) => v.n <= version).flatMap((v) => v.fixes);
+    const hit = (panel) => fixed.some((c) => PANEL[c.n] === panel);
     const word = fixes.includes(2) ? "Slip" : "Berth";
     const arrivals = fixes.includes(1) ? [...ARRIVALS].sort((a, b) => a[6] - b[6]) : ARRIVALS;
+    const list = arrive(arrivals, fixes.includes(4), hit("arrivals"));
+    const cal = (rows, days, deposits) => calendar(rows, days, word, deposits, hit("calendar"));
     const two = (left, right, columns = "1fr 1fr") => `<div class="design-hm-cols" style="grid-template-columns:${columns}">${left}${right}</div>`;
     const body = version >= 4
-      ? `${head}${two(`<div class="design-hm-col">${arrive(arrivals)}${depart}</div>`, `<div class="design-hm-col">${calendar(6, 7, word, true)}<div class="design-hm-row">${tidePanel}${printPanel}</div></div>`)}`
+      ? `${head}${two(`<div class="design-hm-col">${list}${depart}</div>`, `<div class="design-hm-col">${cal(6, 7, true)}<div class="design-hm-row">${tidePanel}${printPanel}</div></div>`)}`
       : version === 3
-        ? two(`<div class="design-hm-col">${arrive(arrivals)}${deposits}</div>`, `<div class="design-hm-col">${calendar(6, 7, word, true)}<div class="design-hm-row">${tidePanel}</div></div>`)
+        ? two(`<div class="design-hm-col">${list}${deposits}</div>`, `<div class="design-hm-col">${cal(6, 7, true)}<div class="design-hm-row">${tidePanel}</div></div>`)
         : version === 2
-          ? two(calendar(10, 10, word, true), deposits, "2.6fr 1fr")
-          : calendar(10, 14, word, false);
+          ? two(cal(10, 10, true), deposits, "2.6fr 1fr")
+          : cal(10, 14, false);
     return `<div class="canvas design-frame"><div class="design-hm" role="img" aria-label="Harbor Booking prototype, version ${version}">
       <div class="design-hm-bar">${em("ship", 1.3)}<b>Harbor Booking</b><b>Today</b><span class="q">Calendar</span><span class="q">Boaters</span><span class="q" style="margin-left:auto">Port of Astoria</span></div>
       <div class="design-hm-body">${body}</div></div>${overlay}</div>`;
@@ -180,10 +188,12 @@
       <div class="design-hm-bar">${em("receipt", 1.3)}<b>Ledgerline</b><b>Invoices</b><span class="q">Boaters</span><span class="q">Statements</span><span class="q" style="margin-left:auto">Tidewater</span></div>
       <div class="design-hm-body">${head}<div class="design-hm-cols" style="grid-template-columns:${cols}">${invoices}${refunds ? `<div class="design-hm-col">${paid}${back}</div>` : ""}${pdf ? statement : ""}</div></div></div>${overlay}</div>`;
   };
-  /* Each version marks where it changed what a comment asked for. */
+  /* Each version marks where it changed what a comment asked for: the panel it changed on Harbor Booking's screen, else the place the comment was pinned. */
   VC.mock = (s, version, pinned = "") => {
-    const overlay = `${s.design.comments.filter((c) => c.fixedIn === version).map((c) => `<i class="design-changed" style="left:${c.x}%;top:${c.y}%" title="Changed for comment ${c.n}"></i>`).join("")}${pinned}`;
-    return s.design.canvas === "harbor" ? harbor(version, overlay) : s.design.canvas === "ledgerline" ? ledger(version, overlay) : sketch(s, version, overlay);
+    const fixed = s.design.comments.filter((c) => c.fixedIn === version);
+    const at = (list) => `${list.map((c) => `<i class="design-changed" style="left:${c.x}%;top:${c.y}%" title="Changed for comment ${c.n}"></i>`).join("")}${pinned}`;
+    if (s.design.canvas === "harbor") return harbor(version, fixed, at(fixed.filter((c) => !PANEL[c.n])));
+    return s.design.canvas === "ledgerline" ? ledger(version, at(fixed)) : sketch(s, version, at(fixed));
   };
 
   const STATE = { approved: ["ok", "Approved", "check"], changes: ["wait", "Changes wanted", "undo"], open: ["wait", "Comments open", "comment"], none: ["off", "No verdict yet", ""] };

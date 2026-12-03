@@ -122,7 +122,7 @@
 
   const approve = (s) => {
     const a = s.prefs.approve;
-    const choice = (x) => `<div class="seg" role="group" aria-label="${esc(x.label)}">
+    const choice = (x) => a[x.id] === "always" ? `<span class="row tight quiet">${ui.icon("key", 14)}Always asks</span>` : `<div class="seg" role="group" aria-label="${esc(x.label)}">
         <button type="button" data-act="set" data-path="prefs.approve.${x.id}" data-value="ask" aria-pressed="${a[x.id] === "ask"}">${ui.icon("key", 14)}Ask</button>
         <button type="button" data-act="set" data-path="prefs.approve.${x.id}" data-value="auto" aria-pressed="${a[x.id] === "auto"}">Go ahead</button></div>`;
     return `<div class="stack" style="gap:1rem">

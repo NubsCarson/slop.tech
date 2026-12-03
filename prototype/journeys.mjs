@@ -32,10 +32,11 @@ const walker = (page) => {
     await target.click();
     await settle();
   };
-  const tap = async (selector) => {
+  const tap = async (selector, at) => {
     const target = visible(selector);
     if (!(await target.count())) throw new Error(`no control ${selector}`);
-    await target.click();
+    const box = at && (await target.boundingBox());
+    await target.click(box ? { position: { x: box.width * at[0], y: box.height * at[1] } } : {});
     await settle();
   };
   const reach = async (sel) => {
@@ -91,7 +92,7 @@ const JOURNEYS = [
     at("create the project"); await press("Create"); await route("chat"); await see("PRD and first spec", "First screen", "0 / 2");
     at("the plan becomes threads with a preview"); await wait(50); await see("PRD and first spec is ready for review"); await tap('[data-act="open-thread"][data-id="t11"]'); await see("All checks passed"); await press("Preview"); await route("ship"); await see("preview.vibecloud.example");
     at("merging both reports the goal done"); await nav("chat"); if (await visible('[aria-label="All threads"]').count()) await press("All threads"); await tap('[data-act="open-thread"][data-id="root"]'); await press("Merge"); await press("Merge"); await see("Goal done.", "Checks running", "2 / 2");
-    at("main is checked and goes to the preview"); await wait(50); await see("All checks passed"); await press("Preview"); await route("ship"); await see("v2-rc");
+    at("main is checked and goes to the preview"); await wait(50); await see("All checks passed"); await press("Preview"); await route("ship"); await see("v4-rc");
     at("its PRD holds the prompt"); await nav("prd"); await see("What this is", "A kayak rental with deposits and a waiver");
     at("its first spec has a story"); await nav("specs"); await see("Open the app");
     at("the trial is on the meter"); await nav("usage"); await see("Trial left", "$5.00", "30", "Add a card"); if (await visible('[aria-label="VibeCloud staff"]').count()) throw new Error("a new person sees the staff console");
@@ -108,11 +109,11 @@ const JOURNEYS = [
   ["Client review", "design", async ({ at, press, toast, see, route, tap, fill, wait, nav, open, visible }) => {
     at("share the prototype"); await press("Open as a client"); await route("review");
     at("the client types a name"); await fill("#review-name", "Ines Ortega"); await fill("#review-email", "ines@portofastoria.example"); await press("Continue"); await toast("New versions will be sent to ines@portofastoria.example");
-    at("the client pins a comment"); await tap(".review-drop"); await fill("#review-new", "Show the tide time beside each arrival"); await press("Post"); await toast("Comment 4 posted");
+    at("the client pins a comment"); await tap(".review-drop", [0.25, 0.38]); await fill("#review-new", "Show the tide time beside each arrival"); await press("Post"); await toast("Comment 4 posted");
     at("the builder is told on the phone"); await open("chat"); await press("On your phone"); await see("Ines Ortega commented on version 4"); await tap('.dialog [data-act="open-pin"]'); await route("design");
     at("the builder sends it to an agent"); await press("Send to an agent"); await toast("Sent to");
     at("the agent's fix is merged"); await wait(50); await press("Merge"); await wait(2); await see("v5");
-    at("the client sees what changed and approves"); await press("Open as a client"); await see("Fixed in v5"); if (!(await visible(".design-changed").count())) throw new Error("v5 does not mark what changed"); await press("Approve"); await toast("Approved version 5");
+    at("the client sees what changed and approves"); await press("Open as a client"); await see("Fixed in v5", "HW 10:42"); if (!(await visible(".design-hm-panel.design-changed").count())) throw new Error("v5 does not mark what changed"); await press("Approve"); await toast("Approved version 5");
   }],
   ["A limit hits", "agents", async ({ at, press, toast, see, dialog, reach, fill }) => {
     at("open the order"); await press("When a limit hits");
@@ -156,7 +157,7 @@ const JOURNEYS = [
   }],
   ["A deal key", "usage", async ({ at, press, toast, see, fill, visible }) => {
     at("paste a deal key"); await fill("#usage-key", "VC-LAUNCH-50"); await press("Redeem"); await toast("50% off the plan fee and the markup");
-    at("next month's plan fee and markup change"); const deal = await visible(".usage-deal").innerText(); if (!/^January: plan \$15\.00\s*\$7\.50 a builder, markup 20%\s*10%$/.test(deal.trim())) throw new Error(`the key reads "${deal}"`);
+    at("markup changes now, the plan fee next month"); const deal = await visible(".usage-deal").innerText(); if (!/^Markup 20%\s*10% from now · plan \$15\.00\s*\$7\.50 a builder from January$/.test(deal.trim())) throw new Error(`the key reads "${deal}"`);
   }],
   ["Leaving", "repo", async ({ at, press, toast, see, route, wait, dialog }) => {
     at("open what is yours"); await press("Yours");
@@ -169,7 +170,7 @@ const JOURNEYS = [
     at("its link shows PRD ahead"); if (!(await visible('[aria-label="PRD ahead of the spec"]').count())) throw new Error("the link does not show PRD ahead");
     at("send it to an agent"); await press("Update the spec"); await toast("Thread started");
     at("the story and rule are updated"); await wait(50); await press("Merge"); await toast("Merged"); if (!(await visible('#prd-picked [aria-label="In step"]').count())) throw new Error("the link is not back in step");
-    at("the rule is proved"); await nav("specs"); await see("extend it by a night when the berth is free"); if (!(await visible('.specs-rule button:has-text("extend it by a night") [aria-label="proved"]').count())) throw new Error("the new rule is not proved");
+    at("the rule is proved"); await nav("specs"); await see("A stay can be extended by a night when its berth is free"); if (!(await visible('.specs-rule button:has-text("extended by a night") [aria-label="proved"]').count())) throw new Error("the new rule is not proved");
   }],
   ["Ship and take it back", "chat", async ({ at, press, toast, see, tap, route, dialog, fill }) => {
     at("open the thread's preview"); await tap('[data-act="open-thread"][data-id="t4"]'); await press("Preview"); await route("ship"); await see("daily-report.harbor.preview.vibecloud.example");

@@ -22,6 +22,7 @@
 .containers-rows > li { display: grid; grid-template-columns: minmax(14rem, 1.2fr) minmax(8rem, 1.3fr) 6.5rem 5rem 8.5rem 5rem 7.5rem; gap: 0.75rem; align-items: center; padding: 0.625rem 1rem; border-top: 1px solid var(--border); min-width: 0; }
 .containers-rows > li:first-child { border-top: 0; }
 .containers-rows > li > * { min-width: 0; }
+.containers-stats { display: contents; }
 .containers-head { font-size: 0.8125rem; color: var(--muted-foreground); }
 .containers-k { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .containers-acts { display: flex; gap: 0.25rem; justify-content: flex-end; }
@@ -33,8 +34,7 @@
   .containers-who { flex: 1 1 8rem; }
   .containers-acts { order: 1; }
   .containers-thread { order: 2; flex: 1 1 100%; }
-  .containers-stat { order: 3; flex: 0 1 auto; min-width: 4.5rem; }
-  .containers-stat:empty { display: none; }
+  .containers-stats { order: 3; flex: 1 1 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem 1rem; }
   .containers-k { position: static; width: auto; height: auto; overflow: visible; clip-path: none; display: block; font-size: 0.75rem; color: var(--muted-foreground); }
 }
 .containers-policy { display: grid; gap: 1.25rem 1.5rem; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
@@ -103,7 +103,7 @@
         <div class="stack tight"><span class="huge">${up.length}</span><span class="small quiet">awake</span></div>
         <div class="stack tight"><span class="huge">${ui.money(burn)}</span><span class="small quiet">${ui.money(provider)} + ${ui.money(burn - provider)} markup an hour</span></div>
       </div>
-      ${up.length ? `<div class="containers-kinds small" role="group" aria-label="Burn per hour by kind of container">${roles.map(([role, value]) => `<span class="clip">${esc(role)}</span>${ui.meter(value, roles[0][1], "", `${role} burn per hour`)}<span class="num nowrap">${perHour(value)}</span>`).join("")}</div>` : `<div class="well row small">${ui.dot("off", "asleep")}<span>Nothing is billed</span></div>`}
+      ${up.length ? `<div class="containers-kinds small" role="group" aria-label="Burn per hour by kind of container">${roles.map(([role, value]) => `<span class="clip">${esc(role)}</span>${ui.meter(value, roles[0][1], "", `${role} burn per hour, ${ui.usd(value, 4)}`)}<span class="num nowrap">${ui.money(value)}</span>`).join("")}</div>` : `<div class="well row small">${ui.dot("off", "asleep")}<span>Nothing is billed</span></div>`}
     </div>`;
   };
 
@@ -119,10 +119,10 @@
     return `<li>
       <div class="containers-who row">${ui.dot(tone, word)}<div class="stack tight"><strong class="mono">${esc(c.id)}</strong><span class="small quiet clip">${esc(c.role)}, ${esc(c.size)}</span></div></div>
       <div class="containers-thread">${t ? `<button type="button" class="containers-link clip" data-act="open-thread" data-id="${t.id}">${esc(t.title)}</button>` : `<span class="quiet">The next thread</span>`}</div>
-      <div class="containers-stat stack tight"><span class="containers-k">Start</span>${ui.meter(c.startSecs, 48, c.start === "cold" ? "warn" : "", `Started from ${c.start} in ${c.startSecs} seconds`)}<span class="small"><span class="num">${c.startSecs}s</span><span class="quiet"> ${esc(c.start)}</span></span></div>
+      <div class="containers-stats"><div class="containers-stat stack tight"><span class="containers-k">Start</span>${ui.meter(c.startSecs, 48, c.start === "cold" ? "warn" : "", `Started from ${c.start} in ${c.startSecs} seconds`)}<span class="small"><span class="num">${c.startSecs}s</span><span class="quiet"> ${esc(c.start)}</span></span></div>
       <div class="containers-stat stack tight"><span class="containers-k">Awake</span><span class="num"${awake(c) ? ` data-tick="billed-${c.id}"` : ""}>${ui.dur(c.billedSecs)}</span></div>
       <div class="containers-stat stack tight">${idle}</div>
-      <div class="containers-stat stack tight"><span class="containers-k">An hour</span><span${c.rate ? "" : ' class="quiet"'}>${perHour(c.rate)}</span></div>
+      <div class="containers-stat stack tight"><span class="containers-k">An hour</span><span${c.rate ? "" : ' class="quiet"'}>${perHour(c.rate)}</span></div></div>
       <div class="containers-acts">${c.state === "ready" ? ui.btn("Sleep", "containers-sleep", { size: "sm", data: { id: c.id } }) : ""}${c.state === "hibernated" ? ui.btn("Wake", "containers-wake", { size: "sm", data: { id: c.id } }) : ""}${ui.btn("", "open-dialog", { kind: "ghost icon", size: "sm", icon: "trash", label: c.state === "busy" ? `${c.id} is busy: delete it after its run` : `Delete ${c.id}`, disabled: c.state === "busy", data: { name: "containers-delete", arg: c.id } })}</div>
     </li>`;
   };

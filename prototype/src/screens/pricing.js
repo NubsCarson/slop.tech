@@ -33,8 +33,7 @@
 .pricing-receipt .line > .pricing-provider { margin-left: auto; white-space: nowrap; }
 .pricing-receipt .line > .pricing-provider + * { margin-left: 0; min-width: 3.75rem; text-align: right; }
 .pricing-receipt .rule { border-top: 1px dashed var(--input); padding-top: 0.75rem; }
-.bar > .pricing-free { background: none; }
-.swatch.pricing-free { box-shadow: inset 0 0 0 1.5px var(--input); }
+.pricing-free { background: var(--card); box-shadow: inset 0 0 0 1.5px var(--input); }
 .pricing-table th[colspan] { padding-top: 1rem; color: var(--foreground); font-weight: 600; }
 @media (max-width: 40rem) {
   .pricing-presets > .card { padding: 0.5rem; }
@@ -71,9 +70,10 @@
       const line = lines.find((l) => l.name === name) || lines[lines.push({ item, name, fixed: u.fixed || once, cents: listed(s, item), qty: 0 }) - 1];
       line.qty += qty;
     }));
-    lines.forEach((l) => { l.total = l.qty * l.cents; });
+    const { rate } = terms(s);
+    lines.forEach((l) => { l.total = l.qty * l.cents; l.pay = l.total * (1 + rate); });
     const provider = Math.round(lines.reduce((n, l) => n + l.total, 0));
-    const bill = VC.applyKey(s.billing.key, { plan: s.billing.planCents, provider, markup: Math.round(provider * s.billing.markup), included: s.billing.planIncludedCents });
+    const bill = VC.applyKey(s.billing.key, { plan: s.billing.planCents, provider, markup: provider * s.billing.markup, included: s.billing.planIncludedCents });
     return { lines, provider, markup: bill.markup, usage: provider + bill.markup, free: bill.allowance + bill.included, planCents: bill.plan, total: bill.total };
   };
 
@@ -126,19 +126,20 @@
     const q = quote(s, s.ui.calc);
     const t = terms(s);
     const paid = q.usage ? (q.usage - q.free) / q.usage : 0;
-    const line = (l) => `<div class="line small"><span class="clip">${esc(l.name)}</span><span class="quiet nowrap">${l.qty.toLocaleString("en-US", { maximumSignificantDigits: 3 })} × ${price(l.cents)}</span><span class="quiet pricing-provider">${ui.money(l.total)}</span>${ui.money(l.total * (1 + t.rate))}</div>`;
+    const covered = q.usage > 0 && q.free >= q.usage;
+    const line = (l) => `<div class="line small"><span class="clip">${esc(l.name)}</span><span class="quiet nowrap">${l.qty.toLocaleString("en-US", { maximumSignificantDigits: 3 })} × ${price(l.cents)}</span><span class="quiet pricing-provider">${ui.money(Math.round(l.total))}</span>${ui.money(Math.round(l.pay))}</div>`;
     const usage = q.lines.filter((l) => !l.fixed);
     const fixed = q.lines.filter((l) => l.fixed);
     return `<div class="row between base"><span class="quiet">This month</span><span class="huge">${ui.money(q.total)}</span></div>
-      ${ui.bar([{ value: q.provider * paid, tone: "s1", label: "Provider price" }, { value: q.markup * paid, tone: "s2", label: "Markup" }, { value: q.planCents, tone: "s5", label: "Plan" }, { value: q.free, tone: "pricing-free", label: "Included usage" }], "What you pay: provider price, markup and plan fee, with the included usage left empty")}
+      ${ui.bar([{ value: q.provider * paid, tone: "s1", label: "Provider price" }, { value: q.markup * paid, tone: "s2", label: "Markup" }, { value: q.free, tone: "pricing-free", label: "Included usage" }, { value: q.planCents, tone: "s5", label: "Plan" }], "What you pay: provider price, markup and plan fee, with the included usage outlined")}
       ${q.lines.length ? `<div class="line tiny quiet"><span class="pricing-provider">Provider</span><span>You pay</span></div>` : ""}
       ${usage.length ? `<div class="stack tight">${usage.map(line).join("")}</div>` : ""}
       ${fixed.length ? `<div class="stack tight"><span class="tiny quiet">Every month, used or not</span>${fixed.map(line).join("")}</div>` : ""}
       <div class="stack tight rule">
-        <div class="line"><span class="swatch s1"></span><span>Provider price</span>${ui.money(q.provider)}</div>
-        <div class="line"><span class="swatch s2"></span><span>Markup ${was(pct(s.billing.markup), pct(t.rate))}</span>${ui.money(q.markup)}</div>
+        ${covered ? "" : `<div class="line"><span class="swatch s1"></span><span>Provider price</span>${ui.money(q.provider)}</div>
+        <div class="line"><span class="swatch s2"></span><span>Markup ${was(pct(s.billing.markup), pct(t.rate))}</span>${ui.money(q.markup)}</div>`}
+        <div class="line"><span class="swatch pricing-free"></span><span>${t.key && t.key.kind === "unlimited" ? `${esc(t.key.label)} allowance` : "Included usage"}</span>${covered ? `<span><span class="quiet">covers </span>${ui.money(q.usage)}</span>` : ui.money(-q.free)}</div>
         <div class="line"><span class="swatch s5"></span><span>Builder plan</span><span>${was(ui.money(s.billing.planCents), ui.money(q.planCents))}</span></div>
-        <div class="line"><span class="swatch pricing-free"></span><span>${t.key && t.key.kind === "unlimited" ? `${esc(t.key.label)} allowance` : "Included usage"}</span>${ui.money(-q.free)}</div>
       </div>
       <div class="rule">${ui.deal.field(s, "pricing-key")}</div>`;
   };

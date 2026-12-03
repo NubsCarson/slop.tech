@@ -77,12 +77,12 @@
     const b = s.billing;
     const k = b.key;
     return {
-      org: { name, plan: "Trial", seats: 1 }, projects: [], deleted: [], here: null, records: {}, inbox: [], notices: [],
+      org: { name, plan: "Trial", seats: 1 }, projects: [], deleted: [], here: null, records: {}, inbox: [], notices: [], ...VC.personal(s),
       team: [{ name: me.name, email: me.email, role: "Owner", lastMin: 0 }],
       audit: [{ icon: "shield", what: "Started the trial", by: me.name, channel: "web", minutesAgo: 0 }],
-      billing: { ...b, spentCents: 0, capCents: TRIAL.cents, card: null, trial: { daysLeft: TRIAL.days }, autoTopUp: { ...b.autoTopUp, on: false }, stop: null, ledger: [],
+      billing: { ...b, spentCents: 0, live: {}, liveSecs: {}, capCents: TRIAL.cents, card: null, trial: { daysLeft: TRIAL.days }, autoTopUp: { ...b.autoTopUp, on: false }, stop: null, ledger: [],
         planCents: 0, planIncludedCents: 0, keyOff: { provider: 0, markup: 0 }, key: k && { code: k.code, kind: k.kind, percent: k.percent, capCents: k.capCents, label: k.label }, redeemed: [],
-        lines: b.lines.map((l) => ({ ...l, costCents: 0, markupCents: 0, qty: l.own ? "" : `0 ${l.unit}` })), readings: [], earlier: [], daily: b.daily.map(() => 0), invoices: [], fixed: [] },
+        lines: b.lines.map((l) => ({ ...l, costCents: 0, markupCents: 0, amount: 0, qty: l.own ? "" : `0 ${l.unit}` })), readings: [], earlier: [], daily: b.daily.map(() => 0), invoices: [], fixed: [] },
     };
   };
   /* A new person: whoever the confirmed address belongs to, with one organization of their own. */
@@ -90,9 +90,10 @@
     const name = email.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
     const me = { name, email, signedIn: true, staff: false };
     Object.assign(s, {
-      me, orgs: [], accounts: [], bridges: [], failover: { order: [], lastSwitch: null }, github: { ...s.github, account: email.split("@")[0].replace(/[._]+/g, "-"), installed: false },
+      me, orgs: [], bridges: [], github: { ...s.github, account: email.split("@")[0].replace(/[._]+/g, "-"), installed: false },
       prefs: { ...s.prefs, phones: [], telegram: "", passkeys: [{ name: "This browser", addedDays: 0 }], sessions: [{ id: "s1", device: "This computer", app: "Chrome", icon: "desktop", lastMin: 0, here: true }] },
       ...newOrg(s, name, me),
+      accounts: [], failover: { order: [], lastSwitch: null },
     });
     s.prefs.channels.forEach((c) => { c.on = c.id === "email"; });
     s.ui.project = null;
@@ -179,7 +180,7 @@
     const body = way === "local" ? `${ui.cmd(s.connect.installs[id].cmd)}
         <div class="row between wrap base"><span class="quiet">${s.connect.link}</span><span class="row"><span class="big">${s.connect.code}</span><button type="button" class="btn ghost icon sm" data-act="copy" data-text="${s.connect.code}" aria-label="Copy the code">${ui.icon("copy", 14)}</button></span></div>
         ${status("Waiting for the code", "Enter the code", "local")}`
-      : way === "box" ? `<div class="row">${ui.icon("cloud", 20)}<div class="stack tight grow"><strong class="mono">box-mara</strong><span class="small quiet">4 vCPU, 8 GB, yours alone</span></div><span>${ui.money(ui.deal.pays(s, "Container, 4 vCPU and 8 GB"), { precise: true })}<span class="small quiet"> / hour awake</span></span></div>
+      : way === "box" ? `<div class="row">${ui.icon("cloud", 20)}<div class="stack tight grow"><strong class="mono">box-${esc(s.me.name.split(" ")[0].toLowerCase())}</strong><span class="small quiet">4 vCPU, 8 GB, yours alone</span></div><span>${ui.money(ui.deal.pays(s, "Container, 4 vCPU and 8 GB"), { precise: true })}<span class="small quiet"> / hour awake</span></span></div>
         ${status(`Waiting for ${esc(v.name)}`, `Sign in to ${v.name}`, "box")}`
       : done ? status()
       : `<form class="row" data-submit="start-key"><label class="sr" for="start-key">${esc(v.name)} API key</label><input class="input mono" type="password" id="start-key" data-model="ui.startKey" value="${esc(s.ui.startKey)}" placeholder="${esc(v.name)} API key" autocomplete="off"><button type="submit" class="btn primary">Save key</button></form>

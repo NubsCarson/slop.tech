@@ -16,6 +16,8 @@
 .team-ends { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
 .team-record > div { flex-wrap: wrap; }
 .team-record .what { flex: 1 1 14rem; min-width: 0; }
+.team-kinds { min-width: 0; }
+@media (max-width: 40rem) { .team-kinds .seg { flex-wrap: wrap; } }
 `);
 
   Object.assign(VC_SEED.ui, { invite: { email: "", role: "Developer" }, auditKind: "all", auditShown: 6 });
@@ -85,7 +87,7 @@
     const kind = s.ui.auditKind;
     const all = record(s, kind);
     const shown = all.slice(0, s.ui.auditShown);
-    return `<div class="list team-record"><div class="row between wrap"><div class="scroll-x">${ui.seg("ui.auditKind", KINDS.map(([k, label]) => [k, `${label} ${record(s, k).length}`]), { label: "Kind" })}</div>${ui.btn("Export", "team-export", { kind: "ghost", size: "sm", icon: "download" })}</div>${shown.map((r) => {
+    return `<div class="list team-record"><div class="row between wrap"><div class="team-kinds">${ui.seg("ui.auditKind", KINDS.filter(([k]) => k === kind || record(s, k).length).map(([k, label]) => [k, `${label} ${record(s, k).length}`]), { label: "Kind" })}</div>${ui.btn("Export", "team-export", { kind: "ghost", size: "sm", icon: "download" })}</div>${shown.map((r) => {
     const [icon, channel] = CHANNELS[r.channel];
     return `<div class="row"><span class="quiet">${ui.icon(r.icon)}</span><div class="stack tight what"><span class="clip">${esc(r.what)}</span><span class="small quiet clip">${esc(r.by)}</span></div>
       <span class="row tight small quiet" title="${channel}"><span role="img" aria-label="${channel}">${ui.icon(icon, 14)}</span><span class="num">${ui.ago(r.minutesAgo)}</span></span></div>`;

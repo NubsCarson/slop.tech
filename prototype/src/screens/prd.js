@@ -13,13 +13,17 @@
 .prd-inline .prd-panel { border: 0; padding: 0; background: none; }
 .prd-side { position: sticky; top: 0; }
 .dot.behind { background: none; box-shadow: inset 0 0 0 1.5px var(--warn); }
-.prd-map { display: grid; grid-template-columns: minmax(0, 1fr) 3rem minmax(0, 1fr); }
+.prd-map { display: grid; grid-template-columns: minmax(0, max-content) 3rem minmax(0, 1fr); }
 .prd-map svg { width: 100%; }
 .prd-map button { display: flex; align-items: center; gap: 0.375rem; width: 100%; height: 1.75rem; min-width: 0; padding: 0 0.375rem; border: 0; border-radius: 4px; background: none; font-size: 0.8125rem; text-align: left; }
 .prd-map button:hover { background: var(--muted); }
 .prd-map button[aria-current="true"] { background: var(--accent); font-weight: 500; }
 .prd-map .from button { text-align: right; }
 .prd-map .dot.blank { visibility: hidden; }
+@media (max-width: 40rem) {
+  .prd-map button { font-size: 0.75rem; line-height: 1.1; }
+  .prd-map .clip { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+}
 @media (max-width: 60rem) {
   .prd-side { position: static; order: -1; }
   .prd-side > .prd-panel { display: none; }
@@ -186,7 +190,7 @@
   const sentences = (text) => (text.match(/[^.?!]+[.?!]?/g) || []).map((x) => x.trim().replace(/[.?!]$/, "")).filter(Boolean);
   const write = (s, sec) => {
     const first = sentences(sec.body)[0] || sec.title;
-    const { diagram, ...story } = structuredClone(s.storyDrafts[sec.id] || { title: sec.title, as: "", rules: [{ title: first, kind: "always", state: "ok", quint: "" }] });
+    const { diagram, ...story } = structuredClone(s.storyDrafts[sec.id] || { title: sec.title, as: "", rules: [{ title: first, kind: kindOf(first), state: "ok", quint: quintOf({ rules: s.specs.flatMap((f) => f.stories.flatMap((x) => x.rules)) }, first, kindOf(first)) }] });
     let spec = s.specs.find((f) => f.id === sec.id);
     if (!spec) { spec = { id: sec.id, path: `spec/${sec.id}/index.md`, title: sec.title, prd: [sec.id], stories: [], diagram }; s.specs.push(spec); }
     spec.stories.push(story);
@@ -194,27 +198,45 @@
     sec.sync = "prd";
     return `Story written: ${story.title}, ${ui.plural(story.rules.length, "rule")}.`;
   };
-  /* A section ahead of its spec gives its first story a rule for the sentence the edit added, checked by the thread's run. */
+  const STOP = new Set(["a", "an", "the", "and", "or", "of", "to", "by", "it", "is", "be", "can", "when", "its", "on", "in", "at", "for", "with", "as", "i", "so", "that", "my", "want"]);
+  const wordsOf = (text) => new Set((text.toLowerCase().match(/[a-z]+/g) || []).filter((w) => !STOP.has(w)));
+  const shared = (a, text) => [...wordsOf(text)].filter((w) => a.has(w)).length;
+  const camel = (words) => words.map((w) => w[0].toUpperCase() + w.slice(1)).join("");
+  /* A new rule's model: its name from the sentence, over what the story's other rules range over. */
+  const kindOf = (title) => (/\bcan\b/i.test(title) ? "sometimes" : "always");
+  const quintOf = (story, title, kind) => {
+    const [, v = "m", type = "Marina"] = ((story.rules.find((r) => r.kind === "always" && r.quint) || story.rules.find((r) => r.quint) || {}).quint || "").match(/\((\w+): (\w+)/) || [];
+    const name = camel([...wordsOf(title)].slice(0, 3)) || "Rule";
+    return `pure def ${kind}${name}(${v}: ${type}): bool =\n  ${name[0].toLowerCase()}${name.slice(1)}(${v})`;
+  };
+  /* A section ahead of its spec gives a rule for the sentence the edit added to the linked story it is most about, checked by the thread's run: the section's drafted rule that sentence is about, else the sentence itself. */
   const rewrite = (s, sec) => {
     const said = sentences(sec.was || "");
-    const title = sentences(sec.body).find((x) => !said.includes(x)) || sentences(sec.body).pop() || sec.title;
-    const { story } = linked(s, sec)[0] || {};
-    delete sec.was;
+    const added = sentences(sec.body).find((x) => !said.includes(x)) || sentences(sec.body).pop() || sec.title;
+    const draft = (sec.drafts || []).find((d) => shared(wordsOf(d.title), added) * 2 > wordsOf(d.title).size);
+    const { title, kind } = draft || { title: added, kind: kindOf(added) };
+    const mine = wordsOf(added);
+    const score = ({ story }) => shared(mine, [story.title, story.as, ...story.rules.map((r) => r.title)].join(" ")) + shared(mine, story.title);
+    const { story } = linked(s, sec).reduce((best, x) => (!best || score(x) > score(best) ? x : best), null) || {};
     if (!story) return "Rules rewritten to match the PRD.";
-    if (!story.rules.some((r) => r.title === title)) story.rules.push({ title, kind: "always", state: "run", quint: "" });
+    if (!story.rules.some((r) => r.title === title)) story.rules.push({ title, kind, state: "run", quint: quintOf(story, title, kind) });
     return `Rule added to ${story.title}: ${title}.`;
   };
+  /* The spec edit is written once, when the thread first hands in; it waits there until its check has passed. */
   const handIn = (s, t) => {
     const sec = s.prd.find((x) => x.id === t.prd);
-    if (sec) t.summary = sec.stories.length ? rewrite(s, sec) : write(s, sec);
-    t.diff = [24, 6];
+    if (sec && !t.prdWritten) {
+      t.prdWritten = true;
+      t.summary = sec.stories.length ? rewrite(s, sec) : write(s, sec);
+      t.diff = [24, 6];
+    }
     VC.act("hand-in", { project: s.here, id: t.id });
   };
   const reconcile = (s) => {
     const done = s.threads.filter((t) => t.prd && merged(t));
     done.forEach((t) => {
       const sec = s.prd.find((x) => x.id === t.prd);
-      if (sec) sec.sync = "ok";
+      if (sec) { sec.sync = "ok"; delete sec.was; }
       delete t.prd;
     });
     if (done.length) restep(s);

@@ -10,6 +10,7 @@
     and state.here names the project whose records are at the top. A render brings ui.project's records to the top. VC.records(id) is a project's records wherever they are.
     VC.tick(fn, { each: true }) runs fn once per project, with that project's records at the top and VC.project() that project; it draws nothing and toasts nothing for a project not in view.
   Organizations: a person belongs to several. The open one's records (VC.ORG, the project records included) sit at the top; the others wait in state.orgs. VC.switchOrg(name).
+    An organization's accounts and fallback order are its own: the person's subscriptions in every one of them, an API key or metered account only in the organization that added it. VC.personal(state) is the first kind.
   Markup talks back through data attributes, never inline handlers:
     data-go="screen"                 navigate
     data-act="name" data-*="..."     run VC.on("name", (el, event, data) => ...); the view re-renders after it
@@ -20,7 +21,7 @@
   A screen's own CSS goes through VC.css(`...`) once, at the top of its file, built on the tokens in styles.css.
   VC.drawer(name, { title, render }) and VC.dialog(name, { title, wide?, render }) open with
     data-act="open-drawer" data-name="..." and data-act="open-dialog" data-name="..." data-arg="...".
-  Approvals: what needs a passkey is the person's setting, prefs.approve ("ask" or "auto" per kind; spend asks above spendCents).
+  Approvals: what needs a passkey is the person's setting, prefs.approve ("ask" or "auto" per kind, "always" for production and restores; spend asks above spendCents).
     VC.needs(key, cents) says whether an action needs one. VC.ask(key, act, data, { title, detail, cents }) opens the step-up dialog
     for an action that needs one and returns true; "Approve with passkey" runs act again with data.confirmed. ui.confirm(label, act, { key, cents, data, kind, icon })
     is a dialog's confirm button that is "Approve with passkey" when its key needs one.
@@ -35,7 +36,7 @@
   VC.applyKey(key, { plan, provider, markup, included? }) prices a bill under a deal key: { off, plan, markup, allowance, included, spend, total }.
   VC.bill(state) is this month's bill as #usage shows it: { rows, provider, markup, plan, included, credit, total }, where credit is what a trial pays; staff revenue and the final invoice read it too.
   VC.wallet(state) is the wallet: { balance, rows }. It pays only usage past what the plan includes (the plan fee goes on the card), so its balance is its top-ups
-    less the months it paid and this month's usage past the included amount. VC.charge(cents) meters cents to the open project and the month.
+    less the months it paid and this month's usage past the included amount. VC.charge(cents, line) meters cents to the open project, the month and a bill line (Containers unless named).
   State is one mutable object, VC.state, seeded in data.js. Money is integer cents; VC.ui.money formats it.
   Hash routes are plain names (#chat, #pricing): letters, digits and hyphens only.
 */
@@ -110,7 +111,7 @@ const VC = (() => {
     android: "M5 17a7 7 0 0114 0zM8.5 5.5l2 3.5M15.5 5.5l-2 3.5M9.5 13.5h.01M14.5 13.5h.01",
   };
 
-  const needs = (key, cents = 0) => !!key && (key === "spend" ? cents > state.prefs.approve.spendCents : state.prefs.approve[key] === "ask");
+  const needs = (key, cents = 0) => !!key && (key === "spend" ? cents > state.prefs.approve.spendCents : state.prefs.approve[key] !== "auto");
 
   const attrs = (data) => Object.entries(data || {}).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("");
 
@@ -165,7 +166,7 @@ const VC = (() => {
 
   /* A project's records and an organization's: the open one's at the top level, the rest put away. */
   const PLACE = ["goal", "threads", "activity", "messages", "prd", "specs", "storyDrafts", "design", "runs", "runTraces", "devices", "envs", "resources", "traffic", "deploys", "secrets", "targets", "builds", "containers", "containersDeleted", "sweeps", "cache", "repo", "ship"];
-  const ORG = ["org", "projects", "deleted", "here", "records", "inbox", "billing", "team", "notices", "audit", ...PLACE];
+  const ORG = ["org", "projects", "deleted", "here", "records", "inbox", "billing", "team", "notices", "audit", "accounts", "failover", ...PLACE];
   const take = (from, keys) => Object.fromEntries(keys.map((k) => [k, from[k]]));
   const records = (id) => (id === state.here ? state : state.records[id]);
   const focus = (id) => {
@@ -184,6 +185,10 @@ const VC = (() => {
     state.ui.project = state.here;
   };
   const account = (id) => state.accounts.find((a) => a.id === id) || state.accounts[0];
+  const personal = (s) => {
+    const accounts = s.accounts.filter((a) => a.where === "local" || a.where === "box");
+    return { accounts, failover: { order: s.failover.order.filter((id) => accounts.some((a) => a.id === id)), lastSwitch: null } };
+  };
   const vendorOf = (harness) => Object.keys(state.vendors).find((id) => state.vendors[id].harness === harness) || "claude";
 
   const SPINE = [
@@ -318,6 +323,7 @@ const VC = (() => {
 
   const SCROLLERS = ["#view", ".scroll-x", ".drawer-body", ".dialog", ".rail-scroll"];
 
+  let pinAt = null;
   const render = () => {
     if (ticking) { dirty = true; return; }
     const root = document.getElementById("app");
@@ -342,6 +348,13 @@ const VC = (() => {
     const spine = root.querySelector(".spine");
     const here = spine && spine.querySelector('[aria-current="page"]');
     if (here) spine.scrollLeft = here.offsetLeft - (spine.clientWidth - here.offsetWidth) / 2;
+    const wide = root.querySelector(".design-wide");
+    const pin = wide && wide.querySelector('.pin[aria-current="true"]');
+    if (pin && (!same || state.ui.pin !== pinAt)) wide.scrollLeft += pin.getBoundingClientRect().left - wide.getBoundingClientRect().left - (wide.clientWidth - pin.offsetWidth) / 2;
+    pinAt = state.ui.pin;
+    const foot = root.querySelector(".chat-foot");
+    if (foot) document.documentElement.style.setProperty("--composer-h", `${foot.offsetHeight}px`);
+    else document.documentElement.style.removeProperty("--composer-h");
 
     const { dialog, drawer } = state.ui;
     if (dialog) [...root.children].forEach((el) => { el.inert = !el.classList.contains("overlay"); });
@@ -411,7 +424,7 @@ const VC = (() => {
     const { run, what, act, ...data } = { ...el.dataset };
     state.ui.dialog = null;
     state.ui.pending = null;
-    if (run !== "approve") state.audit.unshift({ icon: "shield", what: `Approved: ${what}`, by: state.me.name, channel: "web", minutesAgo: 0 });
+    if (run !== "approve") state.audit.unshift({ icon: "shield", what: `Approved: ${what}`, by: state.me.name, channel: data.channel || "web", minutesAgo: 0 });
     const confirmed = { ...data, confirmed: "1" };
     actions[run]({ dataset: confirmed }, null, confirmed);
   });
@@ -422,7 +435,7 @@ const VC = (() => {
       if (!p) return "";
       return `<div class="stack"><strong>${esc(p.title)}</strong>${p.detail ? `<p class="small quiet">${esc(p.detail)}</p>` : ""}
         ${ui.passkey(p.act, p.data, p.title, "lg")}
-        ${p.act === "approve" ? ui.btn("Refuse", "refuse", { data: { id: p.data.id } }) : ui.btn("Cancel", "close-dialog")}</div>`;
+        ${p.act === "approve" ? ui.btn("Refuse", "refuse", { data: { id: p.data.id, ...(p.data.channel && { channel: p.data.channel }) } }) : ui.btn("Cancel", "close-dialog")}</div>`;
     },
   };
 
@@ -501,15 +514,17 @@ const VC = (() => {
     return { off, plan, markup, allowance, included, spend, total: plan + spend - included };
   };
 
-  /* What the month's usage metered at list price plus the full markup, before what a key took off; the live part the clock adds lands on the first line. */
+  /* What the month's usage metered at list price plus the full markup, before what a key took off; the live part the clock adds lands on the line it was charged to. */
   const bill = (s) => {
     const b = s.billing;
     const sum = (list) => list.reduce((n, x) => n + x, 0);
-    const rows = b.lines.map((l) => ({ ...l, provider: l.costCents, markup: l.markupCents }));
+    const metered = (l) => (VC_UNIT_SECS[l.unit] ? sum(Object.values((b.liveSecs || {})[l.cat] || {})) / VC_UNIT_SECS[l.unit] : 0);
+    const rows = b.lines.map((l) => ({ ...l, qty: l.own ? l.qty : VC_QTY(l.unit, (l.amount || 0) + metered(l)), provider: l.costCents, markup: l.markupCents }));
     const live = b.spentCents + b.keyOff.provider + b.keyOff.markup - sum(rows.map((r) => r.provider + r.markup));
-    const liveProvider = Math.round(live / (1 + b.markup));
-    rows[0].provider += liveProvider;
-    rows[0].markup += live - liveProvider;
+    const own = Object.fromEntries(rows.map((r) => [r.cat, sum(Object.values((b.live || {})[r.cat] || {}))]));
+    const add = (r, cents) => { const provider = Math.round(cents / (1 + b.markup)); r.provider += provider; r.markup += cents - provider; };
+    rows.forEach((r) => add(r, own[r.cat]));
+    add(rows[0], live - sum(Object.values(own)));
     const plan = b.planCents * s.org.seats;
     const included = Math.min(b.planIncludedCents * s.org.seats, b.spentCents);
     const credit = b.trial ? Math.min(b.capCents, b.spentCents) : 0;
@@ -534,22 +549,28 @@ const VC = (() => {
     s.containers.push({ id, role: "Check", size: "8 vCPU, 16 GB", state: "busy", thread, idleSecs: 0, billedSecs: 0, rate: s.rates["8 vCPU, 16 GB"], start: "snapshot", startSecs: 3 });
     return id;
   };
-  /* Metered cents land on the open project and on the month, whole cents at a time. */
-  const charge = (cents) => {
+  /* The bill line a box's time lands on. */
+  const lineOf = (box) => (box.role === "Check" ? "Checks" : /^mac-/.test(box.id || box) ? "Mac runners" : /^win-/.test(box.id || box) ? "Windows runners" : "Containers");
+  /* Metered cents land on the open project, on the month and on the bill's line, whole cents at a time; the metered seconds land on the line's quantity. */
+  const charge = (cents, line = "Containers", secs = 0) => {
     const p = project();
     if (!p) return;
+    const time = ((state.billing.liveSecs ||= {})[line] ||= {});
+    time[p.id] = (time[p.id] || 0) + secs;
     p.fraction = (p.fraction || 0) + cents;
     if (p.fraction < 1) return;
     const whole = Math.floor(p.fraction);
     p.fraction -= whole;
     p.spentCents += whole;
     state.billing.spentCents += whole;
+    const lane = ((state.billing.live ||= {})[line] ||= {});
+    lane[p.id] = (lane[p.id] || 0) + whole;
   };
 
   return {
     get state() { return state; },
-    applyKey, bill, needs, ask,
-    ui, esc, put, on, act, go, toast, render, project, account, vendorOf, boot, current, setText, SPINE, PLACE, ORG, records, focus, switchOrg, wallet, charge, boxId, checkBox, stopsIn,
+    applyKey, bill, needs, ask, lineOf,
+    ui, esc, put, on, act, go, toast, render, project, account, personal, vendorOf, boot, current, setText, SPINE, PLACE, ORG, records, focus, switchOrg, wallet, charge, boxId, checkBox, stopsIn,
     screen: (name, def) => { screens[name] = def; },
     drawer: (name, def) => { drawers[name] = def; },
     dialog: (name, def) => { dialogs[name] = def; },

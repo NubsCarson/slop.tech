@@ -112,7 +112,7 @@
 
   const path = (s) => {
     const order = s.failover.order;
-    const current = order.find((id) => !full(account(s, id)));
+    const current = (VC.nextAccount(s) || {}).id;
     const wait = soonest(s);
     const hop = (i) => {
       const a = account(s, order[i]);
@@ -451,6 +451,7 @@
       if (!b.online && x.state === "run") Object.assign(x, { state: "wait", detail: `${b.name} asleep`, stalled: true });
       if (b.online && x.stalled) { Object.assign(x, { state: "run", detail: "" }); delete x.stalled; }
     }));
+    s.projects.filter((p) => !p.capPaused).forEach((p) => VC.syncChat(p));
     VC.toast(b.online ? `${b.name} is awake` : `${b.name} is asleep`);
   });
 

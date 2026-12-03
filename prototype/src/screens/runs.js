@@ -109,7 +109,7 @@ button.runs-step:hover { background: var(--muted); }
       <span class="row"><strong class="clip">${esc(r.title)}</strong><span class="mono small quiet nowrap">${r.id}</span></span>
       <span class="runs-meta">${strip(r)}<span class="num small" data-tick="run-secs-${r.id}">${ui.dur(r.secs)}</span>
         <span class="runs-cache" title="From cache">${ui.icon("cache", 14)}${ui.meter(r.cacheHit, 1, "", "From cache")}<span class="num small">${Math.round(r.cacheHit * 100)}%</span></span></span>
-      ${ui.money(r.costCents, { precise: true })}
+      <span class="money" data-tick="run-cost-${r.id}">${ui.usd(r.costCents, 4)}</span>
     </button>`;
   };
 
@@ -219,7 +219,7 @@ button.runs-step:hover { background: var(--muted); }
   };
 
   const sessionTone = (d) => ({ run: ["run", "running"], ok: ["ok", "recorded"], wait: ["wait", "queued"] }[d.state] || ["off", d.secs ? "ended" : "off"]);
-  const idle = (d) => `${ui.meter(IDLE_LIMIT - d.idleSecs, IDLE_LIMIT, "", "Time left before an idle session ends")}<span class="num nowrap">${ui.dur(IDLE_LIMIT - d.idleSecs)}</span>`;
+  const idle = (d) => `${ui.meter(IDLE_LIMIT - d.idleSecs, IDLE_LIMIT, "", "Time left before an idle session ends")}<span class="nowrap">Ends if idle in <span class="num">${ui.dur(IDLE_LIMIT - d.idleSecs)}</span></span>`;
   const sessionCost = (d) => ui.money(d.costCents, { precise: d.state === "run" });
 
   const session = (s, d) => {
@@ -237,7 +237,7 @@ button.runs-step:hover { background: var(--muted); }
           <span class="big grow" data-tick="dev-secs-${d.id}">${ui.dur(d.secs)}</span>
           <div class="stack tight grow"><span class="big" data-tick="dev-cost-${d.id}">${sessionCost(d)}</span><span class="small quiet">${ui.money(rate.provider, { precise: rate.precise })} + ${Math.round(VC_MARKUP * 100)}% / ${rate.unit}</span></div>
         </div>
-        ${live ? `<div class="row small quiet" title="Ends when idle">${ui.icon("pause", 14)}<span class="row grow" data-tick="dev-idle-${d.id}">${idle(d)}</span></div>` : ""}
+        ${live ? `<div class="row small quiet">${ui.icon("pause", 14)}<span class="row grow" data-tick="dev-idle-${d.id}">${idle(d)}</span></div>` : ""}
         ${d.steps.length ? `<ol class="stack tight" aria-label="Recorded steps">${d.steps.map((text, i) => {
           const done = i < d.step;
           const mark = `<span class="runs-mark">${done ? `<span class="tone-ok" role="img" aria-label="done">${ui.icon("check", 14)}</span>` : live && i === d.step ? ui.dot("run", "now") : ui.dot("off", "to do")}</span>`;
@@ -353,7 +353,9 @@ button.runs-step:hover { background: var(--muted); }
       const stage = r.stages[i];
       r.secs += 1;
       stage[2] += 1;
+      r.costCents = cost(r);
       VC.setText(`run-secs-${r.id}`, ui.dur(r.secs));
+      VC.setText(`run-cost-${r.id}`, ui.usd(r.costCents, 4));
       VC.setText(`stage-secs-${r.id}`, ui.dur(stage[2]));
       document.querySelectorAll(`[data-bar="${r.id}"]`).forEach((bar) => { bar.style.width = `${Math.min(100, (stage[2] / scale(r)) * 100).toFixed(1)}%`; });
       const p = r.plan && r.plan[i];
@@ -376,7 +378,7 @@ button.runs-step:hover { background: var(--muted); }
       d.costCents += cents;
       const t = s.threads.find((x) => x.id === d.thread);
       if (t) t.costCents += cents;
-      VC.charge(cents);
+      VC.charge(cents, "Devices", 1);
       VC.setText(`dev-secs-${d.id}`, ui.dur(d.secs));
       VC.setText(`dev-cost-${d.id}`, sessionCost(d));
       VC.setText(`dev-idle-${d.id}`, idle(d));

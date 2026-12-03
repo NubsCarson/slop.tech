@@ -186,7 +186,7 @@
     const unit = 10 ** Math.floor(Math.log10(peak));
     const top = [1, 2, 5, 10].map((m) => m * unit).find((x) => x >= peak);
     return `<div class="usage-days" role="img" aria-label="Spend per day for the last ${values.length} days. Today ${usd(values[last])}, highest ${usd(peak)}">
-      <div class="usage-axis num tiny quiet"><span>${usd(top)}</span><span>${usd(top / 2)}</span><span>$0</span></div>
+      <div class="usage-axis num tiny quiet"><span>${usd(top)}</span><span>${top < 2 ? "" : usd(top / 2)}</span><span>$0</span></div>
       <div class="usage-plot">${values.map((v, i) => `<i class="${i === last ? "today" : last - i < b.day ? "month" : ""}" style="height:${((v / top) * 100).toFixed(1)}%" title="${at(last - i)} ${usd(v)}"></i>`).join("")}</div>
       <span></span><div class="row between wrap tiny quiet"><span class="num">${at(last)}</span><span class="row loose">${b.day > 1 ? `<span class="row tight num"><i class="swatch s1"></i>${esc(b.month)} ${usd(b.spentCents)}</span>` : ""}<span class="row tight num tone-brand"><i class="swatch s2"></i>Today ${usd(values[last])}</span></span></div>
     </div>`;
@@ -232,7 +232,7 @@
     const after = VC.applyKey(k, { plan: each, provider: 0, markup: 0 });
     const pct = (f) => `${Math.round(b.markup * f * 100)}%`;
     return `<div class="row wrap">${ui.icon("key")}<span class="grow">${esc(k.label)}</span>
-      <span class="small usage-deal">${MONTHS[(MONTHS.indexOf(b.month) + 1) % 12]}: plan <s class="quiet">${ui.money(each)}</s> ${ui.money(after.plan)} a builder, markup <s class="quiet">${pct(1)}</s> ${pct(1 - after.off)}</span>
+      <span class="small usage-deal">Markup <s class="quiet">${pct(1)}</s> ${pct(1 - after.off)} from now · plan <s class="quiet">${ui.money(each)}</s> ${ui.money(after.plan)} a builder from ${MONTHS[(MONTHS.indexOf(b.month) + 1) % 12]}</span>
       ${ui.btn("Remove", "remove-key", { size: "sm" })}</div>`;
   };
 
@@ -265,7 +265,7 @@
     const bl = s.billing;
     const days = bl.trial.daysLeft;
     const ends = new Date(2026, MONTHS.indexOf(bl.month), bl.day + days).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-    const builder = s.plans.find((x) => x.id === "builder");
+    const plan = VC.applyKey(bl.key, { plan: s.plans.find((x) => x.id === "builder").price * 100, provider: 0, markup: 0 }).plan;
     return `<div class="split">
       <section class="card stack loose" aria-label="Trial">
         <div class="row between top wrap"><div class="stack tight"><span class="small quiet">Trial left</span><span class="huge" data-tick="balance">${ui.money(Math.max(0, bl.capCents - bl.spentCents))}</span></div>
@@ -277,7 +277,7 @@
         <div class="steps usage-steps" role="img" aria-label="The trial stops at $0 or on ${ends}; a card moves it to Builder">
           <div class="step run">${ui.icon("play")}<strong>Trial</strong><span class="small quiet">now</span></div>
           <div class="step fail">${ui.icon("stop")}<strong>Stops</strong><span class="small quiet">at $0 or ${ends}</span></div>
-          <div class="step ok">${ui.icon("receipt")}<strong>Builder</strong><span class="small quiet">${usd(builder.price * 100, 0)} a month</span></div>
+          <div class="step ok">${ui.icon("receipt")}<strong>Builder</strong><span class="small quiet">${usd(plan, plan % 100 ? 2 : 0)} a month</span></div>
         </div>
       </section>
       <section class="card stack" aria-label="What the trial reaches">
@@ -460,6 +460,11 @@
       const row = VC.bill(s).rows.find((r) => r.cat === s.ui.usageLine);
       const l = s.billing.lines.find((x) => x.cat === row.cat);
       const list = s.billing.readings.filter((r) => r.line === row.cat).sort((a, b) => b.costCents - a.costCents);
+      Object.entries((s.billing.live || {})[row.cat] || {}).forEach(([project, cents]) => {
+        const provider = Math.round(cents / (1 + s.billing.markup));
+        const secs = ((s.billing.liveSecs || {})[row.cat] || {})[project];
+        list.unshift({ what: "Running now", project, qty: secs && VC_UNIT_SECS[l.unit] ? secs / VC_UNIT_SECS[l.unit] : null, costCents: provider, markupCents: cents - provider, live: true });
+      });
       const clock = row.provider - total(list.map((r) => r.costCents));
       if (clock > 0) list.unshift({ what: "Running now", project: (s.projects.find((p) => p.running) || VC.project() || {}).id, qty: null, costCents: clock, markupCents: row.markup - total(list.map((r) => r.markupCents)), live: true });
       const name = (id) => (s.projects.find((p) => p.id === id) || s.deleted.find((p) => p.id === id) || { name: id }).name;
@@ -468,7 +473,7 @@
         <div class="row between base"><span class="huge">${ui.money(row.provider + row.markup)}</span><span class="small quiet">${row.own ? esc(row.qty) : `${ui.money(row.provider)} + ${ui.money(row.markup)}`}</span></div>
         ${byProject.some((p) => p.value) ? `<div class="stack tight">${ui.bar(byProject, `${row.cat} by project`)}<div class="row wrap small">${byProject.map((p, i) => `<span class="row tight"><i class="swatch s${(i % 5) + 1}"></i>${esc(p.label)} ${ui.money(p.value)}</span>`).join("")}</div></div>` : ""}
         <div class="card flush list" aria-label="Readings">${list.map((r) => `<div class="row">${r.live ? ui.dot("run", "metering now") : ""}<div class="stack tight grow"><span class="clip${/^(hb|mac|r)-/.test(r.what) ? " mono" : ""}">${esc(r.what)}</span><span class="tiny quiet">${esc(name(r.project))}</span></div>
-          <span class="num small quiet nowrap">${r.qty != null && QTY[l.unit] ? QTY[l.unit](r.qty) : ""}</span>${row.own ? `<span class="small quiet">yours</span>` : ui.money(r.costCents)}</div>`).join("")}</div>
+          <span class="num small quiet nowrap">${r.qty != null && QTY[l.unit] ? QTY[l.unit](r.qty) : ""}</span>${row.own ? `<span class="small quiet">yours</span>` : ui.money(r.costCents + r.markupCents)}</div>`).join("")}</div>
       </div>`;
     },
   });
@@ -514,20 +519,7 @@
   };
   VC.on("usage-run-out", () => {
     const s = VC.state;
-    const b = s.billing;
-    const p = VC.project() || s.projects[0];
-    const w = VC.wallet(s);
-    const due = w.balance + Math.max(0, w.included - b.spentCents);
-    const costCents = Math.ceil(due / (1 + b.markup));
-    const markupCents = Math.max(0, due - costCents);
-    const line = b.lines.find((l) => l.cat === "Containers");
-    const qty = costCents / (VC_RATES["4 vCPU, 8 GB"] / (1 + b.markup));
-    b.readings.push({ line: line.cat, project: p.id, what: "Simulated: a week of parallel boxes", day: b.day, qty, costCents, markupCents });
-    line.qty = `${(parseFloat(line.qty) + qty).toFixed(1)} hours`;
-    line.costCents += costCents;
-    line.markupCents += markupCents;
-    b.spentCents += costCents + markupCents;
-    p.spentCents += costCents + markupCents;
+    s.billing.ledger.unshift({ minutesAgo: 0, cents: -Math.max(0, VC.wallet(s).balance), what: "Simulated: the wallet spent to zero" });
     walletCheck(s);
     reckon(s);
     VC.toast("Wallet empty. Production stops in 72h");

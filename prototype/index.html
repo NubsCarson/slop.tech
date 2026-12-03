@@ -46,7 +46,7 @@
     --primary-foreground: oklch(0.165 0.012 262);
     --brand: oklch(0.74 0.13 262);
     --border: oklch(0.29 0.018 262);
-    --input: oklch(0.5 0.02 260);
+    --input: oklch(0.56 0.02 260);
     --ring: oklch(0.74 0.13 262);
     --ok: oklch(0.78 0.16 152);
     --warn: oklch(0.82 0.15 80);
@@ -67,7 +67,7 @@
   --primary-foreground: oklch(0.165 0.012 262);
   --brand: oklch(0.74 0.13 262);
   --border: oklch(0.29 0.018 262);
-  --input: oklch(0.5 0.02 260);
+  --input: oklch(0.56 0.02 260);
   --ring: oklch(0.74 0.13 262);
   --ok: oklch(0.78 0.16 152);
   --warn: oklch(0.82 0.15 80);
@@ -320,7 +320,7 @@ pre.code, .log { font: 400 0.75rem/1.6 var(--mono); background: var(--muted); bo
 .drawer { position: fixed; inset: 0 0 0 auto; width: min(26rem, 100%); background: var(--card); border-left: 1px solid var(--border); box-shadow: var(--shadow); z-index: 50; display: flex; flex-direction: column; padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-inset-right, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
 .drawer-head { display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--border); }
 .drawer-body { flex: 1; overflow-y: auto; padding: 1rem; display: flex; flex-direction: column; gap: 1rem; }
-.toasts { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(1rem + env(safe-area-inset-bottom, 0px)); z-index: 80; display: flex; flex-direction: column; gap: 0.5rem; align-items: center; pointer-events: none; }
+.toasts { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(1rem + var(--composer-h, env(safe-area-inset-bottom, 0px))); z-index: 80; display: flex; flex-direction: column; gap: 0.5rem; align-items: center; pointer-events: none; }
 .toast { background: var(--primary); color: var(--primary-foreground); padding: 0.5rem 0.875rem; border-radius: 2rem; box-shadow: var(--shadow); font-weight: 500; }
 
 /* tree and steps */
@@ -371,6 +371,7 @@ pre.code, .log { font: 400 0.75rem/1.6 var(--mono); background: var(--muted); bo
     and state.here names the project whose records are at the top. A render brings ui.project's records to the top. VC.records(id) is a project's records wherever they are.
     VC.tick(fn, { each: true }) runs fn once per project, with that project's records at the top and VC.project() that project; it draws nothing and toasts nothing for a project not in view.
   Organizations: a person belongs to several. The open one's records (VC.ORG, the project records included) sit at the top; the others wait in state.orgs. VC.switchOrg(name).
+    An organization's accounts and fallback order are its own: the person's subscriptions in every one of them, an API key or metered account only in the organization that added it. VC.personal(state) is the first kind.
   Markup talks back through data attributes, never inline handlers:
     data-go="screen"                 navigate
     data-act="name" data-*="..."     run VC.on("name", (el, event, data) => ...); the view re-renders after it
@@ -381,7 +382,7 @@ pre.code, .log { font: 400 0.75rem/1.6 var(--mono); background: var(--muted); bo
   A screen's own CSS goes through VC.css(`...`) once, at the top of its file, built on the tokens in styles.css.
   VC.drawer(name, { title, render }) and VC.dialog(name, { title, wide?, render }) open with
     data-act="open-drawer" data-name="..." and data-act="open-dialog" data-name="..." data-arg="...".
-  Approvals: what needs a passkey is the person's setting, prefs.approve ("ask" or "auto" per kind; spend asks above spendCents).
+  Approvals: what needs a passkey is the person's setting, prefs.approve ("ask" or "auto" per kind, "always" for production and restores; spend asks above spendCents).
     VC.needs(key, cents) says whether an action needs one. VC.ask(key, act, data, { title, detail, cents }) opens the step-up dialog
     for an action that needs one and returns true; "Approve with passkey" runs act again with data.confirmed. ui.confirm(label, act, { key, cents, data, kind, icon })
     is a dialog's confirm button that is "Approve with passkey" when its key needs one.
@@ -396,7 +397,7 @@ pre.code, .log { font: 400 0.75rem/1.6 var(--mono); background: var(--muted); bo
   VC.applyKey(key, { plan, provider, markup, included? }) prices a bill under a deal key: { off, plan, markup, allowance, included, spend, total }.
   VC.bill(state) is this month's bill as #usage shows it: { rows, provider, markup, plan, included, credit, total }, where credit is what a trial pays; staff revenue and the final invoice read it too.
   VC.wallet(state) is the wallet: { balance, rows }. It pays only usage past what the plan includes (the plan fee goes on the card), so its balance is its top-ups
-    less the months it paid and this month's usage past the included amount. VC.charge(cents) meters cents to the open project and the month.
+    less the months it paid and this month's usage past the included amount. VC.charge(cents, line) meters cents to the open project, the month and a bill line (Containers unless named).
   State is one mutable object, VC.state, seeded in data.js. Money is integer cents; VC.ui.money formats it.
   Hash routes are plain names (#chat, #pricing): letters, digits and hyphens only.
 */
@@ -471,7 +472,7 @@ const VC = (() => {
     android: "M5 17a7 7 0 0114 0zM8.5 5.5l2 3.5M15.5 5.5l-2 3.5M9.5 13.5h.01M14.5 13.5h.01",
   };
 
-  const needs = (key, cents = 0) => !!key && (key === "spend" ? cents > state.prefs.approve.spendCents : state.prefs.approve[key] === "ask");
+  const needs = (key, cents = 0) => !!key && (key === "spend" ? cents > state.prefs.approve.spendCents : state.prefs.approve[key] !== "auto");
 
   const attrs = (data) => Object.entries(data || {}).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("");
 
@@ -526,7 +527,7 @@ const VC = (() => {
 
   /* A project's records and an organization's: the open one's at the top level, the rest put away. */
   const PLACE = ["goal", "threads", "activity", "messages", "prd", "specs", "storyDrafts", "design", "runs", "runTraces", "devices", "envs", "resources", "traffic", "deploys", "secrets", "targets", "builds", "containers", "containersDeleted", "sweeps", "cache", "repo", "ship"];
-  const ORG = ["org", "projects", "deleted", "here", "records", "inbox", "billing", "team", "notices", "audit", ...PLACE];
+  const ORG = ["org", "projects", "deleted", "here", "records", "inbox", "billing", "team", "notices", "audit", "accounts", "failover", ...PLACE];
   const take = (from, keys) => Object.fromEntries(keys.map((k) => [k, from[k]]));
   const records = (id) => (id === state.here ? state : state.records[id]);
   const focus = (id) => {
@@ -545,6 +546,10 @@ const VC = (() => {
     state.ui.project = state.here;
   };
   const account = (id) => state.accounts.find((a) => a.id === id) || state.accounts[0];
+  const personal = (s) => {
+    const accounts = s.accounts.filter((a) => a.where === "local" || a.where === "box");
+    return { accounts, failover: { order: s.failover.order.filter((id) => accounts.some((a) => a.id === id)), lastSwitch: null } };
+  };
   const vendorOf = (harness) => Object.keys(state.vendors).find((id) => state.vendors[id].harness === harness) || "claude";
 
   const SPINE = [
@@ -679,6 +684,7 @@ const VC = (() => {
 
   const SCROLLERS = ["#view", ".scroll-x", ".drawer-body", ".dialog", ".rail-scroll"];
 
+  let pinAt = null;
   const render = () => {
     if (ticking) { dirty = true; return; }
     const root = document.getElementById("app");
@@ -703,6 +709,13 @@ const VC = (() => {
     const spine = root.querySelector(".spine");
     const here = spine && spine.querySelector('[aria-current="page"]');
     if (here) spine.scrollLeft = here.offsetLeft - (spine.clientWidth - here.offsetWidth) / 2;
+    const wide = root.querySelector(".design-wide");
+    const pin = wide && wide.querySelector('.pin[aria-current="true"]');
+    if (pin && (!same || state.ui.pin !== pinAt)) wide.scrollLeft += pin.getBoundingClientRect().left - wide.getBoundingClientRect().left - (wide.clientWidth - pin.offsetWidth) / 2;
+    pinAt = state.ui.pin;
+    const foot = root.querySelector(".chat-foot");
+    if (foot) document.documentElement.style.setProperty("--composer-h", `${foot.offsetHeight}px`);
+    else document.documentElement.style.removeProperty("--composer-h");
 
     const { dialog, drawer } = state.ui;
     if (dialog) [...root.children].forEach((el) => { el.inert = !el.classList.contains("overlay"); });
@@ -772,7 +785,7 @@ const VC = (() => {
     const { run, what, act, ...data } = { ...el.dataset };
     state.ui.dialog = null;
     state.ui.pending = null;
-    if (run !== "approve") state.audit.unshift({ icon: "shield", what: `Approved: ${what}`, by: state.me.name, channel: "web", minutesAgo: 0 });
+    if (run !== "approve") state.audit.unshift({ icon: "shield", what: `Approved: ${what}`, by: state.me.name, channel: data.channel || "web", minutesAgo: 0 });
     const confirmed = { ...data, confirmed: "1" };
     actions[run]({ dataset: confirmed }, null, confirmed);
   });
@@ -783,7 +796,7 @@ const VC = (() => {
       if (!p) return "";
       return `<div class="stack"><strong>${esc(p.title)}</strong>${p.detail ? `<p class="small quiet">${esc(p.detail)}</p>` : ""}
         ${ui.passkey(p.act, p.data, p.title, "lg")}
-        ${p.act === "approve" ? ui.btn("Refuse", "refuse", { data: { id: p.data.id } }) : ui.btn("Cancel", "close-dialog")}</div>`;
+        ${p.act === "approve" ? ui.btn("Refuse", "refuse", { data: { id: p.data.id, ...(p.data.channel && { channel: p.data.channel }) } }) : ui.btn("Cancel", "close-dialog")}</div>`;
     },
   };
 
@@ -862,15 +875,17 @@ const VC = (() => {
     return { off, plan, markup, allowance, included, spend, total: plan + spend - included };
   };
 
-  /* What the month's usage metered at list price plus the full markup, before what a key took off; the live part the clock adds lands on the first line. */
+  /* What the month's usage metered at list price plus the full markup, before what a key took off; the live part the clock adds lands on the line it was charged to. */
   const bill = (s) => {
     const b = s.billing;
     const sum = (list) => list.reduce((n, x) => n + x, 0);
-    const rows = b.lines.map((l) => ({ ...l, provider: l.costCents, markup: l.markupCents }));
+    const metered = (l) => (VC_UNIT_SECS[l.unit] ? sum(Object.values((b.liveSecs || {})[l.cat] || {})) / VC_UNIT_SECS[l.unit] : 0);
+    const rows = b.lines.map((l) => ({ ...l, qty: l.own ? l.qty : VC_QTY(l.unit, (l.amount || 0) + metered(l)), provider: l.costCents, markup: l.markupCents }));
     const live = b.spentCents + b.keyOff.provider + b.keyOff.markup - sum(rows.map((r) => r.provider + r.markup));
-    const liveProvider = Math.round(live / (1 + b.markup));
-    rows[0].provider += liveProvider;
-    rows[0].markup += live - liveProvider;
+    const own = Object.fromEntries(rows.map((r) => [r.cat, sum(Object.values((b.live || {})[r.cat] || {}))]));
+    const add = (r, cents) => { const provider = Math.round(cents / (1 + b.markup)); r.provider += provider; r.markup += cents - provider; };
+    rows.forEach((r) => add(r, own[r.cat]));
+    add(rows[0], live - sum(Object.values(own)));
     const plan = b.planCents * s.org.seats;
     const included = Math.min(b.planIncludedCents * s.org.seats, b.spentCents);
     const credit = b.trial ? Math.min(b.capCents, b.spentCents) : 0;
@@ -895,22 +910,28 @@ const VC = (() => {
     s.containers.push({ id, role: "Check", size: "8 vCPU, 16 GB", state: "busy", thread, idleSecs: 0, billedSecs: 0, rate: s.rates["8 vCPU, 16 GB"], start: "snapshot", startSecs: 3 });
     return id;
   };
-  /* Metered cents land on the open project and on the month, whole cents at a time. */
-  const charge = (cents) => {
+  /* The bill line a box's time lands on. */
+  const lineOf = (box) => (box.role === "Check" ? "Checks" : /^mac-/.test(box.id || box) ? "Mac runners" : /^win-/.test(box.id || box) ? "Windows runners" : "Containers");
+  /* Metered cents land on the open project, on the month and on the bill's line, whole cents at a time; the metered seconds land on the line's quantity. */
+  const charge = (cents, line = "Containers", secs = 0) => {
     const p = project();
     if (!p) return;
+    const time = ((state.billing.liveSecs ||= {})[line] ||= {});
+    time[p.id] = (time[p.id] || 0) + secs;
     p.fraction = (p.fraction || 0) + cents;
     if (p.fraction < 1) return;
     const whole = Math.floor(p.fraction);
     p.fraction -= whole;
     p.spentCents += whole;
     state.billing.spentCents += whole;
+    const lane = ((state.billing.live ||= {})[line] ||= {});
+    lane[p.id] = (lane[p.id] || 0) + whole;
   };
 
   return {
     get state() { return state; },
-    applyKey, bill, needs, ask,
-    ui, esc, put, on, act, go, toast, render, project, account, vendorOf, boot, current, setText, SPINE, PLACE, ORG, records, focus, switchOrg, wallet, charge, boxId, checkBox, stopsIn,
+    applyKey, bill, needs, ask, lineOf,
+    ui, esc, put, on, act, go, toast, render, project, account, personal, vendorOf, boot, current, setText, SPINE, PLACE, ORG, records, focus, switchOrg, wallet, charge, boxId, checkBox, stopsIn,
     screen: (name, def) => { screens[name] = def; },
     drawer: (name, def) => { drawers[name] = def; },
     dialog: (name, def) => { dialogs[name] = def; },
@@ -953,7 +974,6 @@ const VC_PRICES = [
   { group: "Run", item: "Database reads", unit: "million rows", provider: 0.001, via: "Cloudflare Durable Objects" },
   { group: "Run", item: "Database writes", unit: "million rows", provider: 1.0, via: "Cloudflare Durable Objects" },
   { group: "Run", item: "Database storage", unit: "GB-month", provider: 0.2, via: "Cloudflare Durable Objects" },
-  { group: "Run", item: "Key-value reads", unit: "million", provider: 0.5, via: "Cloudflare KV" },
   { group: "Run", item: "Files", unit: "GB-month", provider: 0.015, via: "Cloudflare R2" },
   { group: "Run", item: "File writes", unit: "million", provider: 4.5, via: "Cloudflare R2" },
   { group: "Run", item: "File reads", unit: "million", provider: 0.36, via: "Cloudflare R2" },
@@ -973,6 +993,11 @@ const VC_RATE = (item, perHour) => Math.round(VC_PRICES.find((p) => p.item === i
 const VC_RATES = { "4 vCPU, 8 GB": VC_RATE("Container, 4 vCPU and 8 GB", 1), "8 vCPU, 16 GB": VC_RATE("Container, 8 vCPU and 16 GB", 1), "M4, 8 cores": VC_RATE("Mac runner", 60), "Windows, 4 cores": VC_RATE("Windows runner", 60) };
 /* What a check costs: its seconds on its own 8 vCPU box, as the bill meters it. */
 const VC_RUN_CENTS = (secs) => (secs * VC_RATES["8 vCPU, 16 GB"]) / 3600;
+/* What a build's runner costs a second: a Mac or Windows runner's rate, else its box's size. */
+/* A bill line's quantity in its unit, and how many seconds make one of that unit for what the clock meters. */
+const VC_UNIT_SECS = { hours: 3600, minutes: 60 };
+const VC_QTY = (unit, qty) => (unit === "hours" || unit === "GB" ? `${qty.toFixed(1)} ${unit}` : `${Math.round(qty)} ${Math.round(qty) === 1 ? unit.slice(0, -1) : unit}`);
+const VC_BUILD_RATE = (where, boxes) => VC_RATES[/^mac/.test(where) ? "M4, 8 cores" : /^win/.test(where) ? "Windows, 4 cores" : (boxes.find((c) => c.id === where) || { size: "8 vCPU, 16 GB" }).size] / 3600;
 
 const VC_SEED = {
   ui: {
@@ -1048,7 +1073,7 @@ const VC_SEED = {
   projects: [
     { id: "harbor", short: "hb", name: "Harbor Booking", client: "Port of Astoria", running: 3, waiting: 2, spentCents: 0, url: "book.portofastoria.example", targets: ["web", "ios", "android"],
       spine: { chat: ["run", "3 working"], prd: ["wait", "3 out of step with the specs"], specs: ["run", "checking"], design: ["wait", "2 open comments"], runs: ["run", "check running"], ship: ["ok", "production healthy"] } },
-    { id: "fieldnotes", short: "fn", name: "Fieldnotes", client: "Tidewater", running: 0, waiting: 1, spentCents: 0, capCents: 750, url: "fieldnotes.vibecloud.example", targets: ["ios", "android"],
+    { id: "fieldnotes", short: "fn", name: "Fieldnotes", client: "Tidewater", running: 0, waiting: 1, spentCents: 0, capCents: 500, url: "fieldnotes.vibecloud.example", targets: ["ios", "android"],
       spine: { chat: ["wait", "1 approval"], prd: ["ok", "in step"], specs: ["ok", "all proved"], design: ["ok", "approved"], runs: ["ok", "last check passed"], ship: ["wait", "store builds wait on the cap"] } },
     { id: "ledgerline", short: "ll", name: "Ledgerline", client: "Tidewater", running: 0, waiting: 0, spentCents: 0, url: "ledger.tidewater.example", targets: ["web"],
       spine: { chat: ["ok", "idle"], prd: ["ok", "in step"], specs: ["ok", "all proved"], design: ["ok", "approved"], runs: ["ok", "last check passed"], ship: ["ok", "production healthy"] } },
@@ -1122,7 +1147,8 @@ const VC_SEED = {
     { id: "berths", title: "Berths", sync: "ok", stories: [["berths", "Fit a boat to a berth"]],
       body: "Each berth has a length, a beam and a depth. A boat fits a berth only if it is no longer, wider or deeper than the berth allows. Berths can be taken out of service for repairs." },
     { id: "booking", title: "Booking a stay", sync: "ok", stories: [["booking", "Book a berth"], ["booking", "Move a stay"]],
-      body: "A stay has an arrival and a departure date. No two stays may occupy the same berth on the same night. Checkout day is free for the next arrival. The harbormaster can move a stay to another berth that fits." },
+      body: "A stay has an arrival and a departure date. No two stays may occupy the same berth on the same night. Checkout day is free for the next arrival. The harbormaster can move a stay to another berth that fits.",
+      drafts: [{ title: "A stay can be extended by a night when its berth is free", kind: "sometimes" }] },
     { id: "deposits", title: "Deposits and refunds", sync: "prd", stories: [["payments", "Hold a deposit"]],
       body: "A booking is held for 15 minutes while the boater pays a deposit of one night. Deposits are refundable with reasonable notice. Refunds never exceed what was paid." },
     { id: "report", title: "Harbormaster daily report", sync: "spec", stories: [["reports", "Run the day"]],
@@ -1223,15 +1249,14 @@ const VC_SEED = {
 
   /* Hosting: what is live, per environment. */
   envs: [
-    { id: "production", name: "Production", url: "book.portofastoria.example", state: "ok", version: "v41", deployedMin: 1500, by: "Mara Okafor" },
-    { id: "preview-t4", name: "Preview: daily report", url: "daily-report.harbor.preview.vibecloud.example", state: "ok", version: "v42-rc", deployedMin: 24, by: "Claude Code", expiresDays: 6 },
-    { id: "preview-t1", name: "Preview: berth drag", url: "berth-drag.harbor.preview.vibecloud.example", state: "run", version: "v43-rc", deployedMin: 0, by: "Claude Code", expiresDays: 7 },
+    { id: "production", name: "Production", url: "book.portofastoria.example", state: "ok", version: "v41", deployedMin: 1440, by: "Mara Okafor" },
+    { id: "preview-t4", name: "Preview: daily report", url: "daily-report.harbor.preview.vibecloud.example", state: "ok", version: "v42-rc", deployedMin: 24, by: "Claude Code" },
+    { id: "preview-t1", name: "Preview: berth drag", url: "berth-drag.harbor.preview.vibecloud.example", state: "run", version: "v43-rc", deployedMin: 0, by: "Claude Code" },
   ],
   resources: [
     { kind: "Frontend", what: "Static assets", detail: "412 files, 3.1 MB", state: "ok", monthCents: 0, icon: "globe" },
     { kind: "Backend", what: "Worker", detail: "", cpuMs: 5, state: "ok", monthCents: 0, icon: "bolt" },
     { kind: "Database", what: "SQLite", detail: "", gb: 0.212, state: "ok", monthCents: 0, icon: "db" },
-    { kind: "Cache", what: "Key-value", detail: "", reads: 38000, state: "ok", monthCents: 0, icon: "cache" },
     { kind: "Files", what: "Object storage", detail: "1.4 GB", state: "ok", monthCents: 3, icon: "box" },
     { kind: "Domain", what: "book.portofastoria.example", detail: "certificate renews itself", state: "ok", monthCents: 12, icon: "link" },
   ],
@@ -1239,8 +1264,8 @@ const VC_SEED = {
   traffic: [4270, 4640, 4430, 4350, 4860, 3650, 3410, 4870, 5440, 5410, 5090, 5460, 4290, 4100, 5510, 6090, 6400, 5970, 6020, 4830, 4850, 6280, 6630, 7270, 6990, 6670, 5250, 5560, 7220, 7190],
   /* A deploy with a migration takes a restore point of the production database first. */
   deploys: [
-    { v: "v41", what: "Import NOAA tide tables", minutesAgo: 1500, by: "Mara Okafor", state: "live", migration: true },
-    { v: "v40", what: "Fix double booking on back-to-back stays", minutesAgo: 2900, by: "Mara Okafor", state: "ok" },
+    { v: "v41", what: "Import NOAA tide tables", minutesAgo: 1440, by: "Mara Okafor", state: "live", migration: true },
+    { v: "v40", what: "Fix double booking on back-to-back stays", minutesAgo: 2840, by: "Mara Okafor", state: "ok" },
     { v: "v39", what: "Checkout with deposit", minutesAgo: 4300, by: "Jonas Lind", state: "ok", migration: true },
   ],
   secrets: [{ name: "STRIPE_SECRET_KEY", env: "Production", setMin: 12000 }, { name: "STRIPE_WEBHOOK_SECRET", env: "Production", setMin: 12000 }, { name: "NOAA_TOKEN", env: "All", setMin: 1600 }],
@@ -1254,10 +1279,10 @@ const VC_SEED = {
   ],
   /* App builds. A running one carries its phases ([name, seconds]), where it is in them, the target it belongs to and what it reads when done. */
   builds: [
-    { id: "b-14", target: "ios", owner: "ios", n: 14, state: "run", secs: 242, costCents: 39, where: "mac-1", step: "Archive", phases: [["Archive", 290], ["Sign", 12], ["Upload", 30]], phase: 0, phaseSecs: 242, done: "In TestFlight, 6 testers" },
-    { id: "b-13", target: "ios", n: 13, state: "ok", secs: 598, costCents: 96, where: "mac-1", step: "In TestFlight, 6 testers" },
-    { id: "b-12", target: "ios", n: 12, state: "ok", secs: 640, costCents: 102, where: "mac-1", step: "Superseded by 13" },
-    { id: "b-11", target: "ios", n: 11, state: "ok", secs: 562, costCents: 90, where: "mac-1", step: "Superseded by 12" },
+    { id: "b-14", target: "ios", owner: "ios", n: 14, state: "run", secs: 242, costCents: 0, where: "mac-1", step: "Archive", phases: [["Archive", 290], ["Sign", 12], ["Upload", 30]], phase: 0, phaseSecs: 242, done: "In TestFlight, 6 testers" },
+    { id: "b-13", target: "ios", n: 13, state: "ok", secs: 598, costCents: 0, where: "mac-1", step: "In TestFlight, 6 testers" },
+    { id: "b-12", target: "ios", n: 12, state: "ok", secs: 640, costCents: 0, where: "mac-1", step: "Superseded by 13" },
+    { id: "b-11", target: "ios", n: 11, state: "ok", secs: 562, costCents: 0, where: "mac-1", step: "Superseded by 12" },
     { id: "b-9", target: "android", owner: "android", n: 9, state: "run", secs: 118, costCents: 1, where: "hb-5", step: "Bundle", phases: [["Bundle", 150], ["Sign", 8], ["Upload", 20]], phase: 0, phaseSecs: 118, done: "Internal track, 4 testers" },
     { id: "b-8", target: "android", n: 8, state: "ok", secs: 301, costCents: 2, where: "hb-5", step: "Internal track, 4 testers" },
   ],
@@ -1272,13 +1297,13 @@ const VC_SEED = {
     { id: "hb-6", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "busy", thread: "t3", idleSecs: 0, billedSecs: 540, rate: VC_RATES["4 vCPU, 8 GB"], start: "warm pool", startSecs: 1 },
     { id: "mac-1", role: "Mac runner", size: "M4, 8 cores", state: "busy", thread: "t3", idleSecs: 0, billedSecs: 242, rate: VC_RATES["M4, 8 cores"], start: "pool", startSecs: 12 },
     { id: "hb-7", role: "Warm spare", size: "4 vCPU, 8 GB", state: "ready", thread: null, idleSecs: 95, billedSecs: 95, rate: VC_RATES["4 vCPU, 8 GB"], start: "snapshot", startSecs: 4 },
-    { id: "hb-1", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "hibernated", thread: "t5", idleSecs: 0, billedSecs: 9100, rate: 0, start: "cold", startSecs: 48, asleepMin: 1440 },
+    { id: "hb-1", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "hibernated", thread: "t5", idleSecs: 0, billedSecs: 4250, rate: 0, start: "cold", startSecs: 48, asleepMin: 1430 },
   ],
   rates: VC_RATES,
   containerPolicy: { idleMin: 10, keepDays: 7, warmSpares: 1, maxParallel: 8 },
   sweeps: [
     { minutesAgo: 14, what: "Put hb-4 to sleep after 10 idle minutes" },
-    { minutesAgo: 1440, what: "Put hb-1 to sleep after 10 idle minutes" },
+    { minutesAgo: 1430, what: "Put hb-1 to sleep after 10 idle minutes" },
     { minutesAgo: 2880, what: "Deleted 3 previews older than 7 days", savedCents: 0 },
     { minutesAgo: 4320, what: "Deleted 2 containers asleep for 7 days", savedCents: 0 },
     { minutesAgo: 4320, what: "Expired 1.8 GB of build cache unused for 14 days", savedCents: 3 },
@@ -1302,8 +1327,8 @@ const VC_SEED = {
     commits: [
       { id: "e4b7a10", what: "Sort unpaid deposits to the top of the report", by: "Claude Code", thread: "t4", minutesAgo: 24 },
       { id: "8d1f2c4", what: "Add the harbormaster daily report with a print view", by: "Claude Code", thread: "t4", minutesAgo: 95 },
-      { id: "c0a93be", what: "Show tide height at arrival on each booking", by: "agy", thread: "t5", minutesAgo: 1500 },
-      { id: "71be0a2", what: "Free the checkout day for the next arrival", by: "Claude Code", thread: "t6", minutesAgo: 2900 },
+      { id: "c0a93be", what: "Show tide height at arrival on each booking", by: "agy", thread: "t5", minutesAgo: 1440 },
+      { id: "71be0a2", what: "Free the checkout day for the next arrival", by: "Claude Code", thread: "t6", minutesAgo: 2840 },
       { id: "3f6a7d9", what: "Hold a berth for 15 minutes while the deposit is paid", by: "Codex CLI", thread: null, minutesAgo: 4300 },
     ],
     files: [["spec/", "4 areas, 5 stories, 12 rules"], ["apps/app/", "React, 62 files"], ["apps/api/", "Worker, 18 files"], ["packages/ui/", "24 components"], ["prototype/", "version 4"], ["alchemy.run.ts", "deploy"]],
@@ -1317,13 +1342,14 @@ const VC_SEED = {
     planCents: 1500, planIncludedCents: 500, markup: VC_MARKUP, key: null, keyOff: { provider: 0, markup: 0 }, redeemed: [],
     lines: [
       { cat: "Containers", what: "Agent and build boxes", unit: "hours", icon: "box" },
-      { cat: "Mac runners", what: "iOS builds", unit: "minutes", icon: "desktop" },
+      { cat: "Mac runners", what: "iOS and macOS builds", unit: "minutes", icon: "desktop" },
+      { cat: "Windows runners", what: "Windows builds", unit: "minutes", icon: "desktop" },
       { cat: "Devices", what: "Simulator, emulator and browser sessions", unit: "minutes", icon: "phone" },
       { cat: "Checks", what: "Check containers", unit: "hours", icon: "runs" },
       { cat: "Hosting", what: "Requests, compute, database", unit: "apps", icon: "globe" },
-      { cat: "Storage", what: "Build cache", unit: "GB", icon: "cache" },
+      { cat: "Cache", what: "Build cache", unit: "GB", icon: "cache" },
       { cat: "Inference", what: "Studio API key, your own bill", qty: "$14.20 at Anthropic", own: true, icon: "agents" },
-      { cat: "Domains", what: "Custom hostnames", unit: "hostnames", icon: "link" },
+      { cat: "Custom domains", what: "Names you own, with certificates", unit: "domains", icon: "link" },
     ],
     /* What December metered that no project's records still list (their boxes and sessions are gone): [line, project, what, day, quantity in the line's unit, price-list row, cents when not priced by a row].
        Everything else is read from the records of each project: its containers, Mac builds, device sessions, checks, hosting, cache and domain, each on the day it carries. */
@@ -1376,7 +1402,7 @@ const VC_SEED = {
     channels: [{ id: "push", name: "This phone", on: true }, { id: "telegram", name: "Telegram", on: true }, { id: "email", name: "Email", on: false }],
     phones: [{ name: "iPhone", pairedDays: 38 }], telegram: "@mara_okafor",
     quiet: { on: true, from: "22:00", to: "07:00" },
-    approve: { production: "ask", stores: "ask", desktop: "ask", deletes: "ask", restores: "ask", secrets: "ask", spendCents: 500 },
+    approve: { production: "always", stores: "ask", desktop: "ask", deletes: "ask", restores: "always", secrets: "ask", spendCents: 500 },
     passkeys: [{ name: "MacBook Pro Touch ID", addedDays: 40 }, { name: "iPhone Face ID", addedDays: 38 }],
   },
 
@@ -1391,13 +1417,13 @@ const VC_SEED = {
   tenants: [
     { name: "Tidewater Studio", plan: "Builder", builders: 3, costCents: 0, flag: "" },
     { name: "Northlight Labs", plan: "Builder", builders: 7, costCents: 15350, containers: 14, flag: "" },
-    { name: "kite.dev", plan: "Trial", builders: 1, costCents: 410, containers: 2, flag: "stopped at zero" },
+    { name: "kite.dev", plan: "Trial", builders: 1, costCents: 417, containers: 0, flag: "stopped at zero" },
     { name: "Brightwater Co-op", plan: "Key: Design partners", key: "VC-FRIENDS-9Q2M", builders: 2, costCents: 6120, containers: 3, flag: "" },
   ],
   platform: { tenants: 412, activeContainers: 287, monthRevenueCents: 2184000, monthCostCents: 1702000, sweptToday: 96 },
 };
 
-/* A service or Postgres is billed on measured use; its monthly estimate is that use at the price-list rows, with the markup apart. */
+/* A service or Postgres is charged a monthly fee quoted from the price-list rows and accepted before it starts, with the markup apart. */
 const VC_ESTIMATE = (use) => {
   const provider = Math.round(use.reduce((n, [item, used]) => n + VC_PRICES.find((p) => p.item === item).provider * used, 0) * 100);
   return { provider, markup: Math.round(provider * VC_MARKUP), total: provider + Math.round(provider * VC_MARKUP) };
@@ -1469,7 +1495,7 @@ const VC_IDLE_DEVICES = () => [["ios", "iPhone 17", "iOS Simulator"], ["android"
     domains: [{ name: "book.portofastoria.example", state: "ok" }],
     errors: [0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 2, 0, 0, 0, 1, 0, 0, 3, 0, 0, 1, 0],
     /* [table, rows now, rows added a day, minutes since the migration that made it] */
-    db: { tables: [["Stays", 1284, 18], ["Berths", 240, 0], ["Deposits", 61, 20, 4300], ["Tides", 8760, 0, 1500]], taken: [], copy: null },
+    db: { tables: [["Stays", 1284, 18], ["Berths", 240, 0], ["Deposits", 61, 20, 4300], ["Tides", 8760, 0, 1440]], taken: [], copy: null },
     /* A long-running process the booking spec asks for: off until started, then awake, and asleep after it idles. */
     service: { kind: "Service", what: "Tide feed worker", spec: "spec/booking", state: "off", idleSecs: 0, icon: "cloud", use: [["CPU", 0.05], ["Memory", 0.25], ["Disk", 0.5], ["Egress", 1]] },
     logs: [["09:41:07", "GET", "/api/slips?from=2026-12-12", 200, 4], ["09:41:09", "POST", "/api/stays", 201, 11], ["09:41:12", "POST", "/api/deposits", 402, 9], ["09:41:30", "GET", "/report/today", 200, 6], ["09:41:31", "GET", "/api/tides/astoria", 200, 3]],
@@ -1543,7 +1569,7 @@ VC_SEED.records.fieldnotes = {
   devices: VC_IDLE_DEVICES().map((d) => (d.id === "ios" || d.id === "android"
     ? Object.assign(d, { thread: "f2", state: "ok", secs: d.id === "ios" ? 1320 : 1080, by: "Claude Code", steps: ["Open Fieldnotes", "Turn off the signal", "Write a note with 3 photos", "Turn the signal on", "See it sent"], step: 5, costCents: d.id === "ios" ? 264 : 216, day: 1 })
     : d)),
-  envs: [{ id: "preview-f2", name: "Preview: photos on a note", url: "photos.fieldnotes.preview.vibecloud.example", state: "ok", version: "v3-rc", deployedMin: 1500, by: "Claude Code", expiresDays: 6 }],
+  envs: [{ id: "preview-f2", name: "Preview: photos on a note", url: "photos.fieldnotes.preview.vibecloud.example", state: "ok", version: "v3-rc", deployedMin: 1500, by: "Claude Code" }],
   resources: [
     { kind: "Frontend", what: "Static assets", detail: "", state: "ok", monthCents: 0, icon: "globe" },
     { kind: "Backend", what: "Worker", detail: "", cpuMs: 4, state: "ok", monthCents: 0, icon: "bolt" },
@@ -1558,10 +1584,10 @@ VC_SEED.records.fieldnotes = {
     { id: "ios", name: "iOS", icon: "apple", state: "wait", status: "Build 1 waits on the cap", detail: "TestFlight, then App Store", needs: [["Apple Developer membership", true], ["App Store Connect API key", true], ["App record created", true], ["Privacy answers", true]] },
     { id: "android", name: "Android", icon: "android", state: "wait", status: "Build 1 waits on the cap", detail: "Internal track", needs: [["Play Console account", true], ["Play API access", true], ["App record created", true]] },
   ],
-  /* Builds that would pass the project's cap wait, each with what it is expected to cost (needsCents), and start together once the cap leaves room for all. */
+  /* Builds that would pass the project's cap wait, each with what its phases are expected to cost on its runner (needsCents, derived), and start together once the cap leaves room for all. */
   builds: [
-    { id: "b-ios-1", target: "ios", owner: "ios", n: 1, state: "wait", secs: 0, costCents: 0, needsCents: 240, where: "mac-2", step: "Waits on the cap", phases: [["Archive", 5], ["Sign", 3], ["Upload", 3]], phase: 0, phaseSecs: 0, done: "In TestFlight, 4 testers" },
-    { id: "b-android-1", target: "android", owner: "android", n: 1, state: "wait", secs: 0, costCents: 0, needsCents: 40, where: "fn-2", step: "Waits on the cap", phases: [["Bundle", 4], ["Sign", 2], ["Upload", 3]], phase: 0, phaseSecs: 0, done: "Internal track, 4 testers" },
+    { id: "b-ios-1", target: "ios", owner: "ios", n: 1, state: "wait", secs: 0, costCents: 0, where: "mac-2", step: "Waits on the cap", phases: [["Archive", 290], ["Sign", 12], ["Upload", 30]], phase: 0, phaseSecs: 0, done: "In TestFlight" },
+    { id: "b-android-1", target: "android", owner: "android", n: 1, state: "wait", secs: 0, costCents: 0, where: "fn-2", step: "Waits on the cap", phases: [["Bundle", 150], ["Sign", 8], ["Upload", 20]], phase: 0, phaseSecs: 0, done: "On the internal track" },
   ],
   containers: [
     { id: "fn-1", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "hibernated", thread: "f2", idleSecs: 0, billedSecs: 7800, rate: 0, start: "snapshot", startSecs: 4, asleepMin: 1490, day: 1 },
@@ -1589,7 +1615,7 @@ VC_SEED.records.fieldnotes = {
       { id: "4c2a9d1", what: "Show how many notes wait to send", by: "Claude Code", thread: "f2", minutesAgo: 1560 },
       { id: "e07b5aa", what: "Queue notes offline and send them in order", by: "Codex CLI", thread: "f1", minutesAgo: 2950 },
     ],
-    files: [["spec/", "1 area, 2 stories, 4 rules"], ["apps/app/", "React Native, 31 files"], ["apps/api/", "Worker, 7 files"], ["alchemy.run.ts", "deploy"]],
+    files: [["spec/", "1 area, 2 stories, 4 rules"], ["apps/app/", "React and Capacitor, 31 files"], ["apps/api/", "Worker, 7 files"], ["alchemy.run.ts", "deploy"]],
     sizes: [1, 15, 5, 0.004],
     changeFiles: {},
     shapes: {
@@ -1649,9 +1675,9 @@ VC_SEED.records.ledgerline = {
     comments: [],
     canvas: "ledgerline",
     screen: { phone: false, nav: ["Invoices", "Statements"], panels: [
-      { title: "Invoices", rows: [["Sea Otter, December", "$412.00"], ["Nordlys, December", "paid"], ["Kittiwake, December", "paid"]] },
-      { title: "Statement", rows: [["Sea Otter", "PDF"], ["Payments", "2"], ["Refunds", "1"]] },
-      { title: "Statement lines", rows: [["1 Dec, card", "$412.00"], ["3 Dec, refund", "$40.00"]] },
+      { title: "Invoices", rows: [["Sea Otter, December", "$40.00 refunded"], ["Nordlys, December", "paid"], ["Kittiwake, December", "paid"]] },
+      { title: "Statement", rows: [["Sea Otter", "PDF"], ["Payments", "1"], ["Refunds", "1"]] },
+      { title: "Statement lines", rows: [["1 Dec, card", "$412.00"], ["2 Dec, refund", "$40.00"]] },
     ] },
   },
   runs: [
@@ -1672,7 +1698,7 @@ VC_SEED.records.ledgerline = {
   ],
   traffic: [410, 388, 402, 395, 120, 96, 430, 445, 418, 409, 391, 102, 88, 452, 470, 433, 421, 407, 110, 94, 468, 480, 455, 437, 902, 1210, 640, 470, 452, 461],
   deploys: [
-    { v: "v12", what: "Moorage statements as PDF", minutesAgo: 4380, by: "Mara Okafor", state: "live" },
+    { v: "v12", what: "Moorage statements as PDF", minutesAgo: 4380, by: "Mara Okafor", state: "live", migration: true },
     { v: "v11", what: "Invoice reminders", minutesAgo: 12000, by: "Jonas Lind", state: "ok" },
     { v: "v10", what: "Refunds", minutesAgo: 26000, by: "Mara Okafor", state: "ok", migration: true },
   ],
@@ -1717,30 +1743,35 @@ VC_SEED.records.ledgerline = {
   },
 };
 
-/* A new project's records: what creating it provisions without a question. A PRD and the first story drawn from what was asked, a passing check, a preview, a container, a cache and a repository. */
-const VC_FRESH = (p, prompt, owner) => {
+/* The PRD's first screen and the spec with its first story and two rules, as a project's first thread writes them. */
+const VC_FIRST = (r, p) => {
+  r.prd.push({ id: "first", title: "The first screen", sync: "ok", stories: [["app", "Open the app"]], body: `Anyone opens ${p.name} on its first screen and sees one way to start.` });
+  r.specs.push({ id: "app", path: "spec/index.md", title: p.name, prd: ["first"],
+    diagram: { states: ["Closed", "First screen"], start: 0, edges: [{ from: 0, to: 1, label: "open", guard: "anyone", rule: [0, 0] }, { from: 1, to: 1, label: "start", guard: "one way", rule: [0, 1] }] },
+    stories: [{ title: "Open the app", as: `As a visitor, I want to open ${p.name}, so that I can start.`, rules: [
+      { title: "Anyone can reach the first screen", kind: "sometimes", state: "ok", quint: "pure def sometimesOpen(a: App): bool = a.screen == FirstScreen" },
+      { title: "The first screen offers exactly one way to start", kind: "always", state: "ok", quint: "pure def alwaysOneStart(a: App): bool = a.screen != FirstScreen or a.starts.length() == 1" },
+    ] }] });
+  r.repo.files[0] = ["spec/", "1 area, 1 story, 2 rules"];
+};
+
+/* A new project's records: what creating it provisions without a question. A PRD holding what was asked, a passing check, a preview, a container, a cache and a repository;
+   the first story too, unless the project's first thread is still to write it. */
+const VC_FRESH = (p, prompt, owner, drafted = true) => {
   const slug = p.url.split(".")[0];
   const box = `${p.short}-1`;
   const what = prompt || `${p.name}.`;
-  return {
+  const r = {
     goal: null, threads: [], activity: [], messages: { root: [] },
-    prd: [
-      { id: "overview", title: "What this is", sync: "ok", stories: [], body: what },
-      { id: "first", title: "The first screen", sync: "ok", stories: [["app", "Open the app"]], body: `Anyone opens ${p.name} on its first screen and sees one way to start.` },
-    ],
-    specs: [{ id: "app", path: "spec/index.md", title: p.name, prd: ["first"],
-      diagram: { states: ["Closed", "First screen"], start: 0, edges: [{ from: 0, to: 1, label: "open", guard: "anyone", rule: [0, 0] }, { from: 1, to: 1, label: "start", guard: "one way", rule: [0, 1] }] },
-      stories: [{ title: "Open the app", as: `As a visitor, I want to open ${p.name}, so that I can start.`, rules: [
-        { title: "Anyone can reach the first screen", kind: "sometimes", state: "ok", quint: "pure def sometimesOpen(a: App): bool = a.screen == FirstScreen" },
-        { title: "The first screen offers exactly one way to start", kind: "always", state: "ok", quint: "pure def alwaysOneStart(a: App): bool = a.screen != FirstScreen or a.starts.length() == 1" },
-      ] }] }],
+    prd: [{ id: "overview", title: "What this is", sync: "ok", stories: [], body: what }],
+    specs: [],
     storyDrafts: {},
     design: { versions: [], share: { on: false, url: `review.vibecloud.example/r/${slug}`, expires: "never", views: 0 }, reviewers: [], comments: [],
       screen: { phone: false, nav: [p.name, "Home"], panels: [{ title: p.name, rows: [[what.split(/[.,]/)[0].slice(0, 40), ""], ["Start", ""]] }] } },
     runs: [{ id: "r-1", title: "First version", thread: "root", trigger: "push", state: "ok", secs: 96, costCents: VC_RUN_CENTS(96), cacheHit: 0, box: `${p.short}-c1`, cached: [], env: "preview-root", day: VC_SEED.billing.day, stages: VC_STAGES(`${slug}.preview`, [9, 2, 2, 8, 3, 6, 21, 18, 21, 6]) }],
     runTraces: {},
     devices: VC_IDLE_DEVICES(),
-    envs: [{ id: "preview-root", name: "Preview", url: `${slug}.preview.vibecloud.example`, state: "ok", version: "v1-rc", deployedMin: 0, by: owner, expiresDays: 7 }],
+    envs: [{ id: "preview-root", name: "Preview", url: `${slug}.preview.vibecloud.example`, state: "ok", version: "v1-rc", deployedMin: 0, by: owner }],
     resources: [
       { kind: "Frontend", what: "Static assets", detail: "6 files", state: "ok", monthCents: 0, icon: "globe" },
       { kind: "Backend", what: "Worker", detail: "0k requests", cpuMs: 3, state: "ok", monthCents: 0, icon: "bolt" },
@@ -1763,10 +1794,12 @@ const VC_FRESH = (p, prompt, owner) => {
       week: [0, 0, 0, 0, 0, 0, 0], readers: [["Containers", 1], ["Checks", 1], ["Your machine", 0]], start: { cached: [["Snapshot", 2], ["180 MB restored", 1]], cold: [["Install", 24], ["Browsers", 12], ["Toolchains", 0]] } },
     repo: { clone: `https://git.vibecloud.example/${p.org}/${slug}.git`, sizeMb: 1, mirror: { on: false, target: `github.com/${p.org}/${slug}` },
       commits: [{ id: "a1c0d3e", what: prompt ? "Start from a prompt" : "Start the project", by: "VibeCloud", thread: null, minutesAgo: 0 }],
-      files: [["spec/", "1 area, 1 story, 2 rules"], ["apps/app/", "React, 6 files"], ["alchemy.run.ts", "deploy"]], sizes: [0.01, 0.9, 0.004],
+      files: [["spec/", "the PRD"], ["apps/app/", "React, 6 files"], ["alchemy.run.ts", "deploy"]], sizes: [0.01, 0.9, 0.004],
       changeFiles: {}, shapes: { "*": [["apps/app/src/App.tsx", 3, 1], ["spec/index.md", 1, 0]] }, rules: {}, lines: {}, fixes: {} },
     ship: { domains: [{ name: p.url, state: "ok" }], errors: Array(30).fill(0), db: { tables: [["Visits", 0, 0]], taken: [], copy: null }, service: null, logs: [] },
   };
+  if (drafted) VC_FIRST(r, p);
+  return r;
 };
 
 /* What creating a project made, as its agent reports it. */
@@ -1778,8 +1811,9 @@ const VC_DERIVE = (o) => {
   const price = (item) => VC_PRICES.find((p) => p.item === item).provider * 100;
   const sum = (list) => list.reduce((n, x) => n + x, 0);
   const b = o.billing;
-  const DEFAULT = { Containers: "Container, 4 vCPU and 8 GB", "Mac runners": "Mac runner", Devices: "Simulator or emulator session", Checks: "Container, 8 vCPU and 16 GB", Storage: "Cache", Domains: "Custom domain" };
-  const PER = { hours: 1, minutes: 1, GB: b.day / 30, hostnames: 1 };
+  const DEFAULT = { Containers: "Container, 4 vCPU and 8 GB", "Mac runners": "Mac runner", "Windows runners": "Windows runner", Devices: "Simulator or emulator session", Checks: "Container, 8 vCPU and 16 GB", Cache: "Cache", "Custom domains": "Custom domain", Hosting: "App" };
+  const TARGET = { ios: "iOS", macos: "macOS", windows: "Windows" };
+  const PER = { hours: 1, minutes: 1, GB: b.day / 30, domains: 1, apps: 1 };
   const reading = (line, project, what, day, qty, item = DEFAULT[line], cents) => {
     const unit = b.lines.find((l) => l.cat === line).unit;
     const per = item === "Browser session" ? 1 / 60 : PER[unit];
@@ -1794,17 +1828,20 @@ const VC_DERIVE = (o) => {
     const live = r.envs.find((e) => e.id === "production");
     if (backend && live) {
       backend.detail = `${Math.round(requests / 1000)}k requests, ${backend.cpuMs} ms median`;
-      backend.monthCents = Math.round(((requests / 1e6) * price("Requests") + ((requests * backend.cpuMs) / 1e6) * price("Compute") + price("App")) * (1 + VC_MARKUP));
+      backend.monthCents = Math.round(((requests / 1e6) * price("Requests") + ((requests * backend.cpuMs) / 1e6) * price("Compute")) * (1 + VC_MARKUP));
       const db = r.resources.find((x) => x.kind === "Database" && x.gb != null);
       if (db) {
         db.detail = `${Math.round(db.gb * 1000)} MB, ${Math.round(requests / 1000)}k rows written`;
         db.monthCents = Math.round(((requests / 1e6) * (price("Database writes") + price("Database requests") + 20 * price("Database reads")) + db.gb * price("Database storage")) * (1 + VC_MARKUP));
       }
     }
-    r.resources.filter((x) => x.reads).forEach((x) => Object.assign(x, { detail: `${x.reads.toLocaleString("en-US")} reads`, monthCents: Math.round((x.reads / 1e6) * price("Key-value reads") * (1 + VC_MARKUP)) }));
     const hosting = sum(r.resources.filter((x) => x.kind !== "Domain").map((x) => x.monthCents)) / (1 + VC_MARKUP);
     const domain = r.resources.find((x) => x.kind === "Domain" && x.monthCents);
     r.runs.forEach((x) => { x.costCents = VC_RUN_CENTS(x.secs); });
+    r.builds.filter((x) => !/^(mac|win)-/.test(x.where)).forEach((x) => { x.costCents = x.secs * VC_BUILD_RATE(x.where, r.containers); });
+    const runners = r.builds.filter((x) => /^(mac|win)-/.test(x.where)).map((x) => [x, reading(/^win-/.test(x.where) ? "Windows runners" : "Mac runners", id, `${TARGET[x.target]} build ${x.n}`, x.day, x.secs / 60)]);
+    runners.forEach(([x, y]) => { x.costCents = y.costCents + y.markupCents; });
+    r.builds.filter((x) => x.state === "wait").forEach((x) => { x.needsCents = Math.ceil(sum(x.phases.map(([, secs]) => secs)) * VC_BUILD_RATE(x.where, r.containers)); });
     const checks = r.runs.filter((x) => x.day);
     const sessions = r.devices.filter((d) => d.secs).map((d) => [d, reading("Devices", id, `${d.name} ${d.kind === "Browser use" ? "browser" : d.kind.replace(/^iOS |^Android /, "").toLowerCase()}`, d.day, d.secs / 60, d.kind === "Browser use" ? "Browser session" : undefined)]);
     sessions.forEach(([d, x]) => { d.costCents = x.costCents + x.markupCents; });
@@ -1814,12 +1851,13 @@ const VC_DERIVE = (o) => {
     });
     return [
       ...r.containers.filter((c) => c.role !== "Mac runner" && c.role !== "Check" && c.day).map((c) => reading("Containers", id, c.id, c.day, c.billedSecs / 3600, sizeOf(c))),
-      ...r.builds.filter((x) => /^mac/.test(x.where) && x.day).map((x) => reading("Mac runners", id, `iOS build ${x.n}`, x.day, x.secs / 60)),
+      ...runners.filter(([x]) => x.day).map(([, y]) => y),
       ...sessions.filter(([d]) => d.day).map(([, x]) => x),
       ...(checks.length ? [reading("Checks", id, checks.map((x) => x.id).reverse().join(", "), Math.max(...checks.map((x) => x.day)), sum(checks.map((x) => x.secs)) / 3600)] : []),
-      ...(live ? [reading("Hosting", id, `${live.url}, ${b.day} days`, 2, 1, null, (hosting * b.day) / 30)] : []),
-      ...(r.cache.sizeMb ? [reading("Storage", id, `Build cache, ${b.day} days`, 2, r.cache.sizeMb / 1000)] : []),
-      ...(domain ? [reading("Domains", id, domain.what, 1, 1)] : []),
+      ...(live ? [reading("Hosting", id, `Requests and data, ${b.day} days`, 2, 0, null, (hosting * b.day) / 30)] : []),
+      ...(r.cache.sizeMb ? [reading("Cache", id, `Build cache, ${b.day} days`, 2, r.cache.sizeMb / 1000)] : []),
+      ...(live ? [reading("Hosting", id, `App, ${live.url}`, 1, 1)] : []),
+      ...(domain ? [reading("Custom domains", id, domain.what, 1, 1)] : []),
     ];
   });
   b.readings = [...readings, ...b.earlier.map((r) => reading(...r))];
@@ -1827,7 +1865,7 @@ const VC_DERIVE = (o) => {
     const mine = b.readings.filter((r) => r.line === l.cat);
     const qty = sum(mine.map((r) => r.qty));
     Object.assign(l, { costCents: sum(mine.map((r) => r.costCents)), markupCents: l.own ? 0 : sum(mine.map((r) => r.markupCents)) });
-    if (!l.own) l.qty = `${l.unit === "hours" || l.unit === "GB" ? qty.toFixed(1) : Math.round(qty)} ${l.unit}`;
+    if (!l.own) Object.assign(l, { amount: qty, qty: VC_QTY(l.unit, qty) });
   });
   const spentOf = (list) => sum(list.map((r) => r.costCents + r.markupCents));
   b.spentCents = spentOf(b.readings);
@@ -1835,8 +1873,7 @@ const VC_DERIVE = (o) => {
   b.daily[b.daily.length - 2] = spentOf(b.readings.filter((r) => r.day === 1));
   all.filter(([, r]) => r.envs.some((e) => e.id === "production")).forEach(([id]) => {
     const name = o.projects.find((p) => p.id === id).name;
-    b.fixed.push({ what: `App, ${name}`, project: id, cents: Math.round(price("App") * (1 + VC_MARKUP)) });
-    b.readings.filter((r) => r.line === "Domains" && r.project === id).forEach((r) => b.fixed.push({ what: `Hostname, ${r.what}`, project: id, cents: spentOf([r]) }));
+    b.readings.filter((r) => r.project === id && (r.line === "Custom domains" || /^App, /.test(r.what))).forEach((r) => b.fixed.push({ what: r.line === "Custom domains" ? `Custom domain, ${r.what}` : `App, ${name}`, project: id, cents: spentOf([r]) }));
   });
   all.forEach(([, r]) => r.threads.forEach((t) => {
     const boxes = r.containers.filter((c) => c.thread === t.id).map((c) => (VC_RATES[c.size] * c.billedSecs) / 3600);
@@ -1858,8 +1895,8 @@ const VC_DERIVE = (o) => {
     spine: { chat: ["ok", "idle"], prd: ["ok", "in step"], specs: ["ok", "2 rules proved"], design: ["off", "no prototype"], runs: ["ok", "last check passed"], ship: ["ok", "preview live"] } };
   const own = {
     org: { name: "Mara Okafor", plan: "Trial", seats: 1 },
-    projects: [tide], deleted: [], here: tide.id, records: {}, inbox: [], notices: [],
-    team: [{ name: s.me.name, email: "mara.okafor@example.com", role: "Owner", lastMin: 9000 }],
+    projects: [tide], deleted: [], here: tide.id, records: {}, inbox: [], notices: [], ...VC.personal(s),
+    team: [{ name: s.me.name, email: s.me.email, role: "Owner", lastMin: 0 }],
     audit: [{ icon: "shield", what: "Started the trial", by: s.me.name, channel: "web", minutesAgo: 12960 }],
     billing: { ...s.billing, spentCents: 0, capCents: 500, card: null, trial: { daysLeft: 21 }, autoTopUp: { ...s.billing.autoTopUp, on: false }, stop: null,
       planCents: 0, planIncludedCents: 0, key: null, keyOff: { provider: 0, markup: 0 }, redeemed: [],
@@ -1868,11 +1905,11 @@ const VC_DERIVE = (o) => {
     ...VC_FRESH(tide, "A tide clock for the Astoria waterfront that shows the next high and low water", s.me.name),
   };
   own.messages.root.push({ from: "me", text: "A tide clock for the Astoria waterfront that shows the next high and low water" }, { from: "agent", text: "Started from your prompt. The first check passed and the preview is live." });
-  Object.assign(own.containers[0], { state: "hibernated", rate: 0, asleepMin: 8990, billedSecs: own.runs[0].secs + 600 });
+  Object.assign(own.containers[0], { state: "hibernated", rate: 0, asleepMin: 1490, billedSecs: own.runs[0].secs + 600 });
   delete own.containers[0].day;
   delete own.runs[0].day;
-  own.envs[0].deployedMin = 9000;
-  own.repo.commits[0].minutesAgo = 9000;
+  Object.assign(own.envs[0], { deployedMin: 1500 });
+  own.repo.commits[0].minutesAgo = 1500;
   VC_DERIVE(own);
   s.orgs = [own];
 })();
@@ -1892,7 +1929,8 @@ const VC_DERIVE = (o) => {
 @media (max-width: 40rem) {
   .admin-keys, .admin-orgs { min-width: 0; }
   .admin-keys thead, .admin-orgs thead { display: none; }
-  .admin-keys tr, .admin-orgs tr { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 0.5rem 0.75rem; padding: 0.75rem 1rem; border-top: 1px solid var(--border); }
+  .admin-keys tr, .admin-orgs tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem 0.75rem; padding: 0.75rem 1rem; border-top: 1px solid var(--border); }
+  .admin-keys tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .admin-keys td, .admin-orgs td, .admin-orgs td.r { display: block; padding: 0; border: 0; text-align: left; }
   .admin-keys td[data-label]::before, .admin-orgs td[data-label]::before { content: attr(data-label); display: block; font-size: 0.75rem; color: var(--muted-foreground); }
   .admin-keys .admin-wide, .admin-orgs .admin-wide { grid-column: 1 / -1; }
@@ -1913,7 +1951,7 @@ const VC_DERIVE = (o) => {
     ],
   });
 
-  const SAMPLE = { plan: 1500, provider: 25000, markup: 5000, included: 0 };
+  const SAMPLE = { plan: 1500, provider: 25000, markup: 5000, included: VC_SEED.billing.planIncludedCents };
   const usd = ui.usd;
   const gives = (k) => (k.kind === "unlimited" ? `<span class="row tight">${ui.icon("key", 14)}${ui.money(k.capCents)}<span class="small quiet">/ month</span></span>` : `<strong class="num">−${k.percent}%</strong>`);
 
@@ -1946,6 +1984,7 @@ const VC_DERIVE = (o) => {
           ${line(`<span class="row tight"><i class="swatch s2"></i>Markup</span>`, SAMPLE.markup, after.markup)}
           ${line(`<span class="row tight"><i class="swatch s5"></i>Plan</span>`, SAMPLE.plan, after.plan)}
           ${k.kind === "unlimited" ? line(`<span class="row tight">${ui.icon("key", 12)}Allowance</span>`, null, -after.allowance) : ""}
+          ${line("Included usage", -before.included, -after.included)}
           ${line("Customer pays", before.total, after.total, { sum: true })}
         </tbody>
       </table>
@@ -1987,6 +2026,7 @@ const VC_DERIVE = (o) => {
   /* An organization's awake containers: this one's from its projects' records, any other's as reported; none while suspended. */
   const awake = (s, t) => (t.suspended ? 0 : t.name === s.org.name ? s.projects.reduce((n, p) => n + VC.records(p.id).containers.filter((c) => c.state !== "hibernated").length, 0) : t.containers);
 
+  const label = (t) => (t.flag ? `${t.plan} · ${t.flag}` : t.plan);
   const stat = (n, icon, label) => `<div class="card stack tight">${ui.icon(icon)}<span class="huge">${n.toLocaleString("en-US")}</span><span class="small quiet">${label}</span></div>`;
 
   const orgs = (s) => {
@@ -1997,18 +2037,19 @@ const VC_DERIVE = (o) => {
         <section class="card stack" aria-label="Revenue against provider cost this month">
           <div class="row between wrap"><span class="small quiet">${esc(s.billing.month)} margin</span><span class="big">${margin(p.monthRevenueCents, p.monthCostCents)}</span></div>
           ${pair(p.monthRevenueCents, p.monthCostCents, Math.max(p.monthRevenueCents, p.monthCostCents, 1))}
+          <div class="row small quiet"><span class="row tight"><i class="swatch s1"></i>Revenue</span><span class="row tight"><i class="swatch s5"></i>Provider cost</span></div>
         </section>
         <div class="grid four">${stat(p.tenants, "team", "organizations")}${stat(p.activeContainers, "box", "containers awake")}</div>
       </div>
       <section class="card flush" aria-label="Organizations"><div class="scroll-x"><table class="table admin-orgs">
       <thead><tr><th>Organization</th><th class="r">Builders</th><th><span class="row"><span class="row tight"><i class="swatch s1"></i>Revenue</span><span class="row tight"><i class="swatch s5"></i>Provider cost</span></span></th><th class="r">Margin</th><th class="r">Containers</th><th></th></tr></thead>
       <tbody>${s.tenants.map((t) => `<tr>
-        <td class="admin-wide"><div class="stack tight"><span class="row">${t.suspended ? ui.dot("fail", "suspended") : t.flag ? ui.dot("wait", t.flag) : ui.dot("ok", "healthy")}<strong>${esc(t.name)}</strong></span><span class="small quiet">${esc(t.suspended ? "Suspended" : t.flag || t.plan)}</span></div></td>
+        <td class="admin-wide"><div class="stack tight"><span class="row">${t.suspended ? ui.dot("fail", "suspended") : t.flag ? ui.dot("wait", t.flag) : ui.dot("ok", "healthy")}<strong>${esc(t.name)}</strong></span><span class="small quiet">${esc(t.suspended ? "Suspended" : label(t))}</span></div></td>
         <td class="r num" data-label="Builders">${t.builders}</td>
         <td class="admin-wide">${pair(months.get(t).revenue, months.get(t).cost, peak)}</td>
         <td class="r" data-label="Margin">${margin(months.get(t).revenue, months.get(t).cost)}</td>
         <td class="r num" data-label="Containers">${awake(s, t)}</td>
-        <td class="r admin-wide admin-act">${t.suspended ? ui.btn("Restore", "restore-org", { size: "sm", data: { name: t.name } }) : ui.btn("Suspend", "open-dialog", { size: "sm", kind: "danger", data: { name: "suspend-org", arg: t.name } })}</td></tr>`).join("")}</tbody>
+        <td class="r admin-wide admin-act">${t.suspended ? ui.btn("Reinstate", "restore-org", { size: "sm", data: { name: t.name } }) : ui.btn("Suspend", "open-dialog", { size: "sm", kind: "danger", data: { name: "suspend-org", arg: t.name } })}</td></tr>`).join("")}</tbody>
     </table></div></section>`;
   };
 
@@ -2016,6 +2057,7 @@ const VC_DERIVE = (o) => {
     const p = s.platform;
     const most = Math.max(...p.swept.map((x) => x[1]), 1);
     return `<section class="card flush list" aria-label="Found with no owner">
+        ${p.stale.length ? `<div class="row base">${ui.icon("box")}<span class="huge">${p.stale.length}</span><span class="small quiet grow">with no owner</span>${ui.money(p.stale.reduce((n, x) => n + x.cents, 0))}</div>` : ""}
         ${p.stale.map((x) => `<div class="row wrap">${ui.dot("wait", "stopped, no owner")}<div class="stack tight grow"><code class="clip">${esc(x.id)}</code><span class="small quiet">${esc(x.what)} at ${esc(x.via)}</span></div>
           <span class="num small quiet">${ui.ago(x.hours * 60)}</span>${ui.money(x.cents)}${ui.btn("Delete", "open-dialog", { size: "sm", kind: "danger", data: { name: "delete-stale", arg: x.id } })}</div>`).join("") || `<div>${ui.dot("ok", "clean")}<span>Nothing without an owner</span></div>`}
       </section>
@@ -2074,7 +2116,7 @@ const VC_DERIVE = (o) => {
       const t = s.tenants.find((x) => x.name === s.ui.dialogArg);
       const tile = (n, icon, label) => `<div class="well stack tight" style="align-items:center;flex:1">${ui.icon(icon)}<span class="big">${n}</span><span class="small quiet">${label}</span></div>`;
       return `<div class="stack">
-        <div class="row">${ui.dot(t.flag ? "wait" : "ok", t.flag || "healthy")}<strong class="grow clip">${esc(t.name)}</strong><span class="small quiet">${esc(t.flag || t.plan)}</span></div>
+        <div class="row">${ui.dot(t.flag ? "wait" : "ok", t.flag || "healthy")}<strong class="grow clip">${esc(t.name)}</strong><span class="small quiet">${esc(label(t))}</span></div>
         <div class="row" role="group" aria-label="Stops at once">${tile(awake(s, t), "box", "containers stop")}${tile(t.builders, "team", "builders locked out")}</div>
         <div class="row end">${ui.btn("Cancel", "close-dialog")}${ui.btn("Suspend", "suspend-org", { kind: "danger", icon: "pause", data: { name: t.name } })}</div>
       </div>`;
@@ -2092,7 +2134,7 @@ const VC_DERIVE = (o) => {
     const t = VC.state.tenants.find((x) => x.name === el.dataset.name);
     VC.state.platform.activeContainers += t.suspended.containers;
     t.suspended = null;
-    VC.toast(`Restored ${t.name}`);
+    VC.toast(`Reinstated ${t.name}`);
   });
 
   VC.dialog("delete-stale", {
@@ -2226,7 +2268,7 @@ const VC_DERIVE = (o) => {
 
   const path = (s) => {
     const order = s.failover.order;
-    const current = order.find((id) => !full(account(s, id)));
+    const current = (VC.nextAccount(s) || {}).id;
     const wait = soonest(s);
     const hop = (i) => {
       const a = account(s, order[i]);
@@ -2565,6 +2607,7 @@ const VC_DERIVE = (o) => {
       if (!b.online && x.state === "run") Object.assign(x, { state: "wait", detail: `${b.name} asleep`, stalled: true });
       if (b.online && x.stalled) { Object.assign(x, { state: "run", detail: "" }); delete x.stalled; }
     }));
+    s.projects.filter((p) => !p.capPaused).forEach((p) => VC.syncChat(p));
     VC.toast(b.online ? `${b.name} is awake` : `${b.name} is asleep`);
   });
 
@@ -2604,6 +2647,7 @@ const VC_DERIVE = (o) => {
   const { ui, esc } = VC;
   VC.css(`
 .cache-hero { display: grid; gap: 1.5rem 2rem; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); align-items: start; }
+@media (min-width: 64rem) { .cache-hero { grid-template-columns: auto auto minmax(0, 1fr) minmax(0, 1.3fr); } }
 .cache-r0 { background: var(--foreground); }
 .cache-r1 { background: color-mix(in oklch, var(--foreground) 55%, transparent); }
 .cache-r2 { background: color-mix(in oklch, var(--foreground) 40%, transparent); }
@@ -2653,12 +2697,12 @@ const VC_DERIVE = (o) => {
   const SHADES = ["cache-r0", "cache-r1", "cache-r2"];
   const total = (parts) => parts.reduce((n, [, v]) => n + v, 0);
 
-  /* The organization's cache against its 20 GB, this project's part beside every other project's, and what it has cost this month: the Storage line on #usage. */
+  /* The organization's cache against its 20 GB, this project's part beside every other project's, and what it has cost this month: the Cache line on #usage. */
   const hero = (s) => {
     const c = s.cache;
     const reads = total(c.readers);
     const others = s.projects.filter((p) => p.id !== s.here).reduce((n, p) => n + VC.records(p.id).cache.sizeMb, 0);
-    const billed = s.billing.readings.filter((r) => r.line === "Storage");
+    const billed = s.billing.readings.filter((r) => r.line === "Cache");
     const provider = billed.reduce((n, r) => n + r.costCents, 0);
     const markup = billed.reduce((n, r) => n + r.markupCents, 0);
     const project = VC.project().name;
@@ -2666,9 +2710,9 @@ const VC_DERIVE = (o) => {
       <div class="stack tight"><div class="row loose"><span class="huge">${Math.round(c.hitRate * 100)}%</span><span role="img" aria-label="Hit rate over the last 7 days, from ${Math.round(c.week[0] * 100)}% to ${Math.round(c.week[c.week.length - 1] * 100)}%">${ui.spark(c.week, 104, 36)}</span></div><span class="small quiet">from cache, last 7 days</span></div>
       <div class="stack tight"><span class="big">${ui.dur(c.savedMin * 60)}</span><span class="small quiet">not spent installing</span></div>
       <div class="stack tight"><div class="row"><span class="big">${reads.toLocaleString("en-US")}</span><span class="small quiet">restores</span></div>${ui.bar(c.readers.map(([label, value], i) => ({ value, label, tone: SHADES[i] })), "Restores by who read the cache")}
-        <div class="row wrap small quiet">${c.readers.map(([label], i) => `<span class="row tight"><span class="swatch ${SHADES[i]}"></span>${label}</span>`).join("")}</div></div>
-      <div class="stack tight"><div class="row between base"><span class="big nowrap">${ui.bytes(c.sizeMb + others)}</span><span class="small quiet">of ${ui.bytes(c.capMb)}, ${esc(s.org.name)}</span></div>${ui.bar([{ value: c.sizeMb, label: project, tone: "cache-r0" }, { value: others, label: "Other projects", tone: "cache-r2" }, { value: Math.max(0, c.capMb - c.sizeMb - others), label: "Free", tone: "cache-free" }], `${project} ${ui.bytes(c.sizeMb)}, other projects ${ui.bytes(others)}, of ${ui.bytes(c.capMb)} for ${s.org.name}`)}
-        <div class="row wrap small quiet">${[[project, c.sizeMb, "cache-r0"], ["Other projects", others, "cache-r2"]].filter(([, mb]) => mb).map(([label, mb, shade]) => `<span class="row tight"><span class="swatch ${shade}"></span>${esc(label)} <span class="num">${ui.bytes(mb)}</span></span>`).join("")}</div>
+        <div class="row wrap small quiet">${c.readers.map(([label], i) => `<span class="row tight nowrap"><span class="swatch ${SHADES[i]}"></span>${label}</span>`).join("")}</div></div>
+      <div class="stack tight"><div class="row between base"><span class="big nowrap">${ui.bytes(c.sizeMb + others)}</span><span class="small quiet">of ${ui.bytes(c.capMb)}</span></div>${ui.bar([{ value: c.sizeMb, label: project, tone: "cache-r0" }, { value: others, label: "Other projects", tone: "cache-r2" }, { value: Math.max(0, c.capMb - c.sizeMb - others), label: "Free", tone: "cache-free" }], `${project} ${ui.bytes(c.sizeMb)}, other projects ${ui.bytes(others)}, of ${ui.bytes(c.capMb)} for ${s.org.name}`)}
+        <div class="row wrap small quiet">${[[project, c.sizeMb, "cache-r0"], ["Other projects", others, "cache-r2"]].filter(([, mb]) => mb).map(([label, mb, shade]) => `<span class="row tight nowrap"><span class="swatch ${shade}"></span>${esc(label)} <span class="num">${ui.bytes(mb)}</span></span>`).join("")}</div>
         <span class="small quiet">${ui.money(provider)} + ${ui.money(markup)} markup this month</span></div>
     </div>`;
   };
@@ -2800,6 +2844,9 @@ const VC_DERIVE = (o) => {
 .chat-lane > span:last-child { position: relative; height: 0.5rem; border-radius: 1rem; background: var(--muted); }
 .chat-lane i { position: absolute; top: 0; bottom: 0; min-width: 0.375rem; border-radius: 1rem; }
 .chat-phone .composer { flex-direction: row; align-items: center; padding: 0.375rem; }
+.chat-cmd { overflow-wrap: anywhere; }
+.chat-agent { min-width: 0; }
+.composer .seg { flex: none; }
 .chat-phone .composer input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; padding-left: 0.375rem; }
 @media (max-width: 52rem) {
   .chat-grid { grid-template-columns: minmax(0, 1fr); }
@@ -2813,8 +2860,10 @@ const VC_DERIVE = (o) => {
   const LANE = { working: "s2", waiting: "s4", review: "s3", done: "s5" };
   const GOAL_PIECES = ["Stories and rules", "Screens", "Checks and preview"];
   const STARTED = "Just started.";
+  const BOX = { busy: ["run", "container busy"], ready: ["ok", "container ready"], hibernated: ["off", "container asleep"] };
   const SPLIT_WORDS = 9;
   const FIRST_PIECES = ["PRD and first spec", "First screen"];
+  const FIRST_SUMMARY = { [FIRST_PIECES[0]]: "Drafted the PRD from your prompt and a first story with its rules.", [FIRST_PIECES[1]]: "Built the first screen from the PRD." };
 
   /* A project's chat is part of its records: the open project's at the top level of the state, any other's in records. */
   const chatOf = (s, id) => VC.records(id);
@@ -2825,7 +2874,11 @@ const VC_DERIVE = (o) => {
   const merged = (t) => t.state === "done" && /^Merged/.test(t.summary);
   const planned = (c, t) => c.messages.root.some((m) => m.plan && m.plan.includes(t.id));
   const say = (c, id, m) => { (c.messages[id] ||= []).push(typeof m === "string" ? { from: "agent", text: m } : m); };
-  const sync = (p) => { p.spine.chat = p.running ? ["run", `${p.running} working`] : p.waiting ? ["wait", `${p.waiting} waiting`] : ["ok", "idle"]; };
+  const sync = (p) => {
+    const s = VC.state;
+    p.running = VC.records(p.id).threads.filter((t) => t.state === "working" && !asleep(s, VC.account(t.account) || {})).length;
+    p.spine.chat = p.running ? ["run", `${p.running} working`] : p.waiting ? ["wait", `${p.waiting} waiting`] : ["ok", "idle"];
+  };
   const diff = (t) => `<span class="num small nowrap"><span class="tone-ok">+${t.diff[0]}</span> <span class="tone-fail">−${t.diff[1]}</span></span>`;
 
   /* New work goes to the first account in the fallback order that is not full; a vendor with several subscriptions uses the one the project chose. */
@@ -2842,6 +2895,7 @@ const VC_DERIVE = (o) => {
     const asks = (a) => subscribed(a) && (s.failover.lastSwitch || {}).to !== a.id && all.slice(0, all.indexOf(a)).some((x) => subscribed(x) && x.vendor === a.vendor);
     return chosen(s, ids).find((a) => !full(a) && !asks(a) && !asleep(s, a));
   };
+  VC.nextAccount = (s) => roomy(s);
   const driver = (s, t) => {
     const a = VC.account(t.account);
     return { thread: t.id, kind: "agent", label: s.vendors[a.vendor].harness, where: inCloud(a) && t.container ? t.container : a.device };
@@ -2901,6 +2955,10 @@ const VC_DERIVE = (o) => {
 
   const merge = (s, c, p, t, how = "Merged.") => {
     settle(s, c, p, t, "done");
+    if (t.title === FIRST_PIECES[0] && !c.specs.length) {
+      VC_FIRST(c, p);
+      Object.assign(p.spine, { prd: ["ok", "in step"], specs: ["ok", "all proved"] });
+    }
     t.summary = "Merged.";
     boxes(s, c, t).filter((b) => b.role === "Agent workspace" && b.state === "ready").forEach((b) => Object.assign(b, { role: "Warm spare", thread: null }));
     t.container = null;
@@ -2916,19 +2974,25 @@ const VC_DERIVE = (o) => {
     g.done += 1;
     if (g.done < g.total) return;
     let e = c.envs.find((x) => x.id === "preview-root");
-    if (!e) c.envs.push(e = { id: "preview-root", name: "Preview", url: `main.${p.id}.preview.vibecloud.example`, version: "v0-rc", by: s.me.name, expiresDays: 7 });
-    Object.assign(e, { state: "run", version: `v${(parseInt(e.version.slice(1), 10) || 0) + 1}-rc`, deployedMin: 0 });
+    if (!e) c.envs.push(e = { id: "preview-root", name: "Preview", url: `main.${p.id}.preview.vibecloud.example`, version: "v0-rc", by: s.me.name });
+    Object.assign(e, { state: "run", version: nextRc(c), deployedMin: 0 });
     const r = VC.startRun(c, { title: g.text, thread: "root", trigger: "merge", env: e.id, note: e.url.replace(".vibecloud.example", "") });
     p.spine.ship = ["run", "preview after the check"];
     say(c, "root", { from: "agent", text: "Goal done.", card: { kind: "run", run: r.id } });
   };
 
+  const nextRc = (c) => `v${Math.max(0, ...c.envs.map((e) => parseInt(e.version.slice(1), 10) || 0)) + 1}-rc`;
+  const slug = (c, title, n) => {
+    const words = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    const name = (words.length > 24 ? words.slice(0, 25).replace(/-[^-]*$/, "") : words) || `thread-${n}`;
+    return c.threads.some((t) => t.branch === name) ? `${name}-${n}` : name;
+  };
   const startThread = (s, { title, branch, summary = STARTED, messages, ...more }) => {
     const c = chat(s);
     const p = VC.project();
     const a = roomy(s) || chosen(s, s.failover.order).find((x) => x.windows.length && !asleep(s, x)) || s.accounts[0];
     const n = c.threads.length + 11;
-    const t = { id: `t${n}`, title, state: "working", account: a.id, container: null, branch: branch || `thread-${n}`, costCents: 0, startedMin: 0, summary, diff: [96 + 23 * (n % 5), 4 + (n % 7)], ...more };
+    const t = { id: `t${n}`, title, state: "working", account: a.id, container: null, branch: branch || slug(c, title, n), costCents: 0, startedMin: 0, summary, diff: [96 + 23 * (n % 5), 4 + (n % 7)], ...more };
     const b = spare(s);
     b.thread = t.id;
     t.container = b.id;
@@ -2936,7 +3000,7 @@ const VC_DERIVE = (o) => {
     c.messages[t.id] = full(a) ? [{ from: "agent", text: "Every account is at its limit. This starts when one resets.", card: { kind: "limit", account: a.id } }] : messages;
     const url = `${t.branch}.${p.id}.preview.vibecloud.example`;
     const run = VC.startRun(c, { title, thread: t.id, trigger: "push", env: `preview-${t.id}`, note: url.replace(".vibecloud.example", "") });
-    c.envs.push({ id: `preview-${t.id}`, name: `Preview: ${title}`, url, state: "run", version: "rc", deployedMin: 0, by: s.vendors[a.vendor].harness, expiresDays: 7 });
+    c.envs.push({ id: `preview-${t.id}`, name: `Preview: ${title}`, url, state: "run", version: nextRc(c), deployedMin: 0, by: s.vendors[a.vendor].harness });
     c.activity.push({ id: `x-${t.id}`, ...driver(s, t), state: full(a) ? "wait" : "run", secs: 0, detail: full(a) ? "waiting for a reset" : "" },
       { id: `x-${t.id}-check`, thread: t.id, kind: "command", label: "pnpm check", where: run.box, state: "wait", secs: 0, parent: `x-${t.id}`, detail: "queued", run: run.id });
     p.running += 1;
@@ -2944,6 +3008,7 @@ const VC_DERIVE = (o) => {
     return t;
   };
   VC.startThread = startThread;
+  VC.syncChat = sync;
 
   /* In Build every message at the top of the chat is a goal: a project's first is two pieces, a long one three, a short one a single thread. /goal and /swarm change nothing. */
   const goalText = (text) => text.replace(/^\/(goal|swarm)\s+/, "");
@@ -2964,30 +3029,34 @@ const VC_DERIVE = (o) => {
     VC.toast(!a ? "Waiting for an account to reset" : made.length > 1 ? `${made.length} threads started` : "Thread started");
   };
 
-  /* A plan drawn as lanes back to when its first thread started, in whole hours or days: one bar per thread, from when it started to when its work ended. */
+  /* A plan drawn as lanes back to when its first open thread started, in whole hours or days: one bar per thread, from when it started to when its work ended.
+     A thread that ended before that is a muted tick at the left edge. */
   const lanes = (s, plan) => {
     const rows = plan.map((id) => thread(s, id)).filter(Boolean);
-    const most = Math.max(60, ...rows.map((t) => t.startedMin));
+    const open = rows.filter((t) => t.state !== "done");
+    const most = Math.max(60, ...(open.length ? open : rows).map((t) => t.startedMin));
     const unit = most > 1440 ? 1440 : 60;
     const span = Math.ceil(most / unit) * unit;
     const back = unit === 1440 ? ui.plural(span / unit, "day") : ui.plural(span / unit, "hour");
     return `<div class="stack tight" role="img" aria-label="${ui.plural(rows.length, "thread")} of this plan over the last ${back}">${rows.map((t) => {
       const to = t.endedMin ?? 0;
-      return `<button type="button" class="plain chat-lane" data-act="open-thread" data-id="${t.id}" aria-label="${esc(t.title)}, ${t.state}">
-        <span class="clip small">${esc(t.title)}</span>
-        <span><i class="${LANE[t.state]}" style="right:${((to / span) * 100).toFixed(1)}%;width:${(((t.startedMin - to) / span) * 100).toFixed(1)}%"></i></span>
+      const old = to >= span;
+      const bar = old ? "left:0;width:0.375rem" : `right:${((to / span) * 100).toFixed(1)}%;width:${(((Math.min(t.startedMin, span) - to) / span) * 100).toFixed(1)}%`;
+      return `<button type="button" class="plain chat-lane" data-act="open-thread" data-id="${t.id}" aria-label="${esc(t.title)}, ${t.state}${old ? `, ended ${ui.ago(to)} ago` : ""}">
+        <span class="clip small${old ? " quiet" : ""}">${esc(t.title)}</span>
+        <span><i class="${LANE[t.state]}" style="${bar}"></i></span>
       </button>`;
     }).join("")}<div class="chat-axis tiny quiet"><span></span><span class="row between num"><span>${span / unit}${unit === 1440 ? "d" : "h"}</span><span>now</span></span></div></div>`;
   };
 
   /* One item waiting on the person, wherever it shows: what it is, where and when, and the actions that settle it. */
-  ui.waitMeta = (s, i) => `${esc((s.projects.find((x) => x.id === i.project) || s.org).name)} · ${ui.ago(i.minutesAgo)}`;
+  ui.waitMeta = (s, i, here) => (i.project && i.project === here ? ui.ago(i.minutesAgo) : `${esc((s.projects.find((x) => x.id === i.project) || s.org).name)} · ${ui.ago(i.minutesAgo)}`);
   ui.waitActions = (s, i) => (i.kind === "wallet" ? ui.btn("Top up", "open-top-up", { kind: "primary", size: "sm", icon: "plus" })
     : i.kind === "question" ? ui.btn("Answer", "inbox-answer", { kind: "primary", size: "sm", icon: "chat", data: { id: i.id } })
     : `${ui.btn("Approve", "approve", { kind: "primary", size: "sm", icon: VC.needs(i.approve, i.cents) ? "shield" : "", data: { id: i.id } })}${ui.btn("Refuse", "refuse", { size: "sm", data: { id: i.id } })}`);
   ui.waitDetail = (i) => `${i.spentCents != null ? `<span class="wait-cap">${ui.meter(i.spentCents, i.capCents, "", `${ui.usd(i.spentCents)} spent of the ${ui.usd(i.atCents)} cap, raised to ${ui.usd(i.capCents)}`)}<b style="left:${((i.atCents / i.capCents) * 100).toFixed(1)}%"></b></span>` : ""}<span class="small quiet">${esc(i.detail)}</span>`;
-  ui.waitRow = (s, i) => `<div>${ui.dot(i.kind === "wallet" ? "fail" : "wait", "waiting on you")}
-      <div class="what stack tight"><strong>${esc(i.title)}</strong>${ui.waitDetail(i)}<span class="tiny quiet">${ui.waitMeta(s, i)}</span></div>
+  ui.waitRow = (s, i, here) => `<div>${ui.dot(i.kind === "wallet" ? "fail" : "wait", "waiting on you")}
+      <div class="what stack tight"><strong>${esc(i.title)}</strong>${ui.waitDetail(i)}<span class="tiny quiet">${ui.waitMeta(s, i, here)}</span></div>
       <div class="row right">${ui.waitActions(s, i)}</div></div>`;
 
   /* What a deletion stops at once, then the 30 days it can be restored in and the day it is gone, with what follows that day. */
@@ -3007,7 +3076,7 @@ const VC_DERIVE = (o) => {
       if (of.state !== "review") return here ? "" : `<button type="button" class="card pick row" data-act="open-thread" data-id="${of.id}">${ui.dot(tone(of), of.state)}<span class="grow clip">${esc(of.title)}</span>${ui.icon("arrow", 14)}</button>`;
       const run = s.runs.find((r) => r.thread === of.id);
       const checked = run ? { ok: "checks passed", run: "checks running", fail: "a check failed" }[run.state] || "checks stopped" : "not checked";
-      return `<div class="card stack">${here ? "" : `<strong class="clip">${esc(of.title)}</strong>`}<p class="small">${esc(of.summary)}</p>
+      return `<div class="card stack">${here ? "" : `<strong class="clip">${esc(of.title)}</strong>`}${of.summary ? `<p class="small">${esc(of.summary)}</p>` : ""}
         <div class="row wrap small">${diff(of)}${ui.dot(run ? run.state : "off", checked)}${run ? `<a href="#runs" data-act="repo-run" data-id="${run.id}">Checks</a>` : ""}<a href="#ship" data-act="open-env" data-id="preview-${of.id}">Preview</a></div>
         <div class="row">${ui.mergeOrPull(s, of)}${ui.btn("See the change", "open-change", { size: "sm", data: { id: of.id } })}</div></div>`;
     }
@@ -3021,7 +3090,7 @@ const VC_DERIVE = (o) => {
     if (c.kind === "inbox") {
       const waiting = s.inbox.filter((i) => !i.done && i.project === VC.project().id);
       if (!waiting.length) return `<div class="well row small">${ui.dot("ok", "nothing waiting")}<span>Nothing is waiting on you</span></div>`;
-      return `<section class="card flush list wait-list" aria-label="Waiting on you">${waiting.map((i) => ui.waitRow(s, i)).join("")}</section>`;
+      return `<section class="card flush list wait-list" aria-label="Waiting on you">${waiting.map((i) => ui.waitRow(s, i, VC.project().id)).join("")}</section>`;
     }
     if (c.kind === "export") return s.repo.export ? ui.download(s.repo.export) : "";
     if (c.kind === "run") {
@@ -3042,7 +3111,7 @@ const VC_DERIVE = (o) => {
       const to = VC.account(c.to);
       return `<div class="card stack"><div class="row wrap" role="img" aria-label="The work moved from ${esc(VC.account(c.from).label)} to ${esc(to.label)}; the login stayed">
           ${party(VC.account(c.from), VC.account(c.from).device)}<span class="row tight small quiet">${ui.icon("key", 14)}<span>login stays</span>${ui.icon("arrow")}</span>${party(to, to.where === "box" ? "Cloud box" : "Cloud container")}</div>
-        <div class="row wrap small">${ui.icon("branch", 14)}<span class="mono">${esc(t.branch)}</span>${diff(t)}</div><p class="small quiet">${esc(t.summary)}</p></div>`;
+        <div class="row wrap small">${ui.icon("branch", 14)}<span class="mono">${esc(t.branch)}</span>${diff(t)}</div>${t.summary && t.summary !== STARTED ? `<p class="small quiet">${esc(t.summary)}</p>` : ""}</div>`;
     }
     return "";
   };
@@ -3076,11 +3145,12 @@ const VC_DERIVE = (o) => {
     const a = VC.account(t.account);
     const machine = a.where === "local" && s.bridges.find((b) => b.name === a.device);
     const away = machine && !machine.online;
-    return `<div class="stack"><div class="row between wrap"><div class="row">${back}${t.capPaused ? paused() : ui.dot(tone(t), t.state)}<h2 class="clip">${esc(t.title)}</h2></div>
+    const box = t.container && s.containers.find((c) => c.id === t.container);
+    return `<div class="stack"><div class="row between wrap"><div class="row">${back}${t.capPaused ? paused() : t.state === "working" && away ? ui.dot("wait", "machine asleep") : ui.dot(tone(t), t.state)}<h2 class="clip">${esc(t.title)}</h2></div>
         <div class="row wrap">${t.costCents ? ui.money(t.costCents) : ""}${phone}
           ${t.state === "working" && a.where === "local" ? ui.btn("Continue in the cloud", "handoff", { size: "sm", icon: "cloud", kind: away ? "primary" : "", data: { id: t.id } }) : ""}
           ${open(t) ? ui.btn("Stop", "stop-thread", { size: "sm", icon: "stop", data: { id: t.id } }) : ""}</div></div>
-      <div class="row wrap small quiet">${ui.mark(a.vendor)}<span>${esc(s.vendors[a.vendor].harness)} on ${esc(a.device)}</span>${machine ? `<span class="row tight${away ? " tone-warn" : ""}">${ui.dot(away ? "wait" : "ok", away ? "asleep" : "online")}${away ? `asleep <span class="num" data-tick="asleep-${machine.id}">${ui.ago(machine.lastSeenMin)}</span>` : ""}</span>` : ""}${t.container ? `<a href="#containers" data-go="containers" class="mono">${esc(t.container)}</a>` : ""}<span class="mono">${esc(t.branch)}</span></div>
+      <div class="row wrap small quiet">${ui.mark(a.vendor)}<span class="row tight"><span>${esc(s.vendors[a.vendor].harness)} on ${esc(a.device)}</span>${machine ? `<span class="row tight${away ? " tone-warn" : ""}">${ui.dot(away ? "wait" : "ok", away ? "asleep" : "online")}${away ? `asleep <span class="num" data-tick="asleep-${machine.id}">${ui.ago(machine.lastSeenMin)}</span>` : ""}</span>` : ""}</span>${box ? `<span class="row tight">${ui.dot(...(BOX[box.state] || ["off", box.state]))}<a href="#containers" data-go="containers" class="mono">${esc(box.id)}</a></span>` : ""}<span class="mono">${esc(t.branch)}</span></div>
       ${commands(s, t.id)}</div>`;
   };
 
@@ -3106,7 +3176,7 @@ const VC_DERIVE = (o) => {
       ${STATES.map(([key, label]) => {
         const items = threads.filter((t) => t.state === key);
         if (!items.length) return "";
-        return `<div class="nav"><span class="nav-label">${label}</span>${items.map((t) => `<button type="button" data-act="open-thread" data-id="${t.id}"${at === t.id ? ' aria-current="page"' : ""}>${t.capPaused ? paused() : ui.dot(tone(t), label)}<span class="clip grow">${esc(t.title)}</span>${ui.mark(VC.account(t.account).vendor)}</button>`).join("")}</div>`;
+        return `<div class="nav"><span class="nav-label">${label}</span>${items.map((t) => `<button type="button" data-act="open-thread" data-id="${t.id}"${at === t.id ? ' aria-current="page"' : ""}>${t.capPaused ? paused() : t.state === "working" && asleep(s, VC.account(t.account)) ? ui.dot("wait", "machine asleep") : ui.dot(tone(t), label)}<span class="clip grow">${esc(t.title)}</span>${ui.mark(VC.account(t.account).vendor)}</button>`).join("")}</div>`;
       }).join("")}
     </nav>`;
   };
@@ -3116,9 +3186,9 @@ const VC_DERIVE = (o) => {
     return `<form class="composer" data-submit="send">
       <label class="sr" for="chat-input">Message</label>
       <textarea id="chat-input" data-model="ui.draft" placeholder="${t ? "Steer this thread" : "Say what to build"}">${esc(s.ui.draft)}</textarea>
-      <div class="row between wrap">
-        <div class="row wrap">${ui.seg("ui.buildMode", [["plan", "Plan"], ["build", "Build"]], { label: "Mode" })}
-          <a class="btn ghost sm" href="#agents" data-go="agents" aria-label="Agent: ${esc(a.label)}">${ui.mark(a.vendor)}<span class="clip">${esc(a.label)}</span></a></div>
+      <div class="row between">
+        <div class="row grow">${ui.seg("ui.buildMode", [["plan", "Plan"], ["build", "Build"]], { label: "Mode" })}
+          <a class="btn ghost sm chat-agent" href="#agents" data-go="agents" aria-label="Agent: ${esc(a.label)}">${ui.mark(a.vendor)}<span class="clip">${esc(a.label)}</span></a></div>
         <button type="submit" class="btn primary sm" aria-label="Send">${ui.icon("send", 14)}<span>Send</span></button>
       </div></form>`;
   };
@@ -3212,7 +3282,7 @@ const VC_DERIVE = (o) => {
 
   /* A thread's change passes its check and goes live at its own preview address. */
   const preview = (s, c, p, t) => {
-    if (!c.envs.some((e) => e.id === `preview-${t.id}`)) c.envs.push({ id: `preview-${t.id}`, name: `Preview: ${t.title}`, url: `${t.branch}.${p.id}.preview.vibecloud.example`, state: "ok", version: "rc", deployedMin: 0, by: s.vendors[VC.account(t.account).vendor].harness, expiresDays: 7 });
+    if (!c.envs.some((e) => e.id === `preview-${t.id}`)) c.envs.push({ id: `preview-${t.id}`, name: `Preview: ${t.title}`, url: `${t.branch}.${p.id}.preview.vibecloud.example`, state: "ok", version: nextRc(c), deployedMin: 0, by: s.vendors[VC.account(t.account).vendor].harness });
     Object.assign(p.spine, { runs: ["ok", "last check passed"], ship: p.spine.ship[0] === "off" ? ["ok", "preview live"] : p.spine.ship });
   };
 
@@ -3226,7 +3296,7 @@ const VC_DERIVE = (o) => {
     const check = c.runs.find((r) => r.thread === t.id);
     if (check && check.state !== "ok") return;
     if (t.diff[0] + t.diff[1]) {
-      if (t.summary === STARTED) t.summary = `${t.title}: +${t.diff[0]} −${t.diff[1]}, checks passed.`;
+      if (t.summary === STARTED) t.summary = FIRST_SUMMARY[t.title] || "";
       settle(s, c, p, t, "review");
       preview(s, c, p, t);
       say(c, t.id, { from: "agent", text: "All checks passed.", card: { kind: "review", thread: t.id } });
@@ -3274,6 +3344,7 @@ const VC_DERIVE = (o) => {
     const c = chat(s);
     const t = thread(s, el.dataset.id);
     const from = VC.account(t.account);
+    const p = VC.project();
     const boxed = s.ways.find((w) => w.id === "box").open.includes(from.vendor);
     const to = s.accounts.find((a) => a.vendor === from.vendor && !full(a) && (boxed ? a.where === "box" : inCloud(a)));
     if (!to) { VC.toast(`Add a key for ${s.vendors[from.vendor].name} to continue in the cloud`); VC.go("agents"); return; }
@@ -3281,6 +3352,7 @@ const VC_DERIVE = (o) => {
     const row = c.activity.find((x) => x.thread === t.id && !x.parent);
     if (row) { Object.assign(row, driver(s, t), row.stalled ? { state: "run", detail: "" } : {}); delete row.stalled; }
     say(c, t.id, { from: "agent", card: { kind: "handoff", from: from.id, to: to.id } });
+    sync(p);
     VC.toast(`Continuing on ${to.label}`);
   });
 
@@ -3301,10 +3373,10 @@ const VC_DERIVE = (o) => {
   });
 
   /* An approval is for one action; its outcome is written where the work is. */
-  const close = (s, item, verb = "Approved") => {
+  const close = (s, item, verb = "Approved", channel = "web") => {
     const p = s.projects.find((x) => x.id === item.project);
     item.done = true;
-    s.audit.unshift({ icon: "shield", what: `${verb}: ${item.title}`, by: s.me.name, channel: "web", minutesAgo: 0 });
+    s.audit.unshift({ icon: "shield", what: `${verb}: ${item.title}`, by: s.me.name, channel, minutesAgo: 0 });
     s.ui.dialog = null;
     p.waiting = Math.max(0, p.waiting - 1);
     sync(p);
@@ -3314,8 +3386,8 @@ const VC_DERIVE = (o) => {
   VC.on("approve", (el) => {
     const s = VC.state;
     const item = s.inbox.find((i) => i.id === el.dataset.id);
-    if (VC.ask(item.approve, "approve", { id: item.id, confirmed: el.dataset.confirmed }, item)) return;
-    const p = close(s, item);
+    if (VC.ask(item.approve, "approve", { id: item.id, confirmed: el.dataset.confirmed, channel: el.dataset.channel }, item)) return;
+    const p = close(s, item, "Approved", el.dataset.channel);
     VC.focus(p.id);
     const c = chatOf(s, p.id);
     if (item.kind === "deploy") {
@@ -3337,7 +3409,7 @@ const VC_DERIVE = (o) => {
   VC.on("refuse", (el) => {
     const s = VC.state;
     const item = s.inbox.find((i) => i.id === el.dataset.id);
-    const c = chatOf(s, close(s, item, "Refused").id);
+    const c = chatOf(s, close(s, item, "Refused", el.dataset.channel).id);
     const text = `Refused: ${item.title}`;
     say(c, c.messages[item.thread] ? item.thread : "root", `${text}.`);
     VC.toast(text);
@@ -3365,7 +3437,7 @@ const VC_DERIVE = (o) => {
         return `<div class="card stack tight">
           <div class="row"><button type="button" class="btn ghost sm grow" style="justify-content:flex-start" data-act="open-thread" data-id="${t.id}">${ui.dot(x.state, x.state)}<strong class="clip">${esc(t.title)}</strong></button>${ui.btn("", "stop-activity", { kind: "ghost icon sm", icon: "stop", label: `Stop ${t.title}`, data: { id: x.id } })}</div>
           <div class="row small quiet">${ui.icon("agents", 14)}<span class="grow clip">${esc(x.label)} on ${esc(x.where)}</span><span class="num nowrap" data-tick="secs-${x.id}">${ui.dur(x.secs)}</span>${t.costCents ? ui.money(t.costCents) : ""}</div>
-          ${kids.length ? `<div class="tree"><div class="kids">${kids.map((k) => `<div class="row small">${ui.dot(k.state, k.state)}${ui.icon(k.kind === "subagent" ? "swarm" : "runs", 14)}<span class="stack tight grow"><code class="clip">${esc(k.label)}</code><span class="quiet tiny">${esc([k.where, k.detail].filter(Boolean).join(", "))}</span></span><span class="num quiet nowrap" data-tick="secs-${k.id}">${k.state === "run" ? ui.dur(k.secs) : ""}</span>${cost(k)}${k.state === "run" ? ui.btn("", "stop-activity", { kind: "ghost icon sm", icon: "stop", label: `Stop ${k.label}`, data: { id: k.id } }) : ""}</div>`).join("")}</div></div>` : ""}
+          ${kids.length ? `<div class="tree"><div class="kids">${kids.map((k) => `<div class="row small">${ui.dot(k.state, k.state)}${ui.icon(k.kind === "subagent" ? "swarm" : "runs", 14)}<span class="stack tight grow"><code class="chat-cmd">${esc(k.label)}</code><span class="quiet tiny">${esc([k.where, k.detail].filter(Boolean).join(", "))}</span></span><span class="num quiet nowrap" data-tick="secs-${k.id}">${k.state === "run" ? ui.dur(k.secs) : ""}</span>${cost(k)}${k.state === "run" ? ui.btn("", "stop-activity", { kind: "ghost icon sm", icon: "stop", label: `Stop ${k.label}`, data: { id: k.id } }) : ""}</div>`).join("")}</div></div>` : ""}
         </div>`;
       };
       return `<div class="row between"><span class="quiet">Burning</span><span class="big">${ui.money(burn)}<span class="small quiet"> / hour</span></span></div>
@@ -3413,7 +3485,7 @@ const VC_DERIVE = (o) => {
       const item = (i) => (i.kind === "question" && telegram
         ? `<div class="card stack tight" style="padding:0.625rem"><span class="row tiny quiet">${ui.icon("send", 12)}<span>Telegram</span><span class="right clip">${esc(s.prefs.telegram)}</span></span><strong class="small">${esc(i.title)}</strong><span class="tiny quiet">${esc(i.detail)}</span>
             <div class="row wrap">${options(i).map((o) => ui.btn(o, "answer", { size: "sm", data: { project: i.project, thread: i.thread, text: o } })).join("")}</div></div>`
-        : `<button type="button" class="card pick stack tight" style="padding:0.625rem" data-act="${{ question: "inbox-answer", wallet: "open-top-up" }[i.kind] || "approve"}" data-id="${i.id}"><span class="row tiny quiet">${ui.icon(VC.needs(i.approve, i.cents) ? "shield" : "cloud", 12)}<span>${where(i)}</span><span class="right">${ui.ago(i.minutesAgo)}</span></span><strong class="small">${esc(i.title)}</strong><span class="tiny quiet">${esc(i.detail)}</span></button>`);
+        : `<button type="button" class="card pick stack tight" style="padding:0.625rem" data-act="${{ question: "inbox-answer", wallet: "open-top-up" }[i.kind] || "approve"}" data-id="${i.id}" data-channel="phone"><span class="row tiny quiet">${ui.icon(VC.needs(i.approve, i.cents) ? "shield" : "cloud", 12)}<span>${where(i)}</span><span class="right">${ui.ago(i.minutesAgo)}</span></span><strong class="small">${esc(i.title)}</strong><span class="tiny quiet">${esc(i.detail)}</span></button>`);
       const notice = (n) => `<button type="button" class="card pick stack tight" style="padding:0.625rem" data-act="open-pin" data-project="${n.project}" data-pin="${n.pin}"><span class="row tiny quiet">${ui.icon("comment", 12)}<span>${where(n)}</span><span class="right">${ui.ago(n.minutesAgo)}</span></span><span class="small">${esc(n.title)}</span></button>`;
       return `<div class="split even">
         <div class="phone chat-phone"><div class="phone-body" style="padding:0.75rem;gap:0.5rem">
@@ -3485,18 +3557,19 @@ const VC_DERIVE = (o) => {
     const typed = s.ui.newProject.name.trim();
     if (!repo && !prompt && !typed) { VC.toast("Say what to build first"); return; }
     const agent = s.ui.newProject.start === "agent";
+    const drafting = !!prompt && !agent;
     const name = typed || (repo ? repo.name.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : prompt.split(/\s+/).slice(0, 3).join(" "));
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
     const taken = (x) => [...s.projects, ...s.deleted].some((p) => p.id === x);
     const id = taken(slug) ? `${slug}-${s.projects.length + s.deleted.length + 1}` : slug;
     const p = { id, short: name.split(/\s+/).map((w) => w[0]).join("").toLowerCase().slice(0, 2).padEnd(2, "x"), name, client: s.org.name, org: s.org.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
       running: 0, waiting: 0, spentCents: 0, url: `${id}.vibecloud.example`, targets: ["web"],
-      spine: { chat: ["off", "nothing yet"], prd: ["ok", "in step"], specs: ["ok", "2 rules proved"], design: ["off", "no prototype"], runs: ["ok", "last check passed"], ship: ["ok", "preview live"] } };
+      spine: { chat: ["off", "nothing yet"], prd: drafting ? ["off", "prompt only"] : ["ok", "in step"], specs: drafting ? ["off", "no stories yet"] : ["ok", "all proved"], design: ["off", "no prototype"], runs: ["ok", "last check passed"], ship: ["ok", "preview live"] } };
     s.projects.unshift(p);
-    s.records[id] = VC_FRESH(p, repo ? repo.what : prompt, s.me.name);
+    s.records[id] = VC_FRESH(p, repo ? repo.what : prompt, s.me.name, !drafting);
     if (repo) imported(s, s.records[id], p, repo, from);
     VC.focus(id);
-    if (!repo) VC.charge(s.runs[0].costCents);
+    if (!repo) VC.charge(s.runs[0].costCents, "Checks", s.runs[0].secs);
     Object.assign(s.ui, { newProject: { name: "", prompt: "", start: "browser", from: "prompt", repo: null }, project: id, thread: "root", dialog: null });
     const c = chat(s);
     if (prompt) say(c, "root", { from: "me", text: prompt });
@@ -3721,6 +3794,7 @@ const VC_DERIVE = (o) => {
 .containers-rows > li { display: grid; grid-template-columns: minmax(14rem, 1.2fr) minmax(8rem, 1.3fr) 6.5rem 5rem 8.5rem 5rem 7.5rem; gap: 0.75rem; align-items: center; padding: 0.625rem 1rem; border-top: 1px solid var(--border); min-width: 0; }
 .containers-rows > li:first-child { border-top: 0; }
 .containers-rows > li > * { min-width: 0; }
+.containers-stats { display: contents; }
 .containers-head { font-size: 0.8125rem; color: var(--muted-foreground); }
 .containers-k { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .containers-acts { display: flex; gap: 0.25rem; justify-content: flex-end; }
@@ -3732,8 +3806,7 @@ const VC_DERIVE = (o) => {
   .containers-who { flex: 1 1 8rem; }
   .containers-acts { order: 1; }
   .containers-thread { order: 2; flex: 1 1 100%; }
-  .containers-stat { order: 3; flex: 0 1 auto; min-width: 4.5rem; }
-  .containers-stat:empty { display: none; }
+  .containers-stats { order: 3; flex: 1 1 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem 1rem; }
   .containers-k { position: static; width: auto; height: auto; overflow: visible; clip-path: none; display: block; font-size: 0.75rem; color: var(--muted-foreground); }
 }
 .containers-policy { display: grid; gap: 1.25rem 1.5rem; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
@@ -3802,7 +3875,7 @@ const VC_DERIVE = (o) => {
         <div class="stack tight"><span class="huge">${up.length}</span><span class="small quiet">awake</span></div>
         <div class="stack tight"><span class="huge">${ui.money(burn)}</span><span class="small quiet">${ui.money(provider)} + ${ui.money(burn - provider)} markup an hour</span></div>
       </div>
-      ${up.length ? `<div class="containers-kinds small" role="group" aria-label="Burn per hour by kind of container">${roles.map(([role, value]) => `<span class="clip">${esc(role)}</span>${ui.meter(value, roles[0][1], "", `${role} burn per hour`)}<span class="num nowrap">${perHour(value)}</span>`).join("")}</div>` : `<div class="well row small">${ui.dot("off", "asleep")}<span>Nothing is billed</span></div>`}
+      ${up.length ? `<div class="containers-kinds small" role="group" aria-label="Burn per hour by kind of container">${roles.map(([role, value]) => `<span class="clip">${esc(role)}</span>${ui.meter(value, roles[0][1], "", `${role} burn per hour, ${ui.usd(value, 4)}`)}<span class="num nowrap">${ui.money(value)}</span>`).join("")}</div>` : `<div class="well row small">${ui.dot("off", "asleep")}<span>Nothing is billed</span></div>`}
     </div>`;
   };
 
@@ -3818,10 +3891,10 @@ const VC_DERIVE = (o) => {
     return `<li>
       <div class="containers-who row">${ui.dot(tone, word)}<div class="stack tight"><strong class="mono">${esc(c.id)}</strong><span class="small quiet clip">${esc(c.role)}, ${esc(c.size)}</span></div></div>
       <div class="containers-thread">${t ? `<button type="button" class="containers-link clip" data-act="open-thread" data-id="${t.id}">${esc(t.title)}</button>` : `<span class="quiet">The next thread</span>`}</div>
-      <div class="containers-stat stack tight"><span class="containers-k">Start</span>${ui.meter(c.startSecs, 48, c.start === "cold" ? "warn" : "", `Started from ${c.start} in ${c.startSecs} seconds`)}<span class="small"><span class="num">${c.startSecs}s</span><span class="quiet"> ${esc(c.start)}</span></span></div>
+      <div class="containers-stats"><div class="containers-stat stack tight"><span class="containers-k">Start</span>${ui.meter(c.startSecs, 48, c.start === "cold" ? "warn" : "", `Started from ${c.start} in ${c.startSecs} seconds`)}<span class="small"><span class="num">${c.startSecs}s</span><span class="quiet"> ${esc(c.start)}</span></span></div>
       <div class="containers-stat stack tight"><span class="containers-k">Awake</span><span class="num"${awake(c) ? ` data-tick="billed-${c.id}"` : ""}>${ui.dur(c.billedSecs)}</span></div>
       <div class="containers-stat stack tight">${idle}</div>
-      <div class="containers-stat stack tight"><span class="containers-k">An hour</span><span${c.rate ? "" : ' class="quiet"'}>${perHour(c.rate)}</span></div>
+      <div class="containers-stat stack tight"><span class="containers-k">An hour</span><span${c.rate ? "" : ' class="quiet"'}>${perHour(c.rate)}</span></div></div>
       <div class="containers-acts">${c.state === "ready" ? ui.btn("Sleep", "containers-sleep", { size: "sm", data: { id: c.id } }) : ""}${c.state === "hibernated" ? ui.btn("Wake", "containers-wake", { size: "sm", data: { id: c.id } }) : ""}${ui.btn("", "open-dialog", { kind: "ghost icon", size: "sm", icon: "trash", label: c.state === "busy" ? `${c.id} is busy: delete it after its run` : `Delete ${c.id}`, disabled: c.state === "busy", data: { name: "containers-delete", arg: c.id } })}</div>
     </li>`;
   };
@@ -3971,10 +4044,11 @@ const VC_DERIVE = (o) => {
   VC.css(`
 .design-grid { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr) 21rem; align-items: start; }
 @media (max-width: 64rem) { .design-grid { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 40rem) { .design-wide > .design-frame { width: 46rem; } }
+@media (max-width: 40rem) { .design-wide > .design-frame { width: 46rem; } .design-wide { mask-image: linear-gradient(to right, #000 85%, transparent); } }
 .design-frame { container-type: inline-size; aspect-ratio: 16 / 10; border: 1px solid var(--border); }
 .design-frame .pin { padding: 0; cursor: pointer; z-index: 1; }
-.design-changed { position: absolute; width: 24%; height: 18%; transform: translate(-50%, -50%); border: 2px dashed var(--ok); border-radius: 0.5rem; background: color-mix(in oklch, var(--ok) 10%, transparent); pointer-events: none; }
+.design-changed { outline: 0.15em dashed var(--ok); outline-offset: 0.25em; background: color-mix(in oklch, var(--ok) 10%, var(--card)); }
+i.design-changed { position: absolute; width: 24%; height: 18%; transform: translate(-50%, -50%); outline-offset: 0; border-radius: 0.5rem; background: color-mix(in oklch, var(--ok) 10%, transparent); pointer-events: none; }
 .design-frame .pin[aria-current="true"] { outline: 2px solid var(--foreground); outline-offset: 2px; }
 .design-n { position: static; margin: 0; box-shadow: none; flex: none; display: inline-block; }
 .design-thumbs { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
@@ -4059,9 +4133,12 @@ const VC_DERIVE = (o) => {
   ];
   const DEPARTURES = [["08:00", "Petrel", "B-02"], ["11:00", "Marlin", "A-01"], ["12:00", "Saltwind", "C-09"]];
   const tide = (hour) => 1.4 + Math.cos(((hour - 10.7) / 12.42) * 2 * Math.PI);
+  const clock = (hour) => `${String(Math.floor(hour) % 24).padStart(2, "0")}:${String(Math.round((hour % 1) * 60)).padStart(2, "0")}`;
+  const highWater = (hour) => clock(10.7 + Math.ceil((hour - 10.7) / 12.42) * 12.42);
   const em = (name, size) => ui.icon(name).replace(/width="\d+" height="\d+"/, `width="${size}em" height="${size}em"`);
 
-  const calendar = (rows, days, word, deposits) => `<div class="design-hm-panel g"><b>${word} calendar</b>
+  const changed = (hit) => (hit ? " design-changed" : "");
+  const calendar = (rows, days, word, deposits, hit) => `<div class="design-hm-panel g${changed(hit)}"><b>${word} calendar</b>
     <div class="design-hm-cal" style="grid-template-columns:3.6em repeat(${days},1fr);grid-template-rows:auto repeat(${rows},1fr)">
       <i class="today" style="grid-column:3;grid-row:1/-1"></i>
       ${Array.from({ length: days }, (_, d) => `<span class="day" style="grid-column:${d + 2};grid-row:1">${dayOf(d)}</span>`).join("")}
@@ -4069,8 +4146,8 @@ const VC_DERIVE = (o) => {
       ${STAYS.filter(([r, a]) => r < rows && a < days).map(([r, a, n, boat, paid]) => `<span class="stay${deposits && !paid ? " due" : ""}" style="grid-row:${r + 2};grid-column:${a + 2}/span ${Math.min(n, days - a)}">${boat}</span>`).join("")}
     </div></div>`;
 
-  const arrive = (list) => `<div class="design-hm-panel"><b>Arrivals</b><div class="design-hm-list">${list.map(([hour, at, boat, feet, berth, , paid]) =>
-    `<div><span class="n q">${at}</span><span class="g"><b>${boat}</b> <span class="q">${feet} ft</span></span><span class="n">${berth}</span><span class="n q">${tide(hour).toFixed(1)} m</span><i class="design-hm-dep${paid ? "" : " due"}"></i></div>`).join("")}</div></div>`;
+  const arrive = (list, tides, hit) => `<div class="design-hm-panel${changed(hit)}"><b>Arrivals</b><div class="design-hm-list">${list.map(([hour, at, boat, feet, berth, , paid]) =>
+    `<div><span class="n q">${at}</span><span class="g"><b>${boat}</b> <span class="q">${feet} ft</span></span><span class="n">${berth}</span><span class="n q">${tide(hour).toFixed(1)} m</span>${tides ? `<span class="n q">HW ${highWater(hour)}</span>` : ""}<i class="design-hm-dep${paid ? "" : " due"}"></i></div>`).join("")}</div></div>`;
 
   const depart = `<div class="design-hm-panel"><b>Departures</b><div class="design-hm-list">${DEPARTURES.map(([at, boat, berth]) =>
     `<div><span class="n q">${at}</span><b class="g">${boat}</b><span class="n">${berth}</span></div>`).join("")}</div></div>`;
@@ -4093,19 +4170,23 @@ const VC_DERIVE = (o) => {
     <span class="design-hm-stat"><b>${ARRIVALS.length}</b><span class="q">arrivals</span></span><span class="design-hm-stat"><b>${DEPARTURES.length}</b><span class="q">departures</span></span><span class="design-hm-stat"><b>${ARRIVALS.filter((a) => !a[6]).length}</b><span class="q">unpaid</span></span>
     <span class="design-hm-btn">${em("doc", 1.1)}Print</span></div>`;
 
-  /* Harbor Booking's own screen, drawn to scale inside a canvas. Each version shows what had been built by then, and what its fixed comments asked for. */
-  const harbor = (version, overlay = "") => {
+  /* Harbor Booking's own screen, drawn to scale inside a canvas. Each version shows what had been built by then and what its fixed comments asked for, the panel a comment changed marked in the version that changed it. */
+  const PANEL = { 1: "arrivals", 2: "calendar", 4: "arrivals" };
+  const harbor = (version, fixed, overlay) => {
     const fixes = VC.state.design.versions.filter((v) => v.n <= version).flatMap((v) => v.fixes);
+    const hit = (panel) => fixed.some((c) => PANEL[c.n] === panel);
     const word = fixes.includes(2) ? "Slip" : "Berth";
     const arrivals = fixes.includes(1) ? [...ARRIVALS].sort((a, b) => a[6] - b[6]) : ARRIVALS;
+    const list = arrive(arrivals, fixes.includes(4), hit("arrivals"));
+    const cal = (rows, days, deposits) => calendar(rows, days, word, deposits, hit("calendar"));
     const two = (left, right, columns = "1fr 1fr") => `<div class="design-hm-cols" style="grid-template-columns:${columns}">${left}${right}</div>`;
     const body = version >= 4
-      ? `${head}${two(`<div class="design-hm-col">${arrive(arrivals)}${depart}</div>`, `<div class="design-hm-col">${calendar(6, 7, word, true)}<div class="design-hm-row">${tidePanel}${printPanel}</div></div>`)}`
+      ? `${head}${two(`<div class="design-hm-col">${list}${depart}</div>`, `<div class="design-hm-col">${cal(6, 7, true)}<div class="design-hm-row">${tidePanel}${printPanel}</div></div>`)}`
       : version === 3
-        ? two(`<div class="design-hm-col">${arrive(arrivals)}${deposits}</div>`, `<div class="design-hm-col">${calendar(6, 7, word, true)}<div class="design-hm-row">${tidePanel}</div></div>`)
+        ? two(`<div class="design-hm-col">${list}${deposits}</div>`, `<div class="design-hm-col">${cal(6, 7, true)}<div class="design-hm-row">${tidePanel}</div></div>`)
         : version === 2
-          ? two(calendar(10, 10, word, true), deposits, "2.6fr 1fr")
-          : calendar(10, 14, word, false);
+          ? two(cal(10, 10, true), deposits, "2.6fr 1fr")
+          : cal(10, 14, false);
     return `<div class="canvas design-frame"><div class="design-hm" role="img" aria-label="Harbor Booking prototype, version ${version}">
       <div class="design-hm-bar">${em("ship", 1.3)}<b>Harbor Booking</b><b>Today</b><span class="q">Calendar</span><span class="q">Boaters</span><span class="q" style="margin-left:auto">Port of Astoria</span></div>
       <div class="design-hm-body">${body}</div></div>${overlay}</div>`;
@@ -4144,10 +4225,12 @@ const VC_DERIVE = (o) => {
       <div class="design-hm-bar">${em("receipt", 1.3)}<b>Ledgerline</b><b>Invoices</b><span class="q">Boaters</span><span class="q">Statements</span><span class="q" style="margin-left:auto">Tidewater</span></div>
       <div class="design-hm-body">${head}<div class="design-hm-cols" style="grid-template-columns:${cols}">${invoices}${refunds ? `<div class="design-hm-col">${paid}${back}</div>` : ""}${pdf ? statement : ""}</div></div></div>${overlay}</div>`;
   };
-  /* Each version marks where it changed what a comment asked for. */
+  /* Each version marks where it changed what a comment asked for: the panel it changed on Harbor Booking's screen, else the place the comment was pinned. */
   VC.mock = (s, version, pinned = "") => {
-    const overlay = `${s.design.comments.filter((c) => c.fixedIn === version).map((c) => `<i class="design-changed" style="left:${c.x}%;top:${c.y}%" title="Changed for comment ${c.n}"></i>`).join("")}${pinned}`;
-    return s.design.canvas === "harbor" ? harbor(version, overlay) : s.design.canvas === "ledgerline" ? ledger(version, overlay) : sketch(s, version, overlay);
+    const fixed = s.design.comments.filter((c) => c.fixedIn === version);
+    const at = (list) => `${list.map((c) => `<i class="design-changed" style="left:${c.x}%;top:${c.y}%" title="Changed for comment ${c.n}"></i>`).join("")}${pinned}`;
+    if (s.design.canvas === "harbor") return harbor(version, fixed, at(fixed.filter((c) => !PANEL[c.n])));
+    return s.design.canvas === "ledgerline" ? ledger(version, at(fixed)) : sketch(s, version, at(fixed));
   };
 
   const STATE = { approved: ["ok", "Approved", "check"], changes: ["wait", "Changes wanted", "undo"], open: ["wait", "Comments open", "comment"], none: ["off", "No verdict yet", ""] };
@@ -4427,13 +4510,17 @@ const VC_DERIVE = (o) => {
 .prd-inline .prd-panel { border: 0; padding: 0; background: none; }
 .prd-side { position: sticky; top: 0; }
 .dot.behind { background: none; box-shadow: inset 0 0 0 1.5px var(--warn); }
-.prd-map { display: grid; grid-template-columns: minmax(0, 1fr) 3rem minmax(0, 1fr); }
+.prd-map { display: grid; grid-template-columns: minmax(0, max-content) 3rem minmax(0, 1fr); }
 .prd-map svg { width: 100%; }
 .prd-map button { display: flex; align-items: center; gap: 0.375rem; width: 100%; height: 1.75rem; min-width: 0; padding: 0 0.375rem; border: 0; border-radius: 4px; background: none; font-size: 0.8125rem; text-align: left; }
 .prd-map button:hover { background: var(--muted); }
 .prd-map button[aria-current="true"] { background: var(--accent); font-weight: 500; }
 .prd-map .from button { text-align: right; }
 .prd-map .dot.blank { visibility: hidden; }
+@media (max-width: 40rem) {
+  .prd-map button { font-size: 0.75rem; line-height: 1.1; }
+  .prd-map .clip { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+}
 @media (max-width: 60rem) {
   .prd-side { position: static; order: -1; }
   .prd-side > .prd-panel { display: none; }
@@ -4600,7 +4687,7 @@ const VC_DERIVE = (o) => {
   const sentences = (text) => (text.match(/[^.?!]+[.?!]?/g) || []).map((x) => x.trim().replace(/[.?!]$/, "")).filter(Boolean);
   const write = (s, sec) => {
     const first = sentences(sec.body)[0] || sec.title;
-    const { diagram, ...story } = structuredClone(s.storyDrafts[sec.id] || { title: sec.title, as: "", rules: [{ title: first, kind: "always", state: "ok", quint: "" }] });
+    const { diagram, ...story } = structuredClone(s.storyDrafts[sec.id] || { title: sec.title, as: "", rules: [{ title: first, kind: kindOf(first), state: "ok", quint: quintOf({ rules: s.specs.flatMap((f) => f.stories.flatMap((x) => x.rules)) }, first, kindOf(first)) }] });
     let spec = s.specs.find((f) => f.id === sec.id);
     if (!spec) { spec = { id: sec.id, path: `spec/${sec.id}/index.md`, title: sec.title, prd: [sec.id], stories: [], diagram }; s.specs.push(spec); }
     spec.stories.push(story);
@@ -4608,27 +4695,45 @@ const VC_DERIVE = (o) => {
     sec.sync = "prd";
     return `Story written: ${story.title}, ${ui.plural(story.rules.length, "rule")}.`;
   };
-  /* A section ahead of its spec gives its first story a rule for the sentence the edit added, checked by the thread's run. */
+  const STOP = new Set(["a", "an", "the", "and", "or", "of", "to", "by", "it", "is", "be", "can", "when", "its", "on", "in", "at", "for", "with", "as", "i", "so", "that", "my", "want"]);
+  const wordsOf = (text) => new Set((text.toLowerCase().match(/[a-z]+/g) || []).filter((w) => !STOP.has(w)));
+  const shared = (a, text) => [...wordsOf(text)].filter((w) => a.has(w)).length;
+  const camel = (words) => words.map((w) => w[0].toUpperCase() + w.slice(1)).join("");
+  /* A new rule's model: its name from the sentence, over what the story's other rules range over. */
+  const kindOf = (title) => (/\bcan\b/i.test(title) ? "sometimes" : "always");
+  const quintOf = (story, title, kind) => {
+    const [, v = "m", type = "Marina"] = ((story.rules.find((r) => r.kind === "always" && r.quint) || story.rules.find((r) => r.quint) || {}).quint || "").match(/\((\w+): (\w+)/) || [];
+    const name = camel([...wordsOf(title)].slice(0, 3)) || "Rule";
+    return `pure def ${kind}${name}(${v}: ${type}): bool =\n  ${name[0].toLowerCase()}${name.slice(1)}(${v})`;
+  };
+  /* A section ahead of its spec gives a rule for the sentence the edit added to the linked story it is most about, checked by the thread's run: the section's drafted rule that sentence is about, else the sentence itself. */
   const rewrite = (s, sec) => {
     const said = sentences(sec.was || "");
-    const title = sentences(sec.body).find((x) => !said.includes(x)) || sentences(sec.body).pop() || sec.title;
-    const { story } = linked(s, sec)[0] || {};
-    delete sec.was;
+    const added = sentences(sec.body).find((x) => !said.includes(x)) || sentences(sec.body).pop() || sec.title;
+    const draft = (sec.drafts || []).find((d) => shared(wordsOf(d.title), added) * 2 > wordsOf(d.title).size);
+    const { title, kind } = draft || { title: added, kind: kindOf(added) };
+    const mine = wordsOf(added);
+    const score = ({ story }) => shared(mine, [story.title, story.as, ...story.rules.map((r) => r.title)].join(" ")) + shared(mine, story.title);
+    const { story } = linked(s, sec).reduce((best, x) => (!best || score(x) > score(best) ? x : best), null) || {};
     if (!story) return "Rules rewritten to match the PRD.";
-    if (!story.rules.some((r) => r.title === title)) story.rules.push({ title, kind: "always", state: "run", quint: "" });
+    if (!story.rules.some((r) => r.title === title)) story.rules.push({ title, kind, state: "run", quint: quintOf(story, title, kind) });
     return `Rule added to ${story.title}: ${title}.`;
   };
+  /* The spec edit is written once, when the thread first hands in; it waits there until its check has passed. */
   const handIn = (s, t) => {
     const sec = s.prd.find((x) => x.id === t.prd);
-    if (sec) t.summary = sec.stories.length ? rewrite(s, sec) : write(s, sec);
-    t.diff = [24, 6];
+    if (sec && !t.prdWritten) {
+      t.prdWritten = true;
+      t.summary = sec.stories.length ? rewrite(s, sec) : write(s, sec);
+      t.diff = [24, 6];
+    }
     VC.act("hand-in", { project: s.here, id: t.id });
   };
   const reconcile = (s) => {
     const done = s.threads.filter((t) => t.prd && merged(t));
     done.forEach((t) => {
       const sec = s.prd.find((x) => x.id === t.prd);
-      if (sec) sec.sync = "ok";
+      if (sec) { sec.sync = "ok"; delete sec.was; }
       delete t.prd;
     });
     if (done.length) restep(s);
@@ -4814,7 +4919,7 @@ const VC_DERIVE = (o) => {
 
   const approve = (s) => {
     const a = s.prefs.approve;
-    const choice = (x) => `<div class="seg" role="group" aria-label="${esc(x.label)}">
+    const choice = (x) => a[x.id] === "always" ? `<span class="row tight quiet">${ui.icon("key", 14)}Always asks</span>` : `<div class="seg" role="group" aria-label="${esc(x.label)}">
         <button type="button" data-act="set" data-path="prefs.approve.${x.id}" data-value="ask" aria-pressed="${a[x.id] === "ask"}">${ui.icon("key", 14)}Ask</button>
         <button type="button" data-act="set" data-path="prefs.approve.${x.id}" data-value="auto" aria-pressed="${a[x.id] === "auto"}">Go ahead</button></div>`;
     return `<div class="stack" style="gap:1rem">
@@ -5036,8 +5141,7 @@ const VC_DERIVE = (o) => {
 .pricing-receipt .line > .pricing-provider { margin-left: auto; white-space: nowrap; }
 .pricing-receipt .line > .pricing-provider + * { margin-left: 0; min-width: 3.75rem; text-align: right; }
 .pricing-receipt .rule { border-top: 1px dashed var(--input); padding-top: 0.75rem; }
-.bar > .pricing-free { background: none; }
-.swatch.pricing-free { box-shadow: inset 0 0 0 1.5px var(--input); }
+.pricing-free { background: var(--card); box-shadow: inset 0 0 0 1.5px var(--input); }
 .pricing-table th[colspan] { padding-top: 1rem; color: var(--foreground); font-weight: 600; }
 @media (max-width: 40rem) {
   .pricing-presets > .card { padding: 0.5rem; }
@@ -5074,9 +5178,10 @@ const VC_DERIVE = (o) => {
       const line = lines.find((l) => l.name === name) || lines[lines.push({ item, name, fixed: u.fixed || once, cents: listed(s, item), qty: 0 }) - 1];
       line.qty += qty;
     }));
-    lines.forEach((l) => { l.total = l.qty * l.cents; });
+    const { rate } = terms(s);
+    lines.forEach((l) => { l.total = l.qty * l.cents; l.pay = l.total * (1 + rate); });
     const provider = Math.round(lines.reduce((n, l) => n + l.total, 0));
-    const bill = VC.applyKey(s.billing.key, { plan: s.billing.planCents, provider, markup: Math.round(provider * s.billing.markup), included: s.billing.planIncludedCents });
+    const bill = VC.applyKey(s.billing.key, { plan: s.billing.planCents, provider, markup: provider * s.billing.markup, included: s.billing.planIncludedCents });
     return { lines, provider, markup: bill.markup, usage: provider + bill.markup, free: bill.allowance + bill.included, planCents: bill.plan, total: bill.total };
   };
 
@@ -5129,19 +5234,20 @@ const VC_DERIVE = (o) => {
     const q = quote(s, s.ui.calc);
     const t = terms(s);
     const paid = q.usage ? (q.usage - q.free) / q.usage : 0;
-    const line = (l) => `<div class="line small"><span class="clip">${esc(l.name)}</span><span class="quiet nowrap">${l.qty.toLocaleString("en-US", { maximumSignificantDigits: 3 })} × ${price(l.cents)}</span><span class="quiet pricing-provider">${ui.money(l.total)}</span>${ui.money(l.total * (1 + t.rate))}</div>`;
+    const covered = q.usage > 0 && q.free >= q.usage;
+    const line = (l) => `<div class="line small"><span class="clip">${esc(l.name)}</span><span class="quiet nowrap">${l.qty.toLocaleString("en-US", { maximumSignificantDigits: 3 })} × ${price(l.cents)}</span><span class="quiet pricing-provider">${ui.money(Math.round(l.total))}</span>${ui.money(Math.round(l.pay))}</div>`;
     const usage = q.lines.filter((l) => !l.fixed);
     const fixed = q.lines.filter((l) => l.fixed);
     return `<div class="row between base"><span class="quiet">This month</span><span class="huge">${ui.money(q.total)}</span></div>
-      ${ui.bar([{ value: q.provider * paid, tone: "s1", label: "Provider price" }, { value: q.markup * paid, tone: "s2", label: "Markup" }, { value: q.planCents, tone: "s5", label: "Plan" }, { value: q.free, tone: "pricing-free", label: "Included usage" }], "What you pay: provider price, markup and plan fee, with the included usage left empty")}
+      ${ui.bar([{ value: q.provider * paid, tone: "s1", label: "Provider price" }, { value: q.markup * paid, tone: "s2", label: "Markup" }, { value: q.free, tone: "pricing-free", label: "Included usage" }, { value: q.planCents, tone: "s5", label: "Plan" }], "What you pay: provider price, markup and plan fee, with the included usage outlined")}
       ${q.lines.length ? `<div class="line tiny quiet"><span class="pricing-provider">Provider</span><span>You pay</span></div>` : ""}
       ${usage.length ? `<div class="stack tight">${usage.map(line).join("")}</div>` : ""}
       ${fixed.length ? `<div class="stack tight"><span class="tiny quiet">Every month, used or not</span>${fixed.map(line).join("")}</div>` : ""}
       <div class="stack tight rule">
-        <div class="line"><span class="swatch s1"></span><span>Provider price</span>${ui.money(q.provider)}</div>
-        <div class="line"><span class="swatch s2"></span><span>Markup ${was(pct(s.billing.markup), pct(t.rate))}</span>${ui.money(q.markup)}</div>
+        ${covered ? "" : `<div class="line"><span class="swatch s1"></span><span>Provider price</span>${ui.money(q.provider)}</div>
+        <div class="line"><span class="swatch s2"></span><span>Markup ${was(pct(s.billing.markup), pct(t.rate))}</span>${ui.money(q.markup)}</div>`}
+        <div class="line"><span class="swatch pricing-free"></span><span>${t.key && t.key.kind === "unlimited" ? `${esc(t.key.label)} allowance` : "Included usage"}</span>${covered ? `<span><span class="quiet">covers </span>${ui.money(q.usage)}</span>` : ui.money(-q.free)}</div>
         <div class="line"><span class="swatch s5"></span><span>Builder plan</span><span>${was(ui.money(s.billing.planCents), ui.money(q.planCents))}</span></div>
-        <div class="line"><span class="swatch pricing-free"></span><span>${t.key && t.key.kind === "unlimited" ? `${esc(t.key.label)} allowance` : "Included usage"}</span>${ui.money(-q.free)}</div>
       </div>
       <div class="rule">${ui.deal.field(s, "pricing-key")}</div>`;
   };
@@ -5259,7 +5365,8 @@ const VC_DERIVE = (o) => {
 .repo-delta > i + i { background: var(--destructive); }
 .repo-track { flex: none; width: 6rem; }
 .repo-steps .step { min-width: 4.25rem; flex: 1 0 0; }
-@media (max-width: 40rem) { .repo-steps .step { min-width: 0; padding-right: 0; } .repo-steps .step > span { display: none; } }
+.repo-sum { display: none; }
+@media (max-width: 40rem) { .repo-steps .step { min-width: 0; padding-right: 0; } .repo-steps .step > span { display: none; } .repo-sum { display: inline; } }
 .repo-path { display: flex; }
 .repo-diff { display: grid; border-radius: 0; padding-inline: 0; }
 .repo-diff > span { padding-inline: 1rem; }
@@ -5345,7 +5452,7 @@ const VC_DERIVE = (o) => {
     return `<div class="card stack">
       ${run ? `<div class="steps repo-steps" role="img" aria-label="Checks: ${run.stages.map((st) => `${STAGES[st[0]]} ${st[1]}`).join(", ")}">${run.stages.map(([name, tone, secs, detail]) => `<div class="step ${tone}" title="${esc(detail)}"><span class="small clip">${STAGES[name]}</span><span class="tiny quiet num">${secs ? ui.dur(secs) : "&nbsp;"}</span></div>`).join("")}</div>` : ""}
       ${at ? `<p class="small ${at[1] === "fail" ? "tone-fail" : "tone-brand"}"><strong>${STAGES[at[0]]}</strong> ${esc(at[3])}</p>` : ""}
-      <div class="row wrap small">${run ? `<a href="#runs" data-act="repo-run" data-id="${run.id}" class="mono">${run.id}</a>${s.repo.mirror.on ? `<span class="quiet">reported to pull request #${pull(s, t).n}</span>` : ""}` : ""}
+      <div class="row wrap small">${run ? `<span class="repo-sum num">${run.stages.filter((st) => st[1] === "ok").length} of ${run.stages.length} passed · ${ui.dur(run.secs)}</span><a href="#runs" data-act="repo-run" data-id="${run.id}" class="mono">${run.id}</a>${s.repo.mirror.on ? `<span class="quiet">reported to pull request #${pull(s, t).n}</span>` : ""}` : ""}
         ${env ? `<a href="#ship" data-act="open-env" data-id="${env.id}" class="row tight right clip">${ui.icon("globe", 14)}<span class="clip">${esc(env.url)}</span></a>` : ""}</div>
     </div>`;
   };
@@ -5437,7 +5544,9 @@ const VC_DERIVE = (o) => {
 
   VC.screen("repo", {
     shell: "project", title: "Repository",
-    render: (s) => `<div class="page"><div>${ui.seg("ui.repoTab", TABS, { label: "Repository" })}</div>
+    render: (s) => `<div class="page">
+      <h1>Repository</h1>
+      <div>${ui.seg("ui.repoTab", TABS, { label: "Repository" })}</div>
       ${{ changes: changesTab, files: filesTab, history: historyTab, yours: yoursTab }[s.ui.repoTab](s)}</div>`,
   });
 
@@ -5718,7 +5827,7 @@ button.runs-step:hover { background: var(--muted); }
       <span class="row"><strong class="clip">${esc(r.title)}</strong><span class="mono small quiet nowrap">${r.id}</span></span>
       <span class="runs-meta">${strip(r)}<span class="num small" data-tick="run-secs-${r.id}">${ui.dur(r.secs)}</span>
         <span class="runs-cache" title="From cache">${ui.icon("cache", 14)}${ui.meter(r.cacheHit, 1, "", "From cache")}<span class="num small">${Math.round(r.cacheHit * 100)}%</span></span></span>
-      ${ui.money(r.costCents, { precise: true })}
+      <span class="money" data-tick="run-cost-${r.id}">${ui.usd(r.costCents, 4)}</span>
     </button>`;
   };
 
@@ -5828,7 +5937,7 @@ button.runs-step:hover { background: var(--muted); }
   };
 
   const sessionTone = (d) => ({ run: ["run", "running"], ok: ["ok", "recorded"], wait: ["wait", "queued"] }[d.state] || ["off", d.secs ? "ended" : "off"]);
-  const idle = (d) => `${ui.meter(IDLE_LIMIT - d.idleSecs, IDLE_LIMIT, "", "Time left before an idle session ends")}<span class="num nowrap">${ui.dur(IDLE_LIMIT - d.idleSecs)}</span>`;
+  const idle = (d) => `${ui.meter(IDLE_LIMIT - d.idleSecs, IDLE_LIMIT, "", "Time left before an idle session ends")}<span class="nowrap">Ends if idle in <span class="num">${ui.dur(IDLE_LIMIT - d.idleSecs)}</span></span>`;
   const sessionCost = (d) => ui.money(d.costCents, { precise: d.state === "run" });
 
   const session = (s, d) => {
@@ -5846,7 +5955,7 @@ button.runs-step:hover { background: var(--muted); }
           <span class="big grow" data-tick="dev-secs-${d.id}">${ui.dur(d.secs)}</span>
           <div class="stack tight grow"><span class="big" data-tick="dev-cost-${d.id}">${sessionCost(d)}</span><span class="small quiet">${ui.money(rate.provider, { precise: rate.precise })} + ${Math.round(VC_MARKUP * 100)}% / ${rate.unit}</span></div>
         </div>
-        ${live ? `<div class="row small quiet" title="Ends when idle">${ui.icon("pause", 14)}<span class="row grow" data-tick="dev-idle-${d.id}">${idle(d)}</span></div>` : ""}
+        ${live ? `<div class="row small quiet">${ui.icon("pause", 14)}<span class="row grow" data-tick="dev-idle-${d.id}">${idle(d)}</span></div>` : ""}
         ${d.steps.length ? `<ol class="stack tight" aria-label="Recorded steps">${d.steps.map((text, i) => {
           const done = i < d.step;
           const mark = `<span class="runs-mark">${done ? `<span class="tone-ok" role="img" aria-label="done">${ui.icon("check", 14)}</span>` : live && i === d.step ? ui.dot("run", "now") : ui.dot("off", "to do")}</span>`;
@@ -5962,7 +6071,9 @@ button.runs-step:hover { background: var(--muted); }
       const stage = r.stages[i];
       r.secs += 1;
       stage[2] += 1;
+      r.costCents = cost(r);
       VC.setText(`run-secs-${r.id}`, ui.dur(r.secs));
+      VC.setText(`run-cost-${r.id}`, ui.usd(r.costCents, 4));
       VC.setText(`stage-secs-${r.id}`, ui.dur(stage[2]));
       document.querySelectorAll(`[data-bar="${r.id}"]`).forEach((bar) => { bar.style.width = `${Math.min(100, (stage[2] / scale(r)) * 100).toFixed(1)}%`; });
       const p = r.plan && r.plan[i];
@@ -5985,7 +6096,7 @@ button.runs-step:hover { background: var(--muted); }
       d.costCents += cents;
       const t = s.threads.find((x) => x.id === d.thread);
       if (t) t.costCents += cents;
-      VC.charge(cents);
+      VC.charge(cents, "Devices", 1);
       VC.setText(`dev-secs-${d.id}`, ui.dur(d.secs));
       VC.setText(`dev-cost-${d.id}`, sessionCost(d));
       VC.setText(`dev-idle-${d.id}`, idle(d));
@@ -6022,6 +6133,7 @@ button.runs-step:hover { background: var(--muted); }
 .list > .ship-ver { flex-wrap: wrap; }
 .ship-ver > .grow { flex-basis: 9rem; }
 .ship-steps .step { flex: 1 1 0; min-width: 0; }
+@media (max-width: 30rem) { .ship-steps { flex-wrap: wrap; row-gap: 0.75rem; } .ship-steps .step { flex: 1 0 30%; } .ship-steps .step > strong { white-space: nowrap; } }
 .ship-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem; }
 .ship-form.secret { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .ship-targets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr)); gap: 0.75rem; }
@@ -6046,8 +6158,8 @@ button.runs-step:hover { background: var(--muted); }
   const TARGETS = {
     web: { test: "browser", phases: [["Bundle", 3], ["Upload", 2]], done: "Ready to deploy", track: "Production", status: () => "Live" },
     pwa: { test: "browser", phases: [["Bundle", 3], ["Upload", 2]], done: "Ready to deploy", track: "Home screen", status: () => "Live" },
-    ios: { test: "ios", where: "mac-1", phases: [["Archive", 5], ["Sign", 3], ["Upload", 3]], done: "In TestFlight, 6 testers", track: "TestFlight", store: "App Store", status: (n) => `Build ${n} in TestFlight` },
-    android: { test: "android", box: "Android build", phases: [["Bundle", 4], ["Sign", 2], ["Upload", 3]], done: "Internal track, 4 testers", track: "Internal track", store: "Google Play", status: (n) => `Build ${n} on the internal track` },
+    ios: { test: "ios", where: "mac-1", phases: [["Archive", 5], ["Sign", 3], ["Upload", 3]], done: "In TestFlight", track: "TestFlight", store: "App Store", status: (n) => `Build ${n} in TestFlight` },
+    android: { test: "android", box: "Android build", phases: [["Bundle", 4], ["Sign", 2], ["Upload", 3]], done: "On the internal track", track: "Internal track", store: "Google Play", status: (n) => `Build ${n} on the internal track` },
     macos: { test: "desktop", where: "mac-1", phases: [["Compile", 4], ["Sign", 2], ["Notarize", 4]], done: "Notarized .dmg", track: "Download", status: (n) => `Build ${n} notarized` },
     windows: { test: "desktop", where: "win-1", phases: [["Compile", 4], ["Sign", 2], ["Package", 3]], done: ".exe installer", track: "Download", status: (n) => `Build ${n} packaged` },
   };
@@ -6075,7 +6187,7 @@ button.runs-step:hover { background: var(--muted); }
   const COPY_SECS = 4;
   const when = (minutesAgo) => new Date(NOW - minutesAgo * 60000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-  Object.assign(VC_SEED.ui, { shipDomain: "", shipSecret: { name: "", value: "", env: "Production" }, shipRolledBack: false, shipDbAt: SPAN - 1502 });
+  Object.assign(VC_SEED.ui, { shipDomain: "", shipSecret: { name: "", value: "", env: "Production" }, shipRolledBack: false });
   const kindOf = (t) => (t.id === "pwa" ? "web" : t.id);
   const buildsOf = (s, t) => s.builds.filter((b) => b.target === kindOf(t));
   const undone = (t) => t.needs.find((n) => !n[1]);
@@ -6083,8 +6195,12 @@ button.runs-step:hover { background: var(--muted); }
   const production = (s) => s.envs.find((e) => e.id === "production");
   /* Where a target builds: its own runner, else the project's container of that kind, else its first. */
   const whereOf = (s, m) => m.where || (s.containers.find((c) => c.role === m.box) || s.containers[0] || { id: VC.boxId(s) }).id;
-  const rateOf = (s, where) => s.rates[/^win/.test(where) ? "Windows, 4 cores" : /^mac/.test(where) ? "M4, 8 cores" : (s.containers.find((c) => c.id === where) || { size: "8 vCPU, 16 GB" }).size] / 3600;
+  const rateOf = (s, where) => VC_BUILD_RATE(where, s.containers);
   const steps = (label, list) => `<ol class="steps ship-steps" aria-label="${label}">${list.map(([name, state, note]) => `<li class="step ${state}"><strong class="small">${esc(name)}<span class="sr">, ${STEP[state]}</span></strong><span class="tiny quiet clip">${esc(note)}</span></li>`).join("")}</ol>`;
+  const held = () => !!VC.project().capPaused;
+  const raise = (s) => { const l = VC.limit(s, VC.project()); return ui.btn(l.label, l.act, { kind: "primary", size: "sm", data: l.data }); };
+  const stepOf = (b) => (b.held ? "Paused at the cap" : b.step);
+  const statusOf = (s, t) => (buildsOf(s, t).some((b) => b.held && b.state === "run") ? ["wait", "Paused at the cap"] : [t.state, t.status]);
   const daysAgo = (s, back) => {
     const day = new Date(`${s.billing.month} ${s.billing.day}, 2026`);
     day.setDate(day.getDate() - back);
@@ -6105,10 +6221,13 @@ button.runs-step:hover { background: var(--muted); }
       : ui.btn("Deploy to production", "ship-deploy", { kind: "primary", size, icon: VC.needs("production") ? "shield" : "", data: { id: e.id } });
   };
 
+  const pausedRow = `<span class="row small tone-warn">${ui.icon("pause", 14)}<span>Paused at the cap</span></span>`;
+  const envDot = (e) => (e.id !== "production" && held() ? ui.dot("wait", "paused at the cap") : ui.dot(e.state === "stopped" ? "fail" : e.state, { run: "building", stopped: "stopped" }[e.state] || "healthy"));
+  const daysLeft = (e) => Math.ceil((7 * 1440 - e.deployedMin) / 1440);
   const envCard = (s, e) => `<button type="button" class="card pick stack tight" data-act="set" data-path="ui.env" data-value="${e.id}" aria-pressed="${s.ui.env === e.id}">
-      <span class="row">${ui.dot(e.state === "stopped" ? "fail" : e.state, { run: "building", stopped: "stopped" }[e.state] || "healthy")}<strong class="clip grow">${esc(e.name)}</strong><span class="mono small">${esc(e.version)}</span></span>
+      <span class="row">${envDot(e)}<strong class="clip grow">${esc(e.name)}</strong><span class="mono small nowrap">${esc(e.version)}</span></span>
       <span class="mono small quiet clip">${esc(e.url)}</span>
-      ${e.expiresDays ? `<span class="row small quiet">${ui.meter(e.expiresDays, 7, "", "Days before this preview expires")}<span class="nowrap">${e.expiresDays}d left</span></span>` : `<span class="row small quiet">${ui.avatar(e.by)}<span class="num">${ui.ago(e.deployedMin)}</span></span>`}
+      ${e.id !== "production" && held() ? pausedRow : e.id !== "production" ? `<span class="row small quiet">${ui.meter(daysLeft(e), 7, "", "Days before this preview expires")}<span class="nowrap">${daysLeft(e)}d left</span></span>` : `<span class="row small quiet">${ui.avatar(e.by)}<span class="num">${ui.ago(e.deployedMin)}</span></span>`}
     </button>`;
 
   const SERVICE = { off: ["off", "not started"], awake: ["run", "awake"], asleep: ["off", "asleep"] };
@@ -6123,10 +6242,11 @@ button.runs-step:hover { background: var(--muted); }
     const service = s.ship.service;
     const stores = [...s.resources.filter((r) => !front.includes(r)), ...(service ? [service] : [])];
     const fan = stores.map((_, i) => `<path d="M0 50C20 50 20 ${(((i + 0.5) / stores.length) * 100).toFixed(1)} 40 ${(((i + 0.5) / stores.length) * 100).toFixed(1)}" vector-effect="non-scaling-stroke"/>`).join("");
-    const total = stores.concat(front).filter((r) => r.state !== "off").reduce((n, r) => n + r.monthCents, 0);
+    const app = production(s) ? Math.round(VC_PRICES.find((p) => p.item === "App").provider * 100 * (1 + s.billing.markup)) : 0;
+    const total = stores.concat(front).filter((r) => r.state !== "off").reduce((n, r) => n + r.monthCents, app);
     return `<section class="card stack" aria-label="What is running">
       <div class="row between wrap"><div class="row base"><span class="big">${ui.money(total)}</span><span class="small quiet">${ui.money(Math.round(total / (1 + s.billing.markup)))} + ${Math.round(s.billing.markup * 100)}%, 30 days</span></div>
-        <div class="row wrap">${service && service.state === "off" ? ui.btn(`Start ${service.what}`, "open-dialog", { size: "sm", kind: "primary", icon: "play", data: { name: "ship-service" } }) : ""}
+        <div class="row wrap">${service && service.state === "off" ? (held() ? raise(s) : ui.btn(`Start ${service.what}`, "open-dialog", { size: "sm", kind: "primary", icon: "play", data: { name: "ship-service" } })) : ""}
           ${s.resources.some((r) => r.what === "Postgres") ? "" : ui.btn("Add Postgres", "open-dialog", { size: "sm", icon: "plus", data: { name: "ship-postgres" } })}</div></div>
       <div class="ship-map" role="img" aria-label="Domain, then frontend, then backend, which uses ${stores.map((r) => (r.kind === "Database" ? r.what : r.kind)).join(", ")}">
         ${node(front[0])}${ui.icon("arrow")}${node(front[1])}${ui.icon("arrow")}${node(front[2])}
@@ -6163,6 +6283,8 @@ button.runs-step:hover { background: var(--muted); }
   };
 
   const points = (s) => [...s.ship.db.taken, ...s.deploys.filter((d) => d.migration).map((d) => ({ label: `Before ${d.v}`, mark: d.v, minutesAgo: d.minutesAgo + 2 }))].sort((a, b) => a.minutesAgo - b.minutesAgo);
+  /* The point the Restore card is set to: the one picked in this project, else its newest restore point. */
+  const pickAt = (s) => s.ship.db.at ?? (points(s).length ? SPAN - points(s)[0].minutesAgo : SPAN);
   const ticks = (s) => points(s).map((p) => `<span class="mig" style="--at:${(1 - p.minutesAgo / SPAN).toFixed(4)}" aria-hidden="true"><span class="tiny mono quiet">${esc(p.mark || "")}</span><b></b></span>`).join("");
   const rowsAt = (table, minutesAgo) => {
     const [, now, perDay, since] = table;
@@ -6174,15 +6296,15 @@ button.runs-step:hover { background: var(--muted); }
     }).join("")}</div>`;
   const restore = (s) => {
     const db = s.ship.db;
-    const at = SPAN - s.ui.shipDbAt;
+    const at = SPAN - pickAt(s);
     const copy = db.copy;
     const ready = copy && copy.state === "ok";
     return `<section class="card stack" aria-label="Restore the database">
       <div class="row between wrap"><div class="row">${ui.icon("db")}<h3>Restore</h3></div><span class="big num" data-tick="ship-db-at">${when(copy ? copy.at : at)}</span></div>
       <div class="stack tight"><div class="ship-line">${ticks(s)}
-        <label class="sr" for="ship-db-pick">Point to restore, the last 30 days, with a restore point before each migration</label><input type="range" id="ship-db-pick" min="0" max="${SPAN}" step="5" data-model="ui.shipDbAt" data-model-live value="${copy ? SPAN - copy.at : s.ui.shipDbAt}"${copy ? " disabled" : ""}></div>
+        <label class="sr" for="ship-db-pick">Point to restore, the last 30 days, with a restore point before each migration</label><input type="range" id="ship-db-pick" min="0" max="${SPAN}" step="5" data-model="ship.db.at" data-model-live value="${copy ? SPAN - copy.at : pickAt(s)}"${copy ? " disabled" : ""}></div>
         <div class="row between tiny quiet num"><span>${when(SPAN).split(",")[0]}</span><span>now</span></div></div>
-      ${copy ? "" : `<div class="row wrap">${points(s).map((p) => `<button type="button" class="btn sm" data-act="set" data-path="ui.shipDbAt" data-value="${SPAN - p.minutesAgo}" aria-pressed="${at === p.minutesAgo}">${ui.icon("undo", 14)}<span>${esc(p.label)}</span></button>`).join("")}</div>`}
+      ${copy ? "" : `<div class="row wrap">${points(s).map((p) => `<button type="button" class="btn sm" data-act="set" data-path="ship.db.at" data-value="${SPAN - p.minutesAgo}" aria-pressed="${at === p.minutesAgo}">${ui.icon("undo", 14)}<span>${esc(p.label)}</span></button>`).join("")}</div>`}
       ${copy ? steps("From copy to production", [["Copy", copy.state, ""], ["Compare", ready ? "wait" : "off", ""], ["Swap in", "off", ""]]) : ""}
       ${ready ? compare(s, copy) : ""}
       <div class="row end">${!copy ? ui.btn("Restore into a copy", "ship-db-copy", { kind: "primary", icon: "db" }) : ready ? `${ui.btn("Discard", "ship-db-discard")}${ui.btn("Swap in", "ship-db-swap", { kind: "primary", icon: VC.needs("restores") ? "shield" : "" })}` : `<span class="row small">${ui.dot("run", "copying")}<span>Copying</span></span>`}</div>
@@ -6223,10 +6345,10 @@ button.runs-step:hover { background: var(--muted); }
       ["Approval", p.live ? "ok" : p.checked ? "wait" : "off", p.live || !p.checked ? "" : s.me.name],
       ["Production", p.live ? "ok" : "off", p.live && live ? live.version : ""],
     ];
-    const why = e.state === "run" ? "Building" : !p.run ? "Not checked" : p.run.state === "run" ? "Checks running" : p.run.state === "fail" ? "Checks failed" : "";
+    const why = held() ? "" : e.state === "run" ? "Building" : !p.run ? "Not checked" : p.run.state === "run" ? "Checks running" : p.run.state === "fail" ? "Checks failed" : "";
     return `<section class="card stack loose" aria-label="${esc(e.name)}">
-      <div class="row between wrap"><div class="row">${ui.dot(e.state, e.state === "run" ? "building" : "healthy")}<h2>${esc(p.thread.title)}</h2></div>
-        <div class="row wrap">${p.run && why ? `<a class="small" href="#runs" data-act="ship-run" data-id="${p.run.id}">${why}</a>` : why ? `<span class="small quiet">${why}</span>` : ""}
+      <div class="row between wrap"><div class="row">${envDot(e)}<h2>${esc(p.thread.title)}</h2></div>
+        <div class="row wrap">${held() ? pausedRow : ""}${p.run && why ? `<a class="small" href="#runs" data-act="ship-run" data-id="${p.run.id}">${why}</a>` : why ? `<span class="small quiet">${why}</span>` : ""}
           ${p.thread.id === "root" ? "" : `<a class="btn sm" href="#chat" data-act="open-thread" data-id="${p.thread.id}">${ui.icon("chat", 14)}<span>Thread</span></a>`}
           ${p.live ? "" : p.checked ? deployButton(s, e, "sm") : ui.btn("Deploy to production", null, { kind: "primary", size: "sm", disabled: true })}</div></div>
       ${ui.cmd(`https://${e.url}`)}
@@ -6284,7 +6406,7 @@ button.runs-step:hover { background: var(--muted); }
     const done = t.needs.filter((n) => n[1]).length;
     return steps("From checklist to release", [
       ...(t.needs.length ? [["Checklist", done === t.needs.length ? "ok" : "wait", `${done} of ${t.needs.length}`]] : []),
-      ["Build", running ? "run" : waiting ? "wait" : landed ? "ok" : "off", running ? `#${running.n} ${running.step}` : waiting ? `#${waiting.n} waits on the cap` : landed ? `#${landed.n}` : ""],
+      ["Build", running ? (running.held ? "wait" : "run") : waiting ? "wait" : landed ? "ok" : "off", running ? `#${running.n} ${stepOf(running)}` : waiting ? `#${waiting.n} waits on the cap` : landed ? `#${landed.n}` : ""],
       FILE[t.id]
         ? [m.track, released ? "ok" : landed ? "wait" : "off", released ? `#${released.n}` : ""]
         : [m.track, landed ? "ok" : "off", !landed ? "" : m.store ? `#${landed.n}` : m.track === "Production" && production(s) ? production(s).version : ""],
@@ -6303,18 +6425,18 @@ button.runs-step:hover { background: var(--muted); }
     const ask = builds.some((b) => b.state === "wait") && s.inbox.find((i) => !i.done && i.kind === "spend" && i.project === s.here);
     const capped = builds.some((b) => b.state === "wait") && (ask ? ["approve", { kind: "primary", size: "sm", icon: VC.needs("spend", ask.cents) ? "shield" : "", data: { id: ask.id } }] : ["open-cap", { kind: "primary", size: "sm", data: { id: s.here } }]);
     return `<section class="card stack loose" aria-label="${esc(t.name)}">
-      <div class="row between wrap"><div class="row">${ui.dot(t.state, t.status)}<h2>${esc(t.name)}</h2></div>
-        <div class="row wrap">${ui.btn(TESTS[m.test], "ship-test", { size: "sm", icon: ICONS[m.test], data: { id: m.test, build: newest ? newest.n : "" } })}
+      <div class="row between wrap"><div class="row">${ui.dot(...statusOf(s, t))}<h2>${esc(t.name)}</h2></div>
+        <div class="row wrap">${ui.btn(TESTS[m.test], "ship-test", { size: "sm", icon: ICONS[m.test], disabled: held() || (!newest && m.test !== "browser"), data: { id: m.test, build: newest ? newest.n : "" } })}
           ${m.store && !builds.some((b) => b.review) ? ui.btn("Submit for review", "ship-submit", { size: "sm", icon: VC.needs("stores") ? "shield" : "", disabled: !!blocker || !ready, data: { id: ready ? ready.id : "" } }) : ""}
           ${release ? ui.btn("Release", "ship-release", { kind: "primary", size: "sm", icon: VC.needs("desktop") ? "shield" : "", data: { id: release.id } }) : ""}
-          ${capped ? ui.btn("Raise the cap", ...capped) : ui.btn("Build", "ship-build", { kind: blocker || release ? "" : "primary", size: "sm", icon: "play", disabled: !!blocker, data: { id: t.id } })}</div></div>
+          ${capped ? ui.btn("Raise the cap", ...capped) : held() ? raise(s) : ui.btn("Build", "ship-build", { kind: blocker || release ? "" : "primary", size: "sm", icon: "play", disabled: !!blocker, data: { id: t.id } })}</div></div>
       ${pipeline(s, t)}
       ${released ? ui.cmd(download(s, released)) : ""}
       <div class="${t.needs.length && builds.length ? "split even" : "stack"}">
         ${t.needs.length ? `<ol class="card flush list" aria-label="Only you can do these">${t.needs.map((need, i) => { const [text, ok] = need; return `<li>${ok ? `<span class="tone-ok" role="img" aria-label="done">${ui.icon("check")}</span>` : `<span style="width:1rem;display:inline-flex;justify-content:center">${ui.dot("wait", "to do")}</span>`}<span class="grow">${esc(text)}</span>
           ${ok ? "" : `${t.id === "windows" ? ui.btn("Ship unsigned", "ship-need", { size: "sm", kind: "ghost", data: { id: t.id, i, unsigned: 1 } }) : ""}${ui.btn(NEEDS[text].verb, "ship-need", { size: "sm", kind: need === blocker ? "primary" : "", icon: "arrow", data: { id: t.id, i } })}`}</li>`; }).join("")}</ol>` : ""}
-        ${builds.length ? `<div class="card flush list" aria-label="Builds">${builds.map((b) => `<div class="ship-build">${ui.dot(b.review ? "run" : b.state, b.review ? "in review" : { run: "building", ok: "built", wait: "waits on the cap" }[b.state] || "stopped")}<strong class="num">${b.n}</strong><span class="clip">${esc(b.step)}</span>
-          ${b.state === "wait" ? `<span></span><span></span><span class="quiet" title="Expected cost">${ui.money(b.needsCents)}</span>` : `<span class="num small ship-secs" data-tick="build-secs-${b.id}">${ui.dur(b.secs)}</span><a class="mono small ship-where" href="#containers" data-go="containers">${esc(b.where)}</a><span data-tick="build-cost-${b.id}">${ui.money(b.costCents)}</span>`}</div>`).join("")}</div>` : ""}
+        ${builds.length ? `<div class="card flush list" aria-label="Builds">${builds.map((b) => `<div class="ship-build">${ui.dot(b.review ? "run" : b.held ? "wait" : b.state, b.review ? "in review" : b.held ? "paused at the cap" : { run: "building", ok: "built", wait: "waits on the cap" }[b.state] || "stopped")}<strong class="num">${b.n}</strong><span class="clip">${esc(stepOf(b))}</span>
+          ${b.state === "wait" ? `<span></span><span></span><span class="quiet" title="Expected cost">${ui.money(b.needsCents)}</span>` : `<span class="num small ship-secs" data-tick="build-secs-${b.id}">${ui.dur(b.secs)}</span><a class="mono small ship-where" href="#containers" data-go="containers">${esc(b.where)}</a><span data-tick="build-cost-${b.id}">${ui.money(b.costCents, { precise: b.costCents < 1 })}</span>`}</div>`).join("")}</div>` : ""}
       </div>
     </section>`;
   };
@@ -6325,13 +6447,13 @@ button.runs-step:hover { background: var(--muted); }
   const apps = (s) => {
     const t = s.targets.find((x) => x.id === s.ui.shipTarget) || s.targets[0];
     return `<div class="ship-targets">${s.targets.map((x) => `<button type="button" class="card pick ship-target" data-act="set" data-path="ui.shipTarget" data-value="${x.id}" aria-pressed="${x.id === t.id}">
-        ${shape(x.id)}<strong class="clip">${esc(x.name)}</strong><span class="row small quiet">${ui.dot(x.state, x.status)}<span class="clip">${esc(x.status)}</span></span></button>`).join("")}</div>
+        ${shape(x.id)}<strong class="clip">${esc(x.name)}</strong><span class="row small quiet">${ui.dot(...statusOf(s, x))}<span class="clip">${esc(statusOf(s, x)[1])}</span></span></button>`).join("")}</div>
       ${target(s, t)}`;
   };
 
   VC.screen("ship", {
     shell: "project", title: "Ship",
-    live: (s) => ({ "ship-db-at": when(SPAN - s.ui.shipDbAt) }),
+    live: (s) => ({ "ship-db-at": when(SPAN - pickAt(s)) }),
     render: (s) => `<div class="page">
       <div class="row">${ui.seg("ui.shipTab", [["hosting", "Hosting", "globe"], ["apps", "Apps", "phone"]], { label: "Ship" })}</div>
       ${s.ui.shipTab === "apps" ? apps(s) : hosting(s)}
@@ -6428,12 +6550,12 @@ button.runs-step:hover { background: var(--muted); }
   });
 
   const fee = (s, icon, what, e) => `<div class="row">${ui.icon(icon, 20)}<span class="grow">${what}</span></div>
-        <table class="table"><tbody><tr><td>Provider</td><td class="r">${ui.money(e.provider)}</td></tr><tr><td>+ ${Math.round(s.billing.markup * 100)}%</td><td class="r">${ui.money(e.markup)}</td></tr><tr class="sum"><td>About, each month</td><td class="r">${ui.money(e.total)}</td></tr></tbody></table>`;
+        <table class="table"><tbody><tr><td>Provider</td><td class="r">${ui.money(e.provider)}</td></tr><tr><td>+ ${Math.round(s.billing.markup * 100)}%</td><td class="r">${ui.money(e.markup)}</td></tr><tr class="sum"><td>Each month</td><td class="r">${ui.money(e.total)}</td></tr></tbody></table>`;
   VC.dialog("ship-postgres", {
     title: "Add Postgres",
     render: (s) => {
       const e = estimate(POSTGRES);
-      return `<div class="stack">${fee(s, "db", "Billed on measured CPU, memory and disk", e)}
+      return `<div class="stack">${fee(s, "db", "A monthly fee for its CPU, memory and disk", e)}
         <div class="row">${ui.confirm("Add Postgres", "ship-postgres", { key: "spend", cents: e.total, kind: "primary" })}${ui.btn("Cancel", "close-dialog")}</div></div>`;
     },
   });
@@ -6448,19 +6570,20 @@ button.runs-step:hover { background: var(--muted); }
   });
   VC.on("ship-service", () => {
     const s = VC.state;
+    if (held()) { VC.toast("Paused at the cap. Nothing new starts"); return; }
     const sv = s.ship.service;
     Object.assign(sv, { state: "awake", idleSecs: 0 });
     s.billing.fixed.push({ what: `${sv.what}, ${VC.project().name}`, project: VC.project().id, cents: sv.monthCents });
     s.ui.dialog = null;
-    VC.toast(`${sv.what} started, about ${ui.usd(sv.monthCents)} a month`);
+    VC.toast(`${sv.what} started, ${ui.usd(sv.monthCents)} a month`);
   });
   VC.on("ship-postgres", (el) => {
     const s = VC.state;
     const cents = estimate(POSTGRES).total;
-    s.resources.push({ kind: "Database", what: "Postgres", detail: "measured use", state: "ok", monthCents: cents, icon: "db" });
+    s.resources.push({ kind: "Database", what: "Postgres", detail: "monthly fee", state: "ok", monthCents: cents, icon: "db" });
     s.billing.fixed.push({ what: `Postgres, ${VC.project().name}`, project: VC.project().id, cents });
     s.ui.dialog = null;
-    VC.toast(`Postgres added, about ${ui.usd(cents)} a month`);
+    VC.toast(`Postgres added, ${ui.usd(cents)} a month`);
   });
 
   const targetOf = (id) => VC.state.targets.find((t) => t.id === id);
@@ -6474,6 +6597,7 @@ button.runs-step:hover { background: var(--muted); }
   });
   VC.on("ship-build", (el) => {
     const s = VC.state;
+    if (held()) { VC.toast("Paused at the cap. Nothing new starts"); return; }
     const t = targetOf(el.dataset.id);
     const m = TARGETS[t.id];
     const n = Math.max(0, ...buildsOf(s, t).map((b) => b.n)) + 1;
@@ -6508,7 +6632,7 @@ button.runs-step:hover { background: var(--muted); }
 
   VC.on("ship-db-copy", () => {
     const s = VC.state;
-    s.ship.db.copy = { at: SPAN - s.ui.shipDbAt, state: "run", secs: 0 };
+    s.ship.db.copy = { at: SPAN - pickAt(s), state: "run", secs: 0 };
     VC.toast(`Restoring ${when(s.ship.db.copy.at)} into a copy`);
   });
   VC.on("ship-db-discard", () => {
@@ -6523,7 +6647,7 @@ button.runs-step:hover { background: var(--muted); }
     db.tables.forEach((t) => { const rows = rowsAt(t, db.copy.at); if (rows !== null) t[1] = rows; });
     db.taken.unshift({ label: "Before restore", minutesAgo: 0 });
     db.copy = null;
-    s.ui.shipDbAt = SPAN;
+    db.at = SPAN;
     s.audit.unshift({ icon: "db", what: `Restored the production database to ${at}`, by: s.me.name, channel: "web", minutesAgo: 0 });
     s.ui.dialog = null;
     VC.toast(`Production database restored to ${at}`);
@@ -6547,9 +6671,12 @@ button.runs-step:hover { background: var(--muted); }
     s.builds.forEach((b) => {
       if (b.state !== "run" || b.held) return;
       b.secs += 1;
-      b.costCents += rateOf(s, b.where);
+      const rate = rateOf(s, b.where);
+      const box = s.containers.find((c) => c.id === b.where);
+      b.costCents += rate;
+      if (!box || (box.state !== "busy" && box.state !== "ready")) VC.charge(rate, VC.lineOf(box || b.where), 1);
       VC.setText(`build-secs-${b.id}`, ui.dur(b.secs));
-      VC.setText(`build-cost-${b.id}`, ui.money(b.costCents));
+      VC.setText(`build-cost-${b.id}`, ui.money(b.costCents, { precise: b.costCents < 1 }));
       if (!b.phases) return;
       b.phaseSecs += 1;
       if (b.phaseSecs < b.phases[b.phase][1]) return;
@@ -6644,12 +6771,12 @@ button.runs-step:hover { background: var(--muted); }
     const b = s.billing;
     const k = b.key;
     return {
-      org: { name, plan: "Trial", seats: 1 }, projects: [], deleted: [], here: null, records: {}, inbox: [], notices: [],
+      org: { name, plan: "Trial", seats: 1 }, projects: [], deleted: [], here: null, records: {}, inbox: [], notices: [], ...VC.personal(s),
       team: [{ name: me.name, email: me.email, role: "Owner", lastMin: 0 }],
       audit: [{ icon: "shield", what: "Started the trial", by: me.name, channel: "web", minutesAgo: 0 }],
-      billing: { ...b, spentCents: 0, capCents: TRIAL.cents, card: null, trial: { daysLeft: TRIAL.days }, autoTopUp: { ...b.autoTopUp, on: false }, stop: null, ledger: [],
+      billing: { ...b, spentCents: 0, live: {}, liveSecs: {}, capCents: TRIAL.cents, card: null, trial: { daysLeft: TRIAL.days }, autoTopUp: { ...b.autoTopUp, on: false }, stop: null, ledger: [],
         planCents: 0, planIncludedCents: 0, keyOff: { provider: 0, markup: 0 }, key: k && { code: k.code, kind: k.kind, percent: k.percent, capCents: k.capCents, label: k.label }, redeemed: [],
-        lines: b.lines.map((l) => ({ ...l, costCents: 0, markupCents: 0, qty: l.own ? "" : `0 ${l.unit}` })), readings: [], earlier: [], daily: b.daily.map(() => 0), invoices: [], fixed: [] },
+        lines: b.lines.map((l) => ({ ...l, costCents: 0, markupCents: 0, amount: 0, qty: l.own ? "" : `0 ${l.unit}` })), readings: [], earlier: [], daily: b.daily.map(() => 0), invoices: [], fixed: [] },
     };
   };
   /* A new person: whoever the confirmed address belongs to, with one organization of their own. */
@@ -6657,9 +6784,10 @@ button.runs-step:hover { background: var(--muted); }
     const name = email.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
     const me = { name, email, signedIn: true, staff: false };
     Object.assign(s, {
-      me, orgs: [], accounts: [], bridges: [], failover: { order: [], lastSwitch: null }, github: { ...s.github, account: email.split("@")[0].replace(/[._]+/g, "-"), installed: false },
+      me, orgs: [], bridges: [], github: { ...s.github, account: email.split("@")[0].replace(/[._]+/g, "-"), installed: false },
       prefs: { ...s.prefs, phones: [], telegram: "", passkeys: [{ name: "This browser", addedDays: 0 }], sessions: [{ id: "s1", device: "This computer", app: "Chrome", icon: "desktop", lastMin: 0, here: true }] },
       ...newOrg(s, name, me),
+      accounts: [], failover: { order: [], lastSwitch: null },
     });
     s.prefs.channels.forEach((c) => { c.on = c.id === "email"; });
     s.ui.project = null;
@@ -6746,7 +6874,7 @@ button.runs-step:hover { background: var(--muted); }
     const body = way === "local" ? `${ui.cmd(s.connect.installs[id].cmd)}
         <div class="row between wrap base"><span class="quiet">${s.connect.link}</span><span class="row"><span class="big">${s.connect.code}</span><button type="button" class="btn ghost icon sm" data-act="copy" data-text="${s.connect.code}" aria-label="Copy the code">${ui.icon("copy", 14)}</button></span></div>
         ${status("Waiting for the code", "Enter the code", "local")}`
-      : way === "box" ? `<div class="row">${ui.icon("cloud", 20)}<div class="stack tight grow"><strong class="mono">box-mara</strong><span class="small quiet">4 vCPU, 8 GB, yours alone</span></div><span>${ui.money(ui.deal.pays(s, "Container, 4 vCPU and 8 GB"), { precise: true })}<span class="small quiet"> / hour awake</span></span></div>
+      : way === "box" ? `<div class="row">${ui.icon("cloud", 20)}<div class="stack tight grow"><strong class="mono">box-${esc(s.me.name.split(" ")[0].toLowerCase())}</strong><span class="small quiet">4 vCPU, 8 GB, yours alone</span></div><span>${ui.money(ui.deal.pays(s, "Container, 4 vCPU and 8 GB"), { precise: true })}<span class="small quiet"> / hour awake</span></span></div>
         ${status(`Waiting for ${esc(v.name)}`, `Sign in to ${v.name}`, "box")}`
       : done ? status()
       : `<form class="row" data-submit="start-key"><label class="sr" for="start-key">${esc(v.name)} API key</label><input class="input mono" type="password" id="start-key" data-model="ui.startKey" value="${esc(s.ui.startKey)}" placeholder="${esc(v.name)} API key" autocomplete="off"><button type="submit" class="btn primary">Save key</button></form>
@@ -6861,7 +6989,8 @@ button.runs-step:hover { background: var(--muted); }
     const label = `Check ${r.id}: ${passed} of ${r.stages.length} stages passed${at ? `, ${at[0]} ${at[1] === "fail" ? "failed" : at[3]}` : ""}`;
     return `<div class="card specs-check">
       <a href="#runs" data-act="specs-open-run" data-id="${r.id}" aria-label="${esc(label)}" title="${esc(label)}">
-        ${at ? `<span class="row tight small" aria-hidden="true">${ui.dot(at[1], at[1] === "run" ? "running" : "failed")}<span class="clip">${esc(r.title)}</span><span class="quiet nowrap">· ${esc(at[0])} ${esc(at[1] === "fail" ? "failed" : at[3])}</span></span>` : ""}
+        ${at ? `<span class="row tight small" aria-hidden="true">${ui.dot(at[1], at[1] === "run" ? "running" : "failed")}<span class="clip">${esc(r.title)}</span><span class="quiet nowrap">· ${esc(at[0])} ${esc(at[1] === "fail" ? "failed" : at[3])}</span></span>`
+          : `<span class="row tight small" aria-hidden="true">${ui.dot(passed === r.stages.length ? "ok" : "off", passed === r.stages.length ? "passed" : "stopped")}<span class="clip">${esc(r.title)}</span><span class="quiet nowrap">· ${passed}/${r.stages.length} passed</span></span>`}
         <span class="specs-bars">${r.stages.map((x) => `<i class="${x[1]}"></i>`).join("")}</span></a>
       ${r.state === "run" ? "" : ui.btn("Run checks", "specs-run", { kind: "primary", icon: "play", data: { id: r.id } })}
     </div>`;
@@ -6944,21 +7073,22 @@ button.runs-step:hover { background: var(--muted); }
       const c = colorOf(e);
       if (e.from === e.to) {
         const y = cy(e.from);
-        return `${line(`M${R} ${y - 10}C${R + 40} ${y - 26} ${R + 40} ${y + 26} ${R + 6} ${y + 11.5}`, c)}${head(R, y + 10, Math.atan2(-15, -36), c)}${words(R + 40, y - 3, e, "start", true)}`;
+        return [`${line(`M${R} ${y - 10}C${R + 40} ${y - 26} ${R + 40} ${y + 26} ${R + 6} ${y + 11.5}`, c)}${head(R, y + 10, Math.atan2(-15, -36), c)}`, words(R + 40, y - 3, e, "start", true)];
       }
       if (e.to === e.from + 1) {
         const y1 = top(e.from) + NH, y2 = top(e.to);
-        return `${line(`M${X} ${y1}V${y2 - 6}`, c)}${head(X, y2, Math.PI / 2, c)}${words(X + 10, (y1 + y2) / 2 - 3, e, "start", true)}`;
+        return [`${line(`M${X} ${y1}V${y2 - 6}`, c)}${head(X, y2, Math.PI / 2, c)}`, words(X + 10, (y1 + y2) / 2 - 3, e, "start", true)];
       }
       const span = Math.abs(e.to - e.from), k = span > 1 ? 10 : -10, bulge = span > 1 ? 76 : 48;
       const y1 = cy(e.from) + k, y2 = cy(e.to) + k, mid = (y1 + y2) / 2, a = Math.atan2(y2 - mid, 2 * bulge);
-      return `${line(`M${L} ${y1}Q${L - 2 * bulge} ${n(mid)} ${n(L - 5 * Math.cos(a))} ${n(y2 - 5 * Math.sin(a))}`, c)}${head(L, y2, a, c)}${words(L - bulge, mid - 3, e, "middle", true, "halo")}`;
+      return [`${line(`M${L} ${y1}Q${L - 2 * bulge} ${n(mid)} ${n(L - 5 * Math.cos(a))} ${n(y2 - 5 * Math.sin(a))}`, c)}${head(L, y2, a, c)}`, words(L - bulge, mid - 3, e, "middle", true, "halo")];
     };
     const start = d.start ? `<circle cx="${R + 22}" cy="${cy(d.start)}" r="4" fill="currentColor"/>${line(`M${R + 18} ${cy(d.start)}H${R + 6}`, "currentColor")}${head(R, cy(d.start), Math.PI, "currentColor")}`
       : `<circle cx="${X}" cy="${TOP - 22}" r="4" fill="currentColor"/>${line(`M${X} ${TOP - 18}V${TOP - 6}`, "currentColor")}${head(X, TOP, Math.PI / 2, "currentColor")}`;
     const H = top(d.states.length - 1) + NH + 12;
+    const drawn = d.edges.map(edge);
     return `<svg class="specs-diagram tall" viewBox="0 0 ${W} ${H}" fill="none" stroke-linecap="round" role="img" aria-label="${esc(label)}">
-      ${d.edges.map(edge).join("")}${start}${d.states.map((name, i) => box(L, top(i), NW, NH, name)).join("")}</svg>`;
+      ${drawn.map(([path]) => path).join("")}${drawn.map(([, text]) => text).join("")}${start}${d.states.map((name, i) => box(L, top(i), NW, NH, name)).join("")}</svg>`;
   };
 
   const diagram = (spec) => {
@@ -6997,6 +7127,7 @@ button.runs-step:hover { background: var(--muted); }
   const standing = (s) => {
     const rules = allRules(s);
     const ok = rules.filter((r) => r.state === "ok").length;
+    if (!rules.length) return ["off", "no stories yet"];
     if (rules.some((r) => r.state === "run")) return ["run", "checking"];
     if (rules.some((r) => r.state === "fail")) return ["fail", "a rule is failing"];
     return ok === rules.length ? ["ok", "all proved"] : ["ok", `${ok} of ${rules.length} proved`];
@@ -7068,6 +7199,8 @@ button.runs-step:hover { background: var(--muted); }
 .team-ends { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
 .team-record > div { flex-wrap: wrap; }
 .team-record .what { flex: 1 1 14rem; min-width: 0; }
+.team-kinds { min-width: 0; }
+@media (max-width: 40rem) { .team-kinds .seg { flex-wrap: wrap; } }
 `);
 
   Object.assign(VC_SEED.ui, { invite: { email: "", role: "Developer" }, auditKind: "all", auditShown: 6 });
@@ -7137,7 +7270,7 @@ button.runs-step:hover { background: var(--muted); }
     const kind = s.ui.auditKind;
     const all = record(s, kind);
     const shown = all.slice(0, s.ui.auditShown);
-    return `<div class="list team-record"><div class="row between wrap"><div class="scroll-x">${ui.seg("ui.auditKind", KINDS.map(([k, label]) => [k, `${label} ${record(s, k).length}`]), { label: "Kind" })}</div>${ui.btn("Export", "team-export", { kind: "ghost", size: "sm", icon: "download" })}</div>${shown.map((r) => {
+    return `<div class="list team-record"><div class="row between wrap"><div class="team-kinds">${ui.seg("ui.auditKind", KINDS.filter(([k]) => k === kind || record(s, k).length).map(([k, label]) => [k, `${label} ${record(s, k).length}`]), { label: "Kind" })}</div>${ui.btn("Export", "team-export", { kind: "ghost", size: "sm", icon: "download" })}</div>${shown.map((r) => {
     const [icon, channel] = CHANNELS[r.channel];
     return `<div class="row"><span class="quiet">${ui.icon(r.icon)}</span><div class="stack tight what"><span class="clip">${esc(r.what)}</span><span class="small quiet clip">${esc(r.by)}</span></div>
       <span class="row tight small quiet" title="${channel}"><span role="img" aria-label="${channel}">${ui.icon(icon, 14)}</span><span class="num">${ui.ago(r.minutesAgo)}</span></span></div>`;
@@ -7480,7 +7613,7 @@ button.runs-step:hover { background: var(--muted); }
     const unit = 10 ** Math.floor(Math.log10(peak));
     const top = [1, 2, 5, 10].map((m) => m * unit).find((x) => x >= peak);
     return `<div class="usage-days" role="img" aria-label="Spend per day for the last ${values.length} days. Today ${usd(values[last])}, highest ${usd(peak)}">
-      <div class="usage-axis num tiny quiet"><span>${usd(top)}</span><span>${usd(top / 2)}</span><span>$0</span></div>
+      <div class="usage-axis num tiny quiet"><span>${usd(top)}</span><span>${top < 2 ? "" : usd(top / 2)}</span><span>$0</span></div>
       <div class="usage-plot">${values.map((v, i) => `<i class="${i === last ? "today" : last - i < b.day ? "month" : ""}" style="height:${((v / top) * 100).toFixed(1)}%" title="${at(last - i)} ${usd(v)}"></i>`).join("")}</div>
       <span></span><div class="row between wrap tiny quiet"><span class="num">${at(last)}</span><span class="row loose">${b.day > 1 ? `<span class="row tight num"><i class="swatch s1"></i>${esc(b.month)} ${usd(b.spentCents)}</span>` : ""}<span class="row tight num tone-brand"><i class="swatch s2"></i>Today ${usd(values[last])}</span></span></div>
     </div>`;
@@ -7526,7 +7659,7 @@ button.runs-step:hover { background: var(--muted); }
     const after = VC.applyKey(k, { plan: each, provider: 0, markup: 0 });
     const pct = (f) => `${Math.round(b.markup * f * 100)}%`;
     return `<div class="row wrap">${ui.icon("key")}<span class="grow">${esc(k.label)}</span>
-      <span class="small usage-deal">${MONTHS[(MONTHS.indexOf(b.month) + 1) % 12]}: plan <s class="quiet">${ui.money(each)}</s> ${ui.money(after.plan)} a builder, markup <s class="quiet">${pct(1)}</s> ${pct(1 - after.off)}</span>
+      <span class="small usage-deal">Markup <s class="quiet">${pct(1)}</s> ${pct(1 - after.off)} from now · plan <s class="quiet">${ui.money(each)}</s> ${ui.money(after.plan)} a builder from ${MONTHS[(MONTHS.indexOf(b.month) + 1) % 12]}</span>
       ${ui.btn("Remove", "remove-key", { size: "sm" })}</div>`;
   };
 
@@ -7559,7 +7692,7 @@ button.runs-step:hover { background: var(--muted); }
     const bl = s.billing;
     const days = bl.trial.daysLeft;
     const ends = new Date(2026, MONTHS.indexOf(bl.month), bl.day + days).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-    const builder = s.plans.find((x) => x.id === "builder");
+    const plan = VC.applyKey(bl.key, { plan: s.plans.find((x) => x.id === "builder").price * 100, provider: 0, markup: 0 }).plan;
     return `<div class="split">
       <section class="card stack loose" aria-label="Trial">
         <div class="row between top wrap"><div class="stack tight"><span class="small quiet">Trial left</span><span class="huge" data-tick="balance">${ui.money(Math.max(0, bl.capCents - bl.spentCents))}</span></div>
@@ -7571,7 +7704,7 @@ button.runs-step:hover { background: var(--muted); }
         <div class="steps usage-steps" role="img" aria-label="The trial stops at $0 or on ${ends}; a card moves it to Builder">
           <div class="step run">${ui.icon("play")}<strong>Trial</strong><span class="small quiet">now</span></div>
           <div class="step fail">${ui.icon("stop")}<strong>Stops</strong><span class="small quiet">at $0 or ${ends}</span></div>
-          <div class="step ok">${ui.icon("receipt")}<strong>Builder</strong><span class="small quiet">${usd(builder.price * 100, 0)} a month</span></div>
+          <div class="step ok">${ui.icon("receipt")}<strong>Builder</strong><span class="small quiet">${usd(plan, plan % 100 ? 2 : 0)} a month</span></div>
         </div>
       </section>
       <section class="card stack" aria-label="What the trial reaches">
@@ -7754,6 +7887,11 @@ button.runs-step:hover { background: var(--muted); }
       const row = VC.bill(s).rows.find((r) => r.cat === s.ui.usageLine);
       const l = s.billing.lines.find((x) => x.cat === row.cat);
       const list = s.billing.readings.filter((r) => r.line === row.cat).sort((a, b) => b.costCents - a.costCents);
+      Object.entries((s.billing.live || {})[row.cat] || {}).forEach(([project, cents]) => {
+        const provider = Math.round(cents / (1 + s.billing.markup));
+        const secs = ((s.billing.liveSecs || {})[row.cat] || {})[project];
+        list.unshift({ what: "Running now", project, qty: secs && VC_UNIT_SECS[l.unit] ? secs / VC_UNIT_SECS[l.unit] : null, costCents: provider, markupCents: cents - provider, live: true });
+      });
       const clock = row.provider - total(list.map((r) => r.costCents));
       if (clock > 0) list.unshift({ what: "Running now", project: (s.projects.find((p) => p.running) || VC.project() || {}).id, qty: null, costCents: clock, markupCents: row.markup - total(list.map((r) => r.markupCents)), live: true });
       const name = (id) => (s.projects.find((p) => p.id === id) || s.deleted.find((p) => p.id === id) || { name: id }).name;
@@ -7762,7 +7900,7 @@ button.runs-step:hover { background: var(--muted); }
         <div class="row between base"><span class="huge">${ui.money(row.provider + row.markup)}</span><span class="small quiet">${row.own ? esc(row.qty) : `${ui.money(row.provider)} + ${ui.money(row.markup)}`}</span></div>
         ${byProject.some((p) => p.value) ? `<div class="stack tight">${ui.bar(byProject, `${row.cat} by project`)}<div class="row wrap small">${byProject.map((p, i) => `<span class="row tight"><i class="swatch s${(i % 5) + 1}"></i>${esc(p.label)} ${ui.money(p.value)}</span>`).join("")}</div></div>` : ""}
         <div class="card flush list" aria-label="Readings">${list.map((r) => `<div class="row">${r.live ? ui.dot("run", "metering now") : ""}<div class="stack tight grow"><span class="clip${/^(hb|mac|r)-/.test(r.what) ? " mono" : ""}">${esc(r.what)}</span><span class="tiny quiet">${esc(name(r.project))}</span></div>
-          <span class="num small quiet nowrap">${r.qty != null && QTY[l.unit] ? QTY[l.unit](r.qty) : ""}</span>${row.own ? `<span class="small quiet">yours</span>` : ui.money(r.costCents)}</div>`).join("")}</div>
+          <span class="num small quiet nowrap">${r.qty != null && QTY[l.unit] ? QTY[l.unit](r.qty) : ""}</span>${row.own ? `<span class="small quiet">yours</span>` : ui.money(r.costCents + r.markupCents)}</div>`).join("")}</div>
       </div>`;
     },
   });
@@ -7808,20 +7946,7 @@ button.runs-step:hover { background: var(--muted); }
   };
   VC.on("usage-run-out", () => {
     const s = VC.state;
-    const b = s.billing;
-    const p = VC.project() || s.projects[0];
-    const w = VC.wallet(s);
-    const due = w.balance + Math.max(0, w.included - b.spentCents);
-    const costCents = Math.ceil(due / (1 + b.markup));
-    const markupCents = Math.max(0, due - costCents);
-    const line = b.lines.find((l) => l.cat === "Containers");
-    const qty = costCents / (VC_RATES["4 vCPU, 8 GB"] / (1 + b.markup));
-    b.readings.push({ line: line.cat, project: p.id, what: "Simulated: a week of parallel boxes", day: b.day, qty, costCents, markupCents });
-    line.qty = `${(parseFloat(line.qty) + qty).toFixed(1)} hours`;
-    line.costCents += costCents;
-    line.markupCents += markupCents;
-    b.spentCents += costCents + markupCents;
-    p.spentCents += costCents + markupCents;
+    s.billing.ledger.unshift({ minutesAgo: 0, cents: -Math.max(0, VC.wallet(s).balance), what: "Simulated: the wallet spent to zero" });
     walletCheck(s);
     reckon(s);
     VC.toast("Wallet empty. Production stops in 72h");
@@ -7964,7 +8089,7 @@ VC.tick((s) => {
     if (c.state !== "busy" && c.state !== "ready") return;
     c.billedSecs += 1;
     if (c.state === "ready") c.idleSecs += 1;
-    VC.charge(c.rate / 3600);
+    VC.charge(c.rate / 3600, VC.lineOf(c), 1);
     const t = s.threads.find((x) => x.id === c.thread);
     if (t) t.costCents += c.rate / 3600;
     VC.setText(`billed-${c.id}`, VC.ui.dur(c.billedSecs));
