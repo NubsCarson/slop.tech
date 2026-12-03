@@ -3,49 +3,49 @@
   "specs": {
     "spec/agents/index.md": {
       "@document": [
-        "cb62729e8574"
+        "7dfb0901515e"
       ],
       "## Story: Bring my own subscriptions": [
-        "dc30442c50d1"
+        "dfd2cd6a39b7"
       ],
-      "Story: Bring my own subscriptions / New work runs on my machine, in my cloud box or by a key, or it waits": [
+      "Story: Bring my own subscriptions / New work runs on my computer, in my cloud box or by a key, or it waits": [
         "e3b0c44298fc",
         "ec8955f56e3a"
       ],
-      "Story: Bring my own subscriptions / Only I sign in, on my machine or in my cloud box, and only I add a second account of the same vendor": [
+      "Story: Bring my own subscriptions / Only I sign in, on my computer or in my cloud box, and only I add a second account of the same vendor": [
         "6eefb8ef50d9",
         "bb66ec2c6229",
-        "1e61c22b11d7"
+        "d3503418d08f"
       ],
       "Story: Bring my own subscriptions / New work is on an account I am signed in to, or by the key": [
         "e3b0c44298fc",
         "2b886a6d2f5b",
-        "15548c8d116b"
+        "1f3b1b997472"
       ],
       "Story: Bring my own subscriptions / VibeCloud never holds a subscription login": [
         "20b3977a659d",
         "640f59a93414",
-        "15548c8d116b"
+        "1f3b1b997472"
       ],
       "Story: Bring my own subscriptions / The login goes when I sign out or when its box is deleted, and new work moves to my other vendor or the key": [
-        "bb2f6fa51069",
+        "4b12c19a1959",
         "5bd9db7fa935",
-        "a185dfc6ce98"
+        "34d5afdbcdbc"
       ],
       "Story: Bring my own subscriptions / A cloud box holds a vendor's login only while VibeCloud offers it under that vendor's terms": [
         "f475262e5a74",
         "70d26671a156",
-        "921403305c9a"
+        "01ca10eb8132"
       ],
       "Story: Bring my own subscriptions / Work by a key spends up to a cap that only I set, and never past it": [
         "e3b0c44298fc",
         "3b5fbe92021c",
-        "1e61c22b11d7"
+        "d3503418d08f"
       ],
       "Story: Bring my own subscriptions / I can work in my cloud box on my subscription, or by my key": [
         "e3b0c44298fc",
         "37e5b5aa1ed9",
-        "1e61c22b11d7"
+        "d3503418d08f"
       ],
       "## Story: See my limits": [
         "f306d2b3cf31"
@@ -53,70 +53,70 @@
       "Story: See my limits / Each account shows the percent of its window that is used, from 0 to 100": [
         "14f8bf1b47b4",
         "b0ce05a5249e",
-        "1e61c22b11d7"
+        "d3503418d08f"
       ],
       "Story: See my limits / Each account shows when its window resets, as its harness reports it": [
         "7220cf61924e",
         "9e1d752f8938",
-        "1e61c22b11d7"
+        "d3503418d08f"
       ],
       "Story: See my limits / Only its owner starts a turn on an account, and only while its window has room": [
         "ee2925112967",
         "061d347f5304",
-        "8fd32c97be4f"
+        "d88131c5b2c5"
       ],
       "Story: See my limits / VibeCloud never sends a prompt to hold or start a window": [
         "e3b0c44298fc",
         "b806f6dfc075",
-        "1e61c22b11d7"
+        "d3503418d08f"
       ],
       "Story: See my limits / A reset empties the window": [
         "28d053f3a27d",
         "06dc91bfe120",
-        "8fd32c97be4f"
+        "d88131c5b2c5"
       ],
       "## Story: Keep working when a limit hits": [
         "6c73bfe5bdc6"
       ],
       "Story: Keep working when a limit hits / I choose, for each project, the account new work uses, among those I am signed in to that have room": [
-        "e851572b145a",
+        "2e31eb699a34",
         "7d582c102042",
-        "8c705a958827"
+        "3bf01ac55643"
       ],
       "Story: Keep working when a limit hits / At a limit new work follows the order I set: another vendor with room and the key up to its cap, then the reset": [
-        "baa6d93329cd",
+        "5265a9ad4458",
         "5e066f9b0eb8",
-        "574defbd5341"
+        "8448d928101e"
       ],
       "Story: Keep working when a limit hits / Work waits only when no other vendor and no key has room": [
         "43d4f8a16379",
         "0f879568b227",
-        "c2473521e210"
+        "c381218c9e22"
       ],
       "Story: Keep working when a limit hits / Whenever new work moves, it says to which account and why": [
         "2462eeb7d755",
         "879bedb4c016",
-        "1e61c22b11d7"
+        "d3503418d08f"
       ],
       "Story: Keep working when a limit hits / A running turn is never moved": [
         "e3b0c44298fc",
         "ef52777fada5",
-        "1e61c22b11d7"
+        "d3503418d08f"
       ],
       "Story: Keep working when a limit hits / Moving to my second account of the same vendor asks first, and each move uses up one yes": [
         "073c8a422803",
         "549ec3b3dd96",
-        "574defbd5341"
+        "8448d928101e"
       ],
       "Story: Keep working when a limit hits / Waiting work resumes on my subscription once its window has room, and not before": [
         "5e0760ba79ba",
         "a30947a851e3",
-        "574defbd5341"
+        "8448d928101e"
       ],
       "Story: Keep working when a limit hits / Work can move to the other vendor, fall back to the key, wait, or move to my second account": [
         "2e31a5745b16",
         "2e3499f8e3c9",
-        "a185dfc6ce98"
+        "34d5afdbcdbc"
       ]
     },
     "spec/approvals/index.md": {
@@ -183,18 +183,18 @@
         "a1a944627b31",
         "272aefbada05"
       ],
-      "Story: Step up for anything risky / Only the person asked gives or refuses an approval, and gives a risky one only in a session, after the passkey": [
-        "03786b2d98a8",
+      "Story: Step up for anything risky / Only the person asked gives or declines an approval, and gives a risky one only in a session, after the passkey": [
+        "f099b724f4d8",
         "a3d96018d037",
         "ee6eb959d81b"
       ],
       "Story: Step up for anything risky / The person unpairs a channel from a signed-in session, and a pending request is no longer sent to it or settled from it": [
-        "d812965050f5",
+        "c517bed313b3",
         "ac944c34222c",
         "2b5cdbfeedb1"
       ],
       "Story: Step up for anything risky / A risky approval is never given by a text reply": [
-        "d8304724db4f",
+        "3aa9eb8715e9",
         "041d2a607c3f",
         "9185ca21eead"
       ],
@@ -203,7 +203,7 @@
         "d72007ef1432",
         "2b5cdbfeedb1"
       ],
-      "Story: Step up for anything risky / Once answered, given, refused or expired, a request is never settled again": [
+      "Story: Step up for anything risky / Once answered, given, declined or expired, a request is never settled again": [
         "25787ca5c922",
         "144590fcb581",
         "2b5cdbfeedb1"
@@ -245,7 +245,7 @@
         "0fffe68b2fa4"
       ],
       "## Story: Know what everything costs": [
-        "8c9ec402df03"
+        "cf6b3cf4041a"
       ],
       "Story: Know what everything costs / A wallet holds prepaid money, trial credit, the month's spend and its cap": [
         "66aac20bb795",
@@ -277,7 +277,7 @@
         "2aa925b2dc38"
       ],
       "Story: Know what everything costs / A fixed fee is charged only after its price was shown and accepted": [
-        "8b57c1626600",
+        "e82162f99ebc",
         "b62f03baa80e",
         "2aa925b2dc38"
       ],
@@ -287,7 +287,7 @@
         "2aa925b2dc38"
       ],
       "## Story: Never be surprised by a bill": [
-        "c280be9c2dc8"
+        "ce80ad403d95"
       ],
       "Story: Never be surprised by a bill / A top-up is at least $10": [
         "e3b0c44298fc",
@@ -395,7 +395,7 @@
         "faaffcd09a2a"
       ],
       "Story: Build for every screen / Only a person, never the agent, ticks off a checklist item or adds the signing key": [
-        "b89834b4b4ad",
+        "005201794322",
         "33f3577dbaa2",
         "f5a86e59e7d6"
       ],
@@ -413,7 +413,7 @@
         "94d5c30ef454"
       ],
       "Story: Reach the store / The signing key is released only to the step that signs, and taken back when that step ends": [
-        "0b43b96170ee",
+        "583936476633",
         "3c8e9d50a0bf",
         "0ca2a5acc339"
       ],
@@ -458,7 +458,7 @@
         "f5a86e59e7d6"
       ],
       "## Story: Try it on a device I don't own": [
-        "eff93e0a71d9"
+        "921cbb87912f"
       ],
       "Story: Try it on a device I don't own / Each target is tried on its own kind of device": [
         "2346d3070162",
@@ -491,7 +491,7 @@
         "8b8864f5dd27"
       ],
       "Story: Try it on a device I don't own / Every session that ends leaves a recording": [
-        "d14b4e22cdee",
+        "6e059962ff6d",
         "8137d06453d7",
         "8b8864f5dd27"
       ]
@@ -644,7 +644,7 @@
         "547474d05233"
       ],
       "## Story: Talk to one chat per project": [
-        "dabb697da358"
+        "5ab6cff32a3c"
       ],
       "Story: Talk to one chat per project / A thread is not started, working, waiting on me, ready for review or done": [
         "865295ba8939",
@@ -691,7 +691,7 @@
         "31dfb73c07fb"
       ],
       "## Story: See what is running": [
-        "0f1ca0e60256"
+        "93da1900290e"
       ],
       "Story: See what is running / A thread has one agent at most": [
         "ab11f499058e",
@@ -739,7 +739,7 @@
         "31dfb73c07fb"
       ],
       "## Story: Decide what waits on me": [
-        "bf8ed43b4ca6"
+        "b7e19c43c6ef"
       ],
       "Story: Decide what waits on me / A thread stops only for a question or an approval, and only the person's answer sends it back to work": [
         "4d5d0046689b",
@@ -800,6 +800,11 @@
         "e3b0c44298fc",
         "3d144a742750",
         "31dfb73c07fb"
+      ],
+      "Story: Decide what waits on me / Merging all ready threads is the person merging, one after another, each thread that is ready for review with checks passed; a thread that cannot merge stays ready for review and the rest are not merged": [
+        "70e2d905929b",
+        "fe12e4136d86",
+        "7114eff4cbbe"
       ]
     },
     "spec/checks/index.md": {
@@ -807,7 +812,7 @@
         "02c2d686cbb5"
       ],
       "## Story: Check every change": [
-        "ed6e1936f34d"
+        "734fa382ee64"
       ],
       "Story: Check every change / A run takes a push through ten stages in order, and is running, passed, failed or cancelled": [
         "092c2d5ca13c",
@@ -849,7 +854,7 @@
         "354403d58e90"
       ],
       "Story: Check every change / A failed run is opened in its thread, at the stage that failed": [
-        "5191362ffcad",
+        "c40287f90788",
         "61db5cf7d24a",
         "354403d58e90"
       ],
@@ -864,7 +869,7 @@
         "354403d58e90"
       ],
       "## Story: Stop paying for stale runs": [
-        "29d3747d7caa"
+        "cf9d50b42685"
       ],
       "Story: Stop paying for stale runs / A newer push to the same branch cancels a run that is still running": [
         "2f559033ab4c",
@@ -877,7 +882,7 @@
         "354403d58e90"
       ],
       "Story: Stop paying for stale runs / A stage whose inputs did not change is reused from the cache and bills nothing": [
-        "18ab250e6eb0",
+        "864bcce00de0",
         "00bb93b760bb",
         "354403d58e90"
       ],
@@ -914,7 +919,7 @@
     },
     "spec/containers/index.md": {
       "@document": [
-        "7d548e87160c"
+        "608f987b8ca8"
       ],
       "## Story: Start working in seconds": [
         "36a9bffc79f3"
@@ -959,7 +964,7 @@
         "5d94dc719b3f"
       ],
       "## Story: Pay only for seconds that work": [
-        "6a2f08739184"
+        "2f69af401a32"
       ],
       "Story: Pay only for seconds that work / An idle container is billed for at most ten minutes, and a sleeping one is kept for seven days": [
         "e3b0c44298fc",
@@ -991,7 +996,7 @@
         "5d94dc719b3f"
       ],
       "## Story: Clean up after me": [
-        "ceb4c279d227"
+        "8f8835994683"
       ],
       "Story: Clean up after me / A member can put a ready container to sleep at any time; the sweeper only at the idle limit": [
         "616f3f3d3816",
@@ -1036,7 +1041,7 @@
     },
     "spec/containers/pool.md": {
       "@document": [
-        "3396dcaeef64"
+        "6e39a0a247f7"
       ],
       "## Story: Start the next thread on a warm spare": [
         "743abf455919"
@@ -1112,122 +1117,122 @@
     },
     "spec/handoff/index.md": {
       "@document": [
-        "b94c8c3305b3"
+        "6254e5380e96"
       ],
       "## Story: Connect the agent I already use": [
         "1e8dd5a77bab"
       ],
-      "Story: Connect the agent I already use / The person's terminal is signed out, showing a code or signed in, and a thread is driven by nobody, my machine or the cloud": [
-        "78b1cf9fa021",
+      "Story: Connect the agent I already use / The person's terminal is signed out, showing a code or signed in, and a thread is driven by nobody, my computer or the cloud": [
+        "6ded3da21ffa",
         "6ebf0f020620"
       ],
       "Story: Connect the agent I already use / Sign-in from a terminal shows a device code, and only the person confirms it": [
-        "e3b0c44298fc",
+        "c953ff31eb33",
         "11f2901565db",
-        "ea40bcbada01"
+        "c182d89f1cf9"
       ],
       "Story: Connect the agent I already use / A code that is not confirmed expires and signs nobody in": [
         "e3b0c44298fc",
         "a8423ac3caad",
-        "ea40bcbada01"
+        "c182d89f1cf9"
       ],
       "Story: Connect the agent I already use / Nothing happens to a thread before sign-in": [
         "dca535c3763c",
         "8a8ab46231bb",
-        "ea40bcbada01"
+        "c182d89f1cf9"
       ],
       "Story: Connect the agent I already use / Only the person signs a harness in to its vendor, on their machine, or in their cloud box where VibeCloud offers one for that vendor": [
         "56a7105f7c2d",
         "88c9dbe2dd82",
-        "ea40bcbada01"
+        "c182d89f1cf9"
       ],
       "Story: Connect the agent I already use / Only the person adds a key, on which a harness in the cloud can drive their threads": [
         "24f94c0f0156",
         "736196b4f1b7",
-        "3768dc045033"
+        "d03a0ba6de53"
       ],
       "Story: Connect the agent I already use / The person puts a harness that can drive in charge of a thread that nobody drives": [
         "d9ee862eeec9",
         "b549385f91ba",
-        "bd41c6352b4d"
+        "ccd961a72177"
       ],
       "Story: Connect the agent I already use / A login goes when the person signs out or VibeCloud deletes the cloud box, and a thread it was driving waits for a driver unless the person's key carries it in the cloud": [
-        "2c4787f4aaef",
+        "b95c7c99f45d",
         "5ad0a019b71e",
-        "bd41c6352b4d"
+        "ccd961a72177"
       ],
-      "Story: Connect the agent I already use / The agent on my machine can drive a thread": [
+      "Story: Connect the agent I already use / The agent on my computer can drive a thread": [
         "e3b0c44298fc",
         "9fff98bf6c54",
-        "ea40bcbada01"
+        "c182d89f1cf9"
       ],
       "Story: Connect the agent I already use / A heavy command the driving agent asks for runs in the project's container, wherever the agent is": [
-        "a3b6acfe3507",
+        "64cbd583c704",
         "0edd03961b4e",
-        "ea40bcbada01"
+        "c182d89f1cf9"
       ],
-      "## Story: Start on my machine, continue in the browser": [
-        "93c912a7fa06"
+      "## Story: Start on my computer, continue in the browser": [
+        "72f6adbcedc4"
       ],
-      "Story: Start on my machine, continue in the browser / Only the thread's one driver takes a turn or commits": [
-        "19fc45fbaba4",
+      "Story: Start on my computer, continue in the browser / Only the thread's one driver takes a turn or commits": [
+        "092c6eef095e",
         "30f155a5bda6",
-        "97ec3056fb79"
+        "002d8f1cd296"
       ],
-      "Story: Start on my machine, continue in the browser / The harness on my machine, while signed in, says when its vendor has its own handoff to its own cloud": [
+      "Story: Start on my computer, continue in the browser / The harness on my computer, while signed in, says when its vendor has its own handoff to its own cloud": [
         "e3b0c44298fc",
         "872101812eef",
-        "ea40bcbada01"
+        "c182d89f1cf9"
       ],
-      "Story: Start on my machine, continue in the browser / The person hands a thread to the other place, where they have already signed in, onto their key in the cloud, or where the vendor's own handoff takes it": [
-        "0d1eb2236126",
+      "Story: Start on my computer, continue in the browser / The person hands a thread to the other place, where they have already signed in, onto their key in the cloud, or where the vendor's own handoff takes it": [
+        "8bd44343ef1d",
         "c478842488dd",
-        "bd41c6352b4d"
+        "ccd961a72177"
       ],
-      "Story: Start on my machine, continue in the browser / When the machine that drives a thread goes quiet, the thread offers to continue in the cloud wherever a handoff to the cloud is allowed": [
-        "ca3c3a4d6107",
+      "Story: Start on my computer, continue in the browser / When the computer that drives a thread goes quiet, the thread offers to continue in the cloud wherever a handoff to the cloud is allowed": [
+        "a9f6dee9b170",
         "8e650f1c0873",
-        "91778519a313"
+        "2ab6c21406f0"
       ],
-      "Story: Start on my machine, continue in the browser / Where the vendor has its own handoff to its own cloud, a handoff from my machine to the cloud is the vendor's, and no other is": [
+      "Story: Start on my computer, continue in the browser / Where the vendor has its own handoff to its own cloud, a handoff from my computer to the cloud is the vendor's, and no other is": [
         "90b8287fc687",
         "38d18243bb8c",
-        "ea40bcbada01"
+        "c182d89f1cf9"
       ],
-      "Story: Start on my machine, continue in the browser / A handoff carries the branch, the uncommitted changes and a note, and never a login": [
+      "Story: Start on my computer, continue in the browser / A handoff carries the branch, the uncommitted changes and a note, and never a login": [
         "a1ee1a2b96c3",
         "69fbc424063a",
-        "ea40bcbada01"
+        "c182d89f1cf9"
       ],
-      "Story: Start on my machine, continue in the browser / A thread has one history, which only grows, whoever drives it": [
+      "Story: Start on my computer, continue in the browser / A thread has one history, which only grows, whoever drives it": [
         "bd36ebb0bfc9",
         "c24beadf8df5",
-        "ea40bcbada01"
+        "c182d89f1cf9"
       ],
-      "Story: Start on my machine, continue in the browser / The driver is a harness the person signed in where it runs, one on their key in the cloud, or one in the vendor's own cloud": [
+      "Story: Start on my computer, continue in the browser / The driver is a harness the person signed in where it runs, one on their key in the cloud, or one in the vendor's own cloud": [
         "e3b0c44298fc",
         "7b84bc0e933b",
-        "bd41c6352b4d"
+        "ccd961a72177"
       ],
-      "Story: Start on my machine, continue in the browser / A thread that has a driver is left without one only when the login it runs on goes": [
+      "Story: Start on my computer, continue in the browser / A thread that has a driver is left without one only when the login it runs on goes": [
         "7780c31357aa",
         "e51244903180",
-        "bd41c6352b4d"
+        "ccd961a72177"
       ],
-      "Story: Start on my machine, continue in the browser / Work started on my machine continues in the cloud with its uncommitted changes": [
+      "Story: Start on my computer, continue in the browser / Work started on my computer continues in the cloud with its uncommitted changes": [
         "e3b0c44298fc",
         "3bd41254cdfe",
-        "ea40bcbada01"
+        "c182d89f1cf9"
       ],
-      "Story: Start on my machine, continue in the browser / Work started on my machine continues in the cloud on my key": [
+      "Story: Start on my computer, continue in the browser / Work started on my computer continues in the cloud on my key": [
         "e3b0c44298fc",
         "dfcf3c424f1a",
-        "ea40bcbada01"
+        "c182d89f1cf9"
       ],
-      "Story: Start on my machine, continue in the browser / Work continued in the cloud comes back to my machine with its uncommitted changes": [
+      "Story: Start on my computer, continue in the browser / Work continued in the cloud comes back to my computer with its uncommitted changes": [
         "e3b0c44298fc",
         "5ff3f86fa784",
-        "ea40bcbada01"
+        "c182d89f1cf9"
       ]
     },
     "spec/hosting/index.md": {
@@ -1238,7 +1243,7 @@
         "9d189b57ede7"
       ],
       "Story: Preview every change / An app has a newest pushed version, a newest checked version, a production version and every version production has run": [
-        "4c59166dac07",
+        "f34e155ebd2b",
         "7d6c72a95166"
       ],
       "Story: Preview every change / Every push is a new version from its thread, and the newest push is deployed to that thread's preview when its checks pass": [
@@ -1294,8 +1299,8 @@
         "247a957f21e4",
         "8e15c46e53ea"
       ],
-      "Story: Ship to production safely / An Owner or an Admin can refuse a pending request, which can then be asked again": [
-        "e3b0c44298fc",
+      "Story: Ship to production safely / An Owner or an Admin can decline a pending request, which can then be asked again": [
+        "c91979814d8f",
         "9cf0f7da8af3",
         "8e15c46e53ea"
       ],
@@ -1406,7 +1411,7 @@
         "901e007ea953"
       ],
       "Story: Run a long-lived backend / A fixed fee is accepted, once its monthly price was shown, by whoever may start what it pays for": [
-        "0fae91b91850",
+        "d58f4da167f8",
         "35cd8028d402",
         "8e15c46e53ea"
       ],
@@ -1464,54 +1469,54 @@
     },
     "spec/identity/index.md": {
       "@document": [
-        "00a8870b266a"
+        "a2daf5e2e6fe"
       ],
       "## Story: Work as a team": [
         "a4544e6294d2"
       ],
       "Story: Work as a team / An organization counts the people in each role and watches one person": [
-        "3aaf84e89c61",
-        "afcd6011a317"
+        "b7300828ecd0",
+        "7be0e07179e0"
       ],
       "Story: Work as a team / Each role may do what its row of the permission table says, and nothing else": [
         "ace33f17f74a",
         "ca16b3c83031",
-        "849f4c6be4e7"
+        "30c6f026309f"
       ],
       "Story: Work as a team / Running the team, building and paying are separate powers": [
         "ea3f107c3ccf",
         "6aacb942a098",
-        "1a18e5478f65"
+        "fb1582cc2d95"
       ],
       "Story: Work as a team / Only an Owner or an Admin changes who is a member, and only an Owner makes or removes an Owner": [
         "e3b0c44298fc",
         "7eb4788fb761",
-        "8dd6848636bf"
+        "dc1141a30b9c"
       ],
       "Story: Work as a team / A person joins in a seat given by a member who may give it": [
-        "529dfc29a76e",
-        "8acb8b5b4197",
-        "92debe35a69a"
+        "ac98d5d318c3",
+        "1e524a6e1af3",
+        "49efccc02632"
       ],
       "Story: Work as a team / A member's role can be changed by someone who may give the new role and take the old one": [
         "2d611b9e6f09",
         "8e21c35acbbc",
-        "76fd703f3893"
+        "baad9446d472"
       ],
       "Story: Work as a team / An organization always has an owner: the last one cannot leave or be demoted": [
         "e3b0c44298fc",
         "5b1867d4e04d",
-        "19fe6d6470e5"
+        "374fae61a1c0"
       ],
       "Story: Work as a team / Every change of who is a member or what role they hold is recorded, and only an Owner or an Admin reads the record": [
-        "1140d1a2a8da",
-        "fdac06c7d018",
-        "8dd6848636bf"
+        "c2a664ff7520",
+        "916c799fb3d3",
+        "dc1141a30b9c"
       ],
       "Story: Work as a team / A team can have someone in every role": [
         "e3b0c44298fc",
         "2343338d499e",
-        "849f4c6be4e7"
+        "30c6f026309f"
       ],
       "## Story: Remove someone completely": [
         "04eaf6c8beb3"
@@ -1519,22 +1524,22 @@
       "Story: Remove someone completely / Only an Owner, an Admin or a Developer has sessions, containers and cloud boxes": [
         "9d4e260477ec",
         "1dfe06b03258",
-        "849f4c6be4e7"
+        "30c6f026309f"
       ],
       "Story: Remove someone completely / Only an Owner or an Admin removes a member, only an Owner removes an Owner, and anyone but the last owner may leave": [
         "811a2bc23913",
         "18c9d190ece9",
-        "19fe6d6470e5"
+        "374fae61a1c0"
       ],
       "Story: Remove someone completely / Removing a member ends their sessions, containers and cloud boxes at once": [
         "e3b0c44298fc",
         "1859758facc6",
-        "849f4c6be4e7"
+        "30c6f026309f"
       ],
       "Story: Remove someone completely / A member can be removed": [
         "e3b0c44298fc",
         "f3aee841bc6e",
-        "849f4c6be4e7"
+        "30c6f026309f"
       ],
       "## Story: Close the organization": [
         "467fe6ab4446"
@@ -1542,12 +1547,35 @@
       "Story: Close the organization / Only an Owner deletes the organization; deleting stops everything it runs, its data is kept 30 days and can be restored in that time, and then it is purged and a final invoice is sent": [
         "8ace3f72d118",
         "884785f896cf",
-        "1a18e5478f65"
+        "fb1582cc2d95"
       ],
       "Story: Close the organization / An organization can be purged after 30 days": [
         "e3b0c44298fc",
         "445a7ae5c61e",
-        "849f4c6be4e7"
+        "30c6f026309f"
+      ],
+      "## Story: Delete my account": [
+        "de59d5aa9263"
+      ],
+      "Story: Delete my account / Deleting my account leaves every organization, ends my sessions, containers and cloud boxes, and deletes my passkeys and agent logins at once": [
+        "f6e1d9fbc194",
+        "0e8e2b59b405",
+        "60d353e27188"
+      ],
+      "Story: Delete my account / Deleting my account is refused while I am the last owner of an organization": [
+        "34494f59f425",
+        "3193afb1f81d",
+        "374fae61a1c0"
+      ],
+      "Story: Delete my account / Deleting an account is recorded in each organization it left": [
+        "e3b0c44298fc",
+        "410166c05407",
+        "30c6f026309f"
+      ],
+      "Story: Delete my account / A member can delete their account": [
+        "e3b0c44298fc",
+        "f5eff6cb61db",
+        "30c6f026309f"
       ],
       "## Story: Suspend an organization": [
         "97958e3baa2c"
@@ -1555,12 +1583,12 @@
       "Story: Suspend an organization / Only staff suspend or reinstate an organization, and while it is suspended nothing new starts for any member": [
         "e3b0c44298fc",
         "f4c14aa0e900",
-        "849f4c6be4e7"
+        "30c6f026309f"
       ],
       "Story: Suspend an organization / An organization can be suspended": [
         "e3b0c44298fc",
         "617dad88c3e6",
-        "849f4c6be4e7"
+        "30c6f026309f"
       ]
     },
     "spec/index.md": {
@@ -1570,54 +1598,54 @@
     },
     "spec/keys/index.md": {
       "@document": [
-        "ad88cd32482b"
+        "1b1c53faf1b4"
       ],
       "## Story: Redeem a key": [
-        "b8d463196dae"
+        "0ad3520b6836"
       ],
-      "Story: Redeem a key / A key is a percent key or an unlimited key, with a state, uses left and days left to its end date": [
-        "3882c67c4074",
+      "Story: Redeem a key / A key is a percent key or a free-usage key, with a state, uses left and days left to its end date": [
+        "23d27d2fb2ab",
         "483778a1605a"
       ],
       "Story: Redeem a key / Without a key the plan is $15 a builder and usage is the provider's price plus 20%": [
         "3b71bf918fc7",
         "3a9c9af8d8bf",
-        "c94129cf8fdb"
+        "9a99538e69d8"
       ],
       "Story: Redeem a key / A percent key takes its percentage off the plan fee and the markup, and never off what the provider charged": [
         "6b96b2d06d0d",
         "2442c172eff4",
-        "f8d53461cb8b"
+        "b870bcbf2c41"
       ],
-      "Story: Redeem a key / An unlimited key waives the plan fee and the markup and pays usage up to its allowance, and past it usage costs the provider's price exactly": [
+      "Story: Redeem a key / A free-usage key waives the plan fee and the markup and pays usage up to its allowance, and past it usage costs the provider's price exactly": [
         "c893b9427dc3",
         "666cb26469d7",
-        "f8d53461cb8b"
+        "b870bcbf2c41"
       ],
       "Story: Redeem a key / Redeeming needs an active key with uses left and an organization that holds no other key": [
         "238d6d7b68a2",
         "3bd933a88bc9",
-        "0b866a94b9c8"
+        "88eab01c29d9"
       ],
       "Story: Redeem a key / A charge is priced by the key the organization holds, and its allowance is never overspent": [
         "3b02b937f777",
         "9989a206afa0",
-        "f8d53461cb8b"
+        "b870bcbf2c41"
       ],
       "Story: Redeem a key / A new month charges the plan fee at the held key's price and refills the allowance, and nothing else refills it": [
-        "0cc134f5d5ea",
+        "f50daf373629",
         "956fe0977d77",
-        "d9d4d240c3c2"
+        "2034dc18c57e"
       ],
-      "Story: Redeem a key / An organization can use up an unlimited key's allowance and go on at the provider's price": [
+      "Story: Redeem a key / An organization can use up a free-usage key's allowance and go on at the provider's price": [
         "e3b0c44298fc",
         "316f51eccd79",
-        "0b866a94b9c8"
+        "88eab01c29d9"
       ],
       "Story: Redeem a key / An organization can redeem a percent key and be charged less under it": [
         "e3b0c44298fc",
         "ae6748a73cd1",
-        "0b866a94b9c8"
+        "88eab01c29d9"
       ],
       "## Story: Issue and revoke keys": [
         "7bb398daed5f"
@@ -1625,42 +1653,42 @@
       "Story: Issue and revoke keys / Only staff issue a key: a percentage from 1 to 100 or a monthly allowance, with at least one use and an end date at least a day away": [
         "ead8fc2e9e83",
         "5fb54977ba5e",
-        "0b866a94b9c8"
+        "88eab01c29d9"
       ],
       "Story: Issue and revoke keys / A key with no uses left is exhausted and cannot be redeemed": [
         "39bc5bc791f4",
         "73ec623e8cfa",
-        "0b866a94b9c8"
+        "88eab01c29d9"
       ],
       "Story: Issue and revoke keys / Only staff revoke a key, and nobody holds a revoked or expired key": [
         "e3b0c44298fc",
         "4acf98cad9fa",
-        "0b866a94b9c8"
+        "88eab01c29d9"
       ],
       "Story: Issue and revoke keys / A key expires when its days run out and never sooner, and its end date never moves later": [
         "e9f2d9f89f84",
         "b4c35529f37a",
-        "475b91e5d352"
+        "84baf9419285"
       ],
       "Story: Issue and revoke keys / Revoking takes effect on the next charge, which is at list price": [
         "e3b0c44298fc",
         "2f9618c56bdc",
-        "d9d4d240c3c2"
+        "2034dc18c57e"
       ],
       "Story: Issue and revoke keys / Revoking never reaches back: what was charged stays charged": [
         "4504a2bac9ec",
         "fcb69216d156",
-        "0b866a94b9c8"
+        "88eab01c29d9"
       ],
       "Story: Issue and revoke keys / A revoked or expired key stays that way, and uses never come back": [
         "e3b0c44298fc",
         "7a7e7909c219",
-        "0b866a94b9c8"
+        "88eab01c29d9"
       ],
       "Story: Issue and revoke keys / A key can be revoked after an organization used it": [
         "e3b0c44298fc",
         "a1be14fec5f9",
-        "0b866a94b9c8"
+        "88eab01c29d9"
       ]
     },
     "spec/prd/index.md": {
@@ -1668,7 +1696,7 @@
         "b5f60a17fc9b"
       ],
       "## Story: Edit the PRD and keep the specs in step": [
-        "75bb5b48deae"
+        "b71f4576b4f4"
       ],
       "Story: Edit the PRD and keep the specs in step / A section links to each story that implements it, and each link remembers the versions at which its two ends last agreed": [
         "0b5e96b5e48a",
@@ -1720,7 +1748,7 @@
         "ba2930ec7d95"
       ],
       "## Story: Follow a link both ways": [
-        "ec251c2b3258"
+        "9dafa0707d1a"
       ],
       "Story: Follow a link both ways / A section links to a story exactly when the story links back, and a link has both its ends": [
         "e3b0c44298fc",
@@ -1728,7 +1756,7 @@
         "96857f015ce7"
       ],
       "Story: Follow a link both ways / A section with no story says so and offers to write one": [
-        "a5d2272cb763",
+        "ac28b7a3106c",
         "dc15e201ffd8",
         "96857f015ce7"
       ],
@@ -1742,32 +1770,32 @@
         "289eb9c54536",
         "96857f015ce7"
       ],
-      "Story: Follow a link both ways / Removing a section leaves its stories, each marked as having no reason": [
-        "de6d14a8fd99",
+      "Story: Follow a link both ways / Removing a section leaves its stories, each marked as having no PRD section": [
+        "4b87659c4db1",
         "ba38e84f498a",
         "96857f015ce7"
       ],
-      "Story: Follow a link both ways / A story with no reason gets one when its section is written": [
-        "6a128f388174",
+      "Story: Follow a link both ways / A story with no PRD section gets one when its section is written": [
+        "97c5acecef65",
         "a8dfc60aa00c",
-        "a4681ea8ffef"
+        "14ec468528a5"
       ],
       "Story: Follow a link both ways / A story can outlive its section, a section can lose its story, and one story can go while another stays": [
         "e3b0c44298fc",
         "928ba36c98fc",
-        "704b5e2afd8c"
+        "b0e9dd55d7a6"
       ],
       "## Story: See whether each rule holds": [
-        "e511f0ed347f"
+        "719b40d05efa"
       ],
-      "Story: See whether each rule holds / Each rule shows one state: proved, simulated, failing or not yet checked": [
-        "12bcee5f633b",
+      "Story: See whether each rule holds / Each rule shows one state: proved, tested, failing or not checked": [
+        "fa3bc576153e",
         "45c8c8c219f7"
       ],
       "Story: See whether each rule holds / A new or edited rule is not yet checked, and a check shows what it found of the rule as it now reads": [
         "28f3679e630e",
         "54ca1cc6db4c",
-        "8a013141f0f6"
+        "e72c21958941"
       ]
     },
     "spec/projects/index.md": {
@@ -1775,7 +1803,7 @@
         "5995253d5539"
       ],
       "## Story: Start a project from a prompt": [
-        "dee210cb225e"
+        "b97b011fd97c"
       ],
       "Story: Start a project from a prompt / A project is absent, provisioning, active, deleted or purged": [
         "0f557e1e2b46",
@@ -1822,7 +1850,7 @@
         "b9be324a537a"
       ],
       "## Story: Keep my work mine": [
-        "8fda73fb5a3c"
+        "836ea7e1e97d"
       ],
       "Story: Keep my work mine / A member can clone the repository from the moment it is set up until the project is purged": [
         "c3274f9a573a",
@@ -1880,7 +1908,7 @@
         "1a22d087d767"
       ],
       "## Story: Share a prototype with a client": [
-        "bcd647077860"
+        "6ca162964800"
       ],
       "Story: Share a prototype with a client / A prototype has a newest version, a share link, named reviewers, comments and verdicts": [
         "f18fa008ecb5",
@@ -1906,9 +1934,9 @@
         "35944c1f000d",
         "3fe0a66ffea1"
       ],
-      "Story: Share a prototype with a client / A reviewer gets in by giving a name, with no account": [
-        "cfa19d719f50",
-        "c93c56da4794",
+      "Story: Share a prototype with a client / A reviewer comments, replies or gives a verdict only after giving a name, with no account": [
+        "d667c2553bed",
+        "ca6eebced927",
         "7572692baee9"
       ],
       "Story: Share a prototype with a client / The first version is number one, and nothing is counted below zero": [
@@ -1922,17 +1950,17 @@
         "7572692baee9"
       ],
       "## Story: Comment and approve as a client": [
-        "c1c6b497eba7"
+        "b1295cc9bbec"
       ],
       "Story: Comment and approve as a client / Only a reviewer who gave a name comments": [
         "e3b0c44298fc",
-        "626e5b8fe2d0",
-        "7572692baee9"
+        "771e88ef735c",
+        "c24169c44d77"
       ],
       "Story: Comment and approve as a client / A named reviewer replies to a comment": [
         "e3b0c44298fc",
-        "a3dc3289547a",
-        "1ae13d4a54c0"
+        "da28f15aa6ad",
+        "de9bbd086b9d"
       ],
       "Story: Comment and approve as a client / The builder sends an open comment to an agent as a thread": [
         "e3b0c44298fc",
@@ -1941,23 +1969,23 @@
       ],
       "Story: Comment and approve as a client / Each named reviewer gives at most one verdict on the newest version: approved, or changes wanted": [
         "93b38df83cba",
-        "2a1fcdc773ad",
-        "7572692baee9"
+        "3003936c1400",
+        "c24169c44d77"
       ],
-      "Story: Comment and approve as a client / Nobody gets in, comes back, adds an email, comments, replies or gives a verdict through a link that is off or expired": [
+      "Story: Comment and approve as a client / Nobody opens, comes back, adds an email, comments, replies or gives a verdict through a link that is off or expired": [
         "e3b0c44298fc",
         "06e3e1abcf37",
-        "1ae13d4a54c0"
+        "de9bbd086b9d"
       ],
       "Story: Comment and approve as a client / Verdicts belong to a version: a new version starts with none, and nothing else takes a verdict back": [
         "e3b0c44298fc",
         "db612d62d3a4",
         "3fe0a66ffea1"
       ],
-      "Story: Comment and approve as a client / A comment is resolved only by a new version, after it was sent to an agent, and no comment is ever lost": [
-        "f755e3fe118d",
-        "2e9ab9eec8b7",
-        "1ae13d4a54c0"
+      "Story: Comment and approve as a client / A comment is resolved by a new version after it was sent to an agent, or by the builder marking it as needing no change, and no comment is ever lost": [
+        "922fd152e70f",
+        "033bfe3185db",
+        "de9bbd086b9d"
       ],
       "Story: Comment and approve as a client / A reviewer who gave an email is told of every new version and how many comments it resolved, and nobody else is told": [
         "b4e51351a87f",
@@ -1967,15 +1995,15 @@
       "Story: Comment and approve as a client / Each comment, reply and verdict tells the builder once, and nothing else does": [
         "164b64b4ae92",
         "85654fc0923e",
-        "53ba1d902624"
+        "b945619be9a2"
       ],
       "Story: Comment and approve as a client / The link shows each reviewer the versions published since they last opened it": [
-        "71405c0f9025",
-        "573c5032ed90",
+        "d055db421144",
+        "8756209bc287",
         "7572692baee9"
       ],
       "Story: Comment and approve as a client / A version is approved when a verdict was given, none wants changes and no comment is unresolved": [
-        "31d565f41792",
+        "6881c4478485",
         "fe24f09c8b73",
         "3fe0a66ffea1"
       ],
@@ -1984,10 +2012,15 @@
         "01c61510dcd8",
         "43390b0a01cb"
       ],
+      "Story: Comment and approve as a client / A version can be approved once the builder marks the client's comment as needing no change": [
+        "e3b0c44298fc",
+        "31fd26e9ffef",
+        "43390b0a01cb"
+      ],
       "Story: Comment and approve as a client / A client who gave an email can come back to versions they have not seen": [
         "e3b0c44298fc",
         "678e2ebef222",
-        "c656947e0cf1"
+        "e52aa1ff1cdd"
       ]
     },
     "spec/swarm/index.md": {
