@@ -26,6 +26,7 @@
 `);
 
 
+  const TARGET = { web: ["Web", "globe"], pwa: ["Installable web app", "phone"], ios: ["iOS", "apple"], android: ["Android", "android"], macos: ["macOS", "desktop"], windows: ["Windows", "desktop"] };
   /* The six places of a project, in order, each colored by its state. */
   const pipeline = (p) => `<span class="projects-pipe">${VC.SPINE.map(([key, label, icon]) => {
     const [tone, text] = p.spine[key] || ["off", "nothing yet"];
@@ -38,19 +39,19 @@
       <span class="row between top"><span class="stack tight"><strong class="name clip">${esc(p.name)}</strong><span class="small quiet clip">${esc(p.client)}</span></span>${ui.money(p.spentCents)}</span>
       ${pipeline(p)}
       <span class="row between"><span class="row loose">${count("agents", p.running, "tone-brand", "agents working")}${count("bell", p.waiting, "tone-warn", "waiting on you")}</span>
-        <span class="row quiet">${p.targets.map((id) => { const t = s.targets.find((x) => x.id === id); return `<span role="img" aria-label="Ships to ${esc(t.name)}" title="${esc(t.name)}">${ui.icon(t.icon)}</span>`; }).join("")}</span></span>
+        <span class="row quiet">${p.targets.map((id) => `<span role="img" aria-label="Ships to ${TARGET[id][0]}" title="${TARGET[id][0]}">${ui.icon(TARGET[id][1])}</span>`).join("")}</span></span>
     </button>`;
 
   const waiting = (s) => {
     const open = s.inbox.filter((i) => !i.done);
     if (!open.length) return "";
     return `<section class="card flush list projects-wait" aria-label="Waiting on you">${open.map((i) => {
-      const p = s.projects.find((x) => x.id === i.project);
-      return `<div>${ui.dot("wait", "waiting on you")}
+      const p = s.projects.find((x) => x.id === i.project) || s.org;
+      return `<div>${ui.dot(i.kind === "wallet" ? "fail" : "wait", "waiting on you")}
         <div class="what stack tight"><div class="row wrap"><strong>${esc(i.title)}</strong><span class="small quiet">${esc(p.name)}</span></div><span class="small quiet">${esc(i.detail)}</span></div>
-        <div class="row right">${i.kind === "question"
+        <div class="row right">${i.kind === "wallet" ? ui.btn("Top up", "open-top-up", { kind: "primary", size: "sm", icon: "plus" }) : i.kind === "question"
           ? ui.btn("Answer", "inbox-answer", { kind: "primary", size: "sm", icon: "chat", data: { id: i.id } })
-          : `${i.thread ? ui.btn("", "inbox-answer", { kind: "ghost icon sm", icon: "chat", label: `Open the thread for ${i.title}`, data: { id: i.id } }) : ""}${ui.btn("Approve", "approve", { kind: "primary", size: "sm", icon: i.stepUp ? "shield" : "check", data: { id: i.id } })}`}</div>
+          : `${i.thread ? ui.btn("", "inbox-answer", { kind: "ghost icon sm", icon: "chat", label: `Open the thread for ${i.title}`, data: { id: i.id } }) : ""}${ui.btn("Approve", "approve", { kind: "primary", size: "sm", icon: VC.needs(i.approve, i.cents) ? "shield" : "check", data: { id: i.id } })}`}</div>
       </div>`;
     }).join("")}</section>`;
   };

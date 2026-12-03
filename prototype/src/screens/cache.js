@@ -1,8 +1,5 @@
 (() => {
   const { ui, esc } = VC;
-  VC_SEED.cache.othersMb = 3100;
-  VC_SEED.cache.readers = [["Containers", 1310], ["Checks", 1105], ["Your machine", 143]];
-  VC_SEED.cache.start = { cached: [["Snapshot", 2], ["212 MB restored", 1]], cold: [["Install", 26], ["Browsers", 12], ["Toolchains", 10]] };
   VC.css(`
 .cache-hero { display: grid; gap: 1.5rem 2rem; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); align-items: start; }
 .cache-r0 { background: var(--foreground); }
@@ -54,18 +51,22 @@
   const SHADES = ["cache-r0", "cache-r1", "cache-r2"];
   const total = (parts) => parts.reduce((n, [, v]) => n + v, 0);
 
+  /* The cache's size against the organization's 20 GB, beside every other project's, and what it has cost this month: its Storage readings on #usage. */
   const hero = (s) => {
     const c = s.cache;
     const reads = total(c.readers);
-    const provider = Math.round(c.monthCents / (1 + s.billing.markup));
+    const others = s.projects.filter((p) => p.id !== s.here).reduce((n, p) => n + VC.records(p.id).cache.sizeMb, 0);
+    const billed = s.billing.readings.filter((r) => r.line === "Storage" && r.project === s.here);
+    const provider = billed.reduce((n, r) => n + r.costCents, 0);
+    const markup = billed.reduce((n, r) => n + r.markupCents, 0);
     const project = VC.project().name;
     return `<div class="card cache-hero">
       <div class="stack tight"><div class="row loose"><span class="huge">${Math.round(c.hitRate * 100)}%</span><span role="img" aria-label="Hit rate over the last 7 days, from ${Math.round(c.week[0] * 100)}% to ${Math.round(c.week[c.week.length - 1] * 100)}%">${ui.spark(c.week, 104, 36)}</span></div><span class="small quiet">from cache, last 7 days</span></div>
       <div class="stack tight"><span class="big">${ui.dur(c.savedMin * 60)}</span><span class="small quiet">not spent installing</span></div>
       <div class="stack tight"><div class="row"><span class="big">${reads.toLocaleString("en-US")}</span><span class="small quiet">restores</span></div>${ui.bar(c.readers.map(([label, value], i) => ({ value, label, tone: SHADES[i] })), "Restores by who read the cache")}
         <div class="row wrap small quiet">${c.readers.map(([label], i) => `<span class="row tight"><span class="swatch ${SHADES[i]}"></span>${label}</span>`).join("")}</div></div>
-      <div class="stack tight"><div class="row between base"><span class="big nowrap">${ui.bytes(c.sizeMb)}</span><span class="small quiet">of ${ui.bytes(c.capMb)}, ${esc(s.org.name)}</span></div>${ui.bar([{ value: c.sizeMb, label: project, tone: "cache-r0" }, { value: c.othersMb, label: "Other projects", tone: "cache-r2" }, { value: Math.max(0, c.capMb - c.sizeMb - c.othersMb), label: "Free", tone: "cache-free" }], `${project} ${ui.bytes(c.sizeMb)}, other projects ${ui.bytes(c.othersMb)}, of ${ui.bytes(c.capMb)} for ${s.org.name}`)}
-        <span class="small quiet">${ui.money(provider)} + ${ui.money(c.monthCents - provider)} markup this month</span></div>
+      <div class="stack tight"><div class="row between base"><span class="big nowrap">${ui.bytes(c.sizeMb)}</span><span class="small quiet">of ${ui.bytes(c.capMb)}, ${esc(s.org.name)}</span></div>${ui.bar([{ value: c.sizeMb, label: project, tone: "cache-r0" }, { value: others, label: "Other projects", tone: "cache-r2" }, { value: Math.max(0, c.capMb - c.sizeMb - others), label: "Free", tone: "cache-free" }], `${project} ${ui.bytes(c.sizeMb)}, other projects ${ui.bytes(others)}, of ${ui.bytes(c.capMb)} for ${s.org.name}`)}
+        <span class="small quiet">${ui.money(provider)} + ${ui.money(markup)} markup this month</span></div>
     </div>`;
   };
 

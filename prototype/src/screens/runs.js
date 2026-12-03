@@ -93,22 +93,8 @@ button.runs-step:hover { background: var(--muted); }
   const DEVICE = { provider: listed("Simulator or emulator session"), unit: "min", secs: 60 };
   const RATES = { ios: DEVICE, android: DEVICE, browser: { provider: listed("Browser session"), unit: "hour", secs: 3600, precise: true }, desktop: { provider: listed("Mac runner"), unit: "min", secs: 60 } };
   const STATES = { ok: "passed", run: "running", fail: "failed", wait: "queued" };
-  const DESKTOP_STEPS = ["Open Harbor Booking", "Sign in as harbormaster", "Open daily report", "Print the report"];
   const IDLE_LIMIT = 600;
 
-  const CACHED = { "r-482": ["gen", "model", "replay"], "r-481": ["gen", "model"], "r-480": ["gen"], "r-479": ["gen", "model", "replay"] };
-  VC_SEED.runs.forEach((r) => {
-    r.cached = CACHED[r.id] || [];
-    r.env = r.trigger === "merge" ? "production" : (VC_SEED.envs.find((e) => e.id === `preview-${r.thread}`) || {}).id;
-  });
-  VC_SEED.runTraces = {
-    "r-480": { rule: "A refund never exceeds what was paid", spec: "payments", states: [
-      { act: "hold", status: "Held", paid: 0, refunded: 0 },
-      { act: "lapse", status: "Lapsed", paid: 0, refunded: 0 },
-      { act: "refund", status: "Lapsed", paid: 0, refunded: 2000, bad: true },
-    ] },
-  };
-  VC_SEED.devices.forEach((d) => { d.step = d.state === "ok" ? d.steps.length : 0; d.idleSecs = 0; });
   VC_SEED.ui.deviceView = null;
 
   const runTone = (r) => (r.cancelled ? ["off", "cancelled"] : { run: ["run", "running"], ok: ["ok", "passed"], fail: ["fail", "failed"] }[r.state] || ["off", r.state]);
@@ -205,18 +191,33 @@ button.runs-step:hover { background: var(--muted); }
       <div class="stack tight">${[["Sea Otter", "A-03", "wait"], ["Nordlys", "A-06", "wait"], ["Kittiwake", "C-14", "ok"]].map(([boat, slip, t]) => `<div class="row">${ui.dot(t, t === "wait" ? "unpaid" : "paid")}<span class="grow clip">${boat}</span><span class="mono">${slip}</span></div>`).join("")}</div></div>`,
   ];
 
+  /* Any other app, sketched from its design screen: one panel per step. */
+  const sketch = (d, at, live) => {
+    const panels = VC.state.design.screen.panels;
+    const panel = panels[at % panels.length];
+    return `<div class="row between"><strong class="clip">${esc(panel.title)}</strong>${ui.icon("menu", 14)}</div>
+      ${panel.rows.map(([what, value]) => `<div class="card row"><span class="grow clip">${esc(what)}</span><span class="quiet nowrap">${esc(value)}</span></div>`).join("")}
+      <span class="btn primary${tap(live)}" style="margin-top:auto">${esc(d.steps[at + 1] || d.steps[at] || "Open")}</span>`;
+  };
+
   const frame = (d, at, live) => {
+    const s = VC.state;
+    const own = s.design.canvas === "harbor";
+    const phone = own ? phoneScreens[at] : (x) => sketch(d, at, x);
+    const web = own ? webScreens[at] : (x) => sketch(d, at, x);
+    const name = esc(VC.project().name);
+    const url = own ? `daily-report.harbor.preview.vibecloud.example${at > 2 ? "/report" : ""}` : (s.envs.find((e) => e.id !== "production") || s.envs[0] || { url: VC.project().url }).url;
     const label = `${d.name}: ${d.steps[at] || "off"}`;
     if (d.id === "ios" || d.id === "android") {
-      return `<div class="phone runs-phone ${d.id}" role="img" aria-label="${esc(label)}"><div class="runs-status"><span class="num">9:41</span><i class="runs-cam"></i><span></span></div><div class="phone-body"><div class="runs-app">${phoneScreens[at](live)}</div></div><i class="runs-homebar"></i></div>`;
+      return `<div class="phone runs-phone ${d.id}" role="img" aria-label="${esc(label)}"><div class="runs-status"><span class="num">9:41</span><i class="runs-cam"></i><span></span></div><div class="phone-body"><div class="runs-app">${phone(live)}</div></div><i class="runs-homebar"></i></div>`;
     }
     if (d.id === "browser") {
-      return `<div class="runs-browser" role="img" aria-label="${esc(label)}"><div class="runs-chrome">${ui.dot("off", "")}${ui.dot("off", "")}${ui.dot("off", "")}<span class="runs-url${tap(live && at === 0)}">${ui.icon("globe", 12)}<span class="clip">daily-report.harbor.preview.vibecloud.example${at > 2 ? "/report" : ""}</span></span></div><div class="runs-page small">${webScreens[at](live)}</div></div>`;
+      return `<div class="runs-browser" role="img" aria-label="${esc(label)}"><div class="runs-chrome">${ui.dot("off", "")}${ui.dot("off", "")}${ui.dot("off", "")}<span class="runs-url${tap(live && at === 0)}">${ui.icon("globe", 12)}<span class="clip">${esc(url)}</span></span></div><div class="runs-page small">${web(live)}</div></div>`;
     }
     if (!d.steps.length) return `<div class="runs-desk" role="img" aria-label="${esc(d.name)}: off"><div class="runs-screen off">${ui.icon("desktop", 40)}</div><i class="runs-neck"></i><i class="runs-foot"></i></div>`;
     const dock = `<div class="runs-dock">${["globe", "doc", "ship", "gear"].map((i, n) => `<span class="mark${tap(live && at === 0 && n === 2)}">${ui.icon(i, 14)}</span>`).join("")}</div>`;
-    return `<div class="runs-desk" role="img" aria-label="${esc(label)}"><div class="runs-screen"><div class="runs-menubar"><strong>Harbor Booking</strong><span>File</span><span>View</span><span class="num right">9:41</span></div>
-      ${at === 0 ? `<span class="grow"></span>` : `<div class="runs-window"><div class="runs-chrome">${ui.dot("off", "")}${ui.dot("off", "")}${ui.dot("off", "")}</div><div class="runs-page small">${webScreens[at](live)}</div></div>`}${dock}</div><i class="runs-neck"></i><i class="runs-foot"></i></div>`;
+    return `<div class="runs-desk" role="img" aria-label="${esc(label)}"><div class="runs-screen"><div class="runs-menubar"><strong>${name}</strong><span>File</span><span>View</span><span class="num right">9:41</span></div>
+      ${at === 0 ? `<span class="grow"></span>` : `<div class="runs-window"><div class="runs-chrome">${ui.dot("off", "")}${ui.dot("off", "")}${ui.dot("off", "")}</div><div class="runs-page small">${web(live)}</div></div>`}${dock}</div><i class="runs-neck"></i><i class="runs-foot"></i></div>`;
   };
 
   const sessionTone = (d) => ({ run: ["run", "running"], ok: ["ok", "recorded"], wait: ["wait", "queued"] }[d.state] || ["off", d.secs ? "ended" : "off"]);
@@ -268,8 +269,8 @@ button.runs-step:hover { background: var(--muted); }
 
   const spine = (s) => {
     const last = s.runs.find((r) => !r.cancelled);
-    const sample = s.projects.find((p) => p.id === s.sample);
-    if (sample) sample.spine.runs = s.runs.some((r) => r.state === "run") ? ["run", "check running"] : last && last.state === "fail" ? ["fail", "last check failed"] : ["ok", "last check passed"];
+    const p = s.projects.find((x) => x.id === s.here);
+    if (p) p.spine.runs = s.runs.some((r) => r.state === "run") ? ["run", "check running"] : last && last.state === "fail" ? ["fail", "last check failed"] : ["ok", "last check passed"];
   };
   const cancel = (s, r) => {
     r.state = "off";
@@ -318,7 +319,7 @@ button.runs-step:hover { background: var(--muted); }
   };
   VC.on("runs-start", (el) => {
     const d = device(el.dataset.id);
-    if (!d.steps.length) d.steps = DESKTOP_STEPS.slice();
+    if (!d.steps.length) d.steps = (d.script || [`Open ${VC.project().name}`, "Go through the first screen", "Close it"]).slice();
     Object.assign(d, { state: "run", step: 0, secs: 0, costCents: 0, idleSecs: 0, by: d.by || "Claude Code" });
     VC.state.ui.deviceView = null;
     VC.toast(`${d.name} started`);
@@ -340,7 +341,7 @@ button.runs-step:hover { background: var(--muted); }
   VC.tick((s) => {
     let redraw = false;
     s.runs.forEach((r) => {
-      if (r.state !== "run") return;
+      if (r.state !== "run" || r.held) return;
       const i = r.stages.findIndex((x) => x[1] === "run");
       if (i < 0) return;
       const stage = r.stages[i];
@@ -355,6 +356,7 @@ button.runs-step:hover { background: var(--muted); }
       stage[3] = p.note;
       if (p.cached) r.cached.push(stage[0]);
       if (p.end === "fail") { r.state = "fail"; r.stages.slice(i + 1).forEach((x) => { x[1] = "off"; }); }
+      else if (r.stages[i + 1] && r.capStop === i) Object.assign(r, { held: true, heldAt: i + 1 });
       else if (r.stages[i + 1]) r.stages[i + 1][1] = "run";
       else r.state = "ok";
       if (r.state !== "run") { r.costCents = cost(r); spine(s); }
@@ -366,7 +368,9 @@ button.runs-step:hover { background: var(--muted); }
       d.secs += 1;
       d.idleSecs += 1;
       d.costCents += cents;
-      s.billing.fraction = (s.billing.fraction || 0) + cents;
+      const t = s.threads.find((x) => x.id === d.thread);
+      if (t) t.costCents += cents;
+      VC.charge(cents);
       VC.setText(`dev-secs-${d.id}`, ui.dur(d.secs));
       VC.setText(`dev-cost-${d.id}`, sessionCost(d));
       VC.setText(`dev-idle-${d.id}`, idle(d));
@@ -375,5 +379,5 @@ button.runs-step:hover { background: var(--muted); }
       redraw = true;
     });
     if (redraw && VC.current() === "runs") VC.render();
-  });
+  }, { each: true });
 })();

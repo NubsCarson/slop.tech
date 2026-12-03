@@ -70,7 +70,6 @@
     s.threads.filter((t) => t.container === c.id).forEach((t) => { t.container = null; });
     s.containersDeleted += 1;
   };
-  const nextId = (s) => `hb-${Math.max(...s.containers.map((c) => Number(c.id.split("-")[1]) || 0), 7) + 1}`;
 
   const life = (s) => {
     const p = s.containerPolicy;
@@ -222,7 +221,7 @@
     if (key !== "warmSpares") return;
     const spares = s.containers.filter((c) => c.role === "Warm spare" && c.state === "ready");
     if (spares.length < s.containerPolicy.warmSpares) {
-      const id = nextId(s);
+      const id = VC.boxId(s);
       s.containers.push({ id, role: "Warm spare", size: SPARE, state: "ready", thread: null, idleSecs: 0, billedSecs: 0, rate: s.rates[SPARE], start: "snapshot", startSecs: 3 });
       VC.toast(`${id} started as a warm spare in 3 s`);
     } else if (spares.length > s.containerPolicy.warmSpares) {
@@ -241,7 +240,7 @@
       return `<div class="stack">
         <div class="row">${ui.dot(TONE[c.state][0], TONE[c.state][1])}<strong class="mono">${esc(c.id)}</strong><span class="quiet clip">${esc(c.role)}, ${esc(c.size)}</span></div>
         <p class="small">${t ? `“${esc(t.title)}” keeps its branch; its next turn starts a new container from the snapshot.` : "Nothing is working in it."}</p>
-        <div class="row">${ui.btn("Delete", "containers-delete", { kind: "danger", icon: "trash", data: { id: c.id } })}${ui.btn("Keep", "close-dialog")}</div>
+        <div class="row">${ui.confirm("Delete", "containers-delete", { key: "deletes", icon: "trash", data: { id: c.id }, what: `Delete ${c.id}` })}${ui.btn("Keep", "close-dialog")}</div>
       </div>`;
     },
   });
@@ -265,5 +264,5 @@
     if (VC.current() !== "containers") return;
     VC.toast(done[0]);
     VC.render();
-  });
+  }, { each: true });
 })();

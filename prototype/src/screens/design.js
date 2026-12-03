@@ -1,12 +1,8 @@
 (() => {
   const { ui, esc } = VC;
 
-  /* Added to the seed: a comment belongs to one version (v), carries replies, and names the version that fixed it (fixedIn).
-     A version lists the comments it fixed (fixes) and, once a newer one exists, keeps its outcome. A thread started from a comment names it (comment). */
+  /* A thread started from a client's comment names it (comment); the thread that draws a project's first screen says so (screen). */
   Object.assign(VC_SEED.ui, { reviewDrop: null, reviewReply: "", reviewNameDraft: "" });
-  VC_SEED.design.versions.forEach((v) => { v.fixes = []; if (v.n < 4) v.outcome = "approved"; });
-  VC_SEED.design.comments.forEach((c) => { c.v = 4; c.replies = []; });
-  VC_SEED.design.comments[2].replies.push({ by: "Dale Whitcombe", text: "Agreed. I print it at six every morning." });
 
   VC.css(`
 .design-grid { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr) 21rem; align-items: start; }
@@ -15,7 +11,7 @@
 .design-frame .pin { padding: 0; cursor: pointer; z-index: 1; }
 .design-frame .pin[aria-current="true"] { outline: 2px solid var(--foreground); outline-offset: 2px; }
 .design-n { position: static; margin: 0; box-shadow: none; flex: none; display: inline-block; }
-.design-thumbs { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); }
+.design-thumbs { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
 .design-thumb { position: relative; padding: 0.5rem; display: flex; flex-direction: column; gap: 0.375rem; }
 .design-cover { position: absolute; inset: 0; border: 0; background: none; border-radius: var(--radius); }
 .design-c[aria-current="true"] { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
@@ -57,6 +53,11 @@
 .design-hm-cal .stay.due { box-shadow: inset 0 0 0 0.12em var(--warn); }
 .design-hm-tide { color: var(--brand); width: 100%; flex: 1; min-height: 0; }
 .design-hm-paper { flex: 1; min-height: 0; margin-inline: auto; fill: var(--background); stroke: var(--input); }
+.design-hm-list .g { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.design-sk-phones { flex: 1; min-height: 0; display: flex; justify-content: center; gap: 3em; padding: 2.4em 2em; }
+.design-sk-phone { flex: 0 1 16em; display: flex; flex-direction: column; gap: 0.8em; padding: 1.4em 1.1em; background: var(--card); border: 1px solid var(--border); border-radius: 2.2em; overflow: hidden; }
+.design-sk-badge { margin-left: auto; padding: 0 0.6em; border-radius: 1em; background: var(--warn); color: var(--card); font: 500 0.9em/1.5 var(--mono); }
+.design-empty { display: grid; place-items: center; border-style: dashed; background: none; }
 `);
 
   const WEEK = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -123,8 +124,8 @@
     <span class="design-hm-stat"><b>${ARRIVALS.length}</b><span class="q">arrivals</span></span><span class="design-hm-stat"><b>${DEPARTURES.length}</b><span class="q">departures</span></span><span class="design-hm-stat"><b>${ARRIVALS.filter((a) => !a[6]).length}</b><span class="q">unpaid</span></span>
     <span class="design-hm-btn">${em("doc", 1.1)}Print</span></div>`;
 
-  /* The sample project's own screen, drawn to scale inside a canvas. Each version shows what had been built by then, and what its fixed comments asked for. */
-  VC.harborMock = (version, overlay = "") => {
+  /* Harbor Booking's own screen, drawn to scale inside a canvas. Each version shows what had been built by then, and what its fixed comments asked for. */
+  const harbor = (version, overlay = "") => {
     const fixes = VC.state.design.versions.filter((v) => v.n <= version).flatMap((v) => v.fixes);
     const word = fixes.includes(2) ? "Slip" : "Berth";
     const arrivals = fixes.includes(1) ? [...ARRIVALS].sort((a, b) => a[6] - b[6]) : ARRIVALS;
@@ -140,6 +141,21 @@
       <div class="design-hm-bar">${em("ship", 1.3)}<b>Harbor Booking</b><b>Today</b><span class="q">Calendar</span><span class="q">Boaters</span><span class="q" style="margin-left:auto">Port of Astoria</span></div>
       <div class="design-hm-body">${body}</div></div>${overlay}</div>`;
   };
+
+  /* Any other app, sketched from its design screen: a version shows one panel more than the one before, on phones for a phone app. */
+  const sketch = (s, version, overlay) => {
+    const p = VC.project();
+    const sc = s.design.screen;
+    const shown = sc.panels.slice(0, Math.min(sc.panels.length, version + 1));
+    const panel = (x) => `<div class="design-hm-panel g">${x.badge ? `<span style="display:flex;align-items:center"><b>${esc(x.title)}</b><span class="design-sk-badge">${x.badge}</span></span>` : `<b>${esc(x.title)}</b>`}
+      <div class="design-hm-list">${x.rows.map(([what, value]) => `<div><span class="g">${esc(what)}</span><span class="q n">${esc(value)}</span></div>`).join("")}</div></div>`;
+    const body = sc.phone
+      ? `<div class="design-sk-phones">${shown.map((x) => `<div class="design-sk-phone"><b>${esc(p.name)}</b>${panel(x)}</div>`).join("")}</div>`
+      : `<div class="design-hm-bar">${em("globe", 1.3)}${sc.nav.map((n, i) => (i ? `<span class="q">${esc(n)}</span>` : `<b>${esc(n)}</b>`)).join("")}</div>
+        <div class="design-hm-body"><div class="design-hm-cols" style="grid-template-columns:repeat(${shown.length},1fr)">${shown.map(panel).join("")}</div></div>`;
+    return `<div class="canvas design-frame"><div class="design-hm" role="img" aria-label="${esc(p.name)} prototype, version ${version}">${body}</div>${overlay}</div>`;
+  };
+  VC.mock = (s, version, overlay = "") => (s.design.canvas === "harbor" ? harbor(version, overlay) : sketch(s, version, overlay));
 
   const STATE = { approved: ["ok", "Approved", "check"], changes: ["wait", "Changes wanted", "undo"], open: ["wait", "Comments open", "comment"], none: ["off", "No verdict yet", ""] };
   const COMMENT = { open: ["wait", "Open"], resolved: ["ok", "Resolved"] };
@@ -172,8 +188,8 @@
       ${on ? foot : ""}</li>`;
   };
   const spine = (s) => {
-    const p = s.projects.find((x) => x.id === s.sample);
-    if (!p) return;
+    const p = s.projects.find((x) => x.id === s.here);
+    if (!p || !s.design.versions.length) return;
     const n = s.design.versions[0].n;
     const open = commentsOn(s, n).filter((c) => c.state !== "resolved").length;
     const state = stateOf(s, n);
@@ -212,17 +228,18 @@
     shell: "project", title: "Design",
     render: (s) => {
       const d = s.design;
+      if (!d.versions.length) return first(s);
       const v = d.versions.find((x) => x.n === s.ui.designVersion) || d.versions[0];
       const list = commentsOn(s, v.n);
       const state = stateOf(s, v.n);
       const thumb = (x) => `<div class="card pick design-thumb" aria-current="${x === v}">
-        ${VC.harborMock(x.n)}
+        ${VC.mock(s, x.n)}
         <span class="row tight small"><span class="num">v${x.n}</span>${ui.dot(...STATE[stateOf(s, x.n)])}<span class="quiet right">${ui.ago(x.minutesAgo)}</span></span>
         <span class="clip quiet tiny" style="display:block">${esc(x.note)}</span>
         <button type="button" class="design-cover" data-act="design-version" data-n="${x.n}" aria-pressed="${x === v}" aria-label="Version ${x.n}, ${esc(x.note)}, by ${esc(x.by)}"></button></div>`;
       return `<div class="page"><div class="design-grid">
         <div class="stack">
-          ${VC.harborMock(v.n, pins(s, v.n))}
+          ${VC.mock(s, v.n, pins(s, v.n))}
           <div class="design-thumbs" role="group" aria-label="Versions">${d.versions.map(thumb).join("")}</div>
         </div>
         <div class="stack">
@@ -234,6 +251,20 @@
           ${share(s)}
         </div></div></div>`;
     },
+  });
+
+  /* Before there is a prototype: the canvas waits for the thread that draws the first screen. */
+  const first = (s) => {
+    const t = s.threads.find((x) => x.screen && x.state !== "done");
+    return `<div class="page"><div class="canvas design-frame design-empty" aria-label="No prototype yet"><div class="stack" style="align-items:center">${ui.icon("design", 40)}
+      ${t ? `<button type="button" class="btn" data-act="open-thread" data-id="${t.id}">${ui.dot(t.state === "review" ? "ok" : "run", t.state)}<span>${esc(t.title)}</span></button>`
+        : ui.btn("Draw the first screen", "design-first", { kind: "primary", icon: "play" })}</div></div></div>`;
+  };
+  VC.on("design-first", () => {
+    const s = VC.state;
+    if (VC.project().capPaused) { VC.toast("Paused at the cap. Nothing new starts"); return; }
+    const t = VC.startThread(s, { title: "First screen", screen: true, messages: [{ from: "agent", text: "Drawing the first screen from the PRD." }] });
+    VC.toast(`Thread started: ${t.title}`);
   });
 
   VC.on("design-pin", (el) => { VC.state.ui.pin = Number(el.dataset.n); VC.state.ui.reviewDrop = null; });
@@ -266,10 +297,10 @@
   const handIn = (s, t) => {
     t.diff = [18, 6];
     t.summary = "Prototype changed. Checks passed.";
-    s.envs.push({ id: `preview-${t.id}`, name: `Preview: comment ${t.comment}`, url: `${t.branch}.harbor.preview.vibecloud.example`, state: "ok", version: "v42-rc", deployedMin: 0, by: vendor(s, t).harness, expiresDays: 7 });
-    s.runs.unshift({ id: `r-${479 + s.runs.length}`, title: t.title, thread: t.id, trigger: "push", state: "ok", secs: 171, costCents: 1, cacheHit: 0.95, box: t.container,
-      stages: [["restore", "ok", 3, ""], ["gen", "ok", 2, ""], ["model", "ok", 4, ""], ["simulate", "ok", 24, ""], ["replay", "ok", 6, ""], ["types", "ok", 10, ""], ["proof", "ok", 62, "64 of 64"], ["tests", "ok", 29, ""], ["explore", "ok", 25, ""], ["preview", "ok", 6, `${t.branch}.harbor.preview`]] });
-    VC.act("hand-in", { project: s.sample, id: t.id });
+    s.envs.push({ id: `preview-${t.id}`, name: `Preview: comment ${t.comment}`, url: `${t.branch}.${s.here}.preview.vibecloud.example`, state: "ok", version: "rc", deployedMin: 0, by: vendor(s, t).harness, expiresDays: 7 });
+    s.runs.unshift({ id: `r-${Math.max(0, ...s.runs.map((r) => Number(r.id.slice(2)))) + 1}`, title: t.title, thread: t.id, trigger: "push", state: "ok", secs: 171, costCents: 1, cacheHit: 0.95, box: t.container,
+      stages: [["restore", "ok", 3, ""], ["gen", "ok", 2, ""], ["model", "ok", 4, ""], ["simulate", "ok", 24, ""], ["replay", "ok", 6, ""], ["types", "ok", 10, ""], ["proof", "ok", 62, "64 of 64"], ["tests", "ok", 29, ""], ["explore", "ok", 25, ""], ["preview", "ok", 6, `${t.branch}.${s.here}.preview`]] });
+    VC.act("hand-in", { project: s.here, id: t.id });
     VC.toast(`Ready for review: ${t.title}`);
   };
 
@@ -300,6 +331,14 @@
         changed = true;
       }
       if (!merged(t)) return;
+      if (t.screen && !s.design.versions.length) {
+        s.design.versions.unshift({ n: 1, minutesAgo: 0, by: vendor(s, t).harness, note: "First screen", fixes: [] });
+        s.design.share.on = true;
+        s.ui.designVersion = 1;
+        VC.toast("Version 1 of the prototype is ready to share");
+        changed = true;
+        return;
+      }
       const fixed = s.design.comments.filter((c) => c.state === "sent" && c.thread === t.id);
       if (!fixed.length) return;
       publish(s, t, fixed);
@@ -308,5 +347,5 @@
     if (!changed) return;
     spine(s);
     VC.render();
-  });
+  }, { each: true });
 })();

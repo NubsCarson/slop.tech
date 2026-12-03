@@ -30,11 +30,12 @@
   const CHANNEL_ICON = { push: "phone", telegram: "send", email: "doc" };
   const URGENT = [["down", "Production is down"], ["cap", "A cap is reached"], ["approval", "An approval is waiting"], ["question", "A question is waiting"], ["done", "A thread finished"]];
   const ACTIONS = [
-    { id: "production", label: "Production deploys", icon: "ship", passkey: true },
-    { id: "stores", label: "Store submissions", icon: "phone", passkey: true },
-    { id: "deletes", label: "Deletions", icon: "trash", passkey: true },
-    { id: "secrets", label: "Secret changes", icon: "key", passkey: true },
-    { id: "previews", label: "Previews", icon: "eye" },
+    { id: "production", label: "Production deploys", icon: "ship" },
+    { id: "stores", label: "Store submissions", icon: "phone" },
+    { id: "desktop", label: "Desktop releases", icon: "desktop" },
+    { id: "deletes", label: "Deletions", icon: "trash" },
+    { id: "restores", label: "Database restores", icon: "db" },
+    { id: "secrets", label: "Secret changes", icon: "key" },
   ];
   const SAMPLES = [
     { kind: "approval", via: ["push", "telegram", "email"], project: "Harbor Booking", title: "Deploy the daily report to production?" },
@@ -122,7 +123,7 @@
   const approve = (s) => {
     const a = s.prefs.approve;
     const choice = (x) => `<div class="seg" role="group" aria-label="${esc(x.label)}">
-        <button type="button" data-act="set" data-path="prefs.approve.${x.id}" data-value="ask" aria-pressed="${a[x.id] === "ask"}">${x.passkey ? ui.icon("key", 14) : ""}Ask</button>
+        <button type="button" data-act="set" data-path="prefs.approve.${x.id}" data-value="ask" aria-pressed="${a[x.id] === "ask"}">${ui.icon("key", 14)}Ask</button>
         <button type="button" data-act="set" data-path="prefs.approve.${x.id}" data-value="auto" aria-pressed="${a[x.id] === "auto"}">Go ahead</button></div>`;
     return `<div class="stack" style="gap:1rem">
       <section class="card" aria-label="How an approval goes"><div class="steps" role="img" aria-label="The agent asks, your phone gets it, you confirm with a passkey, and it runs once. An approval lasts 24 hours.">
@@ -260,7 +261,7 @@
     VC.toast(`Removed ${gone.name}`);
   });
 
-  const signedOut = (s) => { s.me.signedIn = false; VC.go("signin"); };
+  const signedOut = (s) => { s.me.signedIn = false; s.ui.signinMode = "in"; VC.go("signin"); };
   VC.on("sign-out", (el) => {
     const s = VC.state;
     const x = s.prefs.sessions.find((y) => y.id === el.dataset.id);

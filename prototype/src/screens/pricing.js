@@ -101,7 +101,7 @@
       return `<div class="card stack pricing-plan"${mine ? ' aria-current="true"' : ""}><strong>${esc(p.name)}${mine ? '<span class="sr">, your plan</span>' : ""}</strong>
         <div class="row base"><span class="huge">${p.id === "builder" ? was(fee(s.billing.planCents), fee(terms(s).planCents)) : fee(p.price * 100)}</span><span class="quiet">${esc(p.per)}</span></div>
         <ul class="stack tight">${p.gives.map((g) => `<li>${esc(g)}</li>`).join("")}</ul>
-        ${p.id === "trial" && !s.me.signedIn ? `<div class="row">${ui.btn("Start free", null, { go: "signin", kind: "primary", icon: "arrow" })}</div>` : ""}</div>`;
+        ${p.id === "trial" && !s.me.signedIn ? `<div class="row">${ui.btn("Start free", "signin-mode", { kind: "primary", icon: "arrow", data: { mode: "join" } })}</div>` : ""}</div>`;
     }).join("")}</div>`;
 
   const slider = (s, u) => `<label class="stack tight" for="pricing-${u.key}"><span class="row between"><span class="row tight">${ui.icon(u.icon, 14)}<span>${u.label}</span></span><span class="num" data-tick="pricing-${u.key}">${s.ui.calc[u.key]}</span></span>

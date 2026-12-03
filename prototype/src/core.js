@@ -5,7 +5,11 @@
     shell: "public" (marketing nav), "app" (rail, organization level), "project" (rail + project spine),
            "bare" (no chrome: the client review page).
     live(state) -> { key: html } repaints its data-tick regions while a slider is dragged, where a full render would end the drag.
-    A project screen other than chat is drawn only for the sample project (state.sample); any other project gets that place's state and a way to Chat.
+  Records: every project keeps its own records under the keys in VC.PLACE (threads, prd, specs, design, runs, envs, containers, cache, repo, ship...).
+    The open project's sit at the top level of the state, where every screen reads them; every other project's wait in state.records under its id,
+    and state.here names the project whose records are at the top. A render brings ui.project's records to the top. VC.records(id) is a project's records wherever they are.
+    VC.tick(fn, { each: true }) runs fn once per project, with that project's records at the top and VC.project() that project; it draws nothing and toasts nothing for a project not in view.
+  Organizations: a person belongs to several. The open one's records (VC.ORG, the project records included) sit at the top; the others wait in state.orgs. VC.switchOrg(name).
   Markup talks back through data attributes, never inline handlers:
     data-go="screen"                 navigate
     data-act="name" data-*="..."     run VC.on("name", (el, event, data) => ...); the view re-renders after it
@@ -16,8 +20,12 @@
   A screen's own CSS goes through VC.css(`...`) once, at the top of its file, built on the tokens in styles.css.
   VC.drawer(name, { title, render }) and VC.dialog(name, { title, wide?, render }) open with
     data-act="open-drawer" data-name="..." and data-act="open-dialog" data-name="..." data-arg="...".
+  Approvals: what needs a passkey is the person's setting, prefs.approve ("ask" or "auto" per kind; spend asks above spendCents).
+    VC.needs(key, cents) says whether an action needs one. VC.ask(key, act, data, { title, detail, cents }) opens the step-up dialog
+    for an action that needs one and returns true; "Approve with passkey" runs act again with data.confirmed. ui.confirm(label, act, { key, cents, data, kind, icon })
+    is a dialog's confirm button that is "Approve with passkey" when its key needs one.
   Live numbers: give an element data-tick="key" and update it from VC.tick with VC.setText(key, html).
-    VC.tick(fn, true) runs fn before the tickers already registered.
+    VC.tick(fn, { first: true }) runs fn before the tickers already registered.
   A render keeps focus (by id, else by the control's data attributes), the scroll of #view, .scroll-x, .drawer-body, .dialog and .rail-scroll,
     and a [data-stick-bottom="key"] list at its end unless the reader scrolled up. A dialog takes focus when it opens and the page behind it is inert.
     Set state.ui.focus to an element id to focus it after the next render.
@@ -25,6 +33,9 @@
   Helpers: ui.usd(cents) is the text of ui.money; ui.until(minutes) a countdown ("2h 08m", "3d 1h"); ui.plural(n, "day"); ui.stepper(act, valueHtml, label, { downDisabled, upDisabled, data })
     sends data-dir -1 or 1; VC.account(id); VC.vendorOf(harness); VC.SPINE.
   VC.applyKey(key, { plan, provider, markup, included? }) prices a bill under a deal key: { off, plan, markup, allowance, included, spend, total }.
+  VC.bill(state) is this month's bill as #usage shows it: { rows, provider, markup, plan, included, total }; staff revenue and the final invoice read it too.
+  VC.wallet(state) is the wallet: { balance, rows }. It pays only usage past what the plan includes (the plan fee goes on the card), so its balance is its top-ups
+    less the months it paid and this month's usage past the included amount. VC.charge(cents) meters cents to the open project and the month.
   State is one mutable object, VC.state, seeded in data.js. Money is integer cents; VC.ui.money formats it.
   Hash routes are plain names (#chat, #pricing): letters, digits and hyphens only.
 */
@@ -37,6 +48,8 @@ const VC = (() => {
   let toastTimer = 0;
   let shown = { dialog: null, drawer: null };
   let opener = null;
+  let ticking = null;
+  let dirty = false;
 
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const get = (path) => path.split(".").reduce((o, k) => (o == null ? o : o[k]), state);
@@ -97,6 +110,8 @@ const VC = (() => {
     android: "M5 17a7 7 0 0114 0zM8.5 5.5l2 3.5M15.5 5.5l-2 3.5M9.5 13.5h.01M14.5 13.5h.01",
   };
 
+  const needs = (key, cents = 0) => !!key && (key === "spend" ? cents > state.prefs.approve.spendCents : state.prefs.approve[key] === "ask");
+
   const attrs = (data) => Object.entries(data || {}).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("");
 
   const ui = {
@@ -137,14 +152,37 @@ const VC = (() => {
       const step = (dir, icon, word, off) => `<button type="button" class="btn icon sm" data-act="${act}" data-dir="${dir}"${attrs(opts.data)} aria-label="${word} ${esc(label)}"${off ? " disabled" : ""}>${ui.icon(icon, 14)}</button>`;
       return `<span class="row tight">${step(-1, "minus", "Lower", opts.downDisabled)}${value}${step(1, "plus", "Raise", opts.upDisabled)}</span>`;
     },
+    passkey: (act, data, what, size = "") => `<button type="button" class="btn primary ${size}" data-act="passkey" data-run="${act}" data-what="${esc(what)}"${attrs(data)}>${ui.icon("key")}<span>Approve with passkey</span></button>`,
+    confirm: (label, act, opts = {}) => (needs(opts.key, opts.cents) ? ui.passkey(act, opts.data, opts.what || label) : ui.btn(label, act, { kind: opts.kind ?? "danger", icon: opts.icon, data: opts.data })),
     cmd: (text) => `<div class="cmd"><code>${esc(text)}</code><button type="button" class="btn ghost icon sm" data-act="copy" data-text="${esc(text)}" aria-label="Copy command">${ui.icon("copy", 14)}</button></div>`,
     ago: (minutes) => (minutes < 1 ? "now" : minutes < 60 ? `${Math.round(minutes)}m` : minutes < 1440 ? `${Math.round(minutes / 60)}h` : `${Math.round(minutes / 1440)}d`),
     until: (minutes) => (minutes >= 1440 ? `${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h` : ui.dur(Math.max(0, minutes) * 60)),
     dur: (seconds) => (seconds < 60 ? `${Math.round(seconds)}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m ${String(Math.round(seconds % 60)).padStart(2, "0")}s` : `${Math.floor(seconds / 3600)}h ${String(Math.floor((seconds % 3600) / 60)).padStart(2, "0")}m`),
-    bytes: (mb) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`),
+    bytes: (mb) => (mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${Math.round(mb)} MB`),
   };
 
-  const project = () => state.projects.find((p) => p.id === state.ui.project) || state.projects[0];
+  const project = () => state.projects.find((p) => p.id === (ticking ? state.here : state.ui.project)) || state.projects[0];
+
+  /* A project's records and an organization's: the open one's at the top level, the rest put away. */
+  const PLACE = ["goal", "threads", "activity", "messages", "prd", "specs", "storyDrafts", "design", "runs", "runTraces", "devices", "envs", "resources", "traffic", "deploys", "secrets", "targets", "builds", "containers", "containersDeleted", "sweeps", "cache", "repo", "ship"];
+  const ORG = ["org", "projects", "deleted", "here", "records", "inbox", "billing", "team", "reviewers", "audit", ...PLACE];
+  const take = (from, keys) => Object.fromEntries(keys.map((k) => [k, from[k]]));
+  const records = (id) => (id === state.here ? state : state.records[id]);
+  const focus = (id) => {
+    if (!id || id === state.here || !state.records[id]) return;
+    if (state.here) state.records[state.here] = take(state, PLACE);
+    Object.assign(state, state.records[id]);
+    delete state.records[id];
+    state.here = id;
+  };
+  const switchOrg = (name) => {
+    const at = state.orgs.findIndex((o) => o.org.name === name);
+    if (at < 0) return;
+    const [next] = state.orgs.splice(at, 1);
+    state.orgs.push(take(state, ORG));
+    Object.assign(state, next);
+    state.ui.project = state.here;
+  };
   const account = (id) => state.accounts.find((a) => a.id === id) || state.accounts[0];
   const vendorOf = (harness) => Object.keys(state.vendors).find((id) => state.vendors[id].harness === harness) || "claude";
 
@@ -178,13 +216,17 @@ const VC = (() => {
     const running = state.projects.reduce((n, x) => n + x.running, 0);
     const paused = ratio >= 1;
     return {
-      label: `${ui.usd(b.spentCents)} of ${ui.usd(b.capCents)} spent in ${b.month}, ${paused ? "builds paused at the cap" : `${running} running`}`,
+      when: b.trial ? `Trial, ${b.trial.daysLeft}d left` : b.month,
+      label: `${ui.usd(b.spentCents)} of ${ui.usd(b.capCents)} ${b.trial ? `trial used, ${b.trial.daysLeft} days left` : `spent in ${b.month}`}, ${paused ? "builds paused at the cap" : `${running} running`}`,
       bar: ui.meter(b.spentCents, b.capCents, paused ? "fail" : ratio >= 0.8 ? "warn" : "", "Spend against the monthly cap"),
       now: paused
         ? `<span class="tone-fail" role="img" aria-label="builds paused at the cap" title="builds paused at the cap">${ui.icon("pause", 14)}</span>`
         : `<span class="row tight">${ui.dot(running ? "run" : "off", running ? `${running} running` : "nothing running")}<span class="num" data-tick="running">${running}</span></span>`,
     };
   };
+
+  /* Once the wallet is empty, production's countdown, then its stop. */
+  const stopsIn = (b, short) => (b.stop.stopped ? (short ? "Stopped" : "Production stopped") : `${short ? "Stops" : "Production stops"} in ${Math.floor(b.stop.leftSecs / 3600)}h ${String(Math.floor((b.stop.leftSecs % 3600) / 60)).padStart(2, "0")}m`);
 
   const rail = (current) => {
     const p = project();
@@ -197,12 +239,14 @@ const VC = (() => {
           ${state.projects.map((x) => `<button type="button" data-act="open-project" data-id="${x.id}"${x.id === p.id && screens[current].shell === "project" ? ' aria-current="page"' : ""}>${ui.dot(x.running ? "run" : x.waiting ? "wait" : "ok", x.running ? "working" : x.waiting ? "waiting on you" : "idle")}<span class="clip grow">${esc(x.name)}</span>${x.waiting ? `<span class="num tiny tone-warn">${x.waiting}</span>` : ""}</button>`).join("")}
         </nav>
         ${screens[current].shell === "project" ? `<nav class="nav" aria-label="Project infrastructure"><span class="nav-label">${esc(p.name)}</span>${PROJECT_MORE.map(([n, l, i]) => navLink(n, l, i, current)).join("")}</nav>` : ""}
-        <nav class="nav" aria-label="Organization"><span class="nav-label">${esc(state.org.name)}</span>${ORG_NAV.map(([n, l, i]) => navLink(n, l, i, current)).join("")}${state.me.staff ? navLink("admin", "Staff", "shield", current) : ""}</nav>
+        <nav class="nav" aria-label="Organization"><button type="button" class="nav-label rail-org" data-act="open-dialog" data-name="orgs" aria-label="${esc(state.org.name)}, switch organization"><span class="clip grow">${esc(state.org.name)}</span>${ui.icon("down", 12)}</button>${ORG_NAV.map(([n, l, i]) => navLink(n, l, i, current)).join("")}</nav>
+        ${state.me.staff ? `<nav class="nav" aria-label="VibeCloud staff"><span class="nav-label">VibeCloud</span>${navLink("admin", "Staff", "shield", current)}</nav>` : ""}
       </div>
       <button type="button" class="card pick" data-go="usage" aria-label="${m.label}">
-        <div class="row between small"><span class="quiet">${esc(state.billing.month)}</span>${m.now}</div>
+        <div class="row between small"><span class="quiet">${esc(m.when)}</span>${m.now}</div>
         <div class="big" data-tick="spend">${ui.money(state.billing.spentCents)}</div>
         ${m.bar}
+        ${state.billing.stop ? `<div class="row tight small tone-fail">${ui.icon("stop", 14)}<span class="clip" data-tick="stop-short">${stopsIn(state.billing, true)}</span></div>` : ""}
       </button>
     </aside>`;
   };
@@ -217,7 +261,7 @@ const VC = (() => {
       ${isProject ? `<nav class="spine" aria-label="Project">${SPINE.map(([n, l, i]) => `<a href="#${n}" data-go="${n}"${n === name ? ' aria-current="page"' : ""}>${ui.icon(i)}<span>${l}</span>${p.spine[n] ? ui.dot(p.spine[n][0], p.spine[n][1]) : ""}</a>`).join("")}</nav>` : `<h1 class="clip">${esc(screen.title || "")}</h1>`}
       <div class="row right">
         ${isProject ? `<button type="button" class="btn sm" data-act="open-drawer" data-name="activity" aria-label="${p.running} running in ${esc(p.name)}">${ui.dot(p.running ? "run" : "off", p.running ? "running" : "idle")}<span class="num">${p.running}</span></button>` : ""}
-        <a class="topbar-meter" href="#usage" data-go="usage" aria-label="${m.label}"><span class="row tight">${isProject ? "" : m.now}<span data-tick="spend">${ui.money(state.billing.spentCents)}</span></span>${m.bar}</a>
+        <a class="topbar-meter" href="#usage" data-go="usage" aria-label="${m.label}"><span class="row tight">${state.billing.stop ? `<span class="tone-fail" role="img" aria-label="${stopsIn(state.billing)}" title="${stopsIn(state.billing)}">${ui.icon("stop", 14)}</span>` : isProject ? "" : m.now}<span data-tick="spend">${ui.money(state.billing.spentCents)}</span></span>${m.bar}</a>
         <button type="button" class="btn ghost icon" data-act="open-drawer" data-name="inbox" aria-label="${waiting} waiting on you">${ui.icon("bell")}${waiting ? `<span class="num tiny tone-warn">${waiting}</span>` : ""}</button>
         <button type="button" class="btn ghost icon" data-act="toggle-theme" aria-label="Switch theme">${ui.icon("sun")}</button>
         <a href="#prefs" data-go="prefs" aria-label="Your account">${ui.avatar(state.me.name)}</a>
@@ -229,19 +273,9 @@ const VC = (() => {
       <a class="brand" href="#home" data-go="home">${ui.icon("cloud", 22)}<span>VibeCloud</span></a>
       <nav class="links" aria-label="Site">
         ${[["pricing", "Pricing"], ["connect", "Connect"]].map(([n, l]) => `<a href="#${n}" data-go="${n}"${name === n ? ' aria-current="page"' : ""}>${l}</a>`).join("")}
-        ${state.me.signedIn ? ui.btn("Open app", null, { go: "projects", kind: "primary", size: "sm" }) : ui.btn("Start free", null, { go: "signin", kind: "primary", size: "sm" })}
+        ${state.me.signedIn ? ui.btn("Open app", null, { go: "projects", kind: "primary", size: "sm" }) : `<a href="#signin" data-act="signin-mode" data-mode="in"${name === "signin" && state.ui.signinMode === "in" ? ' aria-current="page"' : ""}>Sign in</a>${ui.btn("Start free", "signin-mode", { kind: "primary", size: "sm", data: { mode: "join" } })}`}
       </nav>
     </header>`;
-
-  /* A place of a project that is not the sample: what the project's own record says about it. */
-  const place = (name) => {
-    const [, label, icon] = SPINE.concat(PROJECT_MORE).find(([n]) => n === name);
-    const at = project().spine[name];
-    return `<div class="page narrow"><div class="well stack loose">
-      <div class="row">${ui.icon(icon, 28)}<h2 class="grow">${label}</h2>${at ? `<span class="row tight small">${ui.dot(at[0], at[1])}<span>${esc(at[1])}</span></span>` : ""}</div>
-      <div class="row">${ui.btn("Chat", null, { go: "chat", kind: "primary", icon: "chat" })}${name === "repo" ? ui.btn("Delete project", "open-dialog", { kind: "danger", icon: "trash", data: { name: "delete-project" } }) : ""}</div>
-    </div></div>`;
-  };
 
   const drawers = {};
   const dialogs = {};
@@ -285,6 +319,7 @@ const VC = (() => {
   const SCROLLERS = ["#view", ".scroll-x", ".drawer-body", ".dialog", ".rail-scroll"];
 
   const render = () => {
+    if (ticking) { dirty = true; return; }
     const root = document.getElementById("app");
     const name = current();
     const screen = screens[name];
@@ -295,8 +330,8 @@ const VC = (() => {
     try { if (held && typeof active.selectionStart === "number") sel = [active.selectionStart, active.selectionEnd]; } catch (e) { sel = null; }
     const scrolls = same ? SCROLLERS.map((q) => [...root.querySelectorAll(q)].map((el) => [el.scrollLeft, el.scrollTop])) : [];
     const lists = same ? [...root.querySelectorAll("[data-stick-bottom]")].map((el) => ({ key: el.dataset.stickBottom, count: el.childElementCount, top: el.scrollTop, atEnd: el.scrollHeight - el.scrollTop - el.clientHeight < 8 })) : [];
-    const own = screen.shell !== "project" || name === "chat" || project().id === state.sample;
-    root.innerHTML = chrome(name, screen, own ? screen.render(state) : place(name)) + overlays();
+    focus(state.ui.project);
+    root.innerHTML = chrome(name, screen, screen.render(state)) + overlays();
     root.dataset.screen = name;
     document.title = screen.title ? `${screen.title} · VibeCloud` : "VibeCloud";
     scrolls.forEach((was, i) => root.querySelectorAll(SCROLLERS[i]).forEach((el, j) => { if (was[j]) [el.scrollLeft, el.scrollTop] = was[j]; }));
@@ -333,6 +368,7 @@ const VC = (() => {
   };
 
   const toast = (text) => {
+    if (ticking && state.here !== ticking.home) return;
     const box = document.getElementById("toasts");
     box.innerHTML = `<div class="toast">${esc(text)}</div>`;
     clearTimeout(toastTimer);
@@ -341,7 +377,7 @@ const VC = (() => {
 
   const on = (name, fn) => { actions[name] = fn; };
   const act = (name, data = {}) => actions[name] && actions[name]({ dataset: data }, null, data);
-  const setText = (key, html) => document.querySelectorAll(`[data-tick="${key}"]`).forEach((el) => { el.innerHTML = html; });
+  const setText = (key, html) => (ticking && state.here !== ticking.home) || document.querySelectorAll(`[data-tick="${key}"]`).forEach((el) => { el.innerHTML = html; });
 
   on("set", (el) => {
     const raw = el.dataset.value;
@@ -354,7 +390,7 @@ const VC = (() => {
   });
   on("open-drawer", (el) => { state.ui.drawer = el.dataset.name; });
   on("close-drawer", () => { state.ui.drawer = null; });
-  on("open-dialog", (el) => { state.ui.dialog = el.dataset.name; state.ui.dialogArg = el.dataset.arg || null; });
+  on("open-dialog", (el) => { state.ui.rail = false; state.ui.dialog = el.dataset.name; state.ui.dialogArg = el.dataset.arg || null; });
   on("close-dialog", () => { state.ui.dialog = null; });
   on("open-project", (el) => { state.ui.project = el.dataset.id; go("chat"); });
   on("copy", (el) => {
@@ -362,6 +398,46 @@ const VC = (() => {
     try { navigator.clipboard.writeText(el.dataset.text).catch(() => {}); } catch (e) { /* no clipboard in this frame */ }
   });
   on("toast", (el) => toast(el.dataset.text));
+
+  const ask = (key, act, data, what) => {
+    if (data.confirmed || !needs(key, what.cents)) return false;
+    const plain = Object.fromEntries(Object.entries(data).filter(([k, v]) => k !== "act" && k !== "confirmed" && v != null));
+    state.ui.pending = { act, data: plain, title: what.title, detail: what.detail || "" };
+    state.ui.dialog = "stepup";
+    return true;
+  };
+  /* A passkey approves one action: it is recorded, then the action runs once, confirmed. An inbox approval records itself. */
+  on("passkey", (el) => {
+    const { run, what, act, ...data } = { ...el.dataset };
+    state.ui.dialog = null;
+    state.ui.pending = null;
+    if (run !== "approve") state.audit.unshift({ icon: "shield", what: `Approved: ${what}`, by: state.me.name, channel: "web", minutesAgo: 0 });
+    const confirmed = { ...data, confirmed: "1" };
+    actions[run]({ dataset: confirmed }, null, confirmed);
+  });
+  dialogs.stepup = {
+    title: "Confirm it's you",
+    render: (s) => {
+      const p = s.ui.pending;
+      if (!p) return "";
+      return `<div class="stack"><strong>${esc(p.title)}</strong>${p.detail ? `<p class="small quiet">${esc(p.detail)}</p>` : ""}
+        ${ui.passkey(p.act, p.data, p.title, "lg")}
+        ${p.act === "approve" ? ui.btn("Refuse", "refuse", { data: { id: p.data.id } }) : ui.btn("Cancel", "close-dialog")}</div>`;
+    },
+  };
+
+  /* One second: every ticker once, a project's once per project with its records at the top; what they asked to redraw is drawn after. */
+  const pulse = () => {
+    ticking = { home: state.here };
+    tickers.forEach(({ fn, each }) => {
+      if (!each) { fn(state); return; }
+      const home = state.here;
+      state.projects.map((p) => p.id).forEach((id) => { focus(id); fn(state); });
+      focus(home);
+    });
+    ticking = null;
+    if (dirty) { dirty = false; render(); }
+  };
 
   const boot = (seed) => {
     state = seed;
@@ -409,7 +485,7 @@ const VC = (() => {
       }
     });
     window.addEventListener("hashchange", render);
-    setInterval(() => { tickers.forEach((fn) => fn(state)); }, 1000);
+    setInterval(pulse, 1000);
     render();
   };
 
@@ -425,14 +501,52 @@ const VC = (() => {
     return { off, plan, markup, allowance, included, spend, total: plan + spend - included };
   };
 
+  /* What the month's usage metered at list price plus the full markup, before what a key took off; the live part the clock adds lands on the first line. */
+  const bill = (s) => {
+    const b = s.billing;
+    const sum = (list) => list.reduce((n, x) => n + x, 0);
+    const rows = b.lines.map((l) => ({ ...l, provider: l.costCents, markup: l.markupCents }));
+    const live = b.spentCents + b.keyOff.provider + b.keyOff.markup - sum(rows.map((r) => r.provider + r.markup));
+    const liveProvider = Math.round(live / (1 + b.markup));
+    rows[0].provider += liveProvider;
+    rows[0].markup += live - liveProvider;
+    const plan = b.planCents * s.org.seats;
+    const included = Math.min(b.planIncludedCents * s.org.seats, b.spentCents);
+    return { rows, provider: sum(rows.map((r) => r.provider)), markup: sum(rows.map((r) => r.markup)), plan, included, total: plan + b.spentCents - included };
+  };
+
+  /* The wallet pays usage past what the plan includes: its top-ups, less what it paid for earlier months, less this month's usage past the included amount.
+     A trial's wallet is its trial credit. */
+  const wallet = (s) => {
+    const b = s.billing;
+    if (b.trial) return { balance: b.capCents - b.spentCents, rows: [] };
+    const included = b.planIncludedCents * s.org.seats;
+    const past = Math.max(0, b.spentCents - included);
+    const rows = [...(past ? [{ cents: -past, what: `${b.month} usage past the included ${ui.usd(included)}`, month: b.month, live: true, minutesAgo: 0 }] : []), ...b.ledger];
+    return { balance: rows.reduce((n, r) => n + r.cents, 0), rows, included, past };
+  };
+  /* A new container's name: the project's prefix and the next number. */
+  const boxId = (s) => `${project().short}-${Math.max(0, ...s.containers.map((c) => Number(c.id.split("-")[1]) || 0)) + 1}`;
+  /* Metered cents land on the open project and on the month, whole cents at a time. */
+  const charge = (cents) => {
+    const p = project();
+    if (!p) return;
+    p.fraction = (p.fraction || 0) + cents;
+    if (p.fraction < 1) return;
+    const whole = Math.floor(p.fraction);
+    p.fraction -= whole;
+    p.spentCents += whole;
+    state.billing.spentCents += whole;
+  };
+
   return {
     get state() { return state; },
-    applyKey,
-    ui, esc, put, on, act, go, toast, render, project, account, vendorOf, boot, current, setText, SPINE,
+    applyKey, bill, needs, ask,
+    ui, esc, put, on, act, go, toast, render, project, account, vendorOf, boot, current, setText, SPINE, PLACE, ORG, records, focus, switchOrg, wallet, charge, boxId, stopsIn,
     screen: (name, def) => { screens[name] = def; },
     drawer: (name, def) => { drawers[name] = def; },
     dialog: (name, def) => { dialogs[name] = def; },
-    tick: (fn, first) => (first ? tickers.unshift(fn) : tickers.push(fn)),
+    tick: (fn, opts = {}) => (opts.first ? tickers.unshift({ fn, ...opts }) : tickers.push({ fn, ...opts })),
     css: (text) => sheets.push(text),
   };
 })();

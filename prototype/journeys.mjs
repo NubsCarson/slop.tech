@@ -39,7 +39,11 @@ const walker = (page) => {
     await settle();
   };
   const reach = async (sel) => {
-    const box = (await visible(sel).count()) && (await visible(sel).boundingBox());
+    let box = null;
+    for (let i = 0; i < 4 && !box; i += 1) {
+      box = (await visible(sel).count()) && (await visible(sel).boundingBox().catch(() => null));
+      if (!box) await page.waitForTimeout(40);
+    }
     if (!box || box.x < 0 || box.x + box.width > page.viewportSize().width) await tap('[data-act="toggle-rail"]');
     await tap(sel);
   };
@@ -56,28 +60,41 @@ const walker = (page) => {
     await visible(selector).fill(value);
   };
   const wait = async (secs) => { await page.clock.runFor(secs * 1000); await settle(); };
+  const open = async (name) => { await page.evaluate((n) => { location.hash = n; }, name); await settle(); };
   const dialog = () => page.locator(".dialog");
-  return { at, see, toast, press, tap, reach, nav, route, fill, wait, dialog, visible, step: () => step };
+  return { at, see, toast, press, tap, reach, nav, route, fill, wait, open, dialog, visible, step: () => step };
 };
 
 const JOURNEYS = [
-  ["First app from my agent", "connect", async ({ at, press, toast, see, route }) => {
+  ["First app from my agent", "connect", async ({ at, press, toast, see, route, nav }) => {
     at("enter the device code"); await press("Enter the code"); await toast("Signed in by device code");
     at("say what to build"); await press("Say what to build"); await see("yoga-studio.preview.vibecloud.example");
     at("open the project"); await press("Open the project"); await route("chat"); await see("Yoga Studio", "Preview at yoga-studio.preview.vibecloud.example");
+    at("its PRD was written"); await nav("prd"); await see("What this is", "The first screen");
+    at("its first spec was written"); await nav("specs"); await see("Open the app", "Anyone can reach the first screen");
+    at("its preview is live"); await nav("ship"); await see("yoga-studio.preview.vibecloud.example", "First version");
   }],
-  ["First app in the browser", "signin", async ({ at, press, toast, see, route, nav, fill, tap, wait, visible }) => {
+  ["First app in the browser", "signin", async ({ at, press, toast, see, route, nav, fill, tap, wait, visible, reach, open, dialog }) => {
     at("sign out"); await press("Sign out"); await toast("Signed out");
+    at("sign back in with a passkey"); await press("Passkey"); await route("projects"); await see("Harbor Booking", "Fieldnotes", "Ledgerline");
+    at("move to another organization"); await reach(".rail-org"); await press("Mara Okafor", dialog()); await toast("Now in Mara Okafor"); await see("Tide clock");
+    at("and back"); await reach(".rail-org"); await press("Tidewater Studio", dialog()); await see("Harbor Booking");
+    at("sign out again"); await open("signin"); await press("Sign out"); await toast("Signed out");
     at("type a prompt on the home page"); await nav("home"); await fill("#home-prompt", "A kayak rental with deposits and a waiver"); await press("Start"); await route("signin"); await see("A kayak rental with deposits and a waiver");
-    at("sign up with a passkey"); await press("Passkey"); await route("start");
+    at("sign up with GitHub, which confirms the address"); await press("GitHub"); await toast("confirmed. Trial started"); await route("start");
     at("pick how the agent thinks"); await tap('[data-act="start-way"][data-id="local"]'); await press("Continue");
     at("connect the agent"); await press("Enter the code"); await see("connected from"); await press("Continue");
     at("the prompt is kept"); if ((await visible("#start-prompt").inputValue()) !== "A kayak rental with deposits and a waiver") throw new Error("the prompt was lost");
     at("create the project"); await press("Create"); await route("chat"); await see("PRD and first spec", "First screen", "0 / 2");
-    at("the plan becomes threads with a preview"); await wait(45); await tap('[data-act="open-thread"][data-id="t11"]'); await see("All checks passed", "preview.vibecloud.example");
+    at("the plan becomes threads with a preview"); await wait(45); await tap('[data-act="open-thread"][data-id="t11"]'); await see("All checks passed"); await press("Preview"); await route("ship"); await see("preview.vibecloud.example");
+    at("its PRD holds the prompt"); await nav("prd"); await see("What this is", "A kayak rental with deposits and a waiver");
+    at("its first spec has a story"); await nav("specs"); await see("Open the app");
+    at("the trial is on the meter"); await nav("usage"); await see("Trial left", "$5.00", "30", "Add a card"); if (await visible('[aria-label="VibeCloud staff"]').count()) throw new Error("a new person sees the staff console");
   }],
-  ["Start local, continue in the cloud", "chat", async ({ at, press, toast, see, tap, fill }) => {
-    at("open the thread on the laptop"); await tap('[data-act="open-thread"][data-id="t1"]'); await see("Claude Code on MacBook Pro");
+  ["Start local, continue in the cloud", "chat", async ({ at, press, toast, see, tap, fill, nav, reach, visible }) => {
+    at("close the laptop mid-task"); await nav("agents"); await press("Computers"); await press("Sleep MacBook Pro"); await toast("MacBook Pro is asleep");
+    at("the thread shows its driver asleep"); await reach('[data-act="open-project"][data-id="harbor"]'); await tap('[data-act="open-thread"][data-id="t1"]'); await see("Claude Code on MacBook Pro", "asleep");
+    if (!(await visible('.chat-head .btn.primary[data-act="handoff"]').count())) throw new Error("Continue in the cloud is not the thread's main action");
     at("continue in the cloud"); await press("Continue in the cloud"); await toast("Continuing on Mara, work seat"); await see("login stays", "Cloud box");
     at("resume from the browser"); await fill("#chat-input", "Keep the dates when a stay moves"); await press("Send"); await see("Keep the dates when a stay moves", "On it.");
   }],
@@ -97,9 +114,14 @@ const JOURNEYS = [
     at("skip it for the API key under a cap"); await press("Skip it", dialog()); await toast("Studio API key");
     at("the next thread opens on the key"); await reach('[data-act="open-project"][data-id="harbor"]'); await fill("#chat-input", "Add a waitlist"); await press("Send"); await see("because Mara, Max is full");
   }],
-  ["Ship to the stores", "ship", async ({ at, press, toast, see, route, wait, nav, dialog }) => {
-    at("open iOS"); await press("Apps"); await see("iOS", "4 of 4");
-    at("build"); await press("Build"); await toast("Build 15 started"); await wait(12); await see("Build 15 in TestFlight");
+  ["Ship to the stores", "ship", async ({ at, press, toast, see, route, wait, nav, dialog, tap }) => {
+    at("add macOS"); await press("Apps"); await tap('[data-path="ui.shipTarget"][data-value="macos"]'); await see("Not set up", "0 of 1");
+    at("follow the checklist"); await press("Create certificate"); await toast("Developer ID certificate created and encrypted"); await see("1 of 1");
+    at("build it"); await press("Build"); await toast("Build 1 started"); await wait(12); await see("Build 1 notarized");
+    at("test on a desktop"); await press("Test on desktop"); await route("runs"); await see("macOS desktop");
+    at("approve the release"); await nav("ship"); await press("Release"); await press("Approve with passkey", dialog()); await toast("macOS build 1 is the public download"); await see("HarborBooking-1.dmg");
+    at("open iOS"); await tap('[data-path="ui.shipTarget"][data-value="ios"]'); await see("iOS", "4 of 4");
+    at("build for TestFlight"); await press("Build"); await toast("Build 15 started"); await wait(12); await see("Build 15 in TestFlight");
     at("test in a simulator"); await press("Test in simulator"); await route("runs"); await see("iPhone 17");
     at("approve the submission"); await nav("ship"); await press("Submit for review"); await press("Approve with passkey", dialog()); await toast("Build 15 submitted for App Store review");
   }],
@@ -108,10 +130,18 @@ const JOURNEYS = [
     at("approve with Face ID"); await press("Approve with passkey", dialog()); await toast("Deployed v42 to production");
     at("reply to a question"); await press("On your phone"); await tap('.dialog [data-act="inbox-answer"][data-id="i1"]'); await route("chat"); await press("Full refund up to 48 hours"); await see("Thanks. Writing the rule");
   }],
-  ["The bill", "usage", async ({ at, press, toast, see, tap, reach, nav, visible, dialog }) => {
+  ["The bill", "usage", async ({ at, press, toast, see, tap, reach, nav, visible, dialog, wait }) => {
     at("see each provider line and the markup"); await see("Containers", "Mac runners", "Provider", "Markup");
-    at("set a cap"); await tap('[aria-label^="Change the cap"]'); for (let i = 0; i < 7; i += 1) await press("Lower the cap", dialog()); await see("$30.00"); await press("Set cap"); await toast("Cap set to $30.00. Builds paused");
-    at("builds pause, production stays up"); await see("Builds pause", "Production stays up"); await reach('[data-act="open-project"][data-id="harbor"]'); if (!(await visible('.spine [aria-label="paused at the cap"]').count())) throw new Error("the project does not show its builds paused"); await nav("ship"); await see("Production", "book.portofastoria.example");
+    at("set a cap"); await tap('[aria-label^="Change the cap"]'); for (let i = 0; i < 9; i += 1) await press("Lower the cap", dialog()); await see("$10.00"); await press("Set cap"); await toast("Cap set to $10.00. Builds paused");
+    at("builds pause, production stays up"); await see("Builds pause", "Production stays up"); await reach('[data-act="open-project"][data-id="harbor"]'); if (!(await visible('.spine [aria-label="paused at the cap"]').count())) throw new Error("the project does not show its builds paused");
+    at("a running check finishes its step"); await tap('[data-act="open-thread"][data-id="t1"]'); await see("Paused at the cap", "pnpm check", "Raise the cap"); if (!(await visible('[data-tick="finish-x3"]').count())) throw new Error("the check is not finishing its step"); await wait(40); if (await visible('[data-tick="finish-x3"]').count()) throw new Error("the check did not stop after its step");
+    at("raise the cap with a passkey"); await press("Raise the cap"); await press("Raise the cap", dialog()); await press("Set cap"); await press("Approve with passkey", dialog()); await toast("Cap set to $20.00. Builds resumed");
+    at("production stayed up"); await nav("ship"); await see("Production", "book.portofastoria.example");
+    at("the wallet runs out"); await nav("usage"); await tap("#usage-auto"); await press("Simulate running out"); await toast("Production stops in 72h");
+    at("a warning waits"); await tap('[data-name="inbox"]'); await see("Production stops in 72h. Top up"); await press("Close");
+    at("production counts down"); await reach('[data-act="open-project"][data-id="harbor"]'); await nav("ship"); await see("Production stops in 7");
+    at("production stops and keeps its data"); await nav("usage"); await press("Skip to the stop"); await reach('[data-act="open-project"][data-id="harbor"]'); await nav("ship"); await see("Production stopped", "rows kept", "domains kept", "secrets kept");
+    at("a top-up brings it back"); await press("Top up"); await press("Add to wallet", dialog()); await press("Approve with passkey", dialog()); await toast("Production is back"); await see("Roll back");
   }],
   ["A deal key", "usage", async ({ at, press, toast, see, fill, visible }) => {
     at("paste a deal key"); await fill("#usage-key", "VC-LAUNCH-50"); await press("Redeem"); await toast("50% off the plan fee and the markup");
@@ -121,7 +151,7 @@ const JOURNEYS = [
     at("open what is yours"); await press("Yours");
     at("mirror to GitHub"); await press("Install the GitHub App"); await toast("Mirroring to github.com/tidewater/harbor-booking");
     at("export"); await press("Export"); await see("pnpm cli deploy"); await wait(6); await toast("Export ready");
-    at("delete the project"); await press("Delete project"); await press("Delete project", dialog()); await toast("Harbor Booking deleted. Restore it within 30 days"); await route("projects"); await see("Harbor Booking");
+    at("delete the project"); await press("Delete project"); await press("Approve with passkey", dialog()); await toast("Harbor Booking deleted. Restore it within 30 days"); await route("projects"); await see("Harbor Booking");
   }],
   ["Change the requirements", "prd", async ({ at, press, toast, see, tap, fill, visible, wait, nav }) => {
     at("edit a PRD section"); await tap('[data-act="prd-edit"]'); await fill("#prd-body", "A stay has an arrival and a departure date. No two stays may occupy the same berth on the same night. Checkout day is free for the next arrival. The harbormaster can move a stay to another berth that fits, and extend it by a night when the berth is free."); await press("Save"); await toast("ahead of its spec");
@@ -130,10 +160,11 @@ const JOURNEYS = [
     at("the story and rule are updated"); await wait(10); await press("Merge"); await toast("Merged"); if (!(await visible('#prd-picked [aria-label="In step"]').count())) throw new Error("the link is not back in step");
     at("the rule is proved"); await nav("specs"); await wait(240); await see("Booking"); const checking = await visible('[aria-label="being checked"]').count(); if (checking) throw new Error("a rule is still being checked");
   }],
-  ["Ship and take it back", "chat", async ({ at, press, toast, see, tap, route, dialog }) => {
+  ["Ship and take it back", "chat", async ({ at, press, toast, see, tap, route, dialog, fill }) => {
     at("open the thread's preview"); await tap('[data-act="open-thread"][data-id="t4"]'); await press("Preview"); await route("ship"); await see("daily-report.harbor.preview.vibecloud.example");
     at("request production and approve"); await press("Deploy to production"); await press("Approve with passkey", dialog()); await toast("Deployed v42 to production");
     at("restore the earlier version"); await tap('[data-act="set"][data-value="production"]'); await press("Roll back to v41"); await toast("Rolled back to v41"); await see("The database was not rolled back");
+    at("set a secret with a passkey"); await fill("#ship-secret-name", "STRIPE_SECRET_KEY"); await fill("#ship-secret-value", "sk_test_rotated"); await press("Save"); await press("Approve with passkey", dialog()); await toast("STRIPE_SECRET_KEY set for Production");
   }],
   ["Staff", "admin", async ({ at, press, toast, see, fill, visible, dialog }) => {
     at("issue a deal key"); await fill("#admin-label", "Harbor meetup"); await press("Issue key"); await toast("Issued VC-HARBORMEET-");

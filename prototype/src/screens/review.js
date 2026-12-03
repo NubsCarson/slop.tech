@@ -16,7 +16,7 @@
   const back = `<a class="quiet tiny review-back" href="#design" data-go="design">Builder's view</a>`;
 
   const gate = (s, p, v) => `<div class="review-page"><form class="review-gate card stack" data-submit="review-enter">
-      ${VC.harborMock(v.n)}
+      ${VC.mock(s, v.n)}
       <div class="row between"><h1 class="clip">${esc(p.name)}</h1><span class="num quiet">v${v.n}</span></div>
       <label class="field"><span>Your name</span><input class="input" id="review-name" data-model="ui.reviewNameDraft" value="${esc(s.ui.reviewNameDraft)}" autocomplete="name" required></label>
       <label class="field"><span>Email for new versions</span><input class="input" type="email" id="review-email" data-model="ui.reviewEmailDraft" value="${esc(s.ui.reviewEmailDraft)}" autocomplete="email" placeholder="Optional"></label>
@@ -45,7 +45,7 @@
       const d = s.design;
       const p = VC.project();
       const v = d.versions[0];
-      if (!d.share.on) return `<div class="review-page"><div class="review-gate stack" style="align-items:center;text-align:center"><span class="quiet">${ui.icon("link", 28)}</span><h1>This link is turned off</h1></div>${back}</div>`;
+      if (!d.share.on || !v) return `<div class="review-page"><div class="review-gate stack" style="align-items:center;text-align:center"><span class="quiet">${ui.icon("link", 28)}</span><h1>This link is turned off</h1></div>${back}</div>`;
       if (!me(s)) return gate(s, p, v);
       const list = R.commentsOn(s, v.n);
       const commenting = s.ui.reviewMode === "comment";
@@ -57,7 +57,7 @@
           <div class="row">${ui.seg("ui.reviewMode", [["comment", "Comment", "comment"], ["look", "Look", "eye"]], { label: "Mode" })}
             <button type="button" class="btn ghost icon" data-act="review-leave" aria-label="${esc(s.ui.reviewName)}. Change name">${ui.avatar(s.ui.reviewName)}</button></div></header>
         <div class="design-grid">
-          <div class="stack">${VC.harborMock(v.n, overlay)}${verdict(s, v)}</div>
+          <div class="stack">${VC.mock(s, v.n, overlay)}${verdict(s, v)}</div>
           <div class="stack">
             ${drop ? composer(s, next) : commenting ? `<div class="well row small quiet">${ui.icon("comment")}<span>Click the screen to pin a comment</span></div>` : ""}
             <ul class="stack" aria-label="Comments">${list.map((c) => R.comment(s, c, reply(s))).join("")}</ul>

@@ -1,10 +1,7 @@
 (() => {
   const { ui, esc } = VC;
 
-  /* Added to the seed: megabytes per entry of repo.files, in the same order, summing to repo.sizeMb.
-     ui.exported is false, then the seconds left while an export is packed, then "ready". */
-  VC_SEED.ui.exported = false;
-  VC_SEED.repo.sizes = [2, 22, 6, 9, 9, 0.004];
+  /* repo.exported is unset, then the seconds left while an export is packed, then "ready". */
 
   VC.css(`
 .repo-grid { display: grid; gap: 1rem; grid-template-columns: 21rem minmax(0, 1fr); align-items: start; }
@@ -41,23 +38,6 @@
   const STATE = { review: ["ok", "Ready for review"], waiting: ["wait", "Waiting on you"], working: ["run", "Working"], done: ["off", "Merged"], stopped: ["off", "Stopped"] };
   const stateOf = (t) => STATE[t.state === "done" && !/^Merged/.test(t.summary) ? "stopped" : t.state];
   const ORDER = ["review", "waiting", "working", "done"];
-  /* Files a thread touched, as weights of its added and removed lines. */
-  const SHAPES = {
-    t1: [["spec/booking/index.md", 3, 0], ["apps/app/src/calendar/BerthCalendar.tsx", 5, 6], ["apps/app/src/calendar/drag.ts", 4, 0], ["apps/api/src/stays.vibe", 2, 4]],
-    t2: [["spec/payments/index.md", 5, 1], ["apps/api/src/deposits.vibe", 4, 3]],
-    t5: [["apps/api/src/noaa.vibe", 4, 0], ["apps/api/src/tides.vibe", 4, 1], ["apps/app/src/booking/Arrival.tsx", 2, 2]],
-    t6: [["spec/booking/index.md", 2, 1], ["apps/api/src/stays.vibe", 1, 3]],
-  };
-  const OTHER = [["prototype/report.html", 3, 2], ["apps/app/src/report/DailyReport.tsx", 2, 1]];
-  /* What a change's excerpt shows. A thread that added a rule: its spec and the rule's title. */
-  const RULES = { t1: ["booking", "A stay moves only to a berth the boat fits"], t2: ["payments", "A refund never exceeds what was paid"], t4: ["reports", "Every stay arriving today is on the report exactly once"], t6: ["booking", "Checkout day is free for the next arrival"] };
-  /* A thread that changed code only: the lines themselves. */
-  const LINES = { t5: { path: SHAPES.t5[2][0], kept: ["export const Arrival = ({ stay }: { stay: Stay }) => (", "  <li>", "    <b>{stay.boat}</b>"], removed: ["    <span>{stay.berth}</span>"], added: ['    <span className="num">{stay.berth}</span>', "    <Tide at={stay.arrive} />"] } };
-  /* A thread started from a client's comment: what that comment changes in the prototype. Any other comment's thread only publishes the next version. */
-  const FIXES = {
-    1: { kept: ["  const arrivals = stays.filter((s) => s.arrive === today);"], removed: [], added: ["  arrivals.sort((a, b) => a.paid - b.paid);"] },
-    2: { kept: ['<section class="calendar">'], removed: ["  <h2>Berth calendar</h2>"], added: ["  <h2>Slip calendar</h2>"] },
-  };
   const STAGES = { restore: "Restore", gen: "Generate", model: "Model", simulate: "Simulate", replay: "Replay", types: "Types", proof: "Proofs", tests: "Tests", explore: "Explore", preview: "Preview" };
 
   const changes = (s) => s.threads.filter((t) => t.branch && t.branch !== "main" && t.diff[0] + t.diff[1] > 0).sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
@@ -72,8 +52,8 @@
     return parts;
   };
   const filesOf = (s, t) => {
-    if (t.id === "t4") return s.repo.changeFiles;
-    const shape = SHAPES[t.id] || OTHER;
+    if (s.repo.changeFiles[t.id]) return s.repo.changeFiles[t.id];
+    const shape = s.repo.shapes[t.id] || s.repo.shapes["*"];
     const add = spread(t.diff[0], shape.map((f) => f[1]));
     const del = spread(t.diff[1], shape.map((f) => f[2]));
     return shape.map((f, i) => [f[0], add[i], del[i]]);
@@ -85,7 +65,7 @@
     return state === "ok" ? ["ok", "proved"] : state === "run" ? ["run", "proof running"] : [state === "fail" ? "fail" : "off", "not proved"];
   };
   const sourceOf = (s, t) => {
-    const at = RULES[t.id];
+    const at = s.repo.rules[t.id];
     if (at) {
       const spec = s.specs.find((x) => x.id === at[0]);
       const story = spec && spec.stories.find((st) => st.rules.some((r) => r.title === at[1]));
@@ -93,10 +73,10 @@
       const rule = story.rules.find((r) => r.title === at[1]);
       return { path: spec.path, kept: [`## Story: ${story.title}`, "", `> ${story.as}`, ""], removed: [], added: [`### ${rule.title}`, "", "```quint", ...rule.quint.split("\n"), "```", ""], proof: proofOf(s, t, rule) };
     }
-    if (t.comment == null) return LINES[t.id];
+    if (t.comment == null) return s.repo.lines[t.id];
     const c = s.design.comments.find((x) => x.n === t.comment);
     const to = c.fixedIn || c.v + 1;
-    return { path: OTHER[0][0], ...(FIXES[c.n] || { kept: ["<body>"], removed: [`  <main data-version="${to - 1}">`], added: [`  <main data-version="${to}">`] }) };
+    return { path: s.repo.shapes["*"][0][0], ...(s.repo.fixes[c.n] || { kept: ["<body>"], removed: [`  <main data-version="${to - 1}">`], added: [`  <main data-version="${to}">`] }) };
   };
   const excerpt = (s, t) => {
     const src = sourceOf(s, t);
@@ -148,7 +128,7 @@
       ${picked ? change(s, picked) : ""}</div>`;
   };
 
-  const size = (mb) => (mb < 1 ? `${Math.round(mb * 1024)} KB` : ui.bytes(mb));
+  const size = (mb) => (mb < 1 ? `${Math.round(mb * 1000)} KB` : ui.bytes(mb));
   const LINKS = { "spec/": "specs", "prototype/": "design", "alchemy.run.ts": "ship" };
   const filesTab = (s) => {
     const max = Math.max(...s.repo.sizes);
@@ -184,7 +164,7 @@
   const yoursTab = (s) => {
     const r = s.repo;
     const on = r.mirror.on;
-    const packing = typeof s.ui.exported === "number";
+    const packing = typeof s.repo.exported === "number";
     return `<div class="stack repo-wide">
       <section class="card row" aria-label="Clone"><div class="grow">${ui.cmd(`git clone ${r.clone}`)}</div><span class="num small quiet nowrap">${ui.bytes(r.sizeMb)}</span></section>
       <div class="split even">
@@ -199,7 +179,7 @@
             ${ui.icon("arrow", 14)}<div class="well"><span class="row">${ui.icon("cloud", 14)}Your Cloudflare</span></div></div>
           ${ui.cmd("pnpm cli deploy")}
           <div class="row wrap small">${ui.btn("Export", "repo-export", { size: "sm", icon: "download", disabled: packing })}
-            ${s.ui.exported ? `${packing ? ui.dot("run", "being packed") : ui.dot("ok", "ready")}<a href="#chat" data-act="open-thread" data-id="root">${packing ? "Arrives" : "Ready"} in the project chat</a>` : ""}</div>
+            ${s.repo.exported ? `${packing ? ui.dot("run", "being packed") : ui.dot("ok", "ready")}<a href="#chat" data-act="open-thread" data-id="root">${packing ? "Arrives" : "Ready"} in the project chat</a>` : ""}</div>
         </section>
       </div>
       <section class="card row wrap" aria-label="Delete project"><div class="grow">${keep(s)}</div>${ui.btn("Delete project", "open-dialog", { kind: "danger", size: "sm", icon: "trash", data: { name: "delete-project" } })}</section>
@@ -231,18 +211,18 @@
   /* An export is packed for a few seconds, then posted to the project chat. */
   VC.on("repo-export", () => {
     const s = VC.state;
-    s.ui.exported = 5;
+    s.repo.exported = 5;
     s.messages.root.push({ from: "agent", text: `Packing an export of ${VC.project().name}.` });
     VC.toast("Export will arrive in the project chat");
   });
   VC.tick((s) => {
-    if (typeof s.ui.exported !== "number") return;
-    s.ui.exported -= 1;
-    if (s.ui.exported > 0) return;
+    if (typeof s.repo.exported !== "number") return;
+    s.repo.exported -= 1;
+    if (s.repo.exported > 0) return;
     const data = parseInt(s.resources.find((x) => x.kind === "Database").detail, 10);
     s.messages.root.push({ from: "agent", text: `Export ready: ${s.repo.clone.replace(/^.*\/|\.git$/g, "")}-export.tar.gz, ${ui.bytes(s.repo.sizeMb + data)}. Unpack it and run pnpm cli deploy to put it on your own Cloudflare account.` });
-    s.ui.exported = "ready";
+    s.repo.exported = "ready";
     VC.toast("Export ready");
     VC.render();
-  });
+  }, { each: true });
 })();

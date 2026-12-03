@@ -94,6 +94,7 @@
   const handoff = (s, id) => {
     const live = s.threads.find((x) => x.state === "working" && VC.account(x.account).where === "local");
     const t = live || s.threads[0];
+    if (!t) return "";
     const to = s.ui.connectWhere === "key" || !open(s, "box", id) ? s.ways[2] : s.ways[1];
     const moves = [["branch", "Branch", t.branch], ["doc", "Uncommitted changes", `+${t.diff[0]} −${t.diff[1]}`], ["comment", "A note", t.summary]];
     return `<div class="stack"><figure class="connect-hand" aria-label="Continuing in the cloud moves the branch, the uncommitted changes and a note. The login never moves.">
@@ -135,7 +136,7 @@
     if (s.ui.connectStage === 1) { s.me.signedIn = true; VC.toast("Signed in by device code"); }
     s.ui.connectStage += 1;
   });
-  VC.on("connect-try", (el) => { Object.assign(VC.state.ui, { project: VC.state.sample, thread: el.dataset.id }); VC.go("chat"); });
+  VC.on("connect-try", (el) => { Object.assign(VC.state.ui, { project: VC.state.here, thread: el.dataset.id }); VC.go("chat"); });
   VC.on("connect-open", () => {
     const s = VC.state;
     s.ui.newProject = { name: named(s), prompt: said(s), start: "agent" };

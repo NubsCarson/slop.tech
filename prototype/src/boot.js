@@ -1,6 +1,7 @@
-/* The clock, first of the tickers so the others see the cents it metered. Each second: running agents and commands count up, a command ends when its check, its build or its time does,
-   the next queued command starts, an agent whose commands have all passed hands its work in,
-   a preview goes live when its thread's newest check passes, and awake containers are billed. */
+/* The clock, first of the tickers so the others see the cents it metered. It runs once a second for each project, with that project's records at the top:
+   running agents and commands count up, a command ends when its check, its build or its time does, the next queued command starts,
+   an agent whose commands have all passed hands its work in, a preview goes live when its thread's newest check passes,
+   and awake containers are billed, to the project, the month and their thread. */
 VC.tick((s) => {
   let changed = false;
   const follow = (x, detail) => { if (detail !== x.detail) { x.detail = detail; changed = true; } };
@@ -14,26 +15,24 @@ VC.tick((s) => {
     if (from) return from.state === "run" ? null : from.state === "ok" ? "ok" : "off";
     return x.ends != null && x.secs >= x.ends ? "ok" : null;
   };
-  Object.entries({ ...s.chats, [s.sample]: s }).forEach(([project, c]) => {
-    c.activity.forEach((x) => {
-      if (x.state !== "run") return;
-      x.secs += 1;
-      VC.setText(`secs-${x.id}`, VC.ui.dur(x.secs));
-      const end = x.parent && ended(x);
-      if (!end) return;
-      Object.assign(x, { state: end, detail: "" });
-      changed = true;
-    });
-    c.activity.filter((x) => !x.parent && x.state === "run").forEach((x) => {
-      const kids = c.activity.filter((k) => k.parent === x.id && k.kind === "command");
-      const next = kids.find((k) => k.state === "wait");
-      if (next && !kids.some((k) => k.state === "run")) { Object.assign(next, { state: "run", secs: 0, detail: "" }); changed = true; }
-      if (!kids.length || kids.some((k) => k.state !== "ok")) return;
-      const built = kids.map((k) => s.builds.find((b) => b.id === k.build)).filter(Boolean).pop();
-      const before = c.threads.find((t) => t.id === x.thread).state;
-      VC.act("hand-in", { project, id: x.thread, text: built ? `Build ${built.n}: ${built.step}.` : "Done." });
-      changed = changed || c.threads.find((t) => t.id === x.thread).state !== before;
-    });
+  s.activity.forEach((x) => {
+    if (x.state !== "run") return;
+    x.secs += 1;
+    VC.setText(`secs-${x.id}`, VC.ui.dur(x.secs));
+    const end = x.parent && ended(x);
+    if (!end) return;
+    Object.assign(x, { state: end, detail: "" });
+    changed = true;
+  });
+  s.activity.filter((x) => !x.parent && x.state === "run").forEach((x) => {
+    const kids = s.activity.filter((k) => k.parent === x.id && k.kind === "command");
+    const next = kids.find((k) => k.state === "wait");
+    if (next && !kids.some((k) => k.state === "run")) { Object.assign(next, { state: "run", secs: 0, detail: "" }); changed = true; }
+    if (!kids.length || kids.some((k) => k.state !== "ok")) return;
+    const built = kids.map((k) => s.builds.find((b) => b.id === k.build)).filter(Boolean).pop();
+    const before = s.threads.find((t) => t.id === x.thread).state;
+    VC.act("hand-in", { project: s.here, id: x.thread, text: built ? `Build ${built.n}: ${built.step}.` : "Done." });
+    changed = changed || s.threads.find((t) => t.id === x.thread).state !== before;
   });
 
   s.envs.filter((e) => e.state === "run").forEach((e) => {
@@ -41,25 +40,27 @@ VC.tick((s) => {
     if (run && run.state === "ok") { Object.assign(e, { state: "ok", deployedMin: 0 }); changed = true; }
   });
 
-  let cents = 0;
   s.containers.forEach((c) => {
     if (c.state !== "busy" && c.state !== "ready") return;
     c.billedSecs += 1;
     if (c.state === "ready") c.idleSecs += 1;
-    cents += c.rate / 3600;
+    VC.charge(c.rate / 3600);
+    const t = s.threads.find((x) => x.id === c.thread);
+    if (t) t.costCents += c.rate / 3600;
     VC.setText(`billed-${c.id}`, VC.ui.dur(c.billedSecs));
     VC.setText(`idle-${c.id}`, VC.ui.dur(c.idleSecs));
   });
-  s.billing.fraction = (s.billing.fraction || 0) + cents;
-  if (s.billing.fraction >= 1) {
-    const whole = Math.floor(s.billing.fraction);
-    s.billing.fraction -= whole;
-    s.billing.spentCents += whole;
-    s.billing.balanceCents -= whole;
-    VC.setText("spend", VC.ui.money(s.billing.spentCents));
-    VC.setText("balance", VC.ui.money(s.billing.balanceCents));
-  }
   if (changed) VC.render();
-}, true);
+}, { first: true, each: true });
+
+/* The month's figures in view follow what the clock metered. */
+let shown = null;
+VC.tick((s) => {
+  const now = `${s.billing.spentCents}/${VC.wallet(s).balance}`;
+  if (now === shown) return;
+  shown = now;
+  VC.setText("spend", VC.ui.money(s.billing.spentCents));
+  VC.setText("balance", VC.ui.money(VC.wallet(s).balance));
+});
 
 VC.boot(VC_SEED);

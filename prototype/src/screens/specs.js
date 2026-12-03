@@ -10,6 +10,7 @@
 .specs-bars > .ok { background: var(--ok); }
 .specs-bars > .run { background: var(--brand); animation: pulse 1.4s ease-in-out infinite; }
 .specs-bars > .fail { background: var(--destructive); }
+.specs-going { min-width: 9rem; background: linear-gradient(90deg, var(--muted) var(--done), var(--card) var(--done)); }
 .specs-now::first-letter { text-transform: uppercase; }
 .dot.sim { background: linear-gradient(90deg, var(--ok) 50%, transparent 50%); box-shadow: inset 0 0 0 1.5px var(--ok); }
 .specs-remove { color: var(--muted-foreground); }
@@ -60,7 +61,9 @@
       <a href="#runs" data-act="specs-open-run" data-id="${r.id}" aria-label="${esc(label)}" title="${esc(label)}">
         ${at ? `<span class="row tight small" aria-hidden="true">${ui.dot(at[1], at[1] === "run" ? "running" : "failed")}<span class="specs-now">${esc(at[0])}</span><span class="num quiet clip">${esc(at[3])}</span></span>` : ""}
         <span class="specs-bars">${r.stages.map((x) => `<i class="${x[1]}"></i>`).join("")}</span></a>
-      ${ui.btn("Run checks", "specs-run", { kind: "primary", icon: "play", disabled: r.state === "run", data: { id: r.id } })}
+      ${r.state === "run"
+        ? `<button type="button" class="btn specs-going" data-act="specs-open-run" data-id="${r.id}" style="--done:${((passed / r.stages.length) * 100).toFixed(0)}%" aria-label="Checking, ${passed} of ${r.stages.length} stages done">${ui.dot("run", "running")}<span>Checking</span><span class="num quiet">${passed}/${r.stages.length}</span></button>`
+        : ui.btn("Run checks", "specs-run", { kind: "primary", icon: "play", data: { id: r.id } })}
     </div>`;
   };
 
@@ -207,7 +210,7 @@
     VC.project().spine.specs = standing(s);
   });
   VC.tick((s) => {
-    const p = s.projects.find((x) => x.id === s.sample);
+    const p = s.projects.find((x) => x.id === s.here);
     const r = s.runs[0];
     if (!p || !r || r.state === "run") return;
     const checking = allRules(s).filter((x) => x.state === "run");
@@ -217,7 +220,7 @@
     p.spine.specs = now;
     if (checking.length && VC.current() === "specs") VC.toast(r.state === "ok" ? `${ui.plural(checking.length, "rule")} proved` : `Check ${r.id} did not pass`);
     VC.render();
-  });
+  }, { each: true });
 
   VC.dialog("specs-remove", {
     title: "Remove story",
@@ -227,13 +230,13 @@
       const sections = s.prd.filter((p) => p.stories.some(([id, title]) => id === spec.id && title === st.title));
       return `<div class="stack"><strong>${esc(st.title)}</strong>
         ${sections.length ? `<div class="well stack tight"><span class="small quiet">Unlinked from</span>${sections.map((p) => `<div class="row">${ui.icon("doc")}<span class="clip">${esc(p.title)}</span></div>`).join("")}</div>` : ""}
-        <div class="row">${ui.btn("Remove", "specs-remove", { kind: "danger", icon: "trash" })}${ui.btn("Keep", "close-dialog")}</div></div>`;
+        <div class="row">${ui.confirm("Remove", "specs-remove", { key: "deletes", icon: "trash", data: { i: s.ui.dialogArg }, what: `Remove ${st.title}` })}${ui.btn("Keep", "close-dialog")}</div></div>`;
     },
   });
-  VC.on("specs-remove", () => {
+  VC.on("specs-remove", (el) => {
     const s = VC.state;
     const spec = file(s);
-    const [st] = spec.stories.splice(Number(s.ui.dialogArg), 1);
+    const [st] = spec.stories.splice(Number(el.dataset.i), 1);
     s.prd.forEach((p) => {
       const kept = p.stories.filter(([id, title]) => id !== spec.id || title !== st.title);
       if (kept.length < p.stories.length && !kept.length) p.sync = "none";

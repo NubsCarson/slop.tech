@@ -6,6 +6,8 @@
   VC.css(`
 .agents-picks { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); }
 .agents-off { cursor: not-allowed; }
+.list > .agents-pc { flex-wrap: wrap; }
+.agents-pc > .grow { flex-basis: 8rem; }
 .card.pick.agents-off:hover { border-color: var(--border); }
 .agents-off > :not(.agents-why) { opacity: 0.45; }
 .agents-dim { opacity: 0.25; }
@@ -52,9 +54,9 @@
     .map((a) => ({ a, w: a.windows.reduce((best, w) => (w.used >= 1 && w.resetsMin > best.resetsMin ? w : best), a.windows[0]) }))
     .sort((x, y) => x.w.resetsMin - y.w.resetsMin)[0];
 
-  /* Every project's threads, each with its project and the chat it lives in: the sample project's chat is the state itself. */
+  /* Every project's threads, each with its project and the records it lives in. */
   const threads = (s, is) => s.projects.flatMap((p) => {
-    const c = p.id === s.sample ? s : s.chats[p.id];
+    const c = VC.records(p.id);
     return c ? c.threads.filter(is).map((t) => ({ p, c, t })) : [];
   });
   const open = (s, a) => threads(s, (t) => t.account === a.id && t.state !== "done").length;
@@ -185,10 +187,11 @@
   const computers = (s) => `<div class="split">
       <div class="card flush list">${s.bridges.map((b) => {
         const here = s.accounts.filter((a) => a.where === "local" && a.device === b.name);
-        return `<div>${ui.icon("desktop", 20)}<div class="stack tight grow"><strong class="clip">${esc(b.name)}</strong><span class="row tight small quiet">${ui.dot(b.online ? "ok" : "off", b.online ? "online" : "offline")}<span>${esc(b.os)}${b.online ? "" : `, seen ${ui.ago(b.lastSeenMin)} ago`}</span></span></div>
+        return `<div class="agents-pc">${ui.icon("desktop", 20)}<div class="stack tight grow"><strong class="clip">${esc(b.name)}</strong><span class="row tight small quiet">${ui.dot(b.online ? "ok" : "off", b.online ? "online" : "offline")}<span>${esc(b.os)}${b.online ? "" : `, seen ${ui.ago(b.lastSeenMin)} ago`}</span></span></div>
           <span class="row tight">${here.map((a) => ui.mark(a.vendor)).join("")}</span>
           <span class="small nowrap"><span class="num">${b.sessions}</span><span class="quiet"> ${b.sessions === 1 ? "session" : "sessions"}</span></span>
-          ${ui.btn("Unpair", "open-dialog", { kind: "ghost", size: "sm", label: `Unpair ${b.name}`, data: { name: "agents-unpair", arg: b.id } })}</div>`;
+          <span class="row tight right">${ui.btn(b.online ? "Sleep" : "Wake", "agents-sleep", { size: "sm", label: `${b.online ? "Sleep" : "Wake"} ${b.name}`, data: { id: b.id } })}
+          ${ui.btn("Unpair", "open-dialog", { kind: "ghost", size: "sm", label: `Unpair ${b.name}`, data: { name: "agents-unpair", arg: b.id } })}</span></div>`;
       }).join("") || `<div class="quiet">No computer is paired</div>`}</div>
       <div class="card stack">
         <span class="small quiet">On the computer to pair</span>
@@ -254,7 +257,7 @@
     const d = s.ui.addAccount;
     const v = s.vendors[d.vendor];
     return `<form class="stack" data-submit="agents-add-finish">
-      <div class="row">${ui.seg("ui.addAccount.keyKind", [["own", "My key"], ["metered", "Metered"]], { label: "Whose key" })}</div>
+      ${s.billing.trial ? "" : `<div class="row">${ui.seg("ui.addAccount.keyKind", [["own", "My key"], ["metered", "Metered"]], { label: "Whose key" })}</div>`}
       ${d.keyKind === "own"
         ? `<label class="field"><span>${esc(v.name)} API key, shown here once and never again</span><input class="input mono" type="password" id="agents-key" data-model="ui.addAccount.key" value="${esc(d.key)}" autocomplete="off" spellcheck="false"></label>`
         : `<div class="well row between"><span>${esc(v.name)} list price</span><span class="num">+ ${percent(s)}%</span></div>`}
@@ -436,6 +439,18 @@
     VC.toast(`Paired ${name}`);
   });
 
+  /* A computer that sleeps takes its agents with it: each thread it drives stalls until it wakes or the work continues in the cloud. */
+  VC.on("agents-sleep", (el) => {
+    const s = VC.state;
+    const b = s.bridges.find((x) => x.id === el.dataset.id);
+    Object.assign(b, { online: !b.online, lastSeenMin: 0 });
+    s.projects.map((p) => VC.records(p.id)).forEach((c) => c.activity.filter((x) => !x.parent && x.where === b.name).forEach((x) => {
+      if (!b.online && x.state === "run") Object.assign(x, { state: "wait", detail: `${b.name} asleep`, stalled: true });
+      if (b.online && x.stalled) { Object.assign(x, { state: "run", detail: "" }); delete x.stalled; }
+    }));
+    VC.toast(b.online ? `${b.name} is awake` : `${b.name} is asleep`);
+  });
+
   VC.dialog("agents-unpair", {
     title: "Unpair computer",
     render: (s) => {
@@ -459,6 +474,7 @@
   });
 
   VC.tick((s) => {
+    s.bridges.filter((b) => !b.online).forEach((b) => { b.lastSeenMin += 1 / 60; VC.setText(`asleep-${b.id}`, ui.ago(b.lastSeenMin)); });
     s.accounts.forEach((a) => a.windows.forEach((w, i) => {
       w.resetsMin -= 1 / 60;
       if (w.resetsMin <= 0) { w.used = 0; w.resetsMin = LENGTH[w.name]; }

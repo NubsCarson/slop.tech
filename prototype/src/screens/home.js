@@ -79,7 +79,7 @@
   VC.on("home-agent", (el) => { Object.assign(VC.state.ui, { connectAgent: el.dataset.id, connectWhere: "local", connectStage: 1 }); VC.go("connect"); });
   VC.on("home-start", () => {
     const s = VC.state;
-    if (!s.me.signedIn) { VC.go("signin"); return; }
+    if (!s.me.signedIn) { VC.act("signin-mode", { mode: "join" }); return; }
     Object.assign(s.ui, { newProject: { name: "", prompt: s.ui.prompt, start: "browser" }, prompt: "" });
     VC.act("create-project");
   });

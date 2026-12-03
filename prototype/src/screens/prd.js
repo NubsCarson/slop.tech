@@ -2,18 +2,6 @@
   const { ui, esc } = VC;
 
   VC_SEED.ui.prdDraft = null;
-  /* The story an agent writes for a section that has none, keyed by section. */
-  VC_SEED.storyDrafts = {
-    notify: {
-      title: "Remind a boater before arrival", as: "As a boater, I want a reminder the day before I arrive, so that I know my slip and the tide.",
-      rules: [
-        { title: "Every stay arriving tomorrow has exactly one reminder", kind: "always", state: "ok", quint: "pure def alwaysRemindedOnce(m: Marina): bool =\n  m.stays.select(s => s.arrive == m.today + 1).every(s => reminders(m, s.id) == 1)" },
-        { title: "A reminder names the berth and the tide at arrival", kind: "law", state: "ok", quint: "pure def lawReminderComplete(r: Reminder, s: Stay): bool =\n  r.berth == s.berth and r.tide == tideAt(s.arrive)" },
-      ],
-      diagram: { states: ["Booked", "Reminded", "Arrived"], start: 0, edges: [{ from: 0, to: 1, label: "remind", guard: "day before", rule: [0, 0] }, { from: 1, to: 2, label: "arrive" }] },
-    },
-  };
-
   VC.css(`
 .prd-doc { padding: 1.5rem; display: flex; flex-direction: column; gap: 0.5rem; }
 .prd-sec { display: flex; flex-direction: column; gap: 0.375rem; padding: 0.75rem; margin-inline: -0.75rem; border-radius: var(--radius); }
@@ -76,7 +64,7 @@
   };
 
   const restep = (s) => {
-    const p = s.projects.find((x) => x.id === s.sample);
+    const p = s.projects.find((x) => x.id === s.here);
     const n = s.prd.filter((x) => x.sync !== "ok").length;
     if (p) p.spine.prd = n ? ["wait", `${n} out of step with the specs`] : ["ok", "in step"];
   };
@@ -208,7 +196,7 @@
     const sec = s.prd.find((x) => x.id === t.prd);
     t.summary = sec && !sec.stories.length ? write(s, sec) : "Rules rewritten to match the PRD.";
     t.diff = [24, 6];
-    VC.act("hand-in", { project: s.sample, id: t.id });
+    VC.act("hand-in", { project: s.here, id: t.id });
     VC.toast(`Ready for review: ${t.title}`);
   };
   const reconcile = (s) => {
@@ -229,7 +217,7 @@
     });
     due.forEach((t) => { delete t.left; handIn(s, t); });
     if (reconcile(s) || due.length) VC.render();
-  });
+  }, { each: true });
   VC.on("prd-merge", (el) => {
     VC.act("merge-thread", { id: el.dataset.id });
     reconcile(VC.state);

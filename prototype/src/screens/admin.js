@@ -87,11 +87,21 @@
       ${ui.meter(cost, peak, "thick cost", "Provider cost")}<span class="quiet">${ui.money(cost)}</span></div>`;
   const margin = (revenue, cost) => `<span class="${revenue < cost ? "tone-fail" : ""}">${ui.money(revenue - cost)}</span>${revenue ? ` <span class="num small quiet">${Math.round(((revenue - cost) / revenue) * 100)}%</span>` : ""}`;
 
+  /* An organization's month as its own #usage would bill it: plan fees for each builder, usage at provider price plus markup, less the usage the plan includes, all under its key. A trial pays nothing. */
+  const month = (s, t) => {
+    if (t.name === s.org.name) { const b = VC.bill(s); return { revenue: b.total, cost: b.provider }; }
+    if (t.plan === "Trial") return { revenue: 0, cost: t.costCents };
+    const key = s.keys.find((k) => k.code === t.key) || null;
+    const b = s.billing;
+    return { revenue: VC.applyKey(key, { plan: b.planCents * t.builders, provider: t.costCents, markup: Math.round(t.costCents * b.markup), included: b.planIncludedCents * t.builders }).total, cost: t.costCents };
+  };
+
   const stat = (n, icon, label) => `<div class="card stack tight">${ui.icon(icon)}<span class="huge">${n.toLocaleString("en-US")}</span><span class="small quiet">${label}</span></div>`;
 
   const orgs = (s) => {
     const p = s.platform;
-    const peak = Math.max(...s.tenants.flatMap((t) => [t.monthCents, t.costCents]), 1);
+    const months = new Map(s.tenants.map((t) => [t, month(s, t)]));
+    const peak = Math.max(...[...months.values()].flatMap((m) => [m.revenue, m.cost]), 1);
     return `<div class="split">
         <section class="card stack" aria-label="Revenue against provider cost this month">
           <div class="row between wrap"><span class="small quiet">${esc(s.billing.month)} margin</span><span class="big">${margin(p.monthRevenueCents, p.monthCostCents)}</span></div>
@@ -104,8 +114,8 @@
       <tbody>${s.tenants.map((t) => `<tr>
         <td><div class="stack tight"><span class="row">${t.suspended ? ui.dot("fail", "suspended") : t.flag ? ui.dot("wait", t.flag) : ui.dot("ok", "healthy")}<strong>${esc(t.name)}</strong></span><span class="small quiet">${esc(t.suspended ? "Suspended" : t.flag || t.plan)}</span></div></td>
         <td class="r num">${t.builders}</td>
-        <td>${pair(t.monthCents, t.costCents, peak)}</td>
-        <td class="r">${margin(t.monthCents, t.costCents)}</td>
+        <td>${pair(months.get(t).revenue, months.get(t).cost, peak)}</td>
+        <td class="r">${margin(months.get(t).revenue, months.get(t).cost)}</td>
         <td class="r num">${t.containers}</td>
         <td class="r">${t.suspended ? ui.btn("Restore", "restore-org", { size: "sm", data: { name: t.name } }) : ui.btn("Suspend", "open-dialog", { size: "sm", kind: "danger", data: { name: "suspend-org", arg: t.name } })}</td></tr>`).join("")}</tbody>
     </table></div></section>`;
