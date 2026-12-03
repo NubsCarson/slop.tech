@@ -3,8 +3,8 @@
 One thread of a project's chat, and what runs under it. The project chat is
 the coordinator: it starts a thread for each piece of work and manages it,
 while the person steers, answers and decides. A thread has at most one agent
-at a time; sub-agents and commands are counted, not named. The composer's
-Plan and Build modes are not modelled. Why: [PRD, Chat](../product/prd.md#chat).
+at a time; sub-agents and commands are counted, not named. Why:
+[PRD, Chat](../product/prd.md#chat).
 
 ## Story: Talk to one chat per project
 
@@ -12,36 +12,59 @@ Plan and Build modes are not modelled. Why: [PRD, Chat](../product/prd.md#chat).
 > thread for each piece of it and reports back, so that I talk to one place
 > and can still open and steer any thread.
 
+The composer is in Plan or Build. In Plan the project chat only plans; in
+Build it turns the plan into threads.
+
 ### A thread is not started, working, waiting on me, ready for review or done
 
 It also knows what it waits for, how many agents, sub-agents and commands
 run under it, how often it was steered and how often its checks failed,
-whether its checks passed, whether the project allows auto-merge, and
-whether it was merged, with or without the person. The person, the project
-chat, the thread's agent and the platform's checks act on it.
+whether the person stopped its agent, whether its checks passed, whether
+the project's composer is in Plan or Build (Build at first), whether the
+project allows auto-merge, and whether it was merged, with or without the
+person. The person, the project chat, the thread's agent and the platform's
+checks act on it.
 
 ```quint
 type Stage = Unstarted | Working | Waiting | Review | Done
 type Need = NoNeed | Question | Approval
 type Actor = Person | ProjectChat | Agent | Checks
+type Mode = Plan | Build
 type Thread = {
   stage: Stage, need: Need, agents: int, subagents: int, commands: int, steers: int, failures: int,
-  checksPassed: bool, autoMerge: bool, merged: bool, unattended: bool
+  stopped: bool, checksPassed: bool, mode: Mode, autoMerge: bool, merged: bool, unattended: bool
 }
 
 pure val initial: Thread = {
   stage: Unstarted, need: NoNeed, agents: 0, subagents: 0, commands: 0, steers: 0, failures: 0,
-  checksPassed: false, autoMerge: false, merged: false, unattended: false
+  stopped: false, checksPassed: false, mode: Build, autoMerge: false, merged: false, unattended: false
 }
+```
+
+### Only the person switches the composer between Plan and Build
+
+```quint
+pure def canSetMode(t: Thread, by: Actor): bool = by == Person
+pure def setMode(t: Thread, m: Mode, by: Actor): Thread = { ...t, mode: m }
+```
+
+### In Plan the project chat starts no thread
+
+It only plans; the person can still start one.
+
+```quint
+pure def projectChatMayStart(t: Thread): bool = t.mode == Build
 ```
 
 ### The project chat or the person starts a thread, never an agent, and it starts working with one agent
 
-The person starts one from any channel. The checks start none either.
+The person starts one from any channel, and the project chat only in Build.
+The checks start none either.
 
 ```quint
-pure def canStartThread(t: Thread, by: Actor): bool = t.stage == Unstarted and (by == ProjectChat or by == Person)
-pure def startThread(t: Thread, by: Actor): Thread = { ...t, stage: Working, agents: 1 }
+pure def canStartThread(t: Thread, by: Actor): bool =
+  t.stage == Unstarted and (by == Person or (by == ProjectChat and projectChatMayStart(t)))
+pure def startThread(t: Thread, by: Actor): Thread = { ...t, stage: Working, agents: 1, stopped: false }
 ```
 
 ### The person can steer a thread that is working or ready for review, and it goes back to work
@@ -53,7 +76,7 @@ steered by answering it, and a done thread is not steered.
 ```quint
 pure def canSteer(t: Thread, by: Actor): bool = by == Person and (t.stage == Working or t.stage == Review)
 pure def steer(t: Thread, by: Actor): Thread =
-  { ...t, stage: Working, steers: t.steers + 1, checksPassed: false, agents: 1 }
+  { ...t, stage: Working, steers: t.steers + 1, checksPassed: false, agents: 1, stopped: false }
 ```
 
 ### A thread is handed in for review only when nothing it started is still running
@@ -110,10 +133,14 @@ sub-agents its agent started, and work in parallel is separate threads.
 pure def alwaysOneAgentAtMost(t: Thread): bool = t.agents <= 1
 ```
 
-### The project chat puts an agent back on a working thread that has none
+### The project chat puts an agent back on a working thread whose agent ended by itself, never on one the person stopped
+
+A thread whose agent the person stopped stays without one until the person
+steers it.
 
 ```quint
-pure def canAddAgent(t: Thread, by: Actor): bool = t.stage == Working and t.agents == 0 and by == ProjectChat
+pure def canAddAgent(t: Thread, by: Actor): bool =
+  t.stage == Working and t.agents == 0 and not(t.stopped) and by == ProjectChat
 pure def addAgent(t: Thread, by: Actor): Thread = { ...t, agents: 1 }
 ```
 
@@ -129,8 +156,9 @@ pure def runCommand(t: Thread, by: Actor): Thread = { ...t, commands: t.commands
 
 ### Anything running can be stopped, and stopping the agent stops what it started
 
-Whoever acts on the thread can stop it: the person stops it, or it ends by
-itself and leaves the count the same way.
+Whoever acts on the thread can stop a sub-agent or a command: the person
+stops it, or it ends by itself and leaves the count the same way. The agent
+is stopped by the person or ends by itself, and the thread records which.
 
 ```quint
 pure def canStopCommand(t: Thread): bool = t.commands > 0
@@ -139,8 +167,9 @@ pure def stopCommand(t: Thread): Thread = { ...t, commands: t.commands - 1 }
 pure def canStopSubagent(t: Thread): bool = t.subagents > 0
 pure def stopSubagent(t: Thread): Thread = { ...t, subagents: t.subagents - 1 }
 
-pure def canStopAgent(t: Thread): bool = t.agents > 0
-pure def stopAgent(t: Thread): Thread = { ...t, agents: 0, subagents: 0, commands: 0 }
+pure def canStopAgent(t: Thread, by: Actor): bool = t.agents > 0 and (by == Person or by == Agent)
+pure def stopAgent(t: Thread, by: Actor): Thread =
+  { ...t, agents: 0, subagents: 0, commands: 0, stopped: by == Person }
 ```
 
 ### A sub-agent or a command runs only under an agent
@@ -199,7 +228,7 @@ pure def canAsk(t: Thread, what: Need, by: Actor): bool =
 pure def ask(t: Thread, what: Need, by: Actor): Thread = { ...t, stage: Waiting, need: what }
 
 pure def canAnswer(t: Thread, by: Actor): bool = t.stage == Waiting and by == Person
-pure def answer(t: Thread, by: Actor): Thread = { ...t, stage: Working, need: NoNeed, agents: 1 }
+pure def answer(t: Thread, by: Actor): Thread = { ...t, stage: Working, need: NoNeed, agents: 1, stopped: false }
 
 pure val eval_witness_canAnswer =
   (("startThread", ProjectChat), ("ask", Question, Agent), ("answer", Person))
@@ -228,7 +257,7 @@ cannot say they passed. Steering the thread discards the result.
 pure def canRecordChecks(t: Thread, by: Actor): bool = t.stage == Review and by == Checks
 pure def recordChecks(t: Thread, passed: bool, by: Actor): Thread =
   if (passed) { ...t, checksPassed: true }
-  else { ...t, stage: Working, checksPassed: false, agents: 1, failures: t.failures + 1 }
+  else { ...t, stage: Working, checksPassed: false, agents: 1, stopped: false, failures: t.failures + 1 }
 
 pure def alwaysChecksAreOfHandedInWork(t: Thread): bool = t.checksPassed implies (t.stage == Review or t.stage == Done)
 ```

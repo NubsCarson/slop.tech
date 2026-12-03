@@ -14,25 +14,44 @@ Why: [PRD, Projects and repositories](../product/prd.md#projects-and-repositorie
 
 ### A project is absent, provisioning, active, deleted or purged
 
-It also knows how many of its four parts have been set up, how much work is
-running in it, whether it mirrors to GitHub, how many days its last deletion
-has lasted, and how often it was cloned and exported. A member, an outsider
-and the sweeper act on it.
+An Owner or Builder is a member whose role may Build in identity's table; a
+Member is any other seated member.
 
 ```quint
 type Phase = Absent | Provisioning | Active | Deleted | Purged
-type Actor = Member | Outsider | Sweeper
-type Project = { phase: Phase, provisioned: int, running: int, mirrored: bool, daysDeleted: int, cloned: int, exported: int }
+type Actor = Owner | Builder | Member | Outsider | Sweeper
+type Origin = Named | Prompted | Imported
+type Export = { repository: bool, data: bool, deployFile: bool, made: bool }
+type Project = { phase: Phase, provisioned: int, running: int, mirrored: bool, deployed: bool, serving: bool, daysDeleted: int, exported: Export, keptPrompt: bool }
 
-pure val initial: Project = { phase: Absent, provisioned: 0, running: 0, mirrored: false, daysDeleted: 0, cloned: 0, exported: 0 }
+pure val initial: Project = {
+  phase: Absent, provisioned: 0, running: 0, mirrored: false, deployed: false, serving: false, daysDeleted: 0,
+  exported: { repository: false, data: false, deployFile: false, made: false }, keptPrompt: false
+}
+
+pure def builds(by: Actor): bool = by == Owner or by == Builder
 ```
 
-### A member creates a project from a name or a prompt, and nothing else is asked
+### A prompt typed before sign-up is kept, and the person's first project can be made from it with nothing else asked
 
 ```quint
-pure def canCreate(p: Project, named: bool, prompted: bool, by: Actor): bool =
-  by == Member and p.phase == Absent and (named or prompted)
-pure def create(p: Project, named: bool, prompted: bool, by: Actor): Project = { ...p, phase: Provisioning }
+pure def canKeepPrompt(p: Project, by: Actor): bool = by == Outsider and p.phase == Absent
+pure def keepPrompt(p: Project, by: Actor): Project = { ...p, keptPrompt: true }
+
+pure def sometimesMadeFromKeptPrompt(p: Project): bool = p.phase == Active and p.keptPrompt
+
+pure val eval_witness_sometimesMadeFromKeptPrompt =
+  (("keepPrompt", Outsider), ("create", Prompted, Builder),
+   ("provision", Builder), ("provision", Builder), ("provision", Builder), ("provision", Builder))
+```
+
+### A member creates a project from a name, a prompt or an existing repository, and nothing else is asked
+
+An imported repository is checked as any push is.
+
+```quint
+pure def canCreate(p: Project, origin: Origin, by: Actor): bool = builds(by) and p.phase == Absent
+pure def create(p: Project, origin: Origin, by: Actor): Project = { ...p, phase: Provisioning }
 ```
 
 ### The repository, cache namespace, preview environment and first container are provisioned one after another, and the project is active once all four are there
@@ -55,7 +74,8 @@ pure def provision(p: Project): Project =
 
 No provisioning step has a sender or takes an answer: once created, a
 project becomes active on its own, and nothing else can become of it on the
-way.
+way. Provisioning, the end of a piece of work and the passing of days are
+the platform's own and have no sender.
 
 ```quint
 pure def leadsToActive(p: Project, later: Project): bool = p.phase == Provisioning implies later.phase == Active
@@ -69,11 +89,7 @@ pure def stepProvisioningEndsActive(before: Project, after: Project): bool =
 ### A project still provisioning has a part yet to set up, an active or deleted one has had all four set up, and an absent one has none
 
 The count is of parts that have been set up for the project, not of
-containers and previews alive now. A container sleeps and is deleted, and a
-preview expires, on its own schedule, as the containers and hosting specs
-say, and is made again when work arrives. What a project keeps for as long
-as it is active or deleted is its repository, its data and its mirror
-setting.
+containers and previews alive now.
 
 ```quint
 pure def alwaysPartsFollowPhase(p: Project): bool =
@@ -85,17 +101,23 @@ pure def alwaysPartsFollowPhase(p: Project): bool =
 
 ### Only a member starts work, and only in an active project
 
-An outsider and the sweeper are refused. Provisioning, the end of a piece
-of work and the passing of days are the platform's own and have no sender.
-
 ```quint
-pure def canStartWork(p: Project, by: Actor): bool = by == Member and p.phase == Active
+pure def canStartWork(p: Project, by: Actor): bool = builds(by) and p.phase == Active
 pure def startWork(p: Project, by: Actor): Project = { ...p, running: p.running + 1 }
 
 pure def canFinishWork(p: Project): bool = p.running > 0
 pure def finishWork(p: Project): Project = { ...p, running: p.running - 1 }
 
 pure def alwaysOnlyActiveRuns(p: Project): bool = p.running >= 0 and (p.phase != Active implies p.running == 0)
+```
+
+### Only an active project that a member has deployed serves its site
+
+```quint
+pure def canDeploy(p: Project, by: Actor): bool = builds(by) and p.phase == Active
+pure def deploy(p: Project, by: Actor): Project = { ...p, deployed: true, serving: true }
+
+pure def alwaysOnlyActiveServes(p: Project): bool = p.serving implies (p.phase == Active and p.deployed)
 ```
 
 ### A project created from a name or a prompt alone can be at work
@@ -109,37 +131,35 @@ pure def sometimesAtWork(p: Project): bool = p.phase == Active and p.running > 0
 > As a builder, I want to clone, mirror, export and delete my project
 > whenever I choose, so that nothing I make is locked inside VibeCloud.
 
-### A member can clone the repository at any time from the day the project is active until it is purged
+### A member can clone the repository from the moment it is set up until the project is purged
 
-Nobody else can. A clone asks only for the repository, so it also works
-while the other parts are still being provisioned, and for a deleted project
-until the purge.
+Nobody else can.
 
 ```quint
-pure def canCloneRepository(p: Project, by: Actor): bool = by == Member and hasRepository(p)
-pure def cloneRepository(p: Project, by: Actor): Project = { ...p, cloned: p.cloned + 1 }
+pure def canCloneRepository(p: Project, by: Actor): bool = (builds(by) or by == Member) and hasRepository(p)
+pure def cloneRepository(p: Project, by: Actor): Project = p
 
-pure def alwaysMemberCanClone(p: Project): bool =
-  (p.phase == Active or p.phase == Deleted) implies canCloneRepository(p, Member)
+pure def alwaysCloneWindow(p: Project): bool =
+  ((p.phase == Active or p.phase == Deleted or (p.phase == Provisioning and hasRepository(p))) implies
+    canCloneRepository(p, Member)) and
+  ((p.phase == Absent or p.phase == Purged) implies not(canCloneRepository(p, Member)))
 ```
 
 ### A member turns the mirror to their own GitHub on and off, and a mirrored project is reviewed there
 
-VibeCloud then reports on the pull request there as a check. Without a
-mirror a change is reviewed, and its checks are shown, in VibeCloud. A
-mirror needs a repository to mirror.
+VibeCloud reports on the pull request there as a check; without a mirror a
+change is reviewed in VibeCloud. A mirror needs a repository to mirror.
 
 ```quint
 type Surface = InVibeCloud | OnGitHub
 
-pure def canStartMirror(p: Project, by: Actor): bool = by == Member and p.phase == Active and not(p.mirrored)
+pure def canStartMirror(p: Project, by: Actor): bool = builds(by) and p.phase == Active and not(p.mirrored)
 pure def startMirror(p: Project, by: Actor): Project = { ...p, mirrored: true }
 
-pure def canStopMirror(p: Project, by: Actor): bool = by == Member and p.phase == Active and p.mirrored
+pure def canStopMirror(p: Project, by: Actor): bool = builds(by) and p.phase == Active and p.mirrored
 pure def stopMirror(p: Project, by: Actor): Project = { ...p, mirrored: false }
 
 pure def reviewSurface(p: Project): Surface = if (p.mirrored) OnGitHub else InVibeCloud
-pure def reportsAsCheckOnGitHub(p: Project): bool = p.mirrored
 
 pure def alwaysMirrorNeedsRepository(p: Project): bool = p.mirrored implies hasRepository(p)
 ```
@@ -149,8 +169,9 @@ pure def alwaysMirrorNeedsRepository(p: Project): bool = p.mirrored implies hasR
 Nobody else can. Neither the mirror nor running work stands in its way.
 
 ```quint
-pure def canExportProject(p: Project, by: Actor): bool = by == Member and p.phase == Active
-pure def exportProject(p: Project, by: Actor): Project = { ...p, exported: p.exported + 1 }
+pure def canExportProject(p: Project, by: Actor): bool = builds(by) and p.phase == Active
+pure def exportProject(p: Project, by: Actor): Project =
+  { ...p, exported: { repository: true, data: true, deployFile: true, made: true } }
 ```
 
 ### An export holds the repository, the data and a deploy file, and leaves none of them out
@@ -159,34 +180,38 @@ The deploy file is an `alchemy.run.ts` that deploys to the member's own
 Cloudflare account.
 
 ```quint
-type ExportPart = Repository | Data | DeployFile
-
-pure val exportContents = Set(Repository, Data, DeployFile)
-
-pure def lawExportLeavesNothingOut(part: ExportPart): bool = exportContents.contains(part)
+pure def alwaysExportWhole(p: Project): bool =
+  p.exported.made implies (p.exported.repository and p.exported.data and p.exported.deployFile)
 ```
 
 ### Deleting a project stops everything it runs at once and keeps its repository, its data and its mirror setting
 
-Only a member deletes a project, and only an active one. What was set up
-for it stays set up, its mirror setting stays as it was, and its 30 days
-start at zero.
-
 ```quint
-pure def canRemove(p: Project, by: Actor): bool = by == Member and p.phase == Active
-pure def remove(p: Project, by: Actor): Project = { ...p, phase: Deleted, running: 0, daysDeleted: 0 }
+pure def canRemove(p: Project, by: Actor): bool = builds(by) and p.phase == Active
+pure def remove(p: Project, by: Actor): Project = { ...p, phase: Deleted, running: 0, serving: false, daysDeleted: 0 }
 
 pure def stepDeletingStopsEverything(before: Project, after: Project): bool =
   (before.phase == Active and after.phase == Deleted) implies
-    (after.running == 0 and whole(after) and after.mirrored == before.mirrored and after.daysDeleted == 0)
+    (after.running == 0 and not(after.serving) and whole(after) and after.mirrored == before.mirrored and after.daysDeleted == 0)
+```
+
+### Deleting the organization deletes each of its projects at once, and each is kept 30 days as any deleted project is
+
+Only an Owner deletes the organization. A project still provisioning
+becomes active first, since provisioning never waits.
+
+```quint
+pure def canRemoveWithOrganization(p: Project, by: Actor): bool = by == Owner and p.phase == Active
+pure def removeWithOrganization(p: Project, by: Actor): Project = remove(p, by)
+
+pure val eval_witness_canRemoveWithOrganization =
+  (("create", Named, Owner), ("provision", Owner), ("provision", Owner), ("provision", Owner), ("provision", Owner),
+   ("removeWithOrganization", Owner))
 ```
 
 ### A deleted project's repository, data and mirror setting are kept for 30 days, unchanged until the purge
 
-On no day before the purge does a deleted project lose anything that was
-set up for it or have its mirror setting changed, and only the purge ever
-takes a part away. Days pass only for a deleted project, and are counted no
-further than the 30.
+Only the purge ever takes a part away.
 
 ```quint
 pure val retentionDays = 30
@@ -208,31 +233,28 @@ pure def stepKeptUntilPurged(before: Project, after: Project): bool =
 
 ### A member restores a deleted project within 30 days, and it comes back whole
 
-Whole is every part set up and the mirror setting as it was. A container or
-preview that ended in the meantime is made again when work arrives.
+Whole is every part set up, the mirror setting as it was, and a deployed
+site served again. A container that ended in the meantime is made again when
+work arrives.
 
 ```quint
 pure def canRestore(p: Project, by: Actor): bool =
-  by == Member and p.phase == Deleted and p.daysDeleted < retentionDays
-pure def restore(p: Project, by: Actor): Project = { ...p, phase: Active }
+  builds(by) and p.phase == Deleted and p.daysDeleted < retentionDays
+pure def restore(p: Project, by: Actor): Project = { ...p, phase: Active, serving: p.deployed }
 
 pure def stepRestoredWhole(before: Project, after: Project): bool =
   (before.phase == Deleted and after.phase == Active) implies
-    (before.daysDeleted < retentionDays and whole(after) and after.mirrored == before.mirrored)
+    (before.daysDeleted < retentionDays and whole(after) and after.mirrored == before.mirrored and
+     after.serving == before.deployed)
 ```
 
 ### After 30 days the sweeper purges a deleted project, and a purged project is gone for ever
 
-Only the sweeper purges, and never earlier. It does not leave the project
-deleted: once the 30 days are up the project can no longer be restored, and
-the purge is what becomes of it. The purge takes everything that was set up
-for it and its mirror setting, and nothing happens to a purged project
-again.
-
 ```quint
 pure def canPurge(p: Project, by: Actor): bool =
   by == Sweeper and p.phase == Deleted and p.daysDeleted >= retentionDays
-pure def purge(p: Project, by: Actor): Project = { ...p, phase: Purged, provisioned: 0, mirrored: false }
+pure def purge(p: Project, by: Actor): Project =
+  { ...p, phase: Purged, provisioned: 0, mirrored: false, deployed: false, serving: false }
 
 pure def alwaysPurgedAfterRetention(p: Project): bool =
   p.phase == Purged implies (p.daysDeleted >= retentionDays and p.provisioned == 0 and not(p.mirrored))
@@ -250,13 +272,13 @@ pure val fair_purge = "weak"
 ```quint
 pure def sometimesRestored(p: Project): bool = p.phase == Active and p.daysDeleted > 0 and p.mirrored
 
-pure def sometimesPurged(p: Project): bool = p.phase == Purged and p.exported > 0
+pure def sometimesPurged(p: Project): bool = p.phase == Purged and p.exported.made
 
 pure val eval_witness_sometimesRestored =
-  (("create", false, true, Member), ("provision", Member), ("provision", Member), ("provision", Member), ("provision", Member),
-   ("startMirror", Member), ("remove", Member), ("elapse", 10, Member), ("restore", Member))
+  (("create", Prompted, Builder), ("provision", Builder), ("provision", Builder), ("provision", Builder), ("provision", Builder),
+   ("startMirror", Builder), ("remove", Builder), ("elapse", 10, Builder), ("restore", Builder))
 
 pure val eval_witness_sometimesPurged =
-  (("create", true, false, Member), ("provision", Member), ("provision", Member), ("provision", Member), ("provision", Member),
-   ("exportProject", Member), ("remove", Member), ("elapse", 30, Sweeper), ("purge", Sweeper))
+  (("create", Named, Builder), ("provision", Builder), ("provision", Builder), ("provision", Builder), ("provision", Builder),
+   ("exportProject", Builder), ("remove", Builder), ("elapse", 30, Sweeper), ("purge", Sweeper))
 ```

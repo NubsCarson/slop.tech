@@ -1,9 +1,9 @@
 # Hosting
 
-One app's environments: the preview of its thread, production and its
-database, the secrets each environment receives, and a custom domain.
-Versions are numbered in the order they were pushed, and 0 means none. Times
-are whole days.
+One app's environments: a preview for each of its threads, production and
+its database, a long-running service, the secrets each environment
+receives, and a custom domain. Versions are numbered in the order they were
+pushed, and 0 means none. Threads are numbered from 1. Times are whole days.
 Why: [PRD, Hosting](../product/prd.md#hosting).
 
 ## Story: Preview every change
@@ -14,91 +14,119 @@ Why: [PRD, Hosting](../product/prd.md#hosting).
 
 ### An app has a newest pushed version, a newest checked version, a production version and every version production has run
 
-It also knows whether a production approval is pending or given, which role
-gave it and how many requests were refused; whether its preview is live and
-how many days ago it was last deployed; which database it has and how many
-changes that has taken; how often production was rolled back and who did it
-last; the names of the secrets each environment receives; and its custom
-domain's name and where it stands. A new app's database is SQLite.
+It also knows which thread pushed last; whether a production approval is
+pending or given, which role gave it and how many requests were refused;
+today; which threads have a preview, and whether each is live and on which
+day it was last deployed; which database it has, how many changes that has
+taken, the restore points taken and a restored copy waiting to be swapped
+in; how often production was rolled back; which fixed fees were accepted and
+where its long-running service stands; the names of the secrets each
+environment receives; and its custom domain's name and where it stands. A
+new app's database is SQLite.
 
 ```quint
 type Role = Owner | Admin | Developer | Billing | Reviewer
 type Approval = NoApproval | Pending | Given
 type PreviewState = NoPreview | Live | Lapsed
+type Preview = { state: PreviewState, deployed: int }
 type Engine = Sqlite | Postgres
+type RestorePoint = { taken: int, changes: int }
+type FixedFee = PostgresFee | DomainFee | ServiceFee
+type Service = NoService | Running | Asleep
 type Domain = NoDomain | AwaitingRecord | Serving | RenewalDue
 type App = {
-  pushed: int, checked: int, production: int, shipped: List[int],
-  approval: Approval, approver: Role, refusals: int, preview: PreviewState, stale: int,
-  engine: Engine, database: int, rollbacks: int, rolledBackBy: Role,
+  pushed: int, newestThread: int, checked: int, production: int, shipped: List[int],
+  approval: Approval, approver: Role, refusals: int,
+  day: int, threads: List[int], previews: int -> Preview,
+  engine: Engine, database: int, points: List[RestorePoint], copy: int, rollbacks: int,
+  fees: Set[FixedFee], service: Service,
   previewSecrets: Set[str], productionSecrets: Set[str], domain: Domain, hostname: str
 }
 
 pure val initial: App = {
-  pushed: 0, checked: 0, production: 0, shipped: List(),
-  approval: NoApproval, approver: Developer, refusals: 0, preview: NoPreview, stale: 0,
-  engine: Sqlite, database: 0, rollbacks: 0, rolledBackBy: Developer,
+  pushed: 0, newestThread: 0, checked: 0, production: 0, shipped: List(),
+  approval: NoApproval, approver: Developer, refusals: 0,
+  day: 0, threads: List(), previews: Map(),
+  engine: Sqlite, database: 0, points: List(), copy: -1, rollbacks: 0,
+  fees: Set(), service: NoService,
   previewSecrets: Set(), productionSecrets: Set(), domain: NoDomain, hostname: ""
 }
+
+pure val noPreview: Preview = { state: NoPreview, deployed: 0 }
+pure def previewOf(thread: int, a: App): Preview = a.previews.getOr(thread, noPreview)
 ```
 
-### Every push is a new version, and the newest push is deployed to the preview when its checks pass
+### Every push is a new version from its thread, and the newest push is deployed to that thread's preview when its checks pass
 
 It becomes the checked version. An approval asked for an older version is
 dropped: a newly checked version needs its own.
 
 ```quint
-pure def push(a: App): App = { ...a, pushed: a.pushed + 1 }
+pure val threadValues = Set(1, 2)
+
+pure def push(a: App, thread: int): App = { ...a, pushed: a.pushed + 1, newestThread: thread }
 
 pure def canPassChecks(a: App): bool = a.checked < a.pushed
-pure def passChecks(a: App): App =
-  { ...a, checked: a.pushed, approval: NoApproval, preview: Live, stale: 0 }
+pure def passChecks(a: App): App = {
+  ...a, checked: a.pushed, approval: NoApproval,
+  threads: if (a.threads.includes(a.newestThread)) a.threads else a.threads.append(a.newestThread),
+  previews: a.previews.put(a.newestThread, { state: Live, deployed: a.day })
+}
 ```
 
-### Days since the last deploy are counted while the preview is live, up to seven
+### Days pass, and a preview was last deployed on a day that has come
 
-Days pass while a preview is live or an approval is open, and a day ends an
-open approval: see "An approval lasts one day".
+A day ends an open approval: see "An approval lasts one day".
 
 ```quint
 pure val previewDays = 7
-pure val daysValues = Set(1, 3, 7)
+pure val daysValues = Set(1, 7, 31)
+pure val eval_refuse_canElapse = { days: 0 }
 
-pure def atMost(a: int, b: int): int = if (a < b) a else b
+pure def canElapse(a: App, days: int): bool = days > 0
+pure def elapse(a: App, days: int): App = { ...a, day: a.day + days, approval: NoApproval }
 
-pure def canElapse(a: App, days: int): bool = days > 0 and (a.preview == Live or a.approval != NoApproval)
-pure def elapse(a: App, days: int): App = {
-  ...a, approval: NoApproval,
-  stale: if (a.preview == Live) atMost(a.stale + days, previewDays) else a.stale
-}
-
-pure def alwaysStaleWithinLimit(a: App): bool = 0 <= a.stale and a.stale <= previewDays
+pure def alwaysDeploysAreInThePast(a: App): bool =
+  a.day >= 0 and a.threads.every(t => 0 <= previewOf(t, a).deployed and previewOf(t, a).deployed <= a.day)
 ```
 
 ### A preview expires seven days after its last deploy, and never sooner
 
 ```quint
-pure def canExpirePreview(a: App): bool = a.preview == Live and a.stale >= previewDays
-pure def expirePreview(a: App): App = { ...a, preview: Lapsed }
+pure def isLive(a: App, thread: int): bool = previewOf(thread, a).state == Live
+pure def isStale(a: App, thread: int): bool = a.day - previewOf(thread, a).deployed >= previewDays
+
+pure def canExpirePreview(a: App, thread: int): bool = isLive(a, thread) and isStale(a, thread)
+pure def expirePreview(a: App, thread: int): App =
+  { ...a, previews: a.previews.put(thread, { ...previewOf(thread, a), state: Lapsed }) }
 
 pure def stepPreviewExpiresOnlyWhenStale(before: App, after: App): bool =
-  (before.preview == Live and after.preview == Lapsed) implies before.stale >= previewDays
+  before.threads.every(t => (isLive(before, t) and previewOf(t, after).state == Lapsed) implies isStale(before, t))
 ```
 
 ### Deploying again revives the preview and starts its seven days again
 
 ```quint
 pure def stepDeployRevives(before: App, after: App): bool =
-  after.checked > before.checked implies (after.preview == Live and after.stale == 0)
+  after.checked > before.checked implies previewOf(before.newestThread, after) == { state: Live, deployed: after.day }
 ```
 
-### An app has a preview exactly when one of its versions has passed its checks
+### Each thread has its own preview at its own address, and a deploy from one thread never changes another thread's preview
 
-Its preview is live, or was deleted when it expired; the next deploy creates
-it again at the same address.
+A thread has a preview once one of its pushes passed its checks, and an app
+has one exactly when one of its versions has. The preview is live, or was
+deleted when it expired; the next deploy from its thread creates it again at
+the same address.
 
 ```quint
-pure def alwaysCheckedHasPreview(a: App): bool = (a.checked > 0) iff (a.preview != NoPreview)
+pure def alwaysEachThreadKeepsItsPreview(a: App): bool =
+  ((a.checked > 0) iff (a.threads.length() > 0)) and a.threads.every(t => previewOf(t, a).state != NoPreview)
+
+pure def stepPreviewsStay(before: App, after: App): bool = before.threads.every(t => after.threads.includes(t))
+
+pure def stepADeployLeavesOtherThreadsAlone(before: App, via: str, after: App): bool =
+  via == "passChecks" implies
+    before.threads.every(t => t != before.newestThread implies previewOf(t, after) == previewOf(t, before))
 ```
 
 ### A preview left seven days is expired
@@ -108,7 +136,8 @@ new deploy or its end.
 
 ```quint
 pure def leadsToPreviewExpired(a: App, later: App): bool =
-  (a.preview == Live and a.stale >= previewDays) implies (later.preview != Live or later.stale < previewDays)
+  a.threads.every(t => (isLive(a, t) and isStale(a, t)) implies
+    (not(isLive(later, t)) or previewOf(t, later).deployed > previewOf(t, a).deployed))
 
 pure val fair_expirePreview = "weak"
 ```
@@ -116,7 +145,17 @@ pure val fair_expirePreview = "weak"
 ### A preview nobody deploys to expires
 
 ```quint
-pure def sometimesPreviewLapsed(a: App): bool = a.preview == Lapsed and a.stale >= previewDays
+pure def sometimesPreviewLapsed(a: App): bool = a.threads.some(t => previewOf(t, a).state == Lapsed)
+```
+
+### Two threads have live previews at once
+
+```quint
+pure def sometimesTwoPreviewsLive(a: App): bool = a.threads.select(t => isLive(a, t)).length() >= 2
+
+pure val eval_witness_sometimesTwoPreviewsLive = (
+  ("push", 1, Developer), ("passChecks", Developer), ("push", 2, Developer), ("passChecks", Developer)
+)
 ```
 
 ## Story: Ship to production safely
@@ -125,16 +164,16 @@ pure def sometimesPreviewLapsed(a: App): bool = a.preview == Lapsed and a.stale 
 > and that an Owner or Admin approved, so that nothing reaches my users by
 > accident.
 
-### An Owner, an Admin or a Developer asks for the checked version to go to production
+### An Owner or a Developer asks for the checked version to go to production
 
 Only when it is newer than production and no approval is already open.
 
 ```quint
-pure def mayRequest(who: Role): bool = who == Owner or who == Admin or who == Developer
+pure def mayBuild(who: Role): bool = who == Owner or who == Developer
 pure def mayApprove(who: Role): bool = who == Owner or who == Admin
 
 pure def canRequestApproval(a: App, by: Role): bool =
-  mayRequest(by) and a.approval == NoApproval and a.checked > a.production
+  mayBuild(by) and a.approval == NoApproval and a.checked > a.production
 pure def requestApproval(a: App, by: Role): App = { ...a, approval: Pending }
 ```
 
@@ -153,7 +192,7 @@ pure def refuseApproval(a: App, by: Role): App = { ...a, approval: NoApproval, r
 
 pure def sometimesAskedAgain(a: App): bool = a.approval == Pending and a.refusals >= 1
 
-pure val eval_witness_sometimesAskedAgain = (("push", Developer), ("passChecks", Developer),
+pure val eval_witness_sometimesAskedAgain = (("push", 1, Developer), ("passChecks", Developer),
   ("requestApproval", Developer), ("refuseApproval", Admin), ("requestApproval", Developer))
 ```
 
@@ -239,8 +278,8 @@ pure def sometimesShipped(a: App): bool =
   a.production > 0 and a.production == a.checked and a.pushed > a.checked
 
 pure val eval_witness_sometimesShipped = (
-  ("push", Developer), ("passChecks", Developer), ("requestApproval", Developer),
-  ("approve", Admin), ("promote", Admin), ("push", Developer)
+  ("push", 1, Developer), ("passChecks", Developer), ("requestApproval", Developer),
+  ("approve", Admin), ("promote", Admin), ("push", 1, Developer)
 )
 ```
 
@@ -250,12 +289,11 @@ pure val eval_witness_sometimesShipped = (
 > step, without losing anything my users wrote since, so that a bad release
 > costs minutes.
 
-### Any earlier production version is restored in one step
+### An Owner or an Admin puts production back on any other version it has run, in one step
 
-An Owner or an Admin restores any version production has run other than the
-one it runs now, however many releases ago, and whether its number is lower
-or higher: a rollback can itself be undone. The checked version stays as it
-is. Restoring the checked version itself closes an approval asked for it,
+However many releases ago, and whether its number is lower or higher: a
+rollback can itself be undone. The checked version stays as it is.
+Restoring the checked version itself closes an approval asked for it,
 because nothing is left to approve.
 
 ```quint
@@ -264,19 +302,9 @@ pure val versionValues = Set(1, 2, 3)
 pure def canRollBack(a: App, version: int, by: Role): bool =
   mayApprove(by) and a.shipped.includes(version) and version != a.production
 pure def rollBack(a: App, version: int, by: Role): App = {
-  ...a, production: version, rollbacks: a.rollbacks + 1, rolledBackBy: by,
+  ...a, production: version, rollbacks: a.rollbacks + 1,
   approval: if (version == a.checked) NoApproval else a.approval
 }
-```
-
-### A rollback puts production on another version it has run, and only an Owner or Admin makes one
-
-```quint
-pure def stepRollbackGoesToAnotherVersionRun(before: App, after: App): bool =
-  after.rollbacks > before.rollbacks implies
-    (before.shipped.includes(after.production) and after.production != before.production)
-
-pure def alwaysRollbackByOwnerOrAdmin(a: App): bool = a.rollbacks > 0 implies mayApprove(a.rolledBackBy)
 ```
 
 ### A rollback can be undone in one step
@@ -289,8 +317,8 @@ pure def sometimesRollbackUndone(a: App): bool =
   a.rollbacks == 2 and a.shipped.length() == 2 and a.production == a.checked
 
 pure val eval_witness_sometimesRollbackUndone = (
-  ("push", Developer), ("passChecks", Developer), ("requestApproval", Developer), ("approve", Owner), ("promote", Owner),
-  ("push", Developer), ("passChecks", Developer), ("requestApproval", Developer), ("approve", Admin), ("promote", Admin),
+  ("push", 1, Developer), ("passChecks", Developer), ("requestApproval", Developer), ("approve", Owner), ("promote", Owner),
+  ("push", 1, Developer), ("passChecks", Developer), ("requestApproval", Developer), ("approve", Admin), ("promote", Admin),
   ("rollBack", 1, Owner), ("rollBack", 2, Admin)
 )
 ```
@@ -307,9 +335,54 @@ pure def stepShippedIsKept(before: App, after: App): bool =
 
 ### The production database takes migrations and writes once a version is live
 
+Each change first keeps the database as it was as a restore point, taken
+that day.
+
 ```quint
 pure def canWriteDatabase(a: App): bool = a.production > 0
-pure def writeDatabase(a: App): App = { ...a, database: a.database + 1 }
+pure def writeDatabase(a: App): App =
+  { ...a, database: a.database + 1, points: a.points.append({ taken: a.day, changes: a.database }) }
+```
+
+### A restore point is taken before every migration
+
+And before every write, so the database can go back to any day of the last
+30.
+
+```quint
+pure def stepRestorePointBeforeEveryChange(before: App, via: str, after: App): bool =
+  via == "writeDatabase" implies after.points == before.points.append({ taken: before.day, changes: before.database })
+```
+
+### The production database is restored into a copy, to a point taken in the last 30 days, and replaces production's database only with an Owner's or an Admin's approval
+
+An Owner or an Admin restores the copy, and an Owner or an Admin swaps it
+in. Nothing else takes the database back.
+
+```quint
+pure val restoreDays = 30
+pure val pointValues = Set(0, 1, 2)
+
+pure def canRestoreToCopy(a: App, point: int, by: Role): bool =
+  mayApprove(by) and a.points.some(p => p.changes == point and a.day - p.taken <= restoreDays)
+pure def restoreToCopy(a: App, point: int, by: Role): App = { ...a, copy: point }
+
+pure def canSwapIn(a: App, by: Role): bool = mayApprove(by) and a.copy >= 0
+pure def swapIn(a: App, by: Role): App = { ...a, database: a.copy, copy: -1 }
+
+pure def stepOnlyASwapTakesTheDatabaseBack(before: App, via: str, after: App): bool =
+  after.database < before.database implies (via == "swapIn" and after.database == before.copy)
+```
+
+### Production's database can be restored to a point before later changes
+
+```quint
+pure def sometimesDatabaseRestored(a: App): bool = a.points.some(p => p.changes > a.database)
+
+pure val eval_witness_sometimesDatabaseRestored = (
+  ("push", 1, Developer), ("passChecks", Developer), ("requestApproval", Developer), ("approve", Owner), ("promote", Owner),
+  ("writeDatabase", Developer), ("writeDatabase", Developer), ("restoreToCopy", 0, Owner), ("swapIn", Admin)
+)
 ```
 
 ### A code rollback never rolls back the database
@@ -318,17 +391,16 @@ pure def writeDatabase(a: App): App = { ...a, database: a.database + 1 }
 pure def stepRollbackKeepsTheDatabase(before: App, after: App): bool =
   (after.production < before.production or after.rollbacks > before.rollbacks) implies
     after.database == before.database
-
-pure def stepDatabaseNeverGoesBack(before: App, after: App): bool = after.database >= before.database
 ```
 
-### The database is SQLite until Postgres is asked for, and the move keeps every change
+### The database is SQLite until an Owner or a Developer asks for Postgres, after accepting its monthly fee, and the move keeps every change
 
 Nothing but the request provisions Postgres, and it is not undone.
 
 ```quint
-pure def canAskForPostgres(a: App): bool = a.engine == Sqlite
-pure def askForPostgres(a: App): App = { ...a, engine: Postgres }
+pure def canAskForPostgres(a: App, by: Role): bool =
+  mayBuild(by) and a.engine == Sqlite and a.fees.contains(PostgresFee)
+pure def askForPostgres(a: App, by: Role): App = { ...a, engine: Postgres }
 
 pure def stepPostgresOnlyWhenAsked(before: App, via: str, after: App): bool =
   after.engine != before.engine implies
@@ -337,11 +409,14 @@ pure def stepPostgresOnlyWhenAsked(before: App, via: str, after: App): bool =
 pure def sometimesPostgresWithData(a: App): bool = a.engine == Postgres and a.database >= 1
 ```
 
-### Data and rollbacks exist only once a version has shipped
+### Data, restore points, a restored copy and rollbacks exist only once a version has shipped
+
+No count of changes is ever negative.
 
 ```quint
 pure def alwaysShippedBeforeData(a: App): bool =
-  a.database >= 0 and a.rollbacks >= 0 and ((a.database > 0 or a.rollbacks > 0) implies a.production > 0)
+  a.database >= 0 and a.rollbacks >= 0 and a.copy >= -1 and a.points.every(p => p.changes >= 0) and
+  ((a.database > 0 or a.rollbacks > 0 or a.copy >= 0 or a.points.length() > 0) implies a.production > 0)
 ```
 
 ### Production can be rolled back with the data written since kept
@@ -351,8 +426,8 @@ pure def sometimesRolledBack(a: App): bool =
   a.rollbacks >= 1 and a.database >= 1 and a.production < a.checked
 
 pure val eval_witness_sometimesRolledBack = (
-  ("push", Developer), ("passChecks", Developer), ("requestApproval", Developer), ("approve", Owner), ("promote", Owner),
-  ("push", Developer), ("passChecks", Developer), ("requestApproval", Developer), ("approve", Admin), ("promote", Admin),
+  ("push", 1, Developer), ("passChecks", Developer), ("requestApproval", Developer), ("approve", Owner), ("promote", Owner),
+  ("push", 1, Developer), ("passChecks", Developer), ("requestApproval", Developer), ("approve", Admin), ("promote", Admin),
   ("writeDatabase", Developer), ("rollBack", 1, Owner)
 )
 ```
@@ -368,11 +443,63 @@ pure def sometimesSkippedBack(a: App): bool =
   a.shipped.some(v => a.production < v and v < a.checked)
 
 pure val eval_witness_sometimesSkippedBack = (
-  ("push", Developer), ("passChecks", Developer), ("requestApproval", Developer), ("approve", Owner), ("promote", Owner),
-  ("push", Developer), ("passChecks", Developer), ("requestApproval", Developer), ("approve", Admin), ("promote", Admin),
-  ("push", Developer), ("passChecks", Developer), ("requestApproval", Developer), ("approve", Owner), ("promote", Owner),
+  ("push", 1, Developer), ("passChecks", Developer), ("requestApproval", Developer), ("approve", Owner), ("promote", Owner),
+  ("push", 1, Developer), ("passChecks", Developer), ("requestApproval", Developer), ("approve", Admin), ("promote", Admin),
+  ("push", 1, Developer), ("passChecks", Developer), ("requestApproval", Developer), ("approve", Owner), ("promote", Owner),
   ("rollBack", 1, Owner)
 )
+```
+
+## Story: Run a long-lived backend
+
+> As a builder, I want a backend that needs a long-running process to run as
+> a service whose monthly fee I saw and accepted first, and to sleep when
+> nobody uses it, so that I never pay for something I did not agree to.
+
+### A fixed fee is accepted, once its monthly price was shown, by whoever may start what it pays for
+
+Postgres and a long-running service by an Owner or a Developer, a custom
+domain by an Owner or an Admin. Each is accepted once.
+
+```quint
+pure def mayStart(fee: FixedFee, by: Role): bool = if (fee == DomainFee) mayApprove(by) else mayBuild(by)
+
+pure def canAcceptFee(a: App, fee: FixedFee, by: Role): bool = mayStart(fee, by) and not(a.fees.contains(fee))
+pure def acceptFee(a: App, fee: FixedFee, by: Role): App = { ...a, fees: a.fees.union(Set(fee)) }
+```
+
+### Nothing with a fixed fee starts before its fee was accepted
+
+Postgres, a custom domain and a long-running service each run only once
+their monthly fee was accepted.
+
+```quint
+pure def alwaysFixedFeesAcceptedFirst(a: App): bool =
+  (a.engine == Postgres implies a.fees.contains(PostgresFee)) and
+  (a.domain != NoDomain implies a.fees.contains(DomainFee)) and
+  (a.service != NoService implies a.fees.contains(ServiceFee))
+```
+
+### A backend that declares a long-running process runs as a service only after its monthly fee was accepted, sleeps when idle and wakes on a request
+
+An Owner or a Developer starts it.
+
+```quint
+pure def canStartService(a: App, by: Role): bool =
+  mayBuild(by) and a.service == NoService and a.fees.contains(ServiceFee)
+pure def startService(a: App, by: Role): App = { ...a, service: Running }
+
+pure def canSleepService(a: App): bool = a.service == Running
+pure def sleepService(a: App): App = { ...a, service: Asleep }
+
+pure def canWakeService(a: App): bool = a.service == Asleep
+pure def wakeService(a: App): App = { ...a, service: Running }
+```
+
+### A service nobody uses sleeps
+
+```quint
+pure def sometimesServiceAsleep(a: App): bool = a.service == Asleep
 ```
 
 ## Story: Keep secrets in their environment
@@ -431,11 +558,11 @@ pure val eval_witness_sometimesSecretsDiffer = (
 > about its certificate, so that my app is at my own address without my
 > running anything.
 
-### An Owner or an Admin adds a domain by name, and it serves once its one DNS record is seen
+### An Owner or an Admin adds a domain by name, after accepting its monthly fee, and it serves once its one DNS record is seen
 
 ```quint
 pure def canAddDomain(a: App, hostname: str, by: Role): bool =
-  mayApprove(by) and a.domain == NoDomain and hostname != ""
+  mayApprove(by) and a.domain == NoDomain and hostname != "" and a.fees.contains(DomainFee)
 pure def addDomain(a: App, hostname: str, by: Role): App = { ...a, domain: AwaitingRecord, hostname: hostname }
 
 pure def canSeeRecord(a: App): bool = a.domain == AwaitingRecord

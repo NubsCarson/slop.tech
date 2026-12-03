@@ -115,8 +115,9 @@ pure def sometimesFailedAtProofs(r: Run): bool = r.result == Failed and upNext(r
 ### A failed run is opened in its thread, at the stage that failed
 
 It is opened once and stays where it stopped, so the thread has the trace or
-the failing rule of that stage. Only a failed run is opened. Starting the
-agent on it is the thread's part, not the run's.
+the failing rule of that stage. Only a failed run is opened. The thread
+records it as failed checks, and an agent starts on it
+([Chat](../chat/index.md#failing-checks-send-a-thread-back-to-work-and-an-agent-starts-on-it)).
 
 ```quint
 pure def canOpenInThread(r: Run): bool = r.result == Failed and not(r.opened)
@@ -194,7 +195,8 @@ pure val weight_reuseStage = 3
 The stages that ran are the passed ones that were not reused, the one that
 failed and the one a cancel cut off. Each of them billed at least a second,
 and nothing else billed anything: a step either runs no stage and bills
-nothing, or runs one stage and bills its seconds.
+nothing, or runs one stage and bills its seconds, and nothing billed is
+taken back.
 
 ```quint
 pure def stagesRun(r: Run): int =
@@ -207,12 +209,6 @@ pure def alwaysBilledOnlyForWork(r: Run): bool =
 pure def stepBilledExactlyWhenAStageRan(before: Run, after: Run): bool =
   (stagesRun(after) == stagesRun(before) and after.billed == before.billed) or
   (stagesRun(after) == stagesRun(before) + 1 and after.billed > before.billed)
-```
-
-### What was billed is never taken back
-
-```quint
-pure def stepBilledOnlyGrows(before: Run, after: Run): bool = after.billed >= before.billed
 ```
 
 ### A finished run never changes, except that a failed one is opened

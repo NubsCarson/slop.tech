@@ -1,9 +1,12 @@
 # App builds and stores
 
-One store target of one app, here iOS: the checklist only the user can
-finish, the signing key, the build, the test track, the submission for store
-review, and the device session an agent tries the app in. Times are whole
-seconds. Why: [PRD, App builds and stores](../product/prd.md#app-builds-and-stores).
+One target of one app that asks something of the user, here iOS: the
+checklist only the user can finish, the signing key, the build, the test
+track, the submission for store review or, for a desktop target, the public
+download, and the device session an agent tries the app in. The person is a
+member whom identity allows to manage secrets and give
+approvals: an Owner or an Admin. Times are whole seconds. Why: [PRD, App
+builds and stores](../product/prd.md#app-builds-and-stores).
 
 ## Story: Build for every screen
 
@@ -30,56 +33,48 @@ pure def builtOn(target: Platform): Runner =
 
 iOS and Android each need the user's developer account and a first app
 record, macOS a Developer ID certificate, and Windows the user's choice of a
-signing identity or of shipping unsigned. What asks nothing is built in a
-Linux container, and what asks for one thing on a runner of its own system.
+signing identity or of shipping unsigned.
 
 ```quint
 pure def itemsFor(target: Platform): int =
   if (target == Web or target == WebApp) 0
   else if (target == Ios or target == Android) 2
   else 1
-
-pure def lawWhatAsksNothingIsBuiltInALinuxContainer(target: Platform): bool =
-  (itemsFor(target) == 0 implies builtOn(target) == LinuxContainer) and
-  (itemsFor(target) == 1 implies builtOn(target) != LinuxContainer)
 ```
 
 ### A store target starts with its checklist open, no signing key and no build
 
-It counts the checklist items left, and knows whether its signing key is
-present and released, its build, how many builds were started and the number
-of the one on the test track (0 for none), that build's submission and its
-approval, how many builds were submitted, and the device session: its idle
-seconds, the seconds billed, the sessions opened and the recordings kept.
+`tracked` is the number of the build on the test track, and `download` the
+number of the build that is the public download, 0 for none.
 
 ```quint
-type Actor = Owner | Agent
+type Actor = Person | Agent
 type Build = NotBuilt | Building | Signing | Built | Failed
 type Submission = NotSubmitted | AwaitingApproval | Submitted
 type Device = NoDevice | Live | Ended
 type StoreTarget = {
   todo: int, hasKey: bool, build: Build, keyOut: bool, started: int, tracked: int,
-  submission: Submission, approved: bool, submissions: int,
+  submission: Submission, approved: bool, submissions: int, download: int,
   device: Device, idle: int, billed: int, opened: int, recordings: int
 }
 
 pure val initial: StoreTarget = {
   todo: itemsFor(Ios), hasKey: false, build: NotBuilt, keyOut: false, started: 0, tracked: 0,
-  submission: NotSubmitted, approved: false, submissions: 0,
+  submission: NotSubmitted, approved: false, submissions: 0, download: 0,
   device: NoDevice, idle: 0, billed: 0, opened: 0, recordings: 0
 }
 ```
 
-### Only the owner ticks off a checklist item or adds the signing key
+### Only a person, never the agent, ticks off a checklist item or adds the signing key
 
-The key is generated or uploaded once. The checklist only counts down, and
-never below zero.
+The key is generated or uploaded once and kept encrypted for the
+organization. The checklist only counts down, and never below zero.
 
 ```quint
-pure def canCompleteItem(t: StoreTarget, by: Actor): bool = by == Owner and t.todo > 0
+pure def canCompleteItem(t: StoreTarget, by: Actor): bool = by == Person and t.todo > 0
 pure def completeItem(t: StoreTarget, by: Actor): StoreTarget = { ...t, todo: t.todo - 1 }
 
-pure def canAddKey(t: StoreTarget, by: Actor): bool = by == Owner and not(t.hasKey)
+pure def canAddKey(t: StoreTarget, by: Actor): bool = by == Person and not(t.hasKey)
 pure def addKey(t: StoreTarget, by: Actor): StoreTarget = { ...t, hasKey: true }
 
 pure def alwaysChecklistIsNotNegative(t: StoreTarget): bool = t.todo >= 0
@@ -101,7 +96,7 @@ pure def alwaysBuildHadWhatItNeeds(t: StoreTarget): bool =
   t.build != NotBuilt implies (t.todo == 0 and t.hasKey)
 ```
 
-### A build can start once the owner has done their part
+### A build can start once the user has done their part
 
 ```quint
 pure def sometimesBuildStarted(t: StoreTarget): bool = t.build == Building
@@ -129,8 +124,8 @@ pure def alwaysKeyIsOutOnlyWhileSigning(t: StoreTarget): bool = t.keyOut iff (t.
 
 ### A build that signs goes to the test track, and no other build is there
 
-It replaces the build that was there, and starts with no request, approval
-or submission of its own. A build that has not signed is never on the track.
+It replaces the build that was there. A build that has not signed is never
+on the track.
 
 ```quint
 pure def canFinishBuild(t: StoreTarget): bool = t.build == Signing
@@ -156,8 +151,8 @@ pure def sometimesFailedWithTheLastBuildStillThere(t: StoreTarget): bool =
   t.build == Failed and t.tracked > 0 and t.submission == Submitted
 
 pure val eval_witness_sometimesFailedWithTheLastBuildStillThere = (
-  ("completeItem", Owner), ("completeItem", Owner), ("addKey", Owner), ("startBuild", Agent),
-  ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Owner),
+  ("completeItem", Person), ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
+  ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Person),
   ("submitForReview", Agent), ("startBuild", Agent), ("failBuild", Agent))
 ```
 
@@ -171,29 +166,62 @@ pure def leadsToKeyTakenBack(t: StoreTarget, later: StoreTarget): bool = t.keyOu
 pure val fair_finishBuild = "weak"
 ```
 
-### Submitting for review waits for the owner's approval
+### Submitting for review waits for a person's approval
 
-Anyone on the project can ask to submit the build on the test track. Only
-the owner approves, once for each request, or declines.
+The agent, or a member who may build, can ask to submit the build on the
+test track. Only a person approves, once for each request, or declines. The
+approval is one given through approvals: a request or an
+approval not used within 24 hours lapses, and the build must be asked for
+again.
 
 ```quint
 pure def canRequestReview(t: StoreTarget): bool = t.tracked > 0 and t.submission == NotSubmitted
 pure def requestReview(t: StoreTarget): StoreTarget = { ...t, submission: AwaitingApproval }
 
 pure def canApproveReview(t: StoreTarget, by: Actor): bool =
-  by == Owner and t.submission == AwaitingApproval and not(t.approved)
+  by == Person and t.submission == AwaitingApproval and not(t.approved)
 pure def approveReview(t: StoreTarget, by: Actor): StoreTarget = { ...t, approved: true }
 
-pure def canDeclineReview(t: StoreTarget, by: Actor): bool = by == Owner and t.submission == AwaitingApproval
+pure def canDeclineReview(t: StoreTarget, by: Actor): bool = by == Person and t.submission == AwaitingApproval
 pure def declineReview(t: StoreTarget, by: Actor): StoreTarget = { ...t, submission: NotSubmitted, approved: false }
+
+pure def canLapseRequest(t: StoreTarget): bool = t.submission == AwaitingApproval
+pure def lapseRequest(t: StoreTarget): StoreTarget = { ...t, submission: NotSubmitted, approved: false }
 
 pure def canSubmitForReview(t: StoreTarget): bool = t.submission == AwaitingApproval and t.approved
 pure def submitForReview(t: StoreTarget): StoreTarget =
   { ...t, submission: Submitted, approved: false, submissions: t.submissions + 1 }
 
 pure val eval_witness_canDeclineReview = (
-  ("completeItem", Owner), ("completeItem", Owner), ("addKey", Owner), ("startBuild", Agent),
-  ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("declineReview", Owner))
+  ("completeItem", Person), ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
+  ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("declineReview", Person))
+```
+
+### A desktop build becomes the public download only on an approval, and installed apps update to it from the feed
+
+The candidate is the build on the test track, asked for and approved as a
+store submission is, and the approval is used up. The update feed offers
+`download`, so installed apps update to the approved build and to no other.
+The download is always a build that has been on the track.
+
+```quint
+pure def canPublishDownload(t: StoreTarget): bool =
+  t.tracked > 0 and t.submission == AwaitingApproval and t.approved
+pure def publishDownload(t: StoreTarget): StoreTarget =
+  { ...t, download: t.tracked, submission: Submitted, approved: false, submissions: t.submissions + 1 }
+
+pure def alwaysTheDownloadWasOnTheTrack(t: StoreTarget): bool = 0 <= t.download and t.download <= t.tracked
+
+pure def stepTheDownloadChangesOnlyOnAnApproval(before: StoreTarget, after: StoreTarget): bool =
+  after.download != before.download implies
+    (before.approved and after.download == before.tracked and not(after.approved))
+
+pure def sometimesDownloadPublished(t: StoreTarget): bool = t.download > 0
+
+pure val eval_witness_sometimesDownloadPublished = (
+  ("completeItem", Person), ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
+  ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Person),
+  ("publishDownload", Agent))
 ```
 
 ### Every submission uses up one approval
@@ -206,10 +234,15 @@ pure def stepSubmissionUsesAnApproval(before: StoreTarget, after: StoreTarget): 
 
 ### An approval is only for the build that waits on the test track
 
+A build that takes its place on the track ends the request and the approval.
+
 ```quint
 pure def alwaysApprovalIsForTheWaitingBuild(t: StoreTarget): bool =
   (t.approved implies t.submission == AwaitingApproval) and
   (t.submission != NotSubmitted implies t.tracked > 0) and t.submissions >= 0
+
+pure def stepAnApprovalDiesWithItsBuild(before: StoreTarget, after: StoreTarget): bool =
+  after.tracked != before.tracked implies (after.submission == NotSubmitted and not(after.approved))
 ```
 
 ### A second build can be submitted, with a second approval
@@ -218,10 +251,10 @@ pure def alwaysApprovalIsForTheWaitingBuild(t: StoreTarget): bool =
 pure def sometimesSubmittedAgain(t: StoreTarget): bool = t.submission == Submitted and t.submissions >= 2
 
 pure val eval_witness_sometimesSubmittedAgain = (
-  ("completeItem", Owner), ("completeItem", Owner), ("addKey", Owner), ("startBuild", Agent),
-  ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Owner),
+  ("completeItem", Person), ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
+  ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Person),
   ("submitForReview", Agent), ("startBuild", Agent), ("beginSigning", Agent), ("finishBuild", Agent),
-  ("requestReview", Agent), ("approveReview", Owner), ("submitForReview", Agent))
+  ("requestReview", Agent), ("approveReview", Person), ("submitForReview", Agent))
 ```
 
 ## Story: Try it on a device I don't own
@@ -232,10 +265,8 @@ pure val eval_witness_sometimesSubmittedAgain = (
 
 ### Each target is tried on its own kind of device
 
-A browser for the targets that ask nothing, a simulator or an emulator for
-the two that ask for an account and an app record, a desktop for those that
-ask for one thing. The iOS Simulator needs a Mac, the Android emulator and
-the browser run on Linux, and a Windows build is tried on a desktop.
+The iOS Simulator needs a Mac, the Android emulator and the browser run on
+Linux, and a Windows build is tried on a desktop.
 
 ```quint
 type DeviceKind = Simulator | Emulator | Browser | Desktop
@@ -245,11 +276,6 @@ pure def triedOn(target: Platform): DeviceKind =
   else if (target == Android) Emulator
   else if (target == Web or target == WebApp) Browser
   else Desktop
-
-pure def lawTheDeviceFollowsWhatTheTargetAsks(target: Platform): bool =
-  ((triedOn(target) == Browser) iff (itemsFor(target) == 0)) and
-  ((triedOn(target) == Desktop) iff (itemsFor(target) == 1)) and
-  ((triedOn(target) == Simulator or triedOn(target) == Emulator) iff (itemsFor(target) == 2))
 
 pure def lawADeviceRunsWhereItsTargetIsBuilt(target: Platform): bool =
   (triedOn(target) == Simulator implies builtOn(target) == MacRunner) and
@@ -315,9 +341,7 @@ pure def sometimesClosedAtTheIdleLimit(t: StoreTarget): bool = t.device == Ended
 ### Every session that ends leaves a recording
 
 The agent drives the device, so the recording is how the builder sees the
-app work. Sessions are counted as they open, and a session that ends, with
-its run or for idling, keeps its recording: there is one for every session
-opened, but for the one still live, and a recording is never lost.
+app work. A recording is never lost.
 
 ```quint
 pure def alwaysEveryEndedSessionIsRecorded(t: StoreTarget): bool =

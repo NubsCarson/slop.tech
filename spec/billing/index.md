@@ -12,35 +12,45 @@ arithmetic is in [prices](./prices.md). Why: [PRD, Billing](../product/prd.md#bi
 
 ### A wallet holds prepaid money, trial credit, the month's spend and its cap
 
-It also holds the usage left in the month's plan, its builders and reviewers
-and how many builders the month's plan was paid for, the markup's share of the
-spend, one project's spend and cap, whether builds are paused for everyone and
-for that project, whether production is up, how long it has been empty,
-whether it tops itself up, and a fixed fee with its quoted price.
+It also holds whether the trial was granted, the usage left in the month's
+plan, its builders and Billing members, how many builders the month's plan
+was paid for and what it charged to the card, the markup's share of the
+spend, one project's spend and cap, whether builds are paused for everyone
+and for that project, whether production is up, how long it has been empty,
+whether its production was deleted, whether it tops itself up, and a fixed
+fee with its quoted price.
 
 ```quint
 import prices.* from "./prices"
 type Fee = Unquoted | Quoted | Accepted | Paid
 type Wallet = {
-  balance: int, trialCredit: int, trialDays: int, included: int, builders: int, reviewers: int, paidFor: int,
-  spent: int, markupSpent: int, cap: int, projectSpent: int, projectCap: int, buildsPaused: bool,
-  projectPaused: bool, productionUp: bool, emptyHours: int, autoTopUp: bool, fee: Fee, feeCost: int
+  balance: int, trialGranted: bool, trialCredit: int, trialDays: int, included: int, builders: int, billers: int,
+  paidFor: int, planCharged: int, spent: int, markupSpent: int, cap: int, projectSpent: int, projectCap: int,
+  buildsPaused: bool, projectPaused: bool, productionUp: bool, emptyHours: int, productionDeleted: bool,
+  autoTopUp: bool, fee: Fee, feeCost: int
 }
 ```
 
-### A charge takes its price from trial credit first, then the plan's included usage, then the balance, and never more than the wallet holds
+### A charge is never more than the provider's price plus its markup, and is taken from trial credit first, then included usage, then the balance
 
-Building is charged only while builds are not paused, for the project too
-when the usage is its own; production only while it is up. What an empty
-wallet cannot pay is not owed later.
+Building and metered inference are charged only while builds are not paused,
+for the project too when the usage is its own; production only while it is
+up. What an empty wallet cannot pay is not owed later. Metered inference on
+VibeCloud's key skips the trial credit: it takes included usage, then the
+balance, and is cut short when those are empty.
 
 ```quint
 pure def funds(w: Wallet): int = w.balance + w.trialCredit + w.included
+pure def heldFor(w: Wallet, meter: Meter): int =
+  if (meter == MeteredInference) w.balance + w.included else funds(w)
 
-pure def debit(cost: int, meter: Meter, inProject: bool, w: Wallet): Wallet =
-  val shown = billLine(cost, meter, funds(w))
+pure def canCharge(w: Wallet, cost: int, meter: Meter, inProject: bool): bool =
+  cost > 0 and (if (meter == Production) w.productionUp
+                else if (inProject) not(w.projectPaused) else not(w.buildsPaused))
+pure def charge(w: Wallet, cost: int, meter: Meter, inProject: bool): Wallet =
+  val shown = billLine(cost, meter, heldFor(w, meter))
   val taken = shown.provider + shown.markup
-  val fromTrial = atMost(taken, w.trialCredit)
+  val fromTrial = if (meter == MeteredInference) 0 else atMost(taken, w.trialCredit)
   val fromPlan = atMost(taken - fromTrial, w.included)
   val creditLeft = w.trialCredit - fromTrial
   reckoned(w.emptyHours, { ...w, trialCredit: creditLeft, trialDays: if (creditLeft == 0) 0 else w.trialDays,
@@ -48,13 +58,12 @@ pure def debit(cost: int, meter: Meter, inProject: bool, w: Wallet): Wallet =
     spent: w.spent + taken, markupSpent: w.markupSpent + shown.markup,
     projectSpent: w.projectSpent + (if (inProject) taken else 0) })
 
-pure def canCharge(w: Wallet, cost: int, meter: Meter, inProject: bool): bool =
-  cost > 0 and (if (meter == Production) w.productionUp
-                else if (inProject) not(w.projectPaused) else not(w.buildsPaused))
-pure def charge(w: Wallet, cost: int, meter: Meter, inProject: bool): Wallet = debit(cost, meter, inProject, w)
-
 pure def lawAChargeIsNeverMoreThanItsPrice(w: Wallet, cost: int, meter: Meter, inProject: bool): bool =
   funds(w) - funds(charge(w, cost, meter, inProject)) <= price(cost, meter)
+pure def lawCreditAndIncludedUsageGoFirst(w: Wallet, cost: int, meter: Meter, inProject: bool): bool =
+  val after = charge(w, cost, meter, inProject)
+  (w.trialCredit >= 0 and w.included >= 0 and after.balance < w.balance) implies
+    (after.included == 0 and (meter != MeteredInference implies after.trialCredit == 0))
 ```
 
 ### Inference on the user's own subscription or key is charged nothing
@@ -93,7 +102,7 @@ rest of the spend is the provider column.
 
 ```quint
 pure def lawAChargeAddsItsLineToTheBill(w: Wallet, cost: int, meter: Meter, inProject: bool): bool =
-  val shown = billLine(cost, meter, funds(w))
+  val shown = billLine(cost, meter, heldFor(w, meter))
   val after = charge(w, cost, meter, inProject)
   after.spent - w.spent == shown.provider + shown.markup and after.markupSpent - w.markupSpent == shown.markup
 pure def alwaysMarkupColumnWithinTwentyPercent(w: Wallet): bool =
@@ -117,9 +126,7 @@ pure def acceptFee(w: Wallet): Wallet = { ...w, fee: Accepted }
 pure def canDropFee(w: Wallet): bool = w.fee != Unquoted
 pure def dropFee(w: Wallet): Wallet = { ...w, fee: Unquoted, feeCost: 0 }
 pure def canChargeFee(w: Wallet): bool = w.fee == Accepted and w.productionUp
-pure def chargeFee(w: Wallet): Wallet =
-  val charged = debit(w.feeCost, Production, true, w)
-  { ...charged, fee: Paid }
+pure def chargeFee(w: Wallet): Wallet = { ...charge(w, w.feeCost, Production, true), fee: Paid }
 
 pure def alwaysAFeeKeepsItsQuotedPrice(w: Wallet): bool = w.feeCost >= 0 and ((w.fee == Unquoted) iff (w.feeCost == 0))
 pure def stepFeesAreAcceptedFirst(before: Wallet, via: str, after: Wallet): bool =
@@ -133,40 +140,41 @@ pure def stepFeesAreAcceptedFirst(before: Wallet, via: str, after: Wallet): bool
 pure def sometimesPayingAnAcceptedFee(w: Wallet): bool = w.fee == Paid and w.projectSpent > 0
 ```
 
-### The plan is $15 a builder a month and includes $5 of usage for each, and reviewers are free
+### The plan is $15 a builder a month and includes $5 of usage for each, and Billing members and reviewers are free
 
-The month's plan is paid from the balance, in full or not at all, for the
+The month's plan is charged to the card, in full or not at all, for the
 builders the organization has then; builders added later in the month are
-paid for from the next. Its included usage never exceeds what was paid for,
-and only runs down until the next plan is paid.
+paid for from the next. It leaves the balance as it was: the wallet pays
+only usage past what the plan includes. Its included usage never exceeds
+what was paid for, and only runs down until the next plan is paid. A
+reviewer has no account, so holds no seat to price.
 
 ```quint
 pure val planPrice = 1500
 pure val includedPerBuilder = 500
 pure val buildersValues = Set(0, 1, 3)
-pure val reviewersValues = Set(0, 2)
+pure val billersValues = Set(0, 2)
 
-pure def planFee(builders: int, reviewers: int): int = planPrice * builders
-pure def canChangeSeats(w: Wallet, builders: int, reviewers: int): bool =
-  builders >= 0 and reviewers >= 0 and (builders != w.builders or reviewers != w.reviewers)
-pure def changeSeats(w: Wallet, builders: int, reviewers: int): Wallet =
-  { ...w, builders: builders, reviewers: reviewers }
-pure def canPayPlan(w: Wallet): bool =
-  w.builders > 0 and w.paidFor == 0 and w.balance >= planFee(w.builders, w.reviewers)
+pure def planFee(builders: int): int = planPrice * builders
+pure def canChangeSeats(w: Wallet, builders: int, billers: int): bool =
+  builders >= 0 and billers >= 0 and (builders != w.builders or billers != w.billers)
+pure def changeSeats(w: Wallet, builders: int, billers: int): Wallet =
+  { ...w, builders: builders, billers: billers }
+pure def canPayPlan(w: Wallet): bool = w.builders > 0 and w.paidFor == 0
 pure def payPlan(w: Wallet): Wallet =
-  { ...w, balance: w.balance - planFee(w.builders, w.reviewers),
-    included: includedPerBuilder * w.builders, paidFor: w.builders }
+  reckoned(w.emptyHours, { ...w, included: includedPerBuilder * w.builders, paidFor: w.builders,
+    planCharged: planFee(w.builders) })
 
 pure def alwaysIncludedUsageWithinWhatWasPaidFor(w: Wallet): bool =
-  w.builders >= 0 and w.reviewers >= 0 and w.paidFor >= 0 and
+  w.builders >= 0 and w.billers >= 0 and w.paidFor >= 0 and
   0 <= w.included and w.included <= includedPerBuilder * w.paidFor
 pure def stepThePlanIsFifteenDollarsABuilder(before: Wallet, via: str, after: Wallet): bool =
-  (via == "payPlan" implies (before.balance - after.balance == planPrice * before.builders and
-    after.included == includedPerBuilder * before.builders)) and
+  (via == "payPlan" implies (after.balance == before.balance and
+    after.planCharged == planPrice * before.builders and after.included == includedPerBuilder * before.builders)) and
   (after.included > before.included implies via == "payPlan")
 
 pure def sometimesIncludedUsageSpent(w: Wallet): bool = w.paidFor > 0 and w.included < includedPerBuilder * w.paidFor
-pure def sometimesPlanPaidWithReviewers(w: Wallet): bool = w.paidFor > 0 and w.reviewers > 0
+pure def sometimesPlanPaidWithBillingMembers(w: Wallet): bool = w.paidFor > 0 and w.billers > 0
 ```
 
 ## Story: Never be surprised by a bill
@@ -180,9 +188,8 @@ pure def sometimesPlanPaidWithReviewers(w: Wallet): bool = w.paidFor > 0 and w.r
 ```quint
 pure val minimumTopUp = 1000
 pure val amountValues = Set(500, 1000, 2500)
-pure def deposit(amount: int, w: Wallet): Wallet = reckoned(0, { ...w, balance: w.balance + amount })
 pure def canTopUp(w: Wallet, amount: int): bool = amount >= minimumTopUp
-pure def topUp(w: Wallet, amount: int): Wallet = deposit(amount, w)
+pure def topUp(w: Wallet, amount: int): Wallet = reckoned(0, { ...w, balance: w.balance + amount })
 ```
 
 ### Automatic top-up adds $25 when the wallet holds under $5, and only if it is turned on
@@ -196,30 +203,35 @@ pure val autoTopUpBelow = 500
 pure def canChooseAutoTopUp(w: Wallet, wanted: bool): bool = w.autoTopUp != wanted
 pure def chooseAutoTopUp(w: Wallet, wanted: bool): Wallet = { ...w, autoTopUp: wanted }
 pure def canTopUpAutomatically(w: Wallet): bool = w.autoTopUp and funds(w) < autoTopUpBelow
-pure def topUpAutomatically(w: Wallet): Wallet = deposit(autoTopUpAmount, w)
+pure def topUpAutomatically(w: Wallet): Wallet = topUp(w, autoTopUpAmount)
 pure def leadsToRefilled(w: Wallet, later: Wallet): bool =
   (w.autoTopUp and funds(w) < autoTopUpBelow) implies (funds(later) >= autoTopUpBelow or not(later.autoTopUp))
 pure val fair_topUpAutomatically = "weak"
 ```
 
-### The balance goes down only by a charge or the plan, and up only by a top-up
+### A refund pays back only the paid balance, never trial credit or included usage
+
+The paid balance is refunded within the refund window, or when a dormant
+account is closed, and all of it at once. Trial credit and the plan's
+included usage have no cash value and stay as they were. A refund turns
+automatic top-up off, so the wallet does not refill straight away.
+
+```quint
+pure def canRefund(w: Wallet): bool = w.balance > 0
+pure def refund(w: Wallet): Wallet = reckoned(w.emptyHours, { ...w, balance: 0, autoTopUp: false })
+pure def stepRefundKeepsCredit(before: Wallet, via: str, after: Wallet): bool =
+  via == "refund" implies
+    (after.trialCredit == before.trialCredit and after.included == before.included and after.spent == before.spent)
+```
+
+### The balance goes down only by a charge or a refund, and up only by a top-up
 
 ```quint
 pure def refills(via: str): bool = via == "topUp" or via == "topUpAutomatically"
 pure def stepBalanceMovesOnlyByChargeOrTopUp(before: Wallet, via: str, after: Wallet): bool =
-  (after.balance < before.balance implies (via == "charge" or via == "chargeFee" or via == "payPlan")) and
+  (after.balance < before.balance implies
+    (via == "charge" or via == "chargeFee" or via == "refund")) and
   (after.balance > before.balance implies refills(via))
-```
-
-### Every change to the money sets the pauses, production and the hours empty again from what the wallet then holds
-
-```quint
-pure val graceHours = 72
-pure def reckoned(hours: int, w: Wallet): Wallet =
-  val waited = if (funds(w) > 0) 0 else atMost(hours, graceHours)
-  val everyone = w.spent >= w.cap or funds(w) == 0
-  { ...w, emptyHours: waited, productionUp: funds(w) > 0 or waited < graceHours,
-    buildsPaused: everyone, projectPaused: everyone or w.projectSpent >= w.projectCap }
 ```
 
 ### Builds and previews are paused exactly when the month's spend has reached the cap or the wallet is empty
@@ -252,15 +264,44 @@ pure def sometimesProjectPausedWhileOthersBuild(w: Wallet): bool = w.projectPaus
 
 ### Production stays up until the wallet is empty and for 72 hours after, then stops
 
+Every change to the money sets the pauses, production and the hours empty
+again from what the wallet then holds. Until production is deleted, it is up
+exactly while the wallet holds something or has been empty under 72 hours.
+
 ```quint
-pure val hoursValues = Set(0, 1, 24, 72)
+pure val graceHours = 72
+pure val hoursValues = Set(0, 1, 24, 72, 720)
+pure def reckoned(hours: int, w: Wallet): Wallet =
+  val waited = if (funds(w) > 0) 0 else atMost(hours, graceHours + keptHours)
+  val deleted = w.productionDeleted or waited >= graceHours + keptHours
+  val everyone = w.spent >= w.cap or funds(w) == 0
+  { ...w, emptyHours: waited, productionDeleted: deleted,
+    productionUp: not(deleted) and (funds(w) > 0 or waited < graceHours),
+    buildsPaused: everyone, projectPaused: everyone or w.projectSpent >= w.projectCap }
 pure def canPassHours(w: Wallet, hours: int): bool = hours > 0 and funds(w) == 0
 pure def passHours(w: Wallet, hours: int): Wallet = reckoned(w.emptyHours + hours, w)
 pure def alwaysProductionUpThroughGrace(w: Wallet): bool =
-  0 <= w.emptyHours and w.emptyHours <= graceHours and
+  0 <= w.emptyHours and w.emptyHours <= graceHours + keptHours and
   (funds(w) > 0 implies w.emptyHours == 0) and
-  (w.productionUp iff (funds(w) > 0 or w.emptyHours < graceHours))
-pure def sometimesProductionStopped(w: Wallet): bool = not(w.productionUp)
+  (not(w.productionDeleted) implies (w.productionUp iff (funds(w) > 0 or w.emptyHours < graceHours)))
+pure def sometimesProductionStopped(w: Wallet): bool = not(w.productionUp) and not(w.productionDeleted)
+```
+
+### Stopped production is kept for 30 days, a top-up in that time brings it back, and after that the project is deleted
+
+Its data, domains and secrets are kept, and it is charged no fixed fee.
+Thirty days after it stopped, the project is deleted as a member would delete
+it, and the projects spec keeps it 30 more days before the purge
+([PRD, Cleanup](../product/prd.md#cleanup)). A top-up then refills the wallet, but its production stays down.
+
+```quint
+pure val keptHours = 720
+pure def alwaysDeletedProductionStaysDown(w: Wallet): bool =
+  (w.emptyHours == graceHours + keptHours implies w.productionDeleted) and
+  (w.productionDeleted implies not(w.productionUp))
+pure def stepDeletedStaysDeleted(before: Wallet, after: Wallet): bool =
+  before.productionDeleted implies after.productionDeleted
+pure def sometimesProductionDeleted(w: Wallet): bool = w.productionDeleted
 ```
 
 ### A warning is due when the wallet empties and each day after: three before production stops
@@ -270,7 +311,8 @@ While the wallet stays empty the warnings due only add up.
 ```quint
 pure def warningsDue(w: Wallet): int = if (funds(w) > 0) 0 else atMost(w.emptyHours / 24 + 1, 3)
 pure def alwaysWarnedEachDayOfGrace(w: Wallet): bool =
-  (funds(w) == 0 implies warningsDue(w) >= 1) and (not(w.productionUp) implies warningsDue(w) == 3)
+  (funds(w) == 0 implies warningsDue(w) >= 1) and
+  ((not(w.productionUp) and not(w.productionDeleted)) implies warningsDue(w) == 3)
 pure def stepWarningsAddUpWhileEmpty(before: Wallet, after: Wallet): bool =
   (funds(before) == 0 and funds(after) == 0) implies warningsDue(after) >= warningsDue(before)
 pure def sometimesLastWarning(w: Wallet): bool = w.productionUp and warningsDue(w) == 3
@@ -282,7 +324,7 @@ It resumes builds paused at a cap, if the wallet still holds something.
 
 ```quint
 pure def newMonth(w: Wallet): Wallet =
-  reckoned(w.emptyHours, { ...w, spent: 0, markupSpent: 0, projectSpent: 0, included: 0, paidFor: 0,
+  reckoned(w.emptyHours, { ...w, spent: 0, markupSpent: 0, projectSpent: 0, included: 0, paidFor: 0, planCharged: 0,
     fee: if (w.fee == Paid) Accepted else w.fee })
 pure def lawANewMonthResumesBuildsPausedAtACap(w: Wallet): bool =
   val fresh = newMonth(w)
@@ -290,14 +332,17 @@ pure def lawANewMonthResumesBuildsPausedAtACap(w: Wallet): bool =
     (fresh.spent == 0 and fresh.projectSpent == 0 and not(fresh.buildsPaused) and not(fresh.projectPaused))
 ```
 
-### Only raising a cap, topping up or a new month resumes builds, and only topping up restarts production
+### Only raising a cap, topping up, paying the plan, verifying the email or a new month resumes builds, and only topping up, paying the plan or verifying the email restarts production
+
+Paying the plan adds its included usage to what the wallet holds.
 
 ```quint
 pure def stepOnlyThePayerResumes(before: Wallet, via: str, after: Wallet): bool =
-  val lifts = via == "changeCap" or refills(via) or via == "newMonth"
+  val restarts = refills(via) or via == "payPlan" or via == "verifyEmail"
+  val lifts = via == "changeCap" or restarts or via == "newMonth"
   ((before.buildsPaused and not(after.buildsPaused)) implies lifts) and
   ((before.projectPaused and not(after.projectPaused)) implies (lifts or via == "changeProjectCap")) and
-  ((not(before.productionUp) and after.productionUp) implies refills(via))
+  ((not(before.productionUp) and after.productionUp) implies restarts)
 ```
 
 ### Alerts go out at 50%, 80% and 100% of the cap, and never go quiet as spend grows
@@ -317,19 +362,25 @@ pure def stepAlertsNeverGoQuietWithinAMonth(before: Wallet, via: str, after: Wal
 > As a new builder, I want $5 of usage for 30 days without giving a card, so
 > that I can see the product work before I pay for it.
 
-### A new organization starts with $5 of trial credit for 30 days, and nothing paid in
+### A new organization has nothing paid in, and gets $5 of trial credit for 30 days once its email is verified
 
 No card is asked for: the balance is zero and automatic top-up is off. It
-has one builder, the person who made it, and no plan paid yet.
+has one builder, the person who made it, and no plan paid yet. Until the
+email is verified the wallet holds nothing, so builds are paused; verifying
+it grants the trial, once.
 
 ```quint
 pure val trialGrant = 500
 pure val trialLength = 30
 pure val initial: Wallet = {
-  balance: 0, trialCredit: trialGrant, trialDays: trialLength, included: 0, builders: 1, reviewers: 0, paidFor: 0,
-  spent: 0, markupSpent: 0, cap: startingCap, projectSpent: 0, projectCap: startingCap, buildsPaused: false,
-  projectPaused: false, productionUp: true, emptyHours: 0, autoTopUp: false, fee: Unquoted, feeCost: 0
+  balance: 0, trialGranted: false, trialCredit: 0, trialDays: 0, included: 0, builders: 1, billers: 0, paidFor: 0,
+  planCharged: 0, spent: 0, markupSpent: 0, cap: startingCap, projectSpent: 0, projectCap: startingCap,
+  buildsPaused: true, projectPaused: true, productionUp: true, emptyHours: 0, productionDeleted: false,
+  autoTopUp: false, fee: Unquoted, feeCost: 0
 }
+pure def canVerifyEmail(w: Wallet): bool = not(w.trialGranted)
+pure def verifyEmail(w: Wallet): Wallet =
+  reckoned(w.emptyHours, { ...w, trialGranted: true, trialCredit: trialGrant, trialDays: trialLength })
 ```
 
 ### The trial stops when its credit reaches zero or on day 30, whichever comes first
@@ -344,16 +395,19 @@ pure def passDays(w: Wallet, days: int): Wallet =
   reckoned(w.emptyHours, { ...w, trialDays: daysLeft, trialCredit: if (daysLeft == 0) 0 else w.trialCredit })
 pure def alwaysTrialRunsWhileCreditAndDaysLast(w: Wallet): bool = (w.trialCredit > 0) iff (w.trialDays > 0)
 pure def sometimesTrialEndedUnpaid(w: Wallet): bool =
-  w.trialDays == 0 and w.balance == 0 and w.buildsPaused and w.productionUp
+  w.trialGranted and w.trialDays == 0 and w.balance == 0 and w.buildsPaused and w.productionUp
 ```
 
-### The trial never holds more than $5 or lasts more than 30 days, and it only runs down
+### The trial is granted once, never holds more than $5 or lasts more than 30 days, and otherwise only runs down
 
 ```quint
 pure def alwaysTrialWithinItsGrant(w: Wallet): bool =
-  w.trialCredit <= trialGrant and 0 <= w.trialDays and w.trialDays <= trialLength
-pure def stepTrialOnlyRunsDown(before: Wallet, after: Wallet): bool =
-  after.trialCredit <= before.trialCredit and after.trialDays <= before.trialDays
+  w.trialCredit <= trialGrant and 0 <= w.trialDays and w.trialDays <= trialLength and
+  (not(w.trialGranted) implies w.trialDays == 0)
+pure def stepTrialOnlyRunsDown(before: Wallet, via: str, after: Wallet): bool =
+  if (via == "verifyEmail") not(before.trialGranted) and after.trialGranted
+  else after.trialGranted == before.trialGranted and
+    after.trialCredit <= before.trialCredit and after.trialDays <= before.trialDays
 ```
 
 ### A builder can use the product on trial credit alone

@@ -64,7 +64,7 @@ and the class decides where a secret may live.
 
 | Class | Examples | Lives in |
 |---|---|---|
-| Platform | Cloudflare API tokens, Railway token, container provider token, GitHub App private key, Stripe keys and webhook secret, OAuth client secrets, session signing keys, VAPID keys, Apple and Google platform keys | Cloudflare Secrets Store, bound to the one Worker that needs it |
+| Platform | Cloudflare API tokens, Railway token, container provider token, GitHub App private key, Stripe keys and webhook secret, OAuth client secrets, session signing keys, VAPID keys, Apple and Google platform keys | Worker secrets, each bound to the one Worker that needs it (Secrets Store is a beta capped at 100 secrets per account; see [cloudflare](./research/cloudflare.md) and [identity-billing-security](./research/identity-billing-security.md)) |
 | Tenant | App environment variables, deploy hooks, custom-domain tokens, store signing keys, App Store Connect and Play API keys | Envelope-encrypted per organization; decrypted only inside the run that needs it |
 | Personal | Agent subscription logins | Never read by the control plane. Kept inside the harness's own credential store, on the user's machine or in that user's own container volume |
 
@@ -117,8 +117,12 @@ position; the track file carries the evidence.
   with ChatGPT programme; a written answer from Google, SpaceXSI and Meta on
   a subscription login inside a user's own cloud box; and from each vendor on
   metered inference sold on VibeCloud's own key.
-- Whether SQLite Durable Objects can be restored to any point in the last 30
-  days, as D1's Time Travel can. The PRD promises it; no track cites it.
+- How to restore a SQLite Durable Object into a copy first. Its
+  point-in-time recovery reaches any point in the last 30 days (cited in
+  [cloudflare](./research/cloudflare.md)), but restores the object in place;
+  the docs offer no restore into another object. Either replay an export
+  into a new object or drop the copy step from the PRD's Hosting promise,
+  before release 2 (the PRD's Risks table).
 - Whether boat.dev exposes KVM (two tracks read its documentation
   differently), which decides where Android emulators run.
 - Every figure marked UNVERIFIED in a track file, before it reaches the
@@ -130,8 +134,9 @@ position; the track file carries the evidence.
 - Eight agents run the tracks in parallel, reading official pricing, docs and
   terms pages, and cite each figure with the date read.
 - Terms questions (tracks 4 and 5) quote the governing sentence and classify
-  each design as allowed, grey or prohibited. A grey design ships only behind
-  the user's own informed choice; a prohibited one does not ship.
+  each design as allowed, grey or prohibited. A grey design ships only once
+  the vendor confirms it in writing (the PRD's Vendor terms rule); a
+  prohibited one does not ship.
 - The findings are folded into the PRD's architecture, pricing and risk
   sections, and into the specs' constants (timeouts, caps, markup).
 - Pages were read through a summarizing fetcher. Re-read any clause or price

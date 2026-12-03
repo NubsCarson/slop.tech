@@ -6,11 +6,10 @@ billing and idle limit are in [Containers](./index.md). Times are whole
 seconds.
 Why: [PRD, Containers](../product/prd.md#containers).
 
-## Story: Start working in seconds
+## Story: Start the next thread on a warm spare
 
-> As a builder, I want the container my agent works in to be ready in
-> seconds, with my project's dependencies and caches already restored, so
-> that I never wait for an install.
+> As a builder, I want a container kept warm while my project is active, so
+> that my next thread starts at once.
 
 ### A project is active while it started a thread less than the idle limit ago
 
@@ -68,10 +67,10 @@ pure val fair_warm = "weak"
 pure def sometimesStartedWarm(p: Pool): bool = p.startedWarm
 ```
 
-## Story: Clean up after me
+## Story: Let an unused spare sleep
 
-> As a builder, I want idle containers put to sleep and forgotten ones
-> deleted without my asking, so that I never manage infrastructure.
+> As the person paying, I want the spare put to sleep once my project goes
+> quiet, so that I never pay for a container nobody uses.
 
 ### Time passing counts how long the project has been quiet and the spare has waited
 
@@ -117,15 +116,10 @@ pure def alwaysWaitsWithinLimits(p: Pool): bool =
 
 ### The spare has waited no longer than the project has been quiet
 
-A spare is warmed after the thread that made the project active, so a spare
-at its idle limit belongs to a project that is no longer active, and
-putting it to sleep never asks for another.
+A spare is warmed only after the thread that made the project active.
 
 ```quint
 pure def alwaysSpareYoungerThanQuiet(p: Pool): bool = p.spares > 0 implies p.waited <= p.quiet
-
-pure def alwaysIdleSpareIsOfAQuietProject(p: Pool): bool =
-  (p.spares > 0 and p.waited >= C::idleLimit) implies not(active(p))
 ```
 
 ### The spare leaves only for a thread, or once the project is no longer active

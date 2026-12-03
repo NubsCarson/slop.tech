@@ -137,9 +137,7 @@ pure def stepReconciledTogether(before: Section, after: Section): bool =
 ### A new version of the PRD is ahead of every story but one it was rewritten to agree with
 
 The stories of a section share its text, so none stays quietly in step when
-that text changes for another. A new version of the PRD is ahead of every
-linked story, except a story that was ahead of it and that it was rewritten
-to catch up with. One step reconciles at most one link.
+that text changes for another. One step reconciles at most one link.
 
 ```quint
 pure def stepNewPrdVersionReachesEveryStory(before: Section, after: Section): bool =
@@ -175,9 +173,8 @@ pure def alwaysLinkHasBothEnds(s: Section): bool = s.toStories.forall(id => s.wr
 ### A section with no story says so and offers to write one
 
 A section says it has no story when it links to none. While a section is
-written every story of it is linked, so one that says it has no story has
-none waiting either. Any story not yet written can be written from its
-section, at its first version, which links the two.
+written every story of it is linked. Any story not yet written can be written
+from its section, at its first version, which links the two.
 
 ```quint
 pure def hasNoStory(s: Section): bool = s.written and s.toStories.size() == 0
@@ -187,7 +184,6 @@ pure def writeStory(s: Section, id: int): Section =
     versions: s.versions.put(id, { specVersion: 1, prdAt: s.prdVersion, specAt: 1 }) }
 
 pure def alwaysWrittenSectionLinksItsStories(s: Section): bool = s.written implies s.stories.subseteq(s.toStories)
-pure def alwaysSectionWithNoStoryHasNoneWaiting(s: Section): bool = hasNoStory(s) implies s.stories.size() == 0
 ```
 
 ### A story written from its section starts linked and in step

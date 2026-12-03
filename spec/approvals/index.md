@@ -3,7 +3,8 @@
 One request that waits on a person: a question an agent asks, or an approval
 for one change. It reaches the person on the channels they paired, keeps to
 their quiet hours, and, when the change is risky, is given only with a
-passkey. What is urgent and what needs approval are the owner's settings.
+passkey. Production deploys and database restores always need approval;
+what is urgent and what else needs approval are the user's settings.
 Times are whole hours. Why: [PRD, Messaging and approvals](../product/prd.md#messaging-and-approvals).
 
 ## Story: Answer from anywhere
@@ -17,15 +18,15 @@ Times are whole hours. Why: [PRD, Messaging and approvals](../product/prd.md#mes
 It also knows the change an approval is for and its spend in cents, the
 channel it was settled on, the channels paired and those it was sent to,
 whether a passkey was presented, the hours waited, whether quiet hours are
-on, whether its action was done, and the owner's settings: the kinds marked
+on, whether its action was done, and the user's settings: the kinds marked
 urgent, the changes that need approval and the spend limit.
 
 ```quint
-type Actor = Owner | Agent
+type Actor = Person | Agent
 type Kind = Question | Approval
 type Status = Unasked | Pending | Answered | Approved | Refused | Expired
 type Channel = NoChannel | Push | Telegram | Email | Session
-type Change = ProductionDeploy | StoreSubmission | Deletion | EditSecrets | Routine
+type Change = ProductionDeploy | StoreSubmission | DesktopRelease | Deletion | DatabaseRestore | EditSecrets | Routine
 type Ask = {
   kind: Kind, change: Change, cents: int, status: Status, answeredOn: Channel, paired: Set[Channel],
   delivered: Set[Channel], passkey: bool, waited: int, quiet: bool, spent: bool,
@@ -37,11 +38,12 @@ pure val spendLimit = 500
 pure val initial: Ask = {
   kind: Question, change: Routine, cents: 0, status: Unasked, answeredOn: NoChannel, paired: Set(),
   delivered: Set(), passkey: false, waited: 0, quiet: false, spent: false,
-  urgentKinds: Set(), needing: Set(ProductionDeploy, StoreSubmission, Deletion, EditSecrets), limit: spendLimit
+  urgentKinds: Set(), limit: spendLimit,
+  needing: Set(ProductionDeploy, StoreSubmission, DesktopRelease, Deletion, DatabaseRestore, EditSecrets)
 }
 ```
 
-### A channel is paired once, by the owner, from a signed-in session
+### A channel is paired once, by the person, from a signed-in session
 
 Push, Telegram and email are each paired on their own, so a request can
 reach two of them. A request already pending is sent to the new channel,
@@ -53,14 +55,14 @@ pure def maySend(a: Ask): bool = not(a.quiet) or a.urgentKinds.contains(a.kind)
 pure def sent(a: Ask): Set[Channel] = if (a.status == Pending and maySend(a)) a.paired else a.delivered
 
 pure def canPairChannel(a: Ask, by: Actor, origin: Channel, channel: Channel): bool =
-  by == Owner and origin == Session and remote(channel) and not(a.paired.contains(channel))
+  by == Person and origin == Session and remote(channel) and not(a.paired.contains(channel))
 pure def pairChannel(a: Ask, by: Actor, origin: Channel, channel: Channel): Ask =
   val joined = { ...a, paired: a.paired.union(Set(channel)) }
   { ...joined, delivered: sent(joined) }
 
 pure def sometimesSentToTwoChannels(a: Ask): bool = a.delivered.contains(Push) and a.delivered.contains(Email)
 pure val eval_witness_sometimesSentToTwoChannels = (
-  ("pairChannel", Owner, Session, Push), ("raiseQuestion", Agent), ("pairChannel", Owner, Session, Email))
+  ("pairChannel", Person, Session, Push), ("raiseQuestion", Agent), ("pairChannel", Person, Session, Email))
 ```
 
 ### An agent raises one question or one approval, and only an approval can be risky
@@ -86,41 +88,45 @@ pure def raiseApproval(a: Ask, by: Actor, change: Change, cents: int): Ask =
 
 ### Nothing is sent to a channel that is not paired, and a pending request is sent as soon as it may be
 
+A settled request keeps the record of where it was sent, even after a channel
+is unpaired.
+
 ```quint
 pure def alwaysSentOnlyToAPairedChannel(a: Ask): bool =
-  a.delivered.forall(c => a.paired.contains(c) and a.status != Unasked)
+  a.delivered.forall(c => a.status != Unasked and (a.status == Pending implies a.paired.contains(c)))
 pure def alwaysSentAsSoonAsItMayBe(a: Ask): bool =
   (a.status == Pending and maySend(a)) implies a.paired.subseteq(a.delivered)
 ```
 
 ### During quiet hours only an urgent request is sent, and the rest arrive when they end
 
-Urgent is the owner's mark on a kind of request, never the request's own
+Urgent is the user's mark on a kind of request, never the request's own
 claim, and a request held back is sent the moment its kind is marked. Only
-the owner starts and ends quiet hours.
+the person, from a signed-in session, marks what is urgent and starts or ends
+quiet hours.
 
 ```quint
-pure def canMarkUrgent(a: Ask, by: Actor): bool = by == Owner
-pure def markUrgent(a: Ask, by: Actor, kind: Kind, urgent: bool): Ask =
+pure def canMarkUrgent(a: Ask, by: Actor, origin: Channel): bool = by == Person and origin == Session
+pure def markUrgent(a: Ask, by: Actor, origin: Channel, kind: Kind, urgent: bool): Ask =
   val marked = { ...a, urgentKinds: if (urgent) a.urgentKinds.union(Set(kind)) else a.urgentKinds.exclude(Set(kind)) }
   { ...marked, delivered: sent(marked) }
-pure def canStartQuietHours(a: Ask, by: Actor): bool = by == Owner and not(a.quiet)
-pure def startQuietHours(a: Ask, by: Actor): Ask = { ...a, quiet: true }
-pure def canEndQuietHours(a: Ask, by: Actor): bool = by == Owner and a.quiet
-pure def endQuietHours(a: Ask, by: Actor): Ask =
+pure def canStartQuietHours(a: Ask, by: Actor, origin: Channel): bool = by == Person and origin == Session and not(a.quiet)
+pure def startQuietHours(a: Ask, by: Actor, origin: Channel): Ask = { ...a, quiet: true }
+pure def canEndQuietHours(a: Ask, by: Actor, origin: Channel): bool = by == Person and origin == Session and a.quiet
+pure def endQuietHours(a: Ask, by: Actor, origin: Channel): Ask =
   val woken = { ...a, quiet: false }
   { ...woken, delivered: sent(woken) }
 
 pure def stepQuietHoursHoldBackWhatIsNotUrgent(before: Ask, after: Ask): bool =
   (after.quiet and not(after.delivered.subseteq(before.delivered))) implies after.urgentKinds.contains(after.kind)
-pure def stepOnlyTheOwnerMarksWhatIsUrgent(before: Ask, via: str, after: Ask): bool =
+pure def stepOnlyThePersonMarksWhatIsUrgent(before: Ask, via: str, after: Ask): bool =
   via == "markUrgent" or
   (after.urgentKinds.subseteq(before.urgentKinds) and before.urgentKinds.subseteq(after.urgentKinds))
 ```
 
-### A question is answered by the owner's reply on a channel it was sent to, or in a session
+### A question is answered by the person's reply on a channel it was sent to, or in a session
 
-Only a request the owner settled names a channel, and a given approval that
+Only a request the person settled names a channel, and a given approval that
 later expired still names where it was given. A reply by push, Telegram or
 email came from that very channel, which the request had been sent to.
 
@@ -128,13 +134,13 @@ email came from that very channel, which the request had been sent to.
 pure def reachedOn(channel: Channel, a: Ask): bool =
   channel == Session or (remote(channel) and a.delivered.contains(channel))
 pure def canAnswer(a: Ask, by: Actor, channel: Channel): bool =
-  by == Owner and a.status == Pending and a.kind == Question and reachedOn(channel, a)
+  by == Person and a.status == Pending and a.kind == Question and reachedOn(channel, a)
 pure def answer(a: Ask, by: Actor, channel: Channel): Ask = { ...a, status: Answered, answeredOn: channel }
-pure def settledByOwner(a: Ask): bool = a.status == Answered or a.status == Approved or a.status == Refused
+pure def settledByPerson(a: Ask): bool = a.status == Answered or a.status == Approved or a.status == Refused
 
 pure def alwaysRepliesComeFromWhereItWasSent(a: Ask): bool =
-  (settledByOwner(a) implies a.answeredOn != NoChannel) and
-  (a.answeredOn != NoChannel implies (settledByOwner(a) or a.status == Expired)) and
+  (settledByPerson(a) implies a.answeredOn != NoChannel) and
+  (a.answeredOn != NoChannel implies (settledByPerson(a) or a.status == Expired)) and
   (a.answeredOn == NoChannel or reachedOn(a.answeredOn, a))
 ```
 
@@ -145,19 +151,29 @@ pure def sometimesAnsweredByAReply(a: Ask): bool = a.status == Answered and a.an
 pure def sometimesHeldBackByQuietHours(a: Ask): bool =
   a.status == Pending and a.quiet and a.paired.exists(c => not(a.delivered.contains(c)))
 pure val eval_witness_sometimesAnsweredByAReply = (
-  ("pairChannel", Owner, Session, Telegram), ("raiseQuestion", Agent), ("answer", Owner, Telegram))
+  ("pairChannel", Person, Session, Telegram), ("raiseQuestion", Agent), ("answer", Person, Telegram))
 ```
 
 ## Story: Step up for anything risky
 
-> As the owner, I want anything risky to wait for my passkey, for one action
+> As a builder, I want anything risky to wait for my passkey, for one action
 > and for one day only, so that a stolen phone or a forged reply cannot
 > deploy, delete or spend.
 
-### By default production deploys, store submissions, deletions, secret changes and any spend above $5 need approval
+### Production deploys and database restores always need approval
+
+They stay on the list whatever the user's setting says.
+
+```quint
+pure val alwaysNeeded = Set(ProductionDeploy, DatabaseRestore)
+
+pure def alwaysProductionDeploysAndDatabaseRestoresNeedApproval(a: Ask): bool = alwaysNeeded.subseteq(a.needing)
+```
+
+### The rest is the user's setting, by default store submissions, desktop releases, deletions, secret changes and any spend above $5
 
 Routine work under the spend limit needs none. An agent's work goes ahead
-without asking only when the owner's setting says it needs no approval.
+without asking only when the user's setting says it needs no approval.
 
 ```quint
 pure def needsApproval(needing: Set[Change], limit: int, change: Change, cents: int): bool =
@@ -166,7 +182,8 @@ pure def neededByDefault(change: Change, cents: int): bool = needsApproval(initi
 
 pure def lawTheDefaultIsTheListAndAnySpendAboveFiveDollars(cents: int): bool =
   neededByDefault(ProductionDeploy, cents) and neededByDefault(StoreSubmission, cents) and
-  neededByDefault(Deletion, cents) and neededByDefault(EditSecrets, cents) and
+  neededByDefault(DesktopRelease, cents) and neededByDefault(Deletion, cents) and
+  neededByDefault(DatabaseRestore, cents) and neededByDefault(EditSecrets, cents) and
   (neededByDefault(Routine, cents) iff cents > 500)
 
 pure def canProceed(a: Ask, by: Actor, change: Change, cents: int): bool =
@@ -174,57 +191,79 @@ pure def canProceed(a: Ask, by: Actor, change: Change, cents: int): bool =
 pure def proceed(a: Ask, by: Actor, change: Change, cents: int): Ask = a
 ```
 
-### What needs approval is the owner's setting
+### What needs approval beyond production deploys and database restores is the user's setting
 
-Only the owner, from a signed-in session, puts a change on the list, takes
-it off or sets the spend limit, so an agent cannot excuse its own work.
+Only the person, from a signed-in session, puts a change on the list, takes
+it off or sets the spend limit, so an agent cannot excuse its own work. A
+production deploy or a database restore is never taken off.
 
 ```quint
-pure def canRequireApproval(a: Ask, by: Actor, origin: Channel): bool = by == Owner and origin == Session
+pure def canRequireApproval(a: Ask, by: Actor, origin: Channel, change: Change, required: bool): bool =
+  by == Person and origin == Session and (required or not(alwaysNeeded.contains(change)))
 pure def requireApproval(a: Ask, by: Actor, origin: Channel, change: Change, required: bool): Ask =
   { ...a, needing: if (required) a.needing.union(Set(change)) else a.needing.exclude(Set(change)) }
 pure def canSetSpendLimit(a: Ask, by: Actor, origin: Channel, cents: int): bool =
-  by == Owner and origin == Session and cents >= 0
+  by == Person and origin == Session and cents >= 0
 pure def setSpendLimit(a: Ask, by: Actor, origin: Channel, cents: int): Ask = { ...a, limit: cents }
 
-pure def stepOnlyTheOwnersSettingChangesWhatNeedsApproval(before: Ask, via: str, after: Ask): bool =
+pure def stepOnlyTheUsersSettingChangesWhatNeedsApproval(before: Ask, via: str, after: Ask): bool =
   via == "requireApproval" or via == "setSpendLimit" or (after.limit == before.limit and
     after.needing.subseteq(before.needing) and before.needing.subseteq(after.needing))
 
 pure def sometimesRoutineWorkNeedsApprovalAndDeletionsDoNot(a: Ask): bool =
   a.needing.contains(Routine) and not(a.needing.contains(Deletion)) and a.limit < spendLimit
-pure val eval_witness_sometimesRoutineWorkNeedsApprovalAndDeletionsDoNot = (("setSpendLimit", Owner, Session, 0),
-  ("requireApproval", Owner, Session, Routine, true), ("requireApproval", Owner, Session, Deletion, false))
+pure val eval_witness_sometimesRoutineWorkNeedsApprovalAndDeletionsDoNot = (("setSpendLimit", Person, Session, 0),
+  ("requireApproval", Person, Session, Routine, true), ("requireApproval", Person, Session, Deletion, false))
 ```
 
-### Only the owner presents a passkey, on the approval page of a pending risky approval
+### Only the person presents a passkey, on the approval page of a pending risky approval
 
 The page is opened in a session; a reply cannot present a passkey.
 
 ```quint
 pure def canPresentPasskey(a: Ask, by: Actor, origin: Channel): bool =
-  by == Owner and origin == Session and a.status == Pending and isRisky(a) and not(a.passkey)
+  by == Person and origin == Session and a.status == Pending and isRisky(a) and not(a.passkey)
 pure def presentPasskey(a: Ask, by: Actor, origin: Channel): Ask = { ...a, passkey: true }
 ```
 
-### Only the owner gives or refuses an approval, and gives a risky one only in a session, after the passkey
+### Only the person asked gives or refuses an approval, and gives a risky one only in a session, after the passkey
 
-Refusing is always safe, so a reply is enough to refuse.
+Refusing is always safe, so a reply is enough to refuse. Who may be asked
+follows the organization's roles: a production deploy or a database restore
+is approved by an Owner or an Admin ([PRD, Identity and teams](../product/prd.md#identity-and-teams)).
 
 ```quint
 pure def canApprove(a: Ask, by: Actor, channel: Channel): bool =
-  by == Owner and a.status == Pending and a.kind == Approval and reachedOn(channel, a) and
+  by == Person and a.status == Pending and a.kind == Approval and reachedOn(channel, a) and
   (isRisky(a) implies (channel == Session and a.passkey))
 pure def approve(a: Ask, by: Actor, channel: Channel): Ask = { ...a, status: Approved, answeredOn: channel }
 
 pure def canRefuse(a: Ask, by: Actor, channel: Channel): bool =
-  by == Owner and a.status == Pending and a.kind == Approval and reachedOn(channel, a)
+  by == Person and a.status == Pending and a.kind == Approval and reachedOn(channel, a)
 pure def refuse(a: Ask, by: Actor, channel: Channel): Ask = { ...a, status: Refused, answeredOn: channel }
+```
+
+### The person unpairs a channel from a signed-in session, and a pending request is no longer sent to it or settled from it
+
+A lost phone is unpaired from a session, so a reply from it can no longer
+answer or refuse.
+
+```quint
+pure def canUnpairChannel(a: Ask, by: Actor, origin: Channel, channel: Channel): bool =
+  by == Person and origin == Session and a.paired.contains(channel)
+pure def unpairChannel(a: Ask, by: Actor, origin: Channel, channel: Channel): Ask =
+  { ...a, paired: a.paired.exclude(Set(channel)),
+    delivered: if (a.status == Pending) a.delivered.exclude(Set(channel)) else a.delivered }
+
+pure def sometimesUnpairedWhilePending(a: Ask): bool =
+  a.status == Pending and not(a.paired.contains(Telegram)) and a.answeredOn == NoChannel
+pure val eval_witness_sometimesUnpairedWhilePending = (
+  ("pairChannel", Person, Session, Telegram), ("raiseQuestion", Agent), ("unpairChannel", Person, Session, Telegram))
 ```
 
 ### A risky approval is never given by a text reply
 
-What is risky is what needs approval by default, whatever the owner's
+What is risky is what needs approval by default, whatever the user's
 setting says now. Only an approval is risky, given, refused or expired; only
 a question is answered; and a passkey is presented only for a risky approval.
 
@@ -262,7 +301,7 @@ pure def alwaysALiveApprovalIsUnderADayOld(a: Ask): bool =
 
 pure def sometimesGivenButExpiredUnused(a: Ask): bool = a.status == Expired and a.answeredOn == Session
 pure val eval_witness_sometimesGivenButExpiredUnused = (("raiseApproval", Agent, Deletion, 0),
-  ("presentPasskey", Owner, Session), ("approve", Owner, Session), ("elapse", 24, Owner))
+  ("presentPasskey", Person, Session), ("approve", Person, Session), ("elapse", 24, Person))
 ```
 
 ### Once answered, given, refused or expired, a request is never settled again
@@ -294,7 +333,7 @@ pure def sometimesRiskyActionDone(a: Ask): bool = isRisky(a) and a.spent
 pure def sometimesApprovedByAReply(a: Ask): bool = a.status == Approved and a.answeredOn == Email
 pure def sometimesExpiredUnanswered(a: Ask): bool = a.status == Expired and a.answeredOn == NoChannel
 pure val eval_witness_sometimesRiskyActionDone = (("raiseApproval", Agent, ProductionDeploy, 0),
-  ("presentPasskey", Owner, Session), ("approve", Owner, Session), ("perform", Agent))
+  ("presentPasskey", Person, Session), ("approve", Person, Session), ("perform", Agent))
 pure val eval_witness_sometimesApprovedByAReply = (
-  ("pairChannel", Owner, Session, Email), ("raiseApproval", Agent, Routine, 499), ("approve", Owner, Email))
+  ("pairChannel", Person, Session, Email), ("raiseApproval", Agent, Routine, 499), ("approve", Person, Email))
 ```

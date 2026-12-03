@@ -17,21 +17,26 @@ member. The watched person is an outsider until invited and removed after
 leaving; the counts include them while they are a member, and no count is
 negative. A reviewer comments without an account, so none is counted and
 the watched person is never one. Nobody goes back to being an outsider.
-Whoever acts is known by their role.
+Whoever acts is known by their role; VibeCloud's staff act as Staff and hold
+no seat. The organization is also active, deleted or purged, may be
+suspended, and counts the entries in its record.
 
 ```quint
-type Role = Owner | Admin | Developer | Billing | Reviewer | Outsider | Removed
+type Role = Owner | Admin | Developer | Billing | Reviewer | Outsider | Removed | Staff
 type Permission = DeleteOrganization | ManageMembers | ManageSecrets | ManageDomains | ApproveProduction
-  | Build | Preview | RequestProduction | SeeUsage | ManageCards | SeeInvoices | SetCaps | Comment
+  | Build | Preview | RequestProduction | SeeUsage | ManageCards | SeeInvoices | SetCaps | Comment | ReadRecord
 type Resource = Session | Container | CloudBox
+type Phase = Active | Deleted | Purged
 type Org = {
   owners: int, admins: int, developers: int, billers: int,
-  watched: Role, sessions: int, containers: int, boxes: int
+  watched: Role, sessions: int, containers: int, boxes: int,
+  phase: Phase, daysDeleted: int, finalInvoice: bool, suspended: bool, recorded: int
 }
 
 pure val initial: Org = {
   owners: 1, admins: 0, developers: 0, billers: 0,
-  watched: Outsider, sessions: 0, containers: 0, boxes: 0
+  watched: Outsider, sessions: 0, containers: 0, boxes: 0,
+  phase: Active, daysDeleted: 0, finalInvoice: false, suspended: false, recorded: 0
 }
 
 pure def seated(role: Role): bool =
@@ -54,16 +59,17 @@ pure def stepNobodyBecomesAnOutsider(before: Org, after: Org): bool =
 ### Each role may do what its row of the permission table says, and nothing else
 
 An Owner may do everything, and only an Owner deletes the organization. A
-Reviewer only comments. Someone who is not in the table may do nothing. Read
-this way an Admin approves production but does not build, preview or ask for
-it, and no member but an Owner comments as a reviewer does.
+Reviewer only comments. Someone who is not in the table, a removed member or
+staff included, may do nothing. Read this way an Admin approves production
+but does not build, preview or ask for it, and no member but an Owner
+comments as a reviewer does.
 
 ```quint
 pure def may(role: Role, permission: Permission): bool =
   if (role == Owner) true
   else if (role == Admin)
     permission == ManageMembers or permission == ManageSecrets or
-    permission == ManageDomains or permission == ApproveProduction
+    permission == ManageDomains or permission == ApproveProduction or permission == ReadRecord
   else if (role == Developer)
     permission == Build or permission == Preview or permission == RequestProduction
   else if (role == Billing)
@@ -78,7 +84,7 @@ pure def lawOnlyAnOwnerDeletesTheOrganization(role: Role): bool =
 
 pure def lawReviewerOnlyComments(permission: Permission): bool =
   (may(Reviewer, permission) iff (permission == Comment)) and
-  not(may(Outsider, permission)) and not(may(Removed, permission))
+  not(may(Outsider, permission)) and not(may(Removed, permission)) and not(may(Staff, permission))
 ```
 
 ### Running the team, building and paying are separate powers
@@ -113,8 +119,11 @@ pure def lawOnlyOwnersAppointOwners(actor: Role, role: Role): bool =
 
 Whoever acts must hold their own role in this organization. Another person
 is admitted, or the watched person is invited, also back after removal.
+Nobody joins a deleted organization.
 
 ```quint
+pure def entitled(by: Role, role: Role, o: Org): bool = appoints(by, role) and headcount(by, o) > 0
+
 pure def adjust(role: Role, change: int, o: Org): Org =
   if (role == Owner) { ...o, owners: o.owners + change }
   else if (role == Admin) { ...o, admins: o.admins + change }
@@ -123,28 +132,34 @@ pure def adjust(role: Role, change: int, o: Org): Org =
   else o
 
 pure def canAdmit(o: Org, role: Role, by: Role): bool =
-  seated(role) and appoints(by, role) and headcount(by, o) > 0
-pure def admit(o: Org, role: Role, by: Role): Org = adjust(role, 1, o)
+  o.phase == Active and seated(role) and entitled(by, role, o)
+pure def admit(o: Org, role: Role, by: Role): Org =
+  val joined = adjust(role, 1, o)
+  { ...joined, recorded: o.recorded + 1 }
 
 pure def canInvite(o: Org, role: Role, by: Role): bool =
-  not(seated(o.watched)) and seated(role) and appoints(by, role) and headcount(by, o) > 0
+  o.phase == Active and not(seated(o.watched)) and seated(role) and entitled(by, role, o)
 pure def invite(o: Org, role: Role, by: Role): Org =
   val joined = adjust(role, 1, o)
-  { ...joined, watched: role }
+  { ...joined, watched: role, recorded: o.recorded + 1 }
 ```
 
 ### A member's role can be changed by someone who may give the new role and take the old one
+
+Not in a deleted organization. A member moved to a role that does not build
+loses what was running for them.
 
 ```quint
 pure def soleOwner(o: Org): bool = o.watched == Owner and o.owners == 1
 
 pure def canChangeRole(o: Org, role: Role, by: Role): bool =
-  seated(o.watched) and seated(role) and role != o.watched and not(soleOwner(o)) and
-  appoints(by, role) and appoints(by, o.watched) and headcount(by, o) > 0
+  o.phase == Active and seated(o.watched) and seated(role) and role != o.watched and not(soleOwner(o)) and
+  entitled(by, role, o) and entitled(by, o.watched, o)
 pure def changeRole(o: Org, role: Role, by: Role): Org =
   val vacated = adjust(o.watched, -1, o)
   val filled = adjust(role, 1, vacated)
-  { ...filled, watched: role }
+  if (builds(role)) { ...filled, watched: role, recorded: o.recorded + 1 }
+  else { ...filled, watched: role, recorded: o.recorded + 1, sessions: 0, containers: 0, boxes: 0 }
 ```
 
 ### An organization always has an owner: the last one cannot leave or be demoted
@@ -154,6 +169,23 @@ pure def alwaysHasAnOwner(o: Org): bool = o.owners >= 1
 
 pure def stepLastOwnerStays(before: Org, after: Org): bool =
   soleOwner(before) implies after.watched == Owner
+```
+
+### Every change of who is a member or what role they hold is recorded, and only an Owner or an Admin reads the record
+
+Staff suspending or reinstating the organization is recorded too. Nothing
+else adds to the record and nothing takes from it. The record is kept 12
+months.
+
+```quint
+pure def recordedEvent(via: str): bool =
+  via == "admit" or via == "invite" or via == "changeRole" or via == "remove" or
+  via == "leave" or via == "dismiss" or via == "suspend" or via == "reinstate"
+
+pure def stepEveryMembershipChangeIsRecorded(before: Org, via: str, after: Org): bool =
+  if (recordedEvent(via)) after.recorded == before.recorded + 1 else after.recorded == before.recorded
+
+pure def lawOnlyOwnersAndAdminsReadTheRecord(role: Role): bool = may(role, ReadRecord) iff runsTheTeam(role)
 ```
 
 ### A team can have someone in every role
@@ -171,16 +203,19 @@ pure val eval_witness_sometimesEveryRoleFilled =
 > for them at once, so that nobody keeps access through a session or a box
 > left behind.
 
-### Only a member has sessions, containers and cloud boxes
+### Only an Owner, an Admin or a Developer has sessions, containers and cloud boxes
 
-Any member may have them, whatever their role: the permission table does not
-decide what runs for a person.
+These are the builders the plan charges for; a Billing member runs nothing.
+Nothing starts in an organization that is deleted or suspended.
 
 ```quint
+pure def builds(role: Role): bool = role == Owner or role == Admin or role == Developer
+
 pure def running(resource: Resource, o: Org): int =
   if (resource == Session) o.sessions else if (resource == Container) o.containers else o.boxes
 
-pure def canStart(o: Org, resource: Resource): bool = seated(o.watched)
+pure def canStart(o: Org, resource: Resource): bool =
+  builds(o.watched) and o.phase == Active and not(o.suspended)
 pure def start(o: Org, resource: Resource): Org =
   if (resource == Session) { ...o, sessions: o.sessions + 1 }
   else if (resource == Container) { ...o, containers: o.containers + 1 }
@@ -192,32 +227,35 @@ pure def stop(o: Org, resource: Resource): Org =
   else if (resource == Container) { ...o, containers: o.containers - 1 }
   else { ...o, boxes: o.boxes - 1 }
 
-pure def alwaysOnlyMembersRunAnything(o: Org): bool =
+pure def alwaysOnlyBuildersRunAnything(o: Org): bool =
   o.sessions >= 0 and o.containers >= 0 and o.boxes >= 0 and
-  (not(seated(o.watched)) implies (o.sessions == 0 and o.containers == 0 and o.boxes == 0))
+  (not(builds(o.watched)) implies (o.sessions == 0 and o.containers == 0 and o.boxes == 0))
 ```
 
 ### Only an Owner or an Admin removes a member, only an Owner removes an Owner, and anyone but the last owner may leave
 
-Another member is dismissed, or the watched one is removed or leaves.
+Another member is dismissed, or the watched one is removed or leaves. Not in
+a deleted organization.
 
 ```quint
 pure def cleared(role: Role, o: Org): Org =
   val vacated = adjust(role, -1, o)
-  { ...vacated, watched: Removed, sessions: 0, containers: 0, boxes: 0 }
+  { ...vacated, watched: Removed, sessions: 0, containers: 0, boxes: 0, recorded: o.recorded + 1 }
 
 pure def canRemove(o: Org, by: Role): bool =
-  seated(o.watched) and not(soleOwner(o)) and appoints(by, o.watched) and headcount(by, o) > 0
+  o.phase == Active and seated(o.watched) and not(soleOwner(o)) and entitled(by, o.watched, o)
 pure def remove(o: Org, by: Role): Org = cleared(o.watched, o)
 
-pure def canLeave(o: Org): bool = seated(o.watched) and not(soleOwner(o))
+pure def canLeave(o: Org): bool = o.phase == Active and seated(o.watched) and not(soleOwner(o))
 pure def leave(o: Org): Org = cleared(o.watched, o)
 
 pure def others(role: Role, o: Org): int = headcount(role, o) - (if (o.watched == role) 1 else 0)
 
 pure def canDismiss(o: Org, role: Role, by: Role): bool =
-  others(role, o) > 0 and (role != Owner or o.owners > 1) and appoints(by, role) and headcount(by, o) > 0
-pure def dismiss(o: Org, role: Role, by: Role): Org = adjust(role, -1, o)
+  o.phase == Active and others(role, o) > 0 and (role != Owner or o.owners > 1) and entitled(by, role, o)
+pure def dismiss(o: Org, role: Role, by: Role): Org =
+  val vacated = adjust(role, -1, o)
+  { ...vacated, recorded: o.recorded + 1 }
 ```
 
 ### Removing a member ends their sessions, containers and cloud boxes at once
@@ -228,23 +266,85 @@ pure def stepRemovalEndsEverything(before: Org, after: Org): bool =
     (after.watched == Removed and after.sessions == 0 and after.containers == 0 and after.boxes == 0)
 ```
 
-### Nothing starts for someone who is not a member
+### A member can be removed
 
 ```quint
-pure def stepNothingStartsForANonMember(before: Org, after: Org): bool =
-  not(seated(before.watched)) implies (after.sessions == 0 and after.containers == 0 and after.boxes == 0)
+pure def sometimesRemoved(o: Org): bool = o.watched == Removed
 ```
 
-### A removed member may do nothing and appoint nobody
+## Story: Close the organization
+
+> As an owner, I want deleting the organization to stop everything at once
+> and keep the data 30 days, so that I can change my mind and get one last
+> bill.
+
+### Only an Owner deletes the organization; deleting stops everything it runs, its data is kept 30 days and can be restored in that time, and then it is purged and a final invoice is sent
+
+An Owner restores it. A deleted or purged organization runs nothing, and a
+purged one stays purged.
 
 ```quint
-pure def lawRemovedMayDoNothing(permission: Permission, role: Role): bool =
-  not(may(Removed, permission)) and not(appoints(Removed, role))
+pure val retentionDays = 30
+pure val daysValues = Set(1, 10, 30)
+
+pure def canCloseOrganization(o: Org, by: Role): bool =
+  may(by, DeleteOrganization) and headcount(by, o) > 0 and o.phase == Active
+pure def closeOrganization(o: Org, by: Role): Org =
+  { ...o, phase: Deleted, daysDeleted: 0, sessions: 0, containers: 0, boxes: 0 }
+
+pure def canElapse(o: Org, days: int): bool = o.phase == Deleted and days > 0
+pure def elapse(o: Org, days: int): Org = { ...o, daysDeleted: o.daysDeleted + days }
+
+pure def canRestore(o: Org, by: Role): bool =
+  may(by, DeleteOrganization) and headcount(by, o) > 0 and o.phase == Deleted and o.daysDeleted < retentionDays
+pure def restore(o: Org, by: Role): Org = { ...o, phase: Active }
+
+pure def canPurge(o: Org): bool = o.phase == Deleted and o.daysDeleted >= retentionDays
+pure def purge(o: Org): Org = { ...o, phase: Purged, finalInvoice: true }
+
+pure def alwaysAClosedOrganizationRunsNothing(o: Org): bool =
+  o.daysDeleted >= 0 and (o.finalInvoice iff o.phase == Purged) and
+  (o.phase != Active implies (o.sessions == 0 and o.containers == 0 and o.boxes == 0))
+
+pure def stepDataIsKeptThirtyDays(before: Org, after: Org): bool =
+  (before.phase == Purged implies after.phase == Purged) and
+  ((before.phase == Deleted and after.phase == Active) implies before.daysDeleted < retentionDays) and
+  ((before.phase != Purged and after.phase == Purged) implies
+    (before.phase == Deleted and before.daysDeleted >= retentionDays))
 ```
 
-### A member can be removed, leaving nothing running behind
+### An organization can be purged after 30 days
 
 ```quint
-pure def sometimesRemoved(o: Org): bool =
-  o.watched == Removed and o.sessions == 0 and o.containers == 0 and o.boxes == 0
+pure def sometimesPurged(o: Org): bool = o.phase == Purged
+
+pure val eval_witness_sometimesPurged =
+  (("closeOrganization", Owner), ("elapse", 30, Owner), ("purge", Owner))
+```
+
+## Story: Suspend an organization
+
+> As staff, I want to suspend an organization that abuses the service, so
+> that nothing new starts for it until I reinstate it.
+
+### Only staff suspend or reinstate an organization, and while it is suspended nothing new starts for any member
+
+```quint
+pure def canSuspend(o: Org, by: Role): bool = by == Staff and not(o.suspended)
+pure def suspend(o: Org, by: Role): Org = { ...o, suspended: true, recorded: o.recorded + 1 }
+
+pure def canReinstate(o: Org, by: Role): bool = by == Staff and o.suspended
+pure def reinstate(o: Org, by: Role): Org = { ...o, suspended: false, recorded: o.recorded + 1 }
+
+pure def stepNothingStartsWhileSuspended(before: Org, after: Org): bool =
+  before.suspended implies
+    (after.sessions <= before.sessions and after.containers <= before.containers and after.boxes <= before.boxes)
+```
+
+### An organization can be suspended
+
+```quint
+pure def sometimesSuspended(o: Org): bool = o.suspended
+
+pure val eval_witness_sometimesSuspended = ("suspend", Staff)
 ```
