@@ -7,7 +7,10 @@ limit hits are the person's, the same in each of their projects; only the
 choice among the person's accounts of one vendor, which of them new work uses,
 is the project's. Two vendors stand for all of them, and the person
 may hold a second account with the first; one key stands for their keys. Usage
-is a percent of a window; key spend is in cents. Why: [PRD, Agents and subscriptions](../product/prd.md#agents-and-subscriptions).
+is a percent of a window; key spend is in cents. The person's agent logins are
+the logins in their cloud box, which VibeCloud deletes when they delete their
+account, leave or are removed; a login on their computer stays theirs, and then
+VibeCloud only forgets the pairing, which this record does not cover. Why: [PRD, Agents and subscriptions](../product/prd.md#agents-and-subscriptions).
 
 ## Story: Bring my own subscriptions
 
@@ -20,8 +23,8 @@ I paired), your cloud box, and, for the key, your API key or pay as you go; a
 key's cap is shown as its monthly limit. Each key, my own API key or pay as you
 go, has a monthly limit of its own, and pay as you go is offered only for a
 vendor that confirmed it in writing. Pairing a computer is the your-computer
-path: the computer shows a device code, and I confirm it on the same VibeCloud
-page that confirms an agent's sign-in.
+path: the computer shows a device code, good for 15 minutes, and I confirm it
+on the same VibeCloud page that confirms an agent's sign-in.
 
 ### New work runs on my computer, in my cloud box or by a key, or it waits
 
@@ -101,9 +104,9 @@ pure def alwaysHarnessRunsWhereTheLoginIs(w: Work): bool =
 
 ### The login goes when I sign out or when its box is deleted, and new work moves to my other vendor or the key
 
-VibeCloud deletes a box's login with the box, or when the member leaves; a
-login on my computer is mine alone to remove. A teammate cannot remove either,
-and nobody removes one under a running turn. Each account's login ends on its
+VibeCloud deletes a box's login with the box, or when I leave, am removed or
+delete my account; a login on my computer is mine alone to remove. A teammate
+cannot remove either, and nobody removes one under a running turn. Each account's login ends on its
 own, my second account's too, and any question about my second account goes
 when either of that vendor's logins ends. Work on another account is not
 touched; work on this one moves to the other vendor if I am signed in with it,
@@ -297,12 +300,12 @@ pure def resetWindow(w: Work, by: Actor, account: Account): Work =
 > never to another of my accounts without asking me, so that I keep working
 > and stay inside each vendor's terms.
 
-My order is one list of my accounts and keys, the same in every project, which
-only I rearrange; a key may sit above a subscription. At a limit, new work goes
-to the first entry in the list that has room, that I am signed in to, and whose
-computer is awake; an asleep computer is skipped like a full window, and sleep
-is outside this record. Of two subscriptions of one vendor, the lower in the
-list is my second account: work moves to it only after I say yes, and VibeCloud
+My order is one list of my accounts and keys, which only I rearrange; a key may
+sit above a subscription. At a limit, new work goes to the first entry in the
+list that has room, that I am signed in to, and whose computer is awake; a
+computer with no heartbeat for 2 minutes is asleep and is skipped like a full
+window, and sleep is outside this record. Of two subscriptions of one vendor,
+the lower in the list is my second account: work moves to it only after I say yes, and VibeCloud
 never moves work from it up to the higher while it is signed in. Each key, my
 own API key or pay as you go, spends up to its own monthly limit. In the rules
 below the key stands for the first key in the list that has room, its kind says

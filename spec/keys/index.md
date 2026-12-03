@@ -6,11 +6,13 @@ whole cents and time is whole days. Why: [PRD, Deal keys](../product/prd.md#deal
 
 ## Story: Redeem a key
 
-> As a builder with a deal key, I want to redeem it and see exactly what it
-> takes off, so that I know what I will pay before I use anything.
+> As the Owner or Billing member of an organization with a deal key, I want
+> to redeem it and see exactly what it takes off, so that I know what we will
+> pay before we use anything.
 
-On screen, redeeming is **Apply**, behind a "Have a deal key?" link, and a
-free-usage key is shown as Free usage.
+On screen, redeeming is **Apply**, behind a "Have a deal key?" link at
+sign-up and in Billing, and a free-usage key is shown as Free usage. It is a
+person's step: an agent never applies a key.
 
 ### A key is a percent key or a free-usage key, with a state, uses left and days left to its end date
 
@@ -133,22 +135,23 @@ pure def giveUp(d: Deal, by: I::Role): Deal = { ...d, held: false, holdsOther: f
 pure def alwaysOneKeyAtATime(d: Deal): bool = not(d.held and d.holdsOther)
 ```
 
-### Only an Owner, an Admin or a Billing member applies a key or gives one up
+### Only an Owner or a Billing member applies a key or gives one up
 
-Applying a key, taking another and giving one up need ManageCards, as
-everything on Billing does: a Developer, a Reviewer and staff do none of them.
+Applying a key, taking another and giving one up need ManageCards, as every
+step that moves money does: an Admin, a Developer, a Reviewer and staff do
+none of them.
 
 ```quint
-pure def lawOnlyOwnersAdminsAndBillingMembersApplyKeys(d: Deal, by: I::Role): bool =
+pure def lawOnlyOwnersAndBillingMembersApplyKeys(d: Deal, by: I::Role): bool =
   (canRedeem(d, by) or canTakeOther(d, by) or canGiveUp(d, by)) implies
-    (by == I::Owner or by == I::Admin or by == I::Billing)
+    (by == I::Owner or by == I::Billing)
 ```
 
 ### Applying a key is recorded once
 
-Each time the organization applies this key, one entry is added to Team ›
-Activity under Keys, saying who, when, from which channel and what the key
-takes off
+Each time the organization applies this key, one entry, a deal key applied,
+is added to Team › Activity under Money, saying who, when, whether at sign-up
+or in Billing, and what the key takes off
 ([Identity](../identity/index.md#every-change-of-who-is-a-member-and-every-staff-action-is-recorded-once-and-only-an-owner-or-an-admin-reads-the-record)).
 Applying another key is that key's entry. Nothing else done with this key
 adds an entry, and nothing takes one away.

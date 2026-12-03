@@ -346,16 +346,39 @@ it restored, a secret change under Secrets with its name
 and environment, never its value
 ([Identity](../identity/index.md#every-change-of-who-is-a-member-and-every-staff-action-is-recorded-once-and-only-an-owner-or-an-admin-reads-the-record)).
 The approval that let a deploy or a secret change through is its own entry,
-written by Approvals. Nothing else here adds an entry, and nothing takes
-one away.
+written by Approvals.
 
 ```quint
-pure def recordedHere(via: str): bool =
+pure def deployOrSecretChange(via: str): bool =
   via == "promote" or via == "failPromote" or via == "rollBack" or via == "setPreviewSecret" or
   via == "setProductionSecret"
 
 pure def stepDeploysRollbacksAndSecretsAreRecorded(before: App, via: str, after: App): bool =
-  after.recorded == before.recorded + (if (recordedHere(via)) 1 else 0)
+  deployOrSecretChange(via) implies after.recorded == before.recorded + 1
+```
+
+### Every database restore and every custom domain added is recorded once
+
+Each adds one entry to Team › Activity, saying who, when and from which
+channel: a restore when the copy replaces production's database, with the
+point it went back to, and a domain when it is added, with its name. Making
+a copy changes nothing in production and is not recorded. The approval that
+let a restore through is its own entry, written by Approvals.
+
+```quint
+pure def restoreOrDomain(via: str): bool = via == "swapIn" or via == "addDomain"
+
+pure def stepRestoresAndDomainsAreRecorded(before: App, via: str, after: App): bool =
+  restoreOrDomain(via) implies after.recorded == before.recorded + 1
+```
+
+### Nothing else in hosting adds an entry to the record, and nothing takes one away
+
+```quint
+pure def recordedHere(via: str): bool = deployOrSecretChange(via) or restoreOrDomain(via)
+
+pure def stepOnlyRecordedChangesAddAnEntry(before: App, via: str, after: App): bool =
+  not(recordedHere(via)) implies after.recorded == before.recorded
 ```
 
 ### Production can run an approved version while a newer push is still unchecked
@@ -444,8 +467,10 @@ pure def stepRestorePointBeforeEveryChange(before: App, via: str, after: App): b
 ### The production database is restored into a copy, to a point taken in the last 30 days, and replaces production's database only with an Owner's or an Admin's approval
 
 The 30 days are the same for every engine, SQLite or Postgres. An Owner or
-an Admin restores the copy, and an Owner or an Admin swaps it in. Nothing
-else takes the database back.
+an Admin restores the copy, and an Owner or an Admin swaps it in; a
+Developer, a Billing member or a Reviewer can do neither, nor ask for it.
+Nothing else takes the database back. The swap is recorded
+([below](#every-database-restore-and-every-custom-domain-added-is-recorded-once)).
 
 ```quint
 pure val restoreDays = 30
@@ -456,7 +481,7 @@ pure def canRestoreToCopy(a: App, point: int, by: Role): bool =
 pure def restoreToCopy(a: App, point: int, by: Role): App = { ...a, copy: point }
 
 pure def canSwapIn(a: App, by: Role): bool = mayApprove(by) and a.copy >= 0
-pure def swapIn(a: App, by: Role): App = { ...a, database: a.copy, copy: -1 }
+pure def swapIn(a: App, by: Role): App = { ...a, database: a.copy, copy: -1, recorded: a.recorded + 1 }
 
 pure def stepOnlyASwapTakesTheDatabaseBack(before: App, via: str, after: App): bool =
   after.database < before.database implies (via == "swapIn" and after.database == before.copy)
@@ -652,7 +677,8 @@ pure val eval_witness_sometimesSecretsDiffer = (
 ```quint
 pure def canAddDomain(a: App, hostname: str, by: Role): bool =
   mayApprove(by) and a.domain == NoDomain and hostname != "" and a.fees.contains(DomainFee)
-pure def addDomain(a: App, hostname: str, by: Role): App = { ...a, domain: AwaitingRecord, hostname: hostname }
+pure def addDomain(a: App, hostname: str, by: Role): App =
+  { ...a, domain: AwaitingRecord, hostname: hostname, recorded: a.recorded + 1 }
 
 pure def canSeeRecord(a: App): bool = a.domain == AwaitingRecord
 pure def seeRecord(a: App): App = { ...a, domain: Serving }

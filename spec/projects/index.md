@@ -19,15 +19,15 @@ the first message.
 
 ### A project is absent, provisioning, active, deleted or purged
 
-A builder is a member whose role may Build in identity's table: an Owner, or
-an Admin or Developer, who is a Builder here. A Member is any other seated
-member, such as Billing, who may clone but not build. A project also knows
+A builder is a member whose role may Build in identity's table: an Owner, an
+Admin or a Developer. A Member is any other seated member, such as Billing,
+who may clone but not build. A project also knows
 whether it was made from a prompt, whether its PRD holds that prompt, and how
 many stories its first thread wrote there.
 
 ```quint
 type Phase = Absent | Provisioning | Active | Deleted | Purged
-type Actor = Owner | Builder | Member | Outsider | Sweeper
+type Actor = Owner | Admin | Developer | Member | Outsider | Sweeper
 type Origin = Named | Prompted | Imported
 type Export = { repository: bool, data: bool, deployFile: bool, made: bool }
 type Project = { phase: Phase, provisioned: int, running: int, mirrored: bool, deployed: bool, serving: bool, daysDeleted: int, exported: Export, keptPrompt: bool, fromPrompt: bool, prdHoldsPrompt: bool, prdStories: int }
@@ -38,7 +38,7 @@ pure val initial: Project = {
   fromPrompt: false, prdHoldsPrompt: false, prdStories: 0
 }
 
-pure def builds(by: Actor): bool = by == Owner or by == Builder
+pure def builds(by: Actor): bool = by == Owner or by == Admin or by == Developer
 ```
 
 ### A prompt typed before sign-up is kept, and the person's first project can be made from it with nothing else asked
@@ -50,8 +50,8 @@ pure def keepPrompt(p: Project, by: Actor): Project = { ...p, keptPrompt: true }
 pure def sometimesMadeFromKeptPrompt(p: Project): bool = p.phase == Active and p.keptPrompt
 
 pure val eval_witness_sometimesMadeFromKeptPrompt =
-  (("keepPrompt", Outsider), ("create", Prompted, Builder),
-   ("provision", Builder), ("provision", Builder), ("provision", Builder), ("provision", Builder))
+  (("keepPrompt", Outsider), ("create", Prompted, Developer),
+   ("provision", Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer))
 ```
 
 ### A builder creates a project from a name, a prompt or an existing repository, and nothing else is asked
@@ -141,8 +141,8 @@ pure def stepFirstThreadWritesThePrd(before: Project, after: Project): bool =
 pure def sometimesPrdFromThePrompt(p: Project): bool = p.prdHoldsPrompt and p.running > 0
 
 pure val eval_witness_sometimesPrdFromThePrompt =
-  (("create", Prompted, Builder), ("provision", Builder), ("provision", Builder), ("provision", Builder),
-   ("provision", Builder), ("startWork", Builder))
+  (("create", Prompted, Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer),
+   ("provision", Developer), ("startWork", Developer))
 ```
 
 ### Only an active project that a builder has deployed serves its site
@@ -162,13 +162,14 @@ pure def sometimesAtWork(p: Project): bool = p.phase == Active and p.running > 0
 
 ## Story: Keep my work mine
 
-> As a builder, I want to clone, mirror, export and delete my project
-> whenever I choose, so that nothing I make is locked inside VibeCloud.
+> As a builder, I want to clone, mirror and export my project whenever I
+> choose, and an Owner or Admin to delete it when we are done with it, so
+> that nothing I make is locked inside VibeCloud.
 
 On screen, cloning, the mirror and the export are in the project's settings
 under Code, where the mirror is labeled "Sync to GitHub", and deleting is
-under Delete. A deleted project is restored from the deleted projects listed
-on the projects page.
+under Delete, which only an Owner or Admin sees. A deleted project is
+restored from the deleted projects listed on the projects page.
 
 ### A member can clone the repository from the moment it is set up until the project is purged
 
@@ -223,15 +224,15 @@ pure def alwaysExportWhole(p: Project): bool =
   p.exported.made implies (p.exported.repository and p.exported.data and p.exported.deployFile)
 ```
 
-### A builder deletes an active project, which stops everything it runs at once and keeps its repository, its data and its mirror setting
+### An Owner or Admin deletes an active project, which stops everything it runs at once and keeps its repository, its data and its mirror setting
 
-An Admin or Developer deletes as an Owner does, and no Owner or Admin
-approves it for them. It is the builder's own passkey step when deletions are
-on their approval list, as they are by default
+A Developer cannot delete a project. Deleting is the Owner's or Admin's own
+passkey step when deletions are on their approval list, as they are by
+default, and nobody else approves it for them
 ([Approvals](../approvals/index.md#a-persons-own-risky-action-on-the-approval-list-goes-ahead-only-after-their-passkey-in-a-session)).
 
 ```quint
-pure def canRemove(p: Project, by: Actor): bool = builds(by) and p.phase == Active
+pure def canRemove(p: Project, by: Actor): bool = (by == Owner or by == Admin) and p.phase == Active
 pure def remove(p: Project, by: Actor): Project = { ...p, phase: Deleted, running: 0, serving: false, daysDeleted: 0 }
 
 pure def stepDeletingStopsEverything(before: Project, after: Project): bool =
@@ -319,10 +320,10 @@ pure def sometimesRestored(p: Project): bool = p.phase == Active and p.daysDelet
 pure def sometimesPurged(p: Project): bool = p.phase == Purged and p.exported.made
 
 pure val eval_witness_sometimesRestored =
-  (("create", Prompted, Builder), ("provision", Builder), ("provision", Builder), ("provision", Builder), ("provision", Builder),
-   ("startMirror", Builder), ("remove", Builder), ("elapse", 10, Builder), ("restore", Builder))
+  (("create", Prompted, Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer),
+   ("startMirror", Developer), ("remove", Admin), ("elapse", 10, Developer), ("restore", Developer))
 
 pure val eval_witness_sometimesPurged =
-  (("create", Named, Builder), ("provision", Builder), ("provision", Builder), ("provision", Builder), ("provision", Builder),
-   ("exportProject", Builder), ("remove", Builder), ("elapse", 30, Sweeper), ("purge", Sweeper))
+  (("create", Named, Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer),
+   ("exportProject", Developer), ("remove", Admin), ("elapse", 30, Sweeper), ("purge", Sweeper))
 ```

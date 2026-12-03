@@ -3,8 +3,9 @@
 One request that waits on a person: a question an agent or VibeCloud asks,
 or an approval for one change, which an agent raises or a member asks for. A person's own
 risky action is an approval too, raised and given in one passkey step. It
-reaches the person on the channels they paired, keeps to their quiet hours,
-and, when the change is risky, is given only with a passkey. Production
+is sent to everyone who may settle it, on the channels each paired and within
+each one's quiet hours; the first answer settles it for all. When the change
+is risky, it is given only with a passkey. Production
 deploys and database restores always need approval; what is urgent and what
 else needs approval are the user's settings.
 Times are whole hours. Why: [PRD, Messaging and approvals](../product/prd.md#messaging-and-approvals).
@@ -116,7 +117,8 @@ pure val eval_witness_sometimesVibeCloudAsks = (("pairChannel", Person, Session,
 A member asks for a change they may not make themselves: a production deploy
 or a database restore, as a Developer asks for production on Ship; a store
 submission, as a member who may build asks to submit a build; or a higher
-cap, as a Developer on a thread paused at the cap asks an owner to raise it.
+cap, as a Developer on a thread paused at the cap asks an Owner or a Billing
+member to raise it.
 A member raises no question.
 
 ```quint
@@ -280,10 +282,16 @@ pure def presentPasskey(a: Ask, by: Actor, origin: Channel): Ask = { ...a, passk
 ### Only the person asked gives or declines an approval, and gives a risky one only in a session, after the passkey
 
 Declining is always safe, so a reply is enough to decline; in the model,
-declining is `refuse` and a declined request is `Refused`. Who may be asked
-follows the organization's roles: a production deploy or a database restore
-is approved by an Owner or an Admin, and a higher cap by a member who may set
-caps ([PRD, Identity and teams](../product/prd.md#identity-and-teams)).
+declining is `refuse` and a declined request is `Refused`. Who is asked
+follows the organization's roles
+([PRD, Identity and teams](../product/prd.md#identity-and-teams)): a higher
+cap goes to the Owners and Billing members, who may set caps, and every other
+approval, a production deploy and a database restore among them, to the
+Owners and Admins. A question from an agent goes to the person who started
+its thread. A request is sent to every person it goes to, each on their own
+channels and within their own quiet hours, and the bell and Waiting on you
+show a person only what they may settle. What an agent must ask follows the
+Ask me first list and spend limit of the person who started its thread.
 Giving or declining adds one entry to the record.
 
 ```quint
@@ -301,11 +309,11 @@ pure def refuse(a: Ask, by: Actor, channel: Channel): Ask =
 
 ### A person's own risky action on the approval list goes ahead only after their passkey, in a session
 
-Deleting a project, an organization or their account, deploying to
-production, adding more than $5 of funds or raising a cap by more than $5,
-when the user's setting lists it,
-is one approval raised by the person and given by their passkey in the same
-step, and its action is done at once. An Owner's or Admin's own production
+An Owner's or Admin's deletion of a project, an Owner's deletion of the
+organization, deleting one's own account, deploying to production, adding
+more than $5 of funds or raising a cap by more than $5, when the user's
+setting lists it, is one approval raised by the person and given by their
+passkey in the same step, and its action is done at once. An Owner's or Admin's own production
 deploy is such a step: its approval is recorded once in Team › Activity as
 approved by self; a Developer asks for production instead. The passkey dialog offers Cancel:
 cancelling raises nothing, declines nothing and leaves no record.
@@ -331,16 +339,17 @@ pure val eval_witness_sometimesOwnDeployApprovedBySelf = (
 The entry says who, when and from which channel, and Owners and Admins read
 it in Team › Activity, under Approvals
 ([Identity](../identity/index.md#every-change-of-who-is-a-member-and-every-staff-action-is-recorded-once-and-only-an-owner-or-an-admin-reads-the-record)).
-A question, a request still pending, an approval that expired unanswered and
-a cancelled passkey dialog add none, and doing the approved action adds no
-second approval entry. The action itself is recorded by the spec that does
+An approval that expires unanswered is recorded once too, as expired. A
+question, a request still pending and a cancelled passkey dialog add none,
+and neither doing the approved action nor a given approval expiring unused
+adds a second approval entry. The action itself is recorded by the spec that does
 it: a deploy or a secret change by
 [Hosting](../hosting/index.md#every-production-deploy-rollback-and-secret-change-is-recorded-once),
 an account deletion by Identity.
 
 ```quint
 pure def alwaysEachSettledApprovalIsRecordedOnce(a: Ask): bool =
-  a.recorded == (if (a.kind == Approval and a.answeredOn != NoChannel) 1 else 0)
+  a.recorded == (if (a.kind == Approval and (a.answeredOn != NoChannel or a.status == Expired)) 1 else 0)
 ```
 
 ### The person unpairs a channel from a signed-in session, and a pending request is no longer sent to it or settled from it
@@ -383,6 +392,7 @@ pure def alwaysEachKindIsSettledItsOwnWay(a: Ask): bool =
 
 The day runs from the moment the approval is raised and does not stop when
 it is given: a given approval that is not used within the day expires too.
+An approval that expires unanswered adds one entry to the record.
 
 ```quint
 pure val expiry = 24
@@ -393,7 +403,9 @@ pure def canElapse(a: Ask, hours: int): bool =
   hours > 0 and a.kind == Approval and (a.status == Pending or (a.status == Approved and not(a.spent)))
 pure def elapse(a: Ask, hours: int): Ask =
   val total = atMost(a.waited + hours, expiry)
-  if (total >= expiry) { ...a, waited: total, status: Expired } else { ...a, waited: total }
+  if (total < expiry) { ...a, waited: total }
+  else if (a.status == Pending) { ...a, waited: total, status: Expired, recorded: a.recorded + 1 }
+  else { ...a, waited: total, status: Expired }
 
 pure def alwaysALiveApprovalIsUnderADayOld(a: Ask): bool =
   0 <= a.waited and a.waited <= expiry and (a.status == Expired implies a.waited >= expiry) and
@@ -406,7 +418,9 @@ pure val eval_witness_sometimesGivenButExpiredUnused = (("raiseApproval", Agent,
 
 ### Once answered, given, declined or expired, a request is never settled again
 
-The one move left is that a given approval not yet used can expire.
+The first answer settles a request for everyone it was sent to, and the
+others then see it as "Settled by" the person who answered. The one move left
+is that a given approval not yet used can expire.
 
 ```quint
 pure def stepSettledStaysSettled(before: Ask, after: Ask): bool =

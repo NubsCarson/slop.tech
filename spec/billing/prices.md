@@ -1,8 +1,8 @@
 # Prices
 
-The arithmetic of a bill, used by the wallet in [billing](./index.md): when a
-meter reads what was used, what a reading costs, how its line splits, and
-which alert a spend has reached.
+The arithmetic of a bill, used by the wallet in [billing](./index.md): how a
+meter turns what was used into a day's line, what a line costs, how it
+splits, and which alert a spend has reached.
 Money is whole cents. Why: [PRD, Pricing](../product/prd.md#pricing).
 
 ## Arithmetic of a bill
@@ -31,55 +31,50 @@ pure def lawPriceIsCostPlusTwentyPercent(cost: int, meter: Meter): bool =
      paid * 100 <= cost * (100 + markupPercent) and paid * 100 > cost * (100 + markupPercent) - 100)
 ```
 
-### A meter reads its cost every hour in steps of 5 cents, so each reading's markup is exactly 20%
+### A meter's line for a day is what it accrued, rounded down to whole cents, with the fraction carried to its next day
 
-A meter adds up what the provider charges as it is used, in millionths of a
-cent: a 4 vCPU machine at $0.036 an hour adds 1,000 a second. Once an hour
-it reads what it has added up in whole steps of 5 cents, the least amount
-whose 20% is a whole cent, and carries the rest into the next hour. At the
-end of the month, and when its resource ends, it reads every whole cent
-left, with that reading's markup rounded down; the fraction of a cent left
-is never charged. A line of the bill is one reading; the month's row for a
-meter is the sum of its readings, so the row's markup is 20% of the row's
-provider price, rounded down to the cent.
+A meter accrues what the provider charges in thousandths of a cent, one
+reading at a time: a container second, a request, a minute. A 4 vCPU machine
+at $0.036 an hour accrues 1 a second. When a day closes, each meter that
+accrued anything gets one line for that day: its provider price is what it
+accrued, with the fraction of a cent it carried in from the day before,
+rounded down to whole cents, and the fraction left is carried into its next
+day. When the resource ends, the fraction left is never charged. So the
+lines of a meter add up to what it accrued, rounded down to the cent, and a
+line's markup is 20% of its own provider price, rounded down. Until the day
+closes, Billing shows the month's running total from what has accrued so
+far, to the cent.
 
-Example: the machine above, awake all of a 30-day month, adds 3.6 cents an
-hour. After the first hour nothing is read and 3.6 cents is carried; after
-the second, 5 cents is read with 1 cent of markup and 2.2 cents is carried.
-The month's row is $25.92 and $5.18. Rounding each hour's 3.6 cents to 3
-cents and its markup to 0 instead would earn no markup at all.
+Example: the machine above, awake all day, accrues 86,400, or 86.4 cents.
+Its first day's line is 86 cents and 17 cents of markup, with 0.4 cents
+carried; its second day's 86.8 cents is a line of 86 cents, and its third
+day's 87.2 cents one of 87. Over a 30-day month its lines add up to $25.92
+and $5.10 of markup, which gives up 8 cents of the $5.18 that 20% would be,
+less than a cent a line, and never charges more.
 
 ```quint
-pure val microPerCent = 1000000
-pure val readingStep = 100 / markupPercent
-pure val accruedValues = Set(0, 999999, 3600000, 4999999, 7200000, 2592000000)
-pure val lastHourValues = Set(0, 1000, 3600000, 37000000)
+pure val milliPerCent = 1000
+pure val accruedValues = Set(0, 999, 86400, 86800, 2592000)
+pure val carriedInValues = Set(0, 400, 999)
+pure val nextDayValues = Set(0, 600, 86400)
 
-pure def hourlyReading(accrued: int): int =
-  if (accrued <= 0) 0 else accrued / microPerCent / readingStep * readingStep
-pure def finalReading(accrued: int): int =
-  if (accrued <= 0) 0 else accrued / microPerCent
-pure def carried(accrued: int, read: int): int = accrued - read * microPerCent
+pure def dayLine(accrued: int): int = if (accrued <= 0) 0 else accrued / milliPerCent
+pure def carriedOver(accrued: int): int = if (accrued <= 0) 0 else accrued - dayLine(accrued) * milliPerCent
 
-pure def lawAnHourlyReadingIsWholeStepsAndCarriesTheRest(accrued: int, meter: Meter): bool =
-  val read = hourlyReading(accrued)
+pure def lawADaysLineIsWhatItAccruedRoundedDown(accrued: int): bool =
   accrued >= 0 implies
-    (read >= 0 and read % readingStep == 0 and 0 <= carried(accrued, read) and
-     carried(accrued, read) < readingStep * microPerCent and
-     (meter != OwnInference implies markup(read, meter) * 100 == read * markupPercent))
-pure def lawAMonthsRowEarnsTwentyPercentRoundedDown(accrued: int, lastHour: int, meter: Meter): bool =
-  val hourly = hourlyReading(accrued)
-  val left = carried(accrued, hourly) + lastHour
-  val closing = finalReading(left)
-  (accrued >= 0 and lastHour >= 0) implies
-    (hourly + closing == (accrued + lastHour) / microPerCent and 0 <= carried(left, closing) and
-     carried(left, closing) < microPerCent and
-     markup(hourly, meter) + markup(closing, meter) == markup(hourly + closing, meter))
+    (dayLine(accrued) * milliPerCent + carriedOver(accrued) == accrued and
+     0 <= carriedOver(accrued) and carriedOver(accrued) < milliPerCent)
+pure def lawAMetersLinesAddUpToWhatItAccrued(carriedIn: int, accrued: int, nextDay: int): bool =
+  val first = carriedIn + accrued
+  val second = nextDay + carriedOver(first)
+  (carriedIn >= 0 and accrued >= 0 and nextDay >= 0) implies
+    dayLine(first) + dayLine(second) == (carriedIn + accrued + nextDay) / milliPerCent
 ```
 
 ### A line of the bill is the provider's price and the markup apart, and never more than the wallet held
 
-A line is one meter reading and what was taken for it. A charge cut short by
+A line is one meter's day and what was taken for it. A charge cut short by
 an emptying wallet pays the provider's price first, so the markup is what is
 given up, and a line's markup is never more than 20% of its provider's price.
 
