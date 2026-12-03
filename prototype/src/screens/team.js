@@ -15,7 +15,7 @@
 
   const CHANNELS = { web: "Browser", phone: "Phone", telegram: "Telegram", agent: "Agent", staff: "Staff" };
   const MANAGERS = ["Owner", "Admin"];
-  const KINDS = [["all", "All activity"], ["approvals", "Approvals"], ["deploys", "Deploys"], ["secrets", "Secrets"], ["members", "Members"], ["keys", "Keys"], ["staff", "Staff"]];
+  const KINDS = [["all", "All activity"], ["approvals", "Approvals"], ["deploys", "Deploys"], ["secrets", "Secrets"], ["members", "Members"], ["keys", "Deal keys"], ["staff", "Staff"]];
   const PAGE = 8;
   const MEMBERS = /^(Invited |Removed [A-Z][a-z]+ [A-Z]|Left |Deleted the account )|^[^:]+: (Owner|Admin|Developer|Billing)$/;
   const kindOf = (r) => (r.channel === "staff" ? "staff"
@@ -72,14 +72,13 @@
     const people = s.team.filter((m) => !m.pending).length;
     return `<div class="row between"><span>${ui.plural(people, "member")}</span>${MANAGERS.includes(mine(s)) ? ui.btn("Invite", "open-invite", { kind: "primary", icon: "plus" }) : ""}</div>
       <section class="card team-members" aria-label="Members">${sorted(s).map((m) => memberRow(s, m)).join("")}</section>
-      ${mine(s) === "Owner" ? `<div class="row end" style="margin-top:2rem">${ui.btn(`Delete ${s.org.name}`, "open-delete-org", { kind: "ghost danger" })}</div>` : ""}`;
+      ${mine(s) === "Owner" ? `<div style="margin-top:1.5rem">${ui.btn(`Delete ${s.org.name}`, "open-delete-org", { kind: "ghost danger", icon: "trash" })}</div>` : ""}`;
   };
 
   const activity = (s) => {
     const all = record(s, s.ui.auditKind);
     const shown = all.slice(0, s.ui.auditShown);
-    return `<div class="row between wrap"><label><span class="sr">Show</span><select class="select" id="team-kind" data-model="ui.auditKind" data-model-live style="width:auto">${KINDS.map(([k, label]) => `<option value="${k}"${k === s.ui.auditKind ? " selected" : ""}>${label}</option>`).join("")}</select></label>
-        ${ui.btn("Export CSV", "team-export", { kind: "ghost", icon: "download" })}</div>
+    return `<div class="row between wrap"><label><span class="sr">Show</span><select class="select" id="team-kind" data-model="ui.auditKind" data-model-live style="width:auto">${KINDS.map(([k, label]) => `<option value="${k}"${k === s.ui.auditKind ? " selected" : ""}>${label}</option>`).join("")}</select></label></div>
       <section class="card flush" aria-label="Activity">${shown.map((r) => `<div class="team-entry"><span>${esc(r.what)}</span><span class="num small quiet">${ui.ago(r.minutesAgo)}</span><span class="small quiet">${esc(r.by)} · ${CHANNELS[r.channel] || "Browser"}</span></div>`).join("") || `<div class="team-entry quiet">Nothing yet</div>`}</section>
       ${all.length > shown.length ? `<div class="row">${ui.btn("Show older", "team-older", { kind: "ghost" })}</div>` : ""}`;
   };
@@ -156,7 +155,7 @@
     render: (s) => `<form class="stack loose" data-submit="invite" novalidate>
         <label class="field"><span>Email</span><input class="input" id="team-invite-email" type="email" data-model="ui.invite.email" value="${esc(s.ui.invite.email)}" autocomplete="off"></label>
         <div class="ways team-roles" role="radiogroup" aria-label="Role">${memberRoles(s).map(([r, what]) => `<button type="button" role="radio" class="way" aria-checked="${s.ui.invite.role === r}" data-act="set" data-path="ui.invite.role" data-value="${r}"><span class="way-radio" aria-hidden="true"></span><span class="stack tight"><strong>${r}</strong><span class="small quiet">${esc(what)}</span></span></button>`).join("")}</div>
-        <div class="row end"><span class="num small quiet">${BUILDERS.includes(s.ui.invite.role) ? `+${ui.dollars(seatCents(s))} a month` : "Free"}</span><button type="submit" class="btn primary">${ui.icon("send")}<span>Send invite</span></button></div>
+        <div class="row end"><span class="num small quiet grow">${BUILDERS.includes(s.ui.invite.role) ? `+${ui.dollars(seatCents(s))} a month` : "Free"}</span>${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}<button type="submit" class="btn primary">${ui.icon("send")}<span>Send invite</span></button></div>
       </form>`,
   });
   VC.on("invite", () => {
@@ -198,14 +197,9 @@
     note(s, "trash", `Deleted ${name}`);
     s.ui.dialog = null;
     s.me.signedIn = false;
-    VC.toast(`${name} deleted. It can be restored for 30 days`);
+    VC.toast(`${name} deleted. Restore it within 30 days`);
     VC.go("signin?mode=in");
   });
 
-  VC.on("team-export", () => {
-    const s = VC.state;
-    const n = record(s, s.ui.auditKind).length;
-    VC.toast(`${n} ${n === 1 ? "entry" : "entries"} exported as CSV`);
-  });
   VC.on("team-older", () => { VC.state.ui.auditShown += PAGE; });
 })();

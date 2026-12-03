@@ -14,8 +14,11 @@ Why: [PRD, PRD and specs](../product/prd.md#prd-and-specs).
 On screen, a section whose text is ahead of a story says "Story out of date"
 ("Stories out of date" for several), and "Send to an agent" starts the work
 that rewrites the story; a section a story has moved ahead of says "PRD out
-of date", and "Add to the PRD" brings the incoming rules into its text. These
-are the PRD ahead and the spec ahead of the model, which they leave unchanged.
+of date", and "Add to the PRD" brings the incoming rules into its text. A
+section where both moved shows both notes with both actions, and either one
+brings that link back in step, since the side it rewrites then agrees with the
+other. These are the PRD ahead, the spec ahead and both moved of the model,
+which they leave unchanged.
 
 ### A section links to each story that implements it, and each link remembers the versions at which its two ends last agreed
 
@@ -312,4 +315,57 @@ pure def lawEditedRuleIsNotYetChecked(rule: Rule): bool = rule.checkedAt <= rule
 pure def lawCheckShowsWhatItFound(rule: Rule, found: Found): bool =
   ruleState(checkRule(rule, found)) == (if (found == Broken) Failing else if (found == HeldByProof) Proved else Simulated)
 pure def lawProvedTakesAProofOfTheRuleAsItReads(rule: Rule): bool = ruleState(rule) == Proved implies (rule.found == HeldByProof and rule.checkedAt >= rule.edits)
+```
+
+### While a check runs, a rule keeps its last finished state with a running dot labelled Checking, and a rule not yet checked shows Checking in place of not checked
+
+A check takes a while. Starting one leaves the rule's state as its last
+finished check gave it, still one of the four, and marks it Checking; only
+the check finishing shows what it found and clears the mark. A rule whose
+state is not checked shows the word Checking alone while a check of it runs.
+
+```quint
+type Shown = { rule: Rule, checking: bool }
+
+pure val shownValues = Set({ rule: { edits: 1, checkedAt: 0, found: HeldByProof }, checking: true },
+  { rule: { edits: 1, checkedAt: 0, found: Broken }, checking: false }, { rule: { edits: 1, checkedAt: 1, found: HeldByProof }, checking: true },
+  { rule: { edits: 2, checkedAt: 2, found: Broken }, checking: false }, { rule: { edits: 3, checkedAt: 3, found: HeldOnTraces }, checking: true })
+
+pure def startCheck(shown: Shown): Shown = { ...shown, checking: true }
+pure def finishCheck(shown: Shown, found: Found): Shown = { rule: checkRule(shown.rule, found), checking: false }
+pure def showsItsState(shown: Shown): bool = not(shown.checking and ruleState(shown.rule) == NotYetChecked)
+
+pure def lawStartingACheckKeepsTheLastFinishedState(shown: Shown): bool =
+  startCheck(shown).checking and ruleState(startCheck(shown).rule) == ruleState(shown.rule)
+pure def lawFinishingACheckShowsWhatItFound(shown: Shown, found: Found): bool =
+  not(finishCheck(shown, found).checking) and ruleState(finishCheck(shown, found).rule) == ruleState(checkRule(shown.rule, found))
+pure def lawNotYetCheckedShowsCheckingInItsPlace(shown: Shown): bool =
+  not(showsItsState(shown)) iff (shown.checking and ruleState(shown.rule) == NotYetChecked)
+```
+
+### A section counts its story's rules failing and proved out of all of them, leads with the failing when any fail, and reads Checking while any is being checked
+
+The count reads 1 of 2 proved; when a rule fails it leads with them, as in
+1 failing · 1 of 2 proved; while a check of any of the rules runs it reads
+Checking 1 of 2 proved, after the failing lead when there is one. No rule is
+counted both failing and proved.
+
+```quint
+type Count = { checking: bool, failing: int, proved: int, of: int }
+
+pure val rulesValues = Set(List(), List({ rule: { edits: 1, checkedAt: 0, found: HeldByProof }, checking: true }),
+  List({ rule: { edits: 1, checkedAt: 1, found: HeldByProof }, checking: false }, { rule: { edits: 2, checkedAt: 2, found: Broken }, checking: false }),
+  List({ rule: { edits: 1, checkedAt: 1, found: HeldByProof }, checking: true }, { rule: { edits: 1, checkedAt: 0, found: HeldOnTraces }, checking: true }))
+
+pure def countOf(rules: List[Shown]): Count =
+  { checking: rules.some(r => r.checking), failing: rules.foldl(0, (n, r) => if (ruleState(r.rule) == Failing) n + 1 else n),
+    proved: rules.foldl(0, (n, r) => if (ruleState(r.rule) == Proved) n + 1 else n), of: rules.length() }
+
+pure def lawCountReadsCheckingWhileAnyRuleIsChecked(rules: List[Shown]): bool = countOf(rules).checking iff rules.some(r => r.checking)
+pure def lawCountIsProvedOutOfAll(rules: List[Shown]): bool = 0 <= countOf(rules).proved and countOf(rules).proved <= countOf(rules).of and countOf(rules).of == rules.length()
+pure def lawCountLeadsWithTheFailing(rules: List[Shown]): bool =
+  0 <= countOf(rules).failing and countOf(rules).failing + countOf(rules).proved <= countOf(rules).of and
+    (countOf(rules).failing > 0 iff rules.some(r => ruleState(r.rule) == Failing))
+pure def lawStartingACheckMakesTheCountReadChecking(rules: List[Shown], at: int): bool =
+  (0 <= at and at < rules.length()) implies countOf(rules.removeAt(at).append(startCheck(rules.nth(at)))).checking
 ```

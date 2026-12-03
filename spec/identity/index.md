@@ -64,16 +64,20 @@ pure def stepNobodyBecomesAnOutsider(before: Org, after: Org): bool =
 
 An Owner may do everything, and only an Owner deletes the organization. A
 Reviewer only comments. Someone who is not in the table, a removed member or
-staff included, may do nothing. Read this way an Admin approves production
-but does not build, preview or ask for it, and no member but an Owner
-comments as a reviewer does.
+staff included, holds none of these permissions; staff act only as
+"Suspend an organization" and "Answer a support question" say. An Admin may do everything a Developer may,
+runs the team (members, secrets, domains and production approvals) and pays
+(usage, cards, invoices and caps).
+No member but an Owner comments as a reviewer does.
 
 ```quint
 pure def may(role: Role, permission: Permission): bool =
   if (role == Owner) true
   else if (role == Admin)
+    permission == Build or permission == Preview or permission == RequestProduction or
     permission == ManageMembers or permission == ManageSecrets or
-    permission == ManageDomains or permission == ApproveProduction or permission == ReadRecord
+    permission == ManageDomains or permission == ApproveProduction or permission == ReadRecord or
+    permission == SeeUsage or permission == ManageCards or permission == SeeInvoices or permission == SetCaps
   else if (role == Developer)
     permission == Build or permission == Preview or permission == RequestProduction
   else if (role == Billing)
@@ -82,6 +86,9 @@ pure def may(role: Role, permission: Permission): bool =
   else false
 
 pure def lawOwnerMayDoEverything(permission: Permission): bool = may(Owner, permission)
+
+pure def lawAdminMayDoWhatADeveloperMay(permission: Permission): bool =
+  may(Developer, permission) implies may(Admin, permission)
 
 pure def lawOnlyAnOwnerDeletesTheOrganization(role: Role): bool =
   may(role, DeleteOrganization) iff (role == Owner)
@@ -175,18 +182,31 @@ pure def stepLastOwnerStays(before: Org, after: Org): bool =
   soleOwner(before) implies after.watched == Owner
 ```
 
-### Every change of who is a member or what role they hold is recorded, and only an Owner or an Admin reads the record
+### Every change of who is a member and every staff action is recorded once, and only an Owner or an Admin reads the record
 
-Deleting the account of a member leaves the organization, so it is
-recorded too, as is staff suspending or reinstating the organization.
-Nothing else adds to the record and nothing takes from it. The record is
-kept 12 months. On screen the record is Team › Activity, and its Members
-kind covers invite, role change, remove, leave and account deletion.
+On screen the record is Team › Activity. Each entry says who, when and from
+which channel, and is kept 12 months. Its kinds, each written by the spec
+that does it:
+
+- Members: invite, admit, role change, remove, leave and the account
+  deletion of a member, written here.
+- Staff: suspending, reinstating and opening the support view, written here.
+- Approvals: every approval given or declined, written by
+  [Approvals](../approvals/index.md#every-approval-given-or-declined-is-recorded-once-and-a-persons-own-action-in-the-same-entry).
+- Deploys and secrets: every production deploy, rollback and secret change,
+  written by
+  [Hosting](../hosting/index.md#every-production-deploy-rollback-and-secret-change-is-recorded-once).
+- Keys: every deal key applied, written by
+  [Keys](../keys/index.md#applying-a-key-is-recorded-once).
+
+Here, each of those membership changes and staff actions adds one entry,
+and nothing else adds one. Nothing ever takes an entry away.
 
 ```quint
 pure def recordedEvent(via: str): bool =
   via == "admit" or via == "invite" or via == "changeRole" or via == "remove" or
-  via == "leave" or via == "dismiss" or via == "suspend" or via == "reinstate"
+  via == "leave" or via == "dismiss" or via == "suspend" or via == "reinstate" or
+  via == "openSupportView"
 
 pure def addsToTheRecord(before: Org, via: str): bool =
   recordedEvent(via) or (via == "deleteAccount" and seated(before.watched))
@@ -287,33 +307,48 @@ pure def sometimesRemoved(o: Org): bool = o.watched == Removed
 > and keep the data 30 days, so that I can change my mind and get one last
 > bill.
 
-### Only an Owner deletes the organization; deleting stops everything it runs, its data is kept 30 days and can be restored in that time, and then it is purged and a final invoice is sent
+### Only an Owner deletes or restores the organization
 
-An Owner restores it. A deleted or purged organization runs nothing, and a
-purged one stays purged.
+An Owner restores it only while its data is still kept.
 
 ```quint
-pure val retentionDays = 30
-pure val daysValues = Set(1, 10, 30)
-
 pure def canCloseOrganization(o: Org, by: Role): bool =
   may(by, DeleteOrganization) and headcount(by, o) > 0 and o.phase == Active
 pure def closeOrganization(o: Org, by: Role): Org =
   { ...o, phase: Deleted, daysDeleted: 0, sessions: 0, containers: 0, boxes: 0 }
 
-pure def canElapse(o: Org, days: int): bool = o.phase == Deleted and days > 0
-pure def elapse(o: Org, days: int): Org = { ...o, daysDeleted: o.daysDeleted + days }
-
 pure def canRestore(o: Org, by: Role): bool =
   may(by, DeleteOrganization) and headcount(by, o) > 0 and o.phase == Deleted and o.daysDeleted < retentionDays
 pure def restore(o: Org, by: Role): Org = { ...o, phase: Active }
+```
+
+### Deleting the organization stops everything it runs
+
+A deleted or purged organization runs no session, container or cloud box.
+
+```quint
+pure def alwaysAClosedOrganizationRunsNothing(o: Org): bool =
+  o.phase != Active implies (o.sessions == 0 and o.containers == 0 and o.boxes == 0)
+```
+
+### A deleted organization is purged after 30 days, with a final invoice
+
+Its data is kept 30 days and can be restored in that time. Only then is it
+purged, and a final invoice is sent when it is. A purged organization stays
+purged.
+
+```quint
+pure val retentionDays = 30
+pure val daysValues = Set(1, 10, 30)
+
+pure def canElapse(o: Org, days: int): bool = o.phase == Deleted and days > 0
+pure def elapse(o: Org, days: int): Org = { ...o, daysDeleted: o.daysDeleted + days }
 
 pure def canPurge(o: Org): bool = o.phase == Deleted and o.daysDeleted >= retentionDays
 pure def purge(o: Org): Org = { ...o, phase: Purged, finalInvoice: true }
 
-pure def alwaysAClosedOrganizationRunsNothing(o: Org): bool =
-  o.daysDeleted >= 0 and (o.finalInvoice iff o.phase == Purged) and
-  (o.phase != Active implies (o.sessions == 0 and o.containers == 0 and o.boxes == 0))
+pure def alwaysAFinalInvoiceIsSentOnPurge(o: Org): bool =
+  o.daysDeleted >= 0 and (o.finalInvoice iff o.phase == Purged)
 
 pure def stepDataIsKeptThirtyDays(before: Org, after: Org): bool =
   (before.phase == Purged implies after.phase == Purged) and
@@ -411,4 +446,34 @@ pure def stepNothingStartsWhileSuspended(before: Org, after: Org): bool =
 pure def sometimesSuspended(o: Org): bool = o.suspended
 
 pure val eval_witness_sometimesSuspended = ("suspend", Staff)
+```
+
+## Story: Answer a support question
+
+> As staff, I want to open an organization's pages read-only to answer its
+> question, so that I can help without changing anything, and its owners see
+> that I looked.
+
+### Staff open an organization only in a read-only support view, and every opening is recorded
+
+Opening it changes nothing in the organization but adding one entry to
+Team › Activity, under Staff. Only staff open it, and not once the
+organization is purged.
+
+```quint
+pure def canOpenSupportView(o: Org, by: Role): bool = by == Staff and o.phase != Purged
+pure def openSupportView(o: Org, by: Role): Org = { ...o, recorded: o.recorded + 1 }
+
+pure def stepTheSupportViewOnlyAddsItsEntry(before: Org, via: str, after: Org): bool =
+  via == "openSupportView" implies after == { ...before, recorded: before.recorded + 1 }
+```
+
+### Staff can open the support view
+
+```quint
+pure def sometimesStaffLooked(o: Org): bool =
+  o.recorded == 1 and not(o.suspended) and o.watched == Outsider and
+  o.owners == 1 and o.admins == 0 and o.developers == 0 and o.billers == 0
+
+pure val eval_witness_sometimesStaffLooked = ("openSupportView", Staff)
 ```

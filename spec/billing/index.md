@@ -21,17 +21,19 @@ plan, its builders and Billing members, how many builders the month's plan
 was paid for and what it charged to the card, the markup's share of the
 spend, one project's spend and cap, whether builds are paused for everyone
 and for that project, whether production is up, how long it has been empty,
-whether its production was deleted, whether it tops itself up, and a fixed
-fee with its quoted price.
+whether its production was deleted, whether it tops itself up, how many
+automatic top-ups the card declined, a fixed fee with its quoted price, the
+card on file, if any, and the card the last charge to a card was made on.
 
 ```quint
 import prices.* from "./prices"
+import identity as I from "../identity"
 type Fee = Unquoted | Quoted | Accepted | Paid
 type Wallet = {
   balance: int, trialGranted: bool, trialCredit: int, trialDays: int, included: int, builders: int, billers: int,
   paidFor: int, planCharged: int, spent: int, markupSpent: int, cap: int, projectSpent: int, projectCap: int,
   buildsPaused: bool, projectPaused: bool, productionUp: bool, emptyHours: int, productionDeleted: bool,
-  autoTopUp: bool, fee: Fee, feeCost: int
+  autoTopUp: bool, declinedTopUps: int, fee: Fee, feeCost: int, card: int, chargedCard: int
 }
 ```
 
@@ -148,12 +150,12 @@ pure def sometimesPayingAnAcceptedFee(w: Wallet): bool = w.fee == Paid and w.pro
 
 ### The plan is $15 a builder a month and includes $5 of usage for each, and Billing members and reviewers are free
 
-The month's plan is charged to the card, in full or not at all, for the
-builders the organization has then; builders added later in the month are
-paid for from the next. It leaves the balance as it was: the wallet pays
-only usage past what the plan includes. Its included usage never exceeds
-what was paid for, and only runs down until the next plan is paid. A
-reviewer has no account, so holds no seat to price.
+The month's plan is charged to the card on file, in full or not at all, for
+the builders the organization has then, and is not paid without one;
+builders added later in the month are paid for from the next. It leaves the
+balance as it was: the wallet pays only usage past what the plan includes.
+Its included usage never exceeds what was paid for, and only runs down until
+the next plan is paid. A reviewer has no account, so holds no seat to price.
 
 ```quint
 pure val planPrice = 1500
@@ -166,10 +168,10 @@ pure def canChangeSeats(w: Wallet, builders: int, billers: int): bool =
   builders >= 0 and billers >= 0 and (builders != w.builders or billers != w.billers)
 pure def changeSeats(w: Wallet, builders: int, billers: int): Wallet =
   { ...w, builders: builders, billers: billers }
-pure def canPayPlan(w: Wallet): bool = w.builders > 0 and w.paidFor == 0
+pure def canPayPlan(w: Wallet): bool = w.builders > 0 and w.paidFor == 0 and w.card > 0
 pure def payPlan(w: Wallet): Wallet =
   reckoned(w.emptyHours, { ...w, included: includedPerBuilder * w.builders, paidFor: w.builders,
-    planCharged: planFee(w.builders) })
+    planCharged: planFee(w.builders), chargedCard: w.card })
 
 pure def alwaysIncludedUsageWithinWhatWasPaidFor(w: Wallet): bool =
   w.builders >= 0 and w.billers >= 0 and w.paidFor >= 0 and
@@ -192,32 +194,92 @@ pure def sometimesPlanPaidWithBillingMembers(w: Wallet): bool = w.paidFor > 0 an
 While builds are paused or the wallet is empty, each waiting thread shows
 the one action that lifts it: raise the cap, or top up. While production is
 stopping or stopped, every screen of the organization says so, with a
-top-up.
+top-up. Billing shows the card on file, with Replace, to whoever may manage
+cards, and a declined top-up offers Replace card.
 
 ### A top-up is at least $10
+
+It is charged to the card on file, and is not made without one.
 
 ```quint
 pure val minimumTopUp = 1000
 pure val amountValues = Set(500, 1000, 2500)
-pure def canTopUp(w: Wallet, amount: int): bool = amount >= minimumTopUp
-pure def topUp(w: Wallet, amount: int): Wallet = reckoned(0, { ...w, balance: w.balance + amount })
+pure def canTopUp(w: Wallet, amount: int): bool = amount >= minimumTopUp and w.card > 0
+pure def topUp(w: Wallet, amount: int): Wallet =
+  reckoned(0, { ...w, balance: w.balance + amount, chargedCard: w.card })
 ```
 
 ### Automatic top-up adds $25 when the wallet holds under $5, and only if it is turned on
 
 Trial credit and included usage count as held, so turning it on during the
-trial charges nothing until the credit runs down.
+trial charges nothing until the credit runs down. It is charged to the card
+on file, so it is turned on only while there is one.
 
 ```quint
 pure val autoTopUpAmount = 2500
 pure val autoTopUpBelow = 500
-pure def canChooseAutoTopUp(w: Wallet, wanted: bool): bool = w.autoTopUp != wanted
+pure def canChooseAutoTopUp(w: Wallet, wanted: bool): bool = w.autoTopUp != wanted and (wanted implies w.card > 0)
 pure def chooseAutoTopUp(w: Wallet, wanted: bool): Wallet = { ...w, autoTopUp: wanted }
 pure def canTopUpAutomatically(w: Wallet): bool = w.autoTopUp and funds(w) < autoTopUpBelow
 pure def topUpAutomatically(w: Wallet): Wallet = topUp(w, autoTopUpAmount)
 pure def leadsToRefilled(w: Wallet, later: Wallet): bool =
   (w.autoTopUp and funds(w) < autoTopUpBelow) implies (funds(later) >= autoTopUpBelow or not(later.autoTopUp))
 pure val fair_topUpAutomatically = "weak"
+```
+
+### Only a member who may manage cards adds or replaces the card, and the next charge uses it
+
+That is an Owner, an Admin or a Billing member, as
+[identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else)
+says. A card on file is only ever replaced, never removed. The plan, a
+top-up and an automatic top-up are each charged to the card on file when
+they are made; what was charged before stays on the card it was charged to.
+
+```quint
+pure val cardValues = Set(4242, 1881)
+pure def canReplaceCard(w: Wallet, card: int, by: I::Role): bool =
+  I::may(by, I::ManageCards) and card > 0 and card != w.card
+pure def replaceCard(w: Wallet, card: int, by: I::Role): Wallet = { ...w, card: card }
+pure def chargesTheCard(via: str): bool = via == "payPlan" or via == "topUp" or via == "topUpAutomatically"
+
+pure def lawOnlyOwnersAdminsAndBillingMembersReplaceTheCard(w: Wallet, card: int, by: I::Role): bool =
+  canReplaceCard(w, card, by) implies (by == I::Owner or by == I::Admin or by == I::Billing)
+pure def alwaysACardIsOnFileForWhatUsesIt(w: Wallet): bool =
+  w.card >= 0 and w.chargedCard >= 0 and ((w.autoTopUp or w.chargedCard > 0) implies w.card > 0)
+pure def stepTheNextChargeUsesTheCardOnFile(before: Wallet, via: str, after: Wallet): bool =
+  (after.card != before.card implies (via == "replaceCard" and after.card > 0)) and
+  (chargesTheCard(via) implies (before.card > 0 and after.chargedCard == before.card)) and
+  (after.chargedCard != before.chargedCard implies chargesTheCard(via))
+
+pure def sometimesCardReplacedBeforeTheNextCharge(w: Wallet): bool =
+  w.chargedCard > 0 and w.card != w.chargedCard
+```
+
+### A declined card adds nothing to the wallet, and a declined automatic top-up also turns automatic top-up off and alerts Owners, Admins and Billing members
+
+Nothing is charged and the wallet stays as it was: its balance, credit,
+spend, pauses, production and the card last charged. A declined top-up keeps
+its dialog open with the reason and offers Replace card, to try again with
+another. A declined automatic top-up turns automatic top-up off, so it is not
+tried again on every charge, and alerts the Owners, Admins and Billing
+members on their channels; turning it back on is a person's choice.
+
+```quint
+pure def canDeclineTopUp(w: Wallet, amount: int): bool = canTopUp(w, amount)
+pure def declineTopUp(w: Wallet, amount: int): Wallet = w
+pure def canDeclineAutomaticTopUp(w: Wallet): bool = canTopUpAutomatically(w)
+pure def declineAutomaticTopUp(w: Wallet): Wallet =
+  { ...w, autoTopUp: false, declinedTopUps: w.declinedTopUps + 1 }
+
+pure def stepADeclinedCardAddsNothing(before: Wallet, via: str, after: Wallet): bool =
+  (via == "declineTopUp" implies after == before) and
+  (via == "declineAutomaticTopUp" implies
+    after == { ...before, autoTopUp: false, declinedTopUps: before.declinedTopUps + 1 }) and
+  (after.declinedTopUps != before.declinedTopUps implies via == "declineAutomaticTopUp")
+
+pure def alwaysDeclinesAreCounted(w: Wallet): bool = w.declinedTopUps >= 0
+
+pure def sometimesAutomaticTopUpOffAfterADecline(w: Wallet): bool = w.declinedTopUps >= 1 and not(w.autoTopUp)
 ```
 
 ### A refund pays back only the paid balance, never trial credit or included usage
@@ -343,17 +405,24 @@ pure def lawANewMonthResumesBuildsPausedAtACap(w: Wallet): bool =
     (fresh.spent == 0 and fresh.projectSpent == 0 and not(fresh.buildsPaused) and not(fresh.projectPaused))
 ```
 
-### Only raising a cap, topping up, paying the plan, verifying the email or a new month resumes builds, and only topping up, paying the plan or verifying the email restarts production
+### Only raising a cap, topping up, paying the plan, verifying the email or a new month resumes builds
 
+Builds paused at the project's own cap also resume when that cap changes.
 Paying the plan adds its included usage to what the wallet holds.
 
 ```quint
-pure def stepOnlyThePayerResumes(before: Wallet, via: str, after: Wallet): bool =
-  val restarts = refills(via) or via == "payPlan" or via == "verifyEmail"
-  val lifts = via == "changeCap" or restarts or via == "newMonth"
-  ((before.buildsPaused and not(after.buildsPaused)) implies lifts) and
-  ((before.projectPaused and not(after.projectPaused)) implies (lifts or via == "changeProjectCap")) and
-  ((not(before.productionUp) and after.productionUp) implies restarts)
+pure def resumesBuilds(via: str): bool =
+  via == "changeCap" or refills(via) or via == "payPlan" or via == "verifyEmail" or via == "newMonth"
+pure def stepOnlyThesePaymentsAndANewMonthResumeBuilds(before: Wallet, via: str, after: Wallet): bool =
+  ((before.buildsPaused and not(after.buildsPaused)) implies resumesBuilds(via)) and
+  ((before.projectPaused and not(after.projectPaused)) implies (resumesBuilds(via) or via == "changeProjectCap"))
+```
+
+### Only topping up, paying the plan or verifying the email restarts production
+
+```quint
+pure def stepOnlyPayingRestartsProduction(before: Wallet, via: str, after: Wallet): bool =
+  (not(before.productionUp) and after.productionUp) implies (refills(via) or via == "payPlan" or via == "verifyEmail")
 ```
 
 ### Alerts go out at 50%, 80% and 100% of the cap, and never go quiet as spend grows
@@ -375,10 +444,10 @@ pure def stepAlertsNeverGoQuietWithinAMonth(before: Wallet, via: str, after: Wal
 
 ### A new organization has nothing paid in, and gets $5 of trial credit for 30 days once its email is verified
 
-No card is asked for: the balance is zero and automatic top-up is off. It
-has one builder, the person who made it, and no plan paid yet. Until the
-email is verified the wallet holds nothing, so builds are paused; verifying
-it grants the trial, once.
+No card is asked for: none is on file, the balance is zero and automatic
+top-up is off. It has one builder, the person who made it, and no plan paid
+yet. Until the email is verified the wallet holds nothing, so builds are
+paused; verifying it grants the trial, once.
 
 ```quint
 pure val trialGrant = 500
@@ -387,7 +456,7 @@ pure val initial: Wallet = {
   balance: 0, trialGranted: false, trialCredit: 0, trialDays: 0, included: 0, builders: 1, billers: 0, paidFor: 0,
   planCharged: 0, spent: 0, markupSpent: 0, cap: startingCap, projectSpent: 0, projectCap: startingCap,
   buildsPaused: true, projectPaused: true, productionUp: true, emptyHours: 0, productionDeleted: false,
-  autoTopUp: false, fee: Unquoted, feeCost: 0
+  autoTopUp: false, declinedTopUps: 0, fee: Unquoted, feeCost: 0, card: 0, chargedCard: 0
 }
 pure def canVerifyEmail(w: Wallet): bool = not(w.trialGranted)
 pure def verifyEmail(w: Wallet): Wallet =

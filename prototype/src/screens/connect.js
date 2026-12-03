@@ -3,33 +3,27 @@
   Object.assign(VC_SEED.ui, { connectStage: 1, connectFor: "claude", connectMade: null });
 
   VC.css(`
-.public-body > .page.connect { max-width: 40rem; gap: 2rem; padding-top: clamp(1rem, 5vw, 3rem); }
+.public-body > .page.connect { max-width: 36rem; gap: 2rem; padding-top: clamp(1rem, 5vw, 3rem); }
 .connect-term { display: flex; flex-direction: column; gap: 0.375rem; padding: 1rem; max-height: none; white-space: normal; }
 .connect-term > div { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
-.connect-term > div > code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
 .connect-term a { color: inherit; text-decoration: underline; text-decoration-color: var(--input); text-underline-offset: 2px; }
 .connect-term a:hover { color: var(--brand); }
 .connect-term .sign { color: var(--muted-foreground); flex: none; }
 `);
 
   const said = (s) => s.connect.says[0];
-  const named = () => "Yoga Studio";
+  const named = (s) => VC_NAME(said(s));
   const slug = (s) => named(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   const vendorOf = (s) => (s.ui.connect.connect || { vendor: "claude" }).vendor;
 
   const terminal = (s) => {
     const id = vendorOf(s);
     const v = s.vendors[id];
-    const inst = s.connect.installs[id];
     const stage = s.ui.connectStage;
     const line = (html) => `<div>${html}</div>`;
     const ok = (html) => line(`${ui.dot("ok", "done")}<span class="clip">${html}</span>`);
-    const lines = [
-      line(`<span class="sign">${esc(inst.sign)}</span><code>${esc(inst.cmd)}</code><button type="button" class="btn ghost icon sm" data-act="copy" data-text="${esc(inst.cmd)}" aria-label="Copy command">${ui.icon("copy", 14)}</button>`),
-      line(`<span>Open <span class="tone-brand">${esc(s.connect.link)}</span> and enter <strong class="nowrap">${esc(s.connect.code)}</strong></span>`),
-    ];
-    if (stage === 1) lines.push(line(`${ui.dot("run", "waiting")}<span class="quiet">Waiting for the code</span>`));
-    if (stage >= 2) lines.push(ok(`Signed in as ${esc(s.me.email)}`));
+    const lines = [];
+    if (stage === 1) return "";
     if (stage === 2) lines.push(line(`${ui.dot("run", "waiting")}<span class="quiet">${esc(v.harness)} is ready</span>`));
     if (stage === 3) {
       const fresh = VC_FRESH({ name: named(s), url: `${slug(s)}.vibecloud.example`, short: "" }, said(s), s.me.name);
@@ -39,7 +33,7 @@
       lines.push(line(`<span class="sign">&gt;</span><span class="clip">${esc(said(s))}</span>`),
         ok(to("chat", `${esc(named(s))} created`)),
         ok(to("prd", esc(prd))),
-        ok(to(`prd/${section}`, esc(story.replace(/^First spec/, "First story")))),
+        ok(to(`prd/${section}`, esc(story))),
         ok(`<a href="#" data-act="toast" data-text="Opens ${esc(slug(s))}.preview.vibecloud.example in a new tab">Preview ${esc(slug(s))}.preview.vibecloud.example ↗</a>`));
     }
     return `<div class="log connect-term" role="group" aria-label="${esc(v.harness)} terminal">${lines.join("")}</div>`;
@@ -53,7 +47,6 @@
       s.ui.connect.connect = { vendor: "claude", way: "local", step: 1, box: 0, apiKey: "", limit: 25, bridge: null, ...(s.ui.connect.connect || {}), vendor };
     },
     render: (s) => {
-      const row = ui.vendorRow(s, "connect");
       const id = vendorOf(s);
       if (s.ui.connectFor !== id) Object.assign(s.ui, { connectFor: id, connectStage: 1, connectMade: null });
       const inst = s.connect.installs[id];
@@ -62,8 +55,9 @@
         : stage === 3 ? ui.btn(`Open ${named(s)}`, "connect-open", { kind: "primary", icon: "arrow", data: { to: "chat" } }) : "";
       return `<div class="page connect">
         <h1>Use your agent</h1>
-        ${row}
-        <div class="stack">${terminal(s)}${inst.or ? `<span class="small quiet">${esc(inst.or)}</span>` : ""}</div>
+        ${ui.connectAgent(s, "connect", { ways: false, done: stage >= 2 ? `Signed in as ${s.me.email}` : "" })}
+        ${inst.or ? `<span class="small quiet">${esc(inst.or)}</span>` : ""}
+        ${terminal(s)}
         ${primary ? `<div class="row">${primary}</div>` : ""}
       </div>`;
     },

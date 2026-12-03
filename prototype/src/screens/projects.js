@@ -11,18 +11,18 @@
 .projects-card .name { font-size: 1rem; letter-spacing: -0.01em; }
 .projects-card .name::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 .projects-card a { position: relative; z-index: 1; align-self: flex-start; max-width: 100%; }
-.projects-card .foot { margin-top: 0.5rem; }
+.projects-card .foot { margin-top: auto; padding-top: 0.5rem; display: flex; flex-direction: column; gap: 0.25rem; }
 .projects-deleted > div { display: flex; align-items: center; gap: 0.75rem; }
 `);
 
   /* A project's one line, from its most urgent state: what waits on the person, what is paused, what works, what is live. */
   const status = (s, p) => {
     const r = VC.records(p.id);
-    const asks = s.inbox.filter((i) => !i.done && i.project === p.id);
+    const asks = VC.waiting(s).filter((i) => i.project === p.id);
     const prod = r && r.envs.find((e) => e.id === "production");
     if (asks.length === 1 && asks[0].kind === "deploy") return ["wait", "Deploy waiting on you"];
-    if (asks.length === 1 && asks[0].kind === "spend") return ["wait", "Store builds paused at the cap"];
-    if (asks.length) return ["wait", `${asks.length} waiting on you`];
+    if (asks.length === 1 && asks[0].kind === "spend") return ["wait", "Paused at the cap"];
+    if (asks.length) return ["wait", p.capPaused ? `Paused at the cap · ${asks.length} waiting on you` : `${asks.length} waiting on you`];
     if (p.capPaused) return ["wait", "Paused at the cap"];
     if (p.running) return ["run", `${p.running} working`];
     if (prod && prod.state === "stopped") return ["fail", "Production stopped"];
@@ -47,7 +47,7 @@
       <button type="button" class="plain name" data-act="open-project" data-id="${p.id}"><strong class="clip">${esc(p.name)}</strong></button>
       ${p.client && !s.org.name.startsWith(p.client) ? `<span class="small quiet clip">${esc(p.client)}</span>` : ""}
       <span class="row small${tone === "wait" ? " tone-warn" : tone === "fail" ? " tone-fail" : ""}">${ui.dot(tone, words)}<span class="clip">${esc(words)}</span></span>
-      <span class="row between small foot">${prod ? `<a class="clip mono" href="https://${esc(prod.url)}" target="_blank" rel="noopener">${esc(prod.url)}</a>` : "<span></span>"}<span class="quiet nowrap"><span class="money">${ui.usd(p.spentCents)}</span> this month</span></span>
+      <span class="small foot">${prod ? `<a class="clip mono" href="https://${esc(prod.url)}" target="_blank" rel="noopener">${esc(prod.url)}</a>` : ""}${VC.may("usage") ? `<span class="quiet nowrap"><span class="money">${ui.usd(p.spentCents)}</span> this month</span>` : ""}</span>
     </article>`;
   };
 
@@ -58,10 +58,10 @@
     render: (s) => {
       const waits = VC.waiting(s, null);
       return `<div class="page">
-        <div class="projects-start">
+        ${VC.may("build") ? `<div class="projects-start">
           ${ui.composer({ id: "projects-prompt", model: "ui.newProject.prompt", placeholder: "What do you want to build?", verb: "Start", submit: "projects-start", line: true })}
           <div class="projects-from"><button type="button" class="plain" data-act="new-project" data-from="github">Import from GitHub</button><button type="button" class="plain" data-act="new-project" data-from="push">From your terminal</button></div>
-        </div>
+        </div>` : ""}
         ${waits.length ? `<section class="stack" aria-labelledby="projects-waiting"><h2 id="projects-waiting">Waiting on you</h2>${ui.waitList(s, waits, null)}</section>` : ""}
         ${s.projects.length ? `<div class="grid">${order(s).map((p) => card(s, p)).join("")}</div>` : ""}
         ${deleted(s)}

@@ -9,7 +9,7 @@ const flag = (name) => args.includes(name);
 const option = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
 const from = option("--from", root);
 const out = option("--out", join(from, ".shots"));
-const ROUTES = ["home", "pricing", "signin", "start", "connect", "projects", "chat", "prd", "design", "review", "ship", "settings", "agents", "usage", "team", "prefs", "admin"];
+const ROUTES = ["home", "pricing", "signin", "start", "connect", "projects", "chat", "prd", "design", "review", "ship", "settings", "agents", "usage", "team", "prefs", "admin", "settings/delete"];
 const ALIASES = { specs: "prd", runs: "chat", containers: "settings/machines", cache: "settings/machines", repo: "settings/code" };
 const named = args.filter((a, i) => !a.startsWith("--") && args[i - 1] !== "--out" && args[i - 1] !== "--from");
 const routes = named.length ? named : ROUTES;
@@ -31,6 +31,8 @@ for (const route of routes) {
       const alias = /^runs\?device=/.test(route) ? "ship/" : ALIASES[route.split(/[/?]/)[0]];
       const landed = (await page.evaluate(() => location.hash)).slice(1);
       if (alias && !landed.startsWith(alias)) errors.push(`#${route} stayed on #${landed}, not #${alias}`);
+      const shifted = await page.evaluate(() => { const bar = document.querySelector(".topbar"); return bar && (document.scrollingElement.scrollTop || Math.round(bar.getBoundingClientRect().top)); });
+      if (shifted) errors.push(`the page scrolled the top bar away by ${shifted}px`);
       const overflow = await page.evaluate(() => {
         const wide = [...document.querySelectorAll("#app *")].filter((el) => {
           const r = el.getBoundingClientRect();

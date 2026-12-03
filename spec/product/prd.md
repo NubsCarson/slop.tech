@@ -99,8 +99,23 @@ A project has four places, always in this order:
 | Ship | Web hosting and each store or desktop target, including trying it on a device | `#ship` |
 
 Always in view: the **Meter** (this month's spend against the cap, in the
-desktop rail and the phone top bar), **N running** (what is running now, in
+desktop rail and the phone top bar, for a role that sees usage), **N running** (what is running now, in
 every project's top bar while anything runs) and the **bell** (Waiting on you).
+
+An action shows its button busy until the server answers; a failure keeps the
+dialog open with the reason. What each failure leaves is in its spec: a merge
+that conflicts with main leaves the thread ready for review, marked Can't
+merge ([Chat](../chat/index.md#a-thread-whose-merge-conflicts-with-main-stays-ready-for-review-marked-cant-merge-until-its-agent-rebases-it-on-request)),
+a failed production deploy leaves production and its database as they were
+and spends its approval
+([Hosting](../hosting/index.md#a-deploy-to-production-that-fails-leaves-production-on-the-version-it-ran-and-its-database-as-it-was-and-spends-its-approval)),
+and a declined card adds nothing to the wallet
+([Billing](../billing/index.md#a-declined-card-adds-nothing-to-the-wallet-and-a-declined-automatic-top-up-also-turns-automatic-top-up-off-and-alerts-owners-admins-and-billing-members)).
+When live updates drop, the top bar says
+Reconnecting and live figures stop ticking until they return. Each screen
+shows its layout with placeholder rows until its data arrives, and a failed
+load shows the reason and Retry in place. An address for something deleted,
+purged or unknown goes to Projects with a toast naming what was not found.
 
 Behind them: **Project settings** (`#settings`: general, secrets, machines,
 code, delete). Across projects: `#projects`, `#agents`, `#usage` (Billing),
@@ -120,8 +135,8 @@ prototype by `node prototype/journeys.mjs`, at desktop and phone widths.
 | 3 | **Start local, continue in the cloud** | Close the laptop mid-task → the thread offers "Continue in the cloud" → work moves as a branch and a note → resume from the browser or phone | [Handoff](#start-local-continue-in-the-cloud) |
 | 4 | **Client review** | Share the prototype → the client opens the link, pins a comment and gives a name → the builder sends the comment to an agent → the client sees what changed and approves | [Review](#prototype-and-client-review) |
 | 5 | **A limit hits** | The 5-hour window fills → the next thread opens on another vendor's agent, or on an API key under its monthly limit, or waits for the reset; a second account of the same vendor asks first | [Agents](#agents-and-subscriptions) |
-| 6 | **Ship to the stores** | Add iOS → do your part of the checklist → build, try it on a simulator from Ship, upload to TestFlight → approve the submission | [App builds](#app-builds-and-stores) |
-| 7 | **Out and about** | A push arrives: "Deploy the daily report to production?" → open, Face ID, approve → reply to a question in Telegram | [Messaging](#messaging-and-approvals) |
+| 6 | **Ship to the stores** | Add iOS → do Your part → build, try it on a simulator from Ship, upload to TestFlight → approve the submission | [App builds](#app-builds-and-stores) |
+| 7 | **Out and about** | A push arrives: "Store builds paused at the cap" → open, Face ID, raise the cap → reply to a question in Telegram | [Messaging](#messaging-and-approvals) |
 | 8 | **The bill** | Open Billing → see each line's provider price and markup → set a cap → builds pause at the cap, production stays up | [Billing](#billing) |
 | 9 | **A deal key** | Apply a deal key at sign-up or in Billing → the markup changes on the next line, and the plan fee from next month | [Deal keys](#deal-keys) |
 | 10 | **Leaving** | In Project settings: sync to GitHub, or export → deploy to my own Cloudflare account → delete the project | [Projects](#projects-and-repositories) |
@@ -143,7 +158,7 @@ Spec: [projects](../projects/). Prototype: `#projects`, `#settings`.
   sign-up is kept, and the first project is made from it with nothing else
   asked. A project made from a prompt starts with a PRD that holds the prompt
   and a first story with its rules, written by its first thread.
-- The repository is managed and hidden. Every thread works on its own branch.
+- The repository is managed and hidden. Every thread that changes code works on its own branch.
   A change is reviewed in VibeCloud, inside its thread: files, diff, checks,
   preview, merge.
 - `git clone` works for every member at any time. A project can mirror to the
@@ -172,7 +187,8 @@ Spec: [chat](../chat/). Prototype: `#chat`.
 - **What is running** is one tap from every project screen, on its **N
   running** button: each agent, the
   sub-agents it started, and each command, with where it runs, how long, and
-  what it has cost. Any of them can be stopped.
+  what it has cost. Any agent, sub-agent or command can be stopped; a check
+  run cannot, since a newer push cancels it.
 - The composer has **Plan** and **Build**. In Build every message is a goal:
   the chat splits it into tasks, runs every ready task in parallel, and keeps
   working until every task is merged or dropped and the checks pass. `/goal`
@@ -191,7 +207,8 @@ Stories: [Talk to one chat per project](../chat/index.md#story-talk-to-one-chat-
 Spec: [swarm](../swarm/). Prototype: `#chat`, `#settings`.
 
 - A goal is split into tasks with dependencies. Every task whose dependencies
-  are done starts at once, up to the project's parallel limit (default 8).
+  are done starts at once, up to the project's parallel limit: 1 to 16, 8 by
+  default.
 - Each task gets its own thread, branch and container. Two tasks never write
   the same branch.
 - A task's container runs its commands and holds its branch. Its harness runs
@@ -247,7 +264,7 @@ Spec: [review](../review/). Prototype: `#design`, `#review`.
   link shows each reviewer what changed since their last visit. The builder
   can mark a comment as needing no change, which resolves it.
 - A version is approved when every reviewer who gave a verdict approved it
-  and no comment on it is open.
+  and no comment is still open or with an agent.
 
 Stories: [Share a prototype with a client](../review/index.md#story-share-a-prototype-with-a-client),
 [Comment and approve as a client](../review/index.md#story-comment-and-approve-as-a-client).
@@ -323,12 +340,12 @@ Spec: [hosting](../hosting/). Prototype: `#ship`, `#settings` (secrets).
 
 - An app has a frontend, a backend, a database, a cache and file storage
   without the user choosing a product for any of them. The database is SQLite
-  by default; Postgres is provisioned when an Owner or Developer asks for it
-  and accepts its fee.
+  by default; Postgres is provisioned when an Owner, an Admin or a Developer
+  asks for it and accepts its fee.
 - A backend that needs a long-running process (a socket server, a worker, a
   binary) says so in its spec. VibeCloud runs it as a service, shows its
   monthly fee, starts it only once the fee is accepted, and lets it sleep when
-  idle.
+  idle; sleeping does not change the fee.
 - Every thread has a preview at its own address. A preview expires 7 days
   after its last deploy.
 - Production takes only a version whose checks passed, and only with an
@@ -343,7 +360,8 @@ Spec: [hosting](../hosting/). Prototype: `#ship`, `#settings` (secrets).
   itself.
 - Secrets are set by name, never shown again, and reach only the environment
   they were set for.
-- Logs, requests, errors and cost per resource are on the same page.
+- Logs, requests, errors and cost per resource on one page are
+  [Later](#later).
 
 Stories: [Preview every change](../hosting/index.md#story-preview-every-change),
 [Ship to production safely](../hosting/index.md#story-ship-to-production-safely),
@@ -371,7 +389,9 @@ Spec: [builds](../builds/). Prototype: `#ship`.
 - Signing keys are generated or uploaded once, encrypted for the
   organization, and released only to the build step that signs.
 - A store build is uploaded to a test track on success, and submitting it
-  for review needs the user's approval every time. A desktop build becomes
+  for review needs the user's approval every time. The store's approval
+  releases it with no second approval; a rejection opens a thread with the
+  store's reason, in Waiting on you. A desktop build becomes
   the public download only on the user's approval; installed apps update from
   the feed. The Mac App Store and the Microsoft Store come after the first
   release.
@@ -446,7 +466,7 @@ configuration.
 
 - Sign-in from a terminal is a device code: a short code, a link, and a
   confirm page that names the agent and the computer. Pairing a computer uses
-  the same code.
+  the same code. A device code expires after 10 minutes.
 - From the agent the user can create a project, edit the PRD, run checks,
   open a preview, request production and read usage; approvals, payments and
   settings open the browser.
@@ -462,7 +482,8 @@ Spec: [handoff](../handoff/). Prototype: `#chat`.
 
 - A thread has exactly one driver at a time: a harness on a paired computer,
   or a harness in the cloud.
-- When the computer driving a thread goes quiet, the thread offers Continue
+- A computer is quiet after 2 minutes without a heartbeat from its harness.
+  When the computer driving a thread goes quiet, the thread offers Continue
   in the cloud, above its composer and as a request on the person's channels,
   wherever a handoff is allowed.
 - Handing off, either way, moves the work: the branch, the uncommitted changes and a note
@@ -479,8 +500,8 @@ Spec: [approvals](../approvals/). Prototype: `#prefs`.
 
 - Channels: the installed web app with push, a Telegram bot, and email
   replies. A channel is paired once from a signed-in session.
-- From any channel the user can read status, answer a question, start a
-  thread and stop one.
+- From any channel the user can read status and answer a question.
+  Starting and stopping a thread from a channel is [Later](#later).
 - Production deploys and database restores always need an Owner's or Admin's
   approval. The user's setting covers the rest: by default store submissions,
   desktop releases, deletions, secret changes and any spend above $5. What is on
@@ -499,17 +520,31 @@ Stories: [Answer from anywhere](../approvals/index.md#story-answer-from-anywhere
 
 Spec: [identity](../identity/). Prototype: `#signin`, `#team`, `#prefs`.
 
-- Sign in with a passkey, GitHub, Google, Apple or an emailed link.
+- Sign in with a passkey, GitHub, Google, Apple or an emailed link
+  ([Later](#later), before release 1).
 - Everything belongs to an organization: projects, secrets, the wallet. A
   person can belong to several.
 
-| Role | May |
-|---|---|
-| Owner | Everything, including deleting the organization |
-| Admin | Everything a Developer may, plus members, secrets, domains, production approvals |
-| Developer | Build, preview, request production |
-| Billing | Billing: usage, cards, invoices, caps |
-| Reviewer | Comment on a shared prototype; no account |
+| Role | May | Opens |
+|---|---|---|
+| Owner | Everything, including deleting the organization | Projects, Agents, Billing, Team |
+| Admin | Everything a Developer may, plus members, secrets, domains, production approvals, billing | Projects, Agents, Billing, Team |
+| Developer | Build, preview, request production | Projects, Agents, Team |
+| Billing | Billing: usage, cards, invoices, caps | Projects, Billing |
+| Reviewer | Comment on a shared prototype; no account | The shared link only |
+
+- A place a role may not open is hidden, not shown disabled. Team opens for a
+  Developer to see who is in it; only Owners and Admins change it. A Billing
+  member sees projects but cannot build in them.
+- Controls follow identity's permissions. The Meter and every money figure
+  (project cards, Ship cost, Running cost per hour, Machines rates) need
+  SeeUsage: a Developer sees N running and the bell, not the Meter. Raising a cap needs SetCaps: on a thread paused at the cap a
+  Developer sees "Ask an owner to raise the cap", which raises a request. The
+  composer, Plan and Build, Stop, Sleep and Wake, Send to an agent and the
+  project settings (auto-merge, the parallel limit, the name) need Build, so
+  a Billing member reads threads without acting in them and cannot change a
+  project. An address
+  a role may not open goes to Projects.
 
 - An organization always has an owner. The last owner cannot leave or be
   demoted.
@@ -517,8 +552,8 @@ Spec: [identity](../identity/). Prototype: `#signin`, `#team`, `#prefs`.
   boxes at once.
 - Every approval, deploy, secret change, role change, deal key applied,
   account deletion and staff access is recorded with who, when and from which
-  channel. Owners and Admins read and export the record on `#team`
-  (Activity); it is kept 12 months.
+  channel. Owners and Admins read the record on `#team` (Activity); it is
+  kept 12 months. Exporting it is [Later](#later).
 - A person can delete their account: they leave every organization, their
   sessions, containers, cloud boxes, passkeys and agent logins end, and it is
   refused while they are the last owner of an organization.
@@ -538,28 +573,34 @@ Spec: [billing](../billing/). Prototype: `#usage`, `#pricing`.
 - **Usage** is what the provider charged at list price plus one flat markup
   of 20%. Each line shows both. Inference on the user's own subscription or
   key is shown at what the vendor reports and charged nothing.
-- **Plan**: Builder is $15 per builder per month and includes $5 of usage. A
-  builder is a member who is an Owner, Admin or Developer; Billing members
-  and reviewers are free.
+- **Plan**: Builder is $15 per builder per month and includes $5 of usage per
+  builder, shared across the organization. A builder is a member who is an
+  Owner, Admin or Developer; Billing members and reviewers are free.
 - **Wallet**: prepaid dollars that pay for usage past what the plan includes;
-  the plan fee is charged to the card. Top up from $10; automatic top-up of $25 when
-  the balance falls under $5, if the user turns it on. A paid balance buys
+  the plan fee is charged to the card, which an Owner, an Admin or a Billing
+  member sees and changes on Billing. Top up from $10; automatic top-up of
+  $25 when the balance falls under $5, if the user turns it on. A paid balance buys
   only VibeCloud services, cannot be transferred and does not expire; it is
   refunded within the refund window, or when a dormant account is closed.
   Trial and key credit has no cash value and ends on a stated date.
+- **A failed plan charge** pauses builds and previews as at the cap until the
+  plan is paid; production follows the wallet rules; Owners, Admins and
+  Billing members are told on their channels ([Later](#later), before release 1).
 - **Trial**: $5 of usage for 30 days, no card, once the email is verified. It
   does not buy metered inference, and its containers reach only package
-  registries, GitHub and the agent vendors. It stops at zero or at day 30.
+  registries, GitHub and the agent vendors ([Later](#later)). It stops at
+  zero or at day 30.
 - **Monthly fees** that run whether or not anyone uses the app (a custom
-  domain; a long-running service; a Postgres database, about $0.50 to $3 a
-  month idle and about $6 lightly used) are quoted apart and accepted before
-  they start, then charged once a month while production is up.
+  domain, a long-running service, a Postgres database) are quoted apart and
+  accepted before they start, then charged the quoted amount and its markup
+  each month while production is up. Use does not change a fee; a new price
+  is quoted and accepted again.
 - **Caps**: per organization and per project, monthly, each starting at $50.
   Alerts at 50%, 80% and 100%. At the cap, or when the wallet is empty, builds
-  and previews pause: whatever is running finishes
-  its current step (at most 10 minutes), nothing new starts, and each waiting
-  thread shows one action, top up or raise the cap. Production stays up until
-  the wallet is empty and for 72 hours after, with a warning each day. While
+  and previews pause: nothing new starts, and each waiting thread shows one
+  action, top up or raise the cap. How long a stage already running may
+  finish is [Later](#later). Production stays up until the wallet is empty
+  and for 72 hours after, with a warning each day. While
   production is stopping or stopped, every screen of the organization says
   so, with a top-up.
 - **Stopped production** keeps its data, domains and secrets for 30 days and
@@ -595,34 +636,38 @@ Stories: [Redeem a key](../keys/index.md#story-redeem-a-key),
 | Thing | Sleeps | Deleted | Rule |
 |---|---|---|---|
 | Container | 10 idle minutes | 7 days asleep | [containers](../containers/) |
-| Project snapshot | never | 14 days unused | none yet |
+| Project snapshot | never | 14 days unused | [Later](#later) |
 | Device or browser session | never | 10 idle minutes, or when its run ends | [builds](../builds/) |
-| Session recording | never | 30 days | none yet |
-| Build that was not released | never | 30 days | none yet |
+| Session recording | never | 30 days | [Later](#later) |
+| Build that was not released | never | 30 days | [Later](#later) |
 | Preview | never | 7 days after its last deploy | [hosting](../hosting/) |
-| Logs | never | 7 days | none yet |
+| Logs | never | 7 days | [Later](#later) |
 | Cache entry | never | 14 or 30 days unused, or over 20 GB | [cache](../cache/) |
 | Cloud box login | with its box | with its box, or when the member leaves | [agents](../agents/), [identity](../identity/) |
-| Stopped production | 72 hours after the wallet empties | 30 days later, as a deleted project | none yet |
+| Stopped production | 72 hours after the wallet empties | 30 days later, as a deleted project | [billing](../billing/) |
 | Deleted project or organization | at once | 30 days | [projects](../projects/) |
 
-A daily sweep also looks for anything at a provider that no record owns, stops
-it, and reports it to staff. The user sees what cleanup did and what it
-saved in Project settings › Machines and the Running list. The daily sweep has no story yet.
+A machine the sweeper put to sleep or deleted shows as "Cleaned up" in
+Project settings › Machines. A daily sweep that stops anything at a provider
+no record owns, and a report of what cleanup saved, are [Later](#later).
 
 ### Staff console
 
-Prototype: `#admin`, with tabs Organizations, Keys and Cleanup;
-organizations sorted by margin, lowest first.
+Prototype: `#admin`, with tabs Organizations, Keys and Cleanup.
 
-Issue and revoke deal keys; see each organization's revenue against provider
-cost; see what cleanup found; suspend an organization. Suspending an
-organization stops its containers, and nothing new starts for any member until
-staff reinstate it.
+See each organization's revenue for the month against its provider cost,
+lowest margin first, and what cleanup stopped. Issue and revoke deal keys;
+suspend an organization. Suspending an organization stops its containers, and
+nothing new starts for any member until staff reinstate it. Open an
+organization read-only to answer a question; its Owners see the visit in
+Activity.
 
 Stories: [Issue and revoke keys](../keys/index.md#story-issue-and-revoke-keys),
-[Suspend an organization](../identity/index.md#story-suspend-an-organization).
-Revenue against cost and the cleanup report have no story yet.
+[Suspend an organization](../identity/index.md#story-suspend-an-organization),
+[Answer a support question](../identity/index.md#story-answer-a-support-question).
+Revenue against provider cost belongs to [billing](../billing/) and what
+cleanup stopped to [containers](../containers/); both stories are still to
+write ([Later](#later)).
 
 ## Architecture
 
@@ -676,7 +721,7 @@ parties through an outbound proxy that adds credentials outside the box.
 
 The page shows two plans: Trial ($5 of usage, 30 days, no card) and Builder
 ($15 per builder a month with $5 of usage, +20% on hosting and builds, +$0 on
-your agent). Then the estimate, then the full price list. Arithmetic:
+your own subscription or key). Then the estimate, then the full price list. Arithmetic:
 [prices](../billing/prices.md).
 
 | What | Unit | Provider | You pay | Average app |
@@ -725,14 +770,21 @@ itemized in the [research](./research/cloudflare.md#41-small-app-1m-requests-per
 
 | Scenario | Uses | Provider | You pay |
 |---|---|---|---|
-| First version, to build | the building rows | $4.22 | $5.06 |
-| Small app, a month | the running rows | $3.29 | $3.95 |
+| First version, to build | the building rows | $4.22 | $5.05 |
+| Small app, a month | the running rows | $3.30 | $3.93 |
 | Busy app, a month | 50 million requests at the same use per request, an 8 GB database, 200 GB of files | $145.82 | $174.98 |
 
-With the plan a solo builder pays about **$19 in the first month and $15 to
-$19 after**, plus the agent subscription they already have. The page's
-estimate starts from these three scenarios and uses the rows above; each
-preset shows the month's total with the plan.
+Each line is priced on its own and its markup rounded down to the cent, as in
+[prices](../billing/prices.md), so a scenario's markup can be a cent under
+20% of its provider column.
+
+With the plan a solo builder pays about **$19 in the first month** (building
+the first version and running the small app: $8.98 of usage, $5 of it
+included, plus $15) **and $15 to $19 after**, plus the agent subscription
+they already have. The page's estimate starts from these three scenarios and
+uses the rows above; each preset shows the month's total with the plan: the
+first version $15.05 to build, the small app $15.00 a month, the busy app
+$184.98 a month.
 
 Why 20%: card fees take about 4.6% of a $25 top-up, and published markups run
 from 0% (Vercel AI Gateway) through 5.5% (OpenRouter, on inference it does
@@ -808,13 +860,34 @@ account lies dormant before it is closed; regions beyond the EU and US.
    checks, previews, the chat and "what is running", trial, wallet and the
    usage meter. Agents on the user's computer and on API keys. Journeys 1, 2.
 2. **Ship**: production hosting, domains, approvals, caps, deal keys and the
-   Staff console page that issues them, PRD links, client review. Journeys 4,
-   8, 9, 11, 12.
+   Staff console (each organization's revenue against cost, keys, cleanup),
+   PRD links, client review. Journeys 4, 8, 9, 11, 12.
 3. **Everywhere**: cloud boxes where allowed, handoff to the cloud, limit
    failover, phone channels, iOS and Android builds and device sessions.
    Journeys 3, 5, 6, 7.
 4. **Desktop and teams**: macOS and Windows builds, roles, Sync to GitHub,
-   export, the rest of the Staff console. Journeys 10, 13.
+   export, suspending an organization from the Staff console. Journeys 10, 13.
+
+### Later
+
+Wanted, but in no story or rule yet. Each gets its story and rules in its
+spec before the release named here, and nothing ships for it until then; the
+prototype may already show it.
+
+| What | Spec it goes in | Release |
+|---|---|---|
+| Sign in with a passkey, GitHub, Google, Apple or an emailed link | [identity](../identity/) | 1 |
+| A failed plan charge pauses builds until the plan is paid, and tells Owners, Admins and Billing members | [billing](../billing/) | 1 |
+| The trial's containers reach only package registries, GitHub and the agent vendors | [containers](../containers/) | 1 |
+| Project snapshots deleted after 14 days unused | [containers](../containers/) | 1 |
+| At a pause, a stage already running finishes within 10 minutes, and nothing new starts | [billing](../billing/), [checks](../checks/) | 2 |
+| Logs deleted after 7 days; logs, requests, errors and cost per resource on one page | [hosting](../hosting/) | 2 |
+| A daily sweep stops anything at a provider that no record owns and reports it to staff; the user sees what cleanup saved | [containers](../containers/) | 2 |
+| The story for the Staff console's revenue against provider cost per organization, lowest margin first | [billing](../billing/) | 2 |
+| Session recordings and unreleased builds deleted after 30 days | [builds](../builds/) | 3 |
+| Invite and manage TestFlight and Play testers | [builds](../builds/) | 3 |
+| Start and stop a thread from a channel | [approvals](../approvals/) | 3 |
+| Export the activity record | [identity](../identity/) | 4 |
 
 ## Measures
 

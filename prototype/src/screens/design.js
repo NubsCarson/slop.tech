@@ -10,7 +10,6 @@
 .design-frame .pin { padding: 0; cursor: pointer; z-index: 1; }
 .design-frame .pin[aria-current="true"] { outline: 2px solid var(--foreground); outline-offset: 2px; }
 .design-changed { outline: 0.15em dashed var(--ok); outline-offset: 0.25em; background: color-mix(in oklch, var(--ok) 10%, var(--card)); }
-i.design-changed { position: absolute; width: 24%; height: 18%; transform: translate(-50%, -50%); outline-offset: 0; border-radius: 0.5rem; background: color-mix(in oklch, var(--ok) 10%, transparent); pointer-events: none; }
 .design-n { position: static; margin: 0; box-shadow: none; flex: none; display: inline-block; }
 .design-side { display: flex; flex-direction: column; gap: 1.5rem; min-width: 0; }
 .design-review { display: flex; flex-direction: column; gap: 1rem; }
@@ -24,7 +23,6 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
 .design-c .reply { display: flex; gap: 0.5rem; align-items: flex-start; font-size: 0.8125rem; }
 .design-c-acts { display: flex; flex-wrap: wrap; gap: 0.5rem; padding-top: 0.25rem; }
 .design-group { display: flex; flex-direction: column; gap: 0.75rem; }
-@media (max-width: 767px) { .design-frame .pin { width: 1.25rem; height: 1.25rem; margin: -0.625rem 0 0 -0.625rem; line-height: 1.25rem; font-size: 0.625rem; } }
 .design-viewing { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8125rem; }
 .design-empty { display: grid; place-items: center; border-style: dashed; background: none; }
 .design-hm { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--background); font-size: 1.6cqw; line-height: 1.3; }
@@ -43,7 +41,7 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
 .design-hm-cols { flex: 1; min-height: 0; display: grid; gap: 1.2em; }
 .design-hm-col { display: flex; flex-direction: column; gap: 1.2em; min-height: 0; }
 .design-hm-row { flex: none; display: flex; gap: 1.2em; height: 12.8em; }
-.design-hm-panel { display: flex; flex-direction: column; gap: 0.5em; min-height: 0; padding: 0.8em 1em; background: var(--card); border: 1px solid var(--border); border-radius: 0.5em; overflow: hidden; }
+.design-hm-panel { position: relative; display: flex; flex-direction: column; gap: 0.5em; min-height: 0; padding: 0.8em 1em; background: var(--card); border: 1px solid var(--border); border-radius: 0.5em; overflow: hidden; }
 .design-hm-list > div { display: flex; align-items: center; gap: 0.8em; padding: 0.42em 0; border-top: 1px solid var(--border); white-space: nowrap; }
 .design-hm-dep { width: 0.6em; height: 0.6em; border-radius: 50%; background: var(--ok); flex: none; }
 .design-hm-dep.due { background: var(--warn); }
@@ -62,6 +60,25 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
 .design-hm-meter > i { display: block; height: 100%; background: var(--ok); }
 .design-sk-phones { flex: 1; min-height: 0; display: flex; justify-content: center; gap: 3em; padding: 2.4em 2em; }
 .design-sk-phone { flex: 0 1 16em; display: flex; flex-direction: column; gap: 0.8em; padding: 1.4em 1.1em; background: var(--card); border: 1px solid var(--border); border-radius: 2.2em; overflow: hidden; }
+@media (max-width: 767px) {
+  .design-frame { aspect-ratio: auto; container-type: normal; }
+  .design-frame .pin { width: 1.75rem; height: 1.75rem; margin: -0.875rem 0 0 -0.875rem; line-height: 1.75rem; font-size: 0.75rem; }
+  .design-hm { position: relative; inset: auto; font-size: 0.8125rem; }
+  .design-hm-bar { height: 3em; gap: 1em; padding: 0 1em; }
+  .design-hm-bar > .q { display: none; }
+  .design-hm-body { padding: 1em; }
+  .design-hm-head { flex-wrap: wrap; height: auto; gap: 0.5em 1.25em; }
+  .design-hm-cols, .design-hm-row { display: flex; flex-direction: column; height: auto; }
+  .design-hm-panel.g { flex: none; }
+  .design-hm-panel:has(.design-hm-cal) { overflow-x: auto; }
+  .design-hm-cal { flex: none; width: calc(3.6em + var(--days) * 4.6em); grid-auto-rows: 1.9em; }
+  .design-hm-tide { flex: none; height: 5em; }
+  .design-hm-paper { flex: none; height: 7em; }
+  .design-sk-phones { flex-direction: column; padding: 1em; gap: 1em; }
+  .design-sk-phone { flex: none; border-radius: 1.25em; }
+}
+.on-touch { display: none; }
+@media (hover: none) { .on-touch { display: inline; } .on-hover { display: none; } }
 .design-sk-badge { margin-left: auto; padding: 0 0.6em; border-radius: 1em; background: var(--warn); color: var(--card); font: 500 0.9em/1.5 var(--mono); }
 `);
 
@@ -96,54 +113,53 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
   const highWater = (hour) => clock(10.7 + Math.ceil((hour - 10.7) / 12.42) * 12.42);
   const em = (name, size) => ui.icon(name).replace(/width="\d+" height="\d+"/, `width="${size}em" height="${size}em"`);
 
-  const changed = (hit) => (hit ? " design-changed" : "");
-  const calendar = (rows, days, word, deposits, hit) => `<div class="design-hm-panel g${changed(hit)}"><b>${word} calendar</b>
-    <div class="design-hm-cal" style="grid-template-columns:3.6em repeat(${days},1fr);grid-template-rows:auto repeat(${rows},1fr)">
+  let marks = { put: () => "", hit: () => false };
+  const box = (name, cls, inner) => `<div class="design-hm-panel${cls}${marks.hit(name) ? " design-changed" : ""}" data-panel="${name}">${inner}${marks.put(name)}</div>`;
+  const calendar = (rows, days, word, deposits) => box("calendar", " g", `<b>${word} calendar</b>
+    <div class="design-hm-cal" style="--days:${days};grid-template-columns:3.6em repeat(${days},1fr);grid-template-rows:auto repeat(${rows},1fr)">
       <i class="today" style="grid-column:3;grid-row:1/-1"></i>
       ${Array.from({ length: days }, (_, d) => `<span class="day" style="grid-column:${d + 2};grid-row:1">${dayOf(d)}</span>`).join("")}
       ${BERTHS.slice(0, rows).map((b, r) => `<span class="line" style="grid-row:${r + 2}"></span><span class="berth" style="grid-row:${r + 2}">${b}</span>`).join("")}
       ${STAYS.filter(([r, a]) => r < rows && a < days).map(([r, a, n, boat, paid]) => `<span class="stay${deposits && !paid ? " due" : ""}" style="grid-row:${r + 2};grid-column:${a + 2}/span ${Math.min(n, days - a)}">${boat}</span>`).join("")}
-    </div></div>`;
+    </div>`);
 
-  const arrive = (list, tides, hit) => `<div class="design-hm-panel${changed(hit)}"><b>Arrivals</b><div class="design-hm-list">${list.map(([hour, at, boat, feet, berth, , paid]) =>
-    `<div><span class="n q">${at}</span><span class="g"><b>${boat}</b> <span class="q">${feet} ft</span></span><span class="n">${berth}</span><span class="n q">${tide(hour).toFixed(1)} m</span>${tides ? `<span class="n q">HW ${highWater(hour)}</span>` : ""}<i class="design-hm-dep${paid ? "" : " due"}"></i></div>`).join("")}</div></div>`;
+  const arrive = (list, tides) => box("arrivals", "", `<b>Arrivals</b><div class="design-hm-list">${list.map(([hour, at, boat, feet, berth, , paid]) =>
+    `<div><span class="n q">${at}</span><span class="g"><b>${boat}</b> <span class="q">${feet} ft</span></span><span class="n">${berth}</span><span class="n q">${tide(hour).toFixed(1)} m</span>${tides ? `<span class="n q">HW ${highWater(hour)}</span>` : ""}<i class="design-hm-dep${paid ? "" : " due"}"></i></div>`).join("")}</div>`);
 
-  const depart = `<div class="design-hm-panel"><b>Departures</b><div class="design-hm-list">${DEPARTURES.map(([at, boat, berth]) =>
-    `<div><span class="n q">${at}</span><b class="g">${boat}</b><span class="n">${berth}</span></div>`).join("")}</div></div>`;
+  const depart = () => box("departures", "", `<b>Departures</b><div class="design-hm-list">${DEPARTURES.map(([at, boat, berth]) =>
+    `<div><span class="n q">${at}</span><b class="g">${boat}</b><span class="n">${berth}</span></div>`).join("")}</div>`);
 
-  const deposits = `<div class="design-hm-panel g"><b>Deposits</b><div class="design-hm-list">${ARRIVALS.map(([, , boat, , , cents, paid]) =>
-    `<div><span class="g">${boat}</span>${ui.money(cents)}<i class="design-hm-dep${paid ? "" : " due"}"></i></div>`).join("")}</div></div>`;
+  const deposits = () => box("deposits", " g", `<b>Deposits</b><div class="design-hm-list">${ARRIVALS.map(([, , boat, , , cents, paid]) =>
+    `<div><span class="g">${boat}</span>${ui.money(cents)}<i class="design-hm-dep${paid ? "" : " due"}"></i></div>`).join("")}</div>`);
 
   const tidePanel = (() => {
     const x = (h) => (h / 24) * 240;
     const y = (h) => 62 - ((tide(h) - 0.4) / 2) * 52;
     const pts = Array.from({ length: 49 }, (_, i) => `${x(i / 2).toFixed(1)},${y(i / 2).toFixed(1)}`).join(" ");
-    return `<div class="design-hm-panel g"><span style="display:flex;justify-content:space-between"><b>Tide</b><span class="q n">2.4 m 10:42</span></span>
-      <svg class="design-hm-tide" viewBox="0 0 240 70" preserveAspectRatio="none"><polygon points="0,70 ${pts} 240,70" fill="currentColor" opacity="0.12"/><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"/>${ARRIVALS.map(([h]) => `<line x1="${x(h).toFixed(1)}" x2="${x(h).toFixed(1)}" y1="${y(h).toFixed(1)}" y2="70" stroke="currentColor" vector-effect="non-scaling-stroke"/>`).join("")}</svg></div>`;
+    return () => box("tide", " g", `<span style="display:flex;justify-content:space-between"><b>Tide</b><span class="q n">2.4 m 10:42</span></span>
+      <svg class="design-hm-tide" viewBox="0 0 240 70" preserveAspectRatio="none"><polygon points="0,70 ${pts} 240,70" fill="currentColor" opacity="0.12"/><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"/>${ARRIVALS.map(([h]) => `<line x1="${x(h).toFixed(1)}" x2="${x(h).toFixed(1)}" y1="${y(h).toFixed(1)}" y2="70" stroke="currentColor" vector-effect="non-scaling-stroke"/>`).join("")}</svg>`);
   })();
 
-  const printPanel = `<div class="design-hm-panel g"><b>Print view</b>
-    <svg class="design-hm-paper" viewBox="0 0 110 80"><rect x="0.5" y="0.5" width="109" height="79" rx="2"/><path d="M10 12h34M10 24h90M10 31h90M10 38h90M10 45h62M10 57h90M10 64h90M10 71h48"/></svg></div>`;
+  const printPanel = () => box("print", " g", `<b>Print view</b>
+    <svg class="design-hm-paper" viewBox="0 0 110 80"><rect x="0.5" y="0.5" width="109" height="79" rx="2"/><path d="M10 12h34M10 24h90M10 31h90M10 38h90M10 45h62M10 57h90M10 64h90M10 71h48"/></svg>`);
 
   const head = `<div class="design-hm-head"><b class="h">Daily report</b><span class="q">${dayOf(1)} ${VC_SEED.billing.month.slice(0, 3)}</span>
     <span class="design-hm-stat"><b>${ARRIVALS.length}</b><span class="q">arrivals</span></span><span class="design-hm-stat"><b>${DEPARTURES.length}</b><span class="q">departures</span></span><span class="design-hm-stat"><b>${ARRIVALS.filter((a) => !a[6]).length}</b><span class="q">unpaid</span></span>
     <span class="design-hm-btn">${em("doc", 1.1)}Print</span></div>`;
 
-  const PANEL = { 1: "arrivals", 2: "calendar", 4: "arrivals" };
-  const harbor = (version, fixed, overlay) => {
+  const harbor = (version, overlay) => {
     const fixes = VC.state.design.versions.filter((v) => v.n <= version).flatMap((v) => v.fixes);
-    const hit = (panel) => fixed.some((c) => PANEL[c.n] === panel);
     const word = fixes.includes(2) ? "Slip" : "Berth";
     const arrivals = fixes.includes(1) ? [...ARRIVALS].sort((a, b) => a[6] - b[6]) : ARRIVALS;
-    const list = arrive(arrivals, fixes.includes(4), hit("arrivals"));
-    const cal = (rows, days, deposits) => calendar(rows, days, word, deposits, hit("calendar"));
+    const list = arrive(arrivals, fixes.includes(4));
+    const cal = (rows, days, deposits) => calendar(rows, days, word, deposits);
     const two = (left, right, columns = "1fr 1fr") => `<div class="design-hm-cols" style="grid-template-columns:${columns}">${left}${right}</div>`;
     const body = version >= 4
-      ? `${head}${two(`<div class="design-hm-col">${list}${depart}</div>`, `<div class="design-hm-col">${cal(6, 7, true)}<div class="design-hm-row">${tidePanel}${printPanel}</div></div>`)}`
+      ? `${head}${two(`<div class="design-hm-col">${list}${depart()}</div>`, `<div class="design-hm-col">${cal(6, 7, true)}<div class="design-hm-row">${tidePanel()}${printPanel()}</div></div>`)}`
       : version === 3
-        ? two(`<div class="design-hm-col">${list}${deposits}</div>`, `<div class="design-hm-col">${cal(6, 7, true)}<div class="design-hm-row">${tidePanel}</div></div>`)
+        ? two(`<div class="design-hm-col">${list}${deposits()}</div>`, `<div class="design-hm-col">${cal(6, 7, true)}<div class="design-hm-row">${tidePanel()}</div></div>`)
         : version === 2
-          ? two(cal(10, 10, true), deposits, "2.6fr 1fr")
+          ? two(cal(10, 10, true), deposits(), "2.6fr 1fr")
           : cal(10, 14, false);
     return `<div class="canvas design-frame"><div class="design-hm" role="img" aria-label="Harbor Booking prototype, version ${version}">
       <div class="design-hm-bar">${em("ship", 1.3)}<b>Harbor Booking</b><b>Today</b><span class="q">Calendar</span><span class="q">Boaters</span><span class="q" style="margin-left:auto">Port of Astoria</span></div>
@@ -154,8 +170,8 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
     const p = VC.project();
     const sc = s.design.screen;
     const shown = sc.panels.slice(0, Math.min(sc.panels.length, version + 1));
-    const panel = (x) => `<div class="design-hm-panel g">${x.badge ? `<span style="display:flex;align-items:center"><b>${esc(x.title)}</b><span class="design-sk-badge">${x.badge}</span></span>` : `<b>${esc(x.title)}</b>`}
-      <div class="design-hm-list">${x.rows.map(([what, value]) => `<div><span class="g">${esc(what)}</span><span class="q n">${esc(value)}</span></div>`).join("")}</div></div>`;
+    const panel = (x) => box(esc(x.title.toLowerCase()), " g", `${x.badge ? `<span style="display:flex;align-items:center"><b>${esc(x.title)}</b><span class="design-sk-badge">${x.badge}</span></span>` : `<b>${esc(x.title)}</b>`}
+      <div class="design-hm-list">${x.rows.map(([what, value]) => `<div><span class="g">${esc(what)}</span><span class="q n">${esc(value)}</span></div>`).join("")}</div>`);
     const body = sc.phone
       ? `<div class="design-sk-phones">${shown.map((x) => `<div class="design-sk-phone"><b>${esc(p.name)}</b>${panel(x)}</div>`).join("")}</div>`
       : `<div class="design-hm-bar">${em("globe", 1.3)}${sc.nav.map((n, i) => (i ? `<span class="q">${esc(n)}</span>` : `<b>${esc(n)}</b>`)).join("")}</div>
@@ -168,30 +184,39 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
   const ledger = (version, overlay = "") => {
     const refunds = version >= 2;
     const pdf = version >= 3;
-    const invoices = `<div class="design-hm-panel g"><b>December invoices</b><div class="design-hm-list">${INVOICES.map(([boat, slip, cents, paid]) => {
+    const invoices = box("invoices", " g", `<b>December invoices</b><div class="design-hm-list">${INVOICES.map(([boat, slip, cents, paid]) => {
       const back = refunds && REFUNDS.find(([b]) => b === boat);
-      return `<div><i class="design-hm-dep${paid ? "" : " due"}"></i><b class="g">${boat}</b><span class="n q">${slip}</span>${back ? `<span class="n q">−${ui.usd(back[1])}</span>` : ""}<span class="n">${ui.usd(cents)}</span></div>`;
-    }).join("")}</div></div>`;
-    const paid = `<div class="design-hm-panel"><span style="display:flex;justify-content:space-between"><b>Paid</b><span class="n">${PAID[0]} of ${PAID[1]}</span></span><span class="design-hm-meter"><i style="width:${((PAID[0] / PAID[1]) * 100).toFixed(1)}%"></i></span></div>`;
-    const back = `<div class="design-hm-panel g"><b>Refunds</b><div class="design-hm-list">${REFUNDS.map(([boat, cents]) => `<div><span class="g">${boat}</span><span class="n">${ui.usd(cents)}</span></div>`).join("")}</div></div>`;
-    const statement = `<div class="design-hm-panel g"><span style="display:flex;justify-content:space-between"><b>Statement</b><span class="q n">Sea Otter</span></span>
-      <svg class="design-hm-paper" viewBox="0 0 80 100" style="width:100%"><rect x="0.5" y="0.5" width="79" height="99" rx="2"/><path d="M8 12h30M8 26h64M8 33h64M8 40h40M8 54h64M8 61h52M8 75h64M50 88h22"/></svg></div>`;
+      return `<div><i class="design-hm-dep${paid ? "" : " due"}"></i><b class="g">${boat}</b><span class="n q">${slip}</span>${back ? `<span class="n q">${ui.usd(-back[1])}</span>` : ""}<span class="n">${ui.usd(cents)}</span></div>`;
+    }).join("")}</div>`);
+    const paid = box("paid", "", `<span style="display:flex;justify-content:space-between"><b>Paid</b><span class="n">${PAID[0]} of ${PAID[1]}</span></span><span class="design-hm-meter"><i style="width:${((PAID[0] / PAID[1]) * 100).toFixed(1)}%"></i></span>`);
+    const back = box("refunds", " g", `<b>Refunds</b><div class="design-hm-list">${REFUNDS.map(([boat, cents]) => `<div><span class="g">${boat}</span><span class="n">${ui.usd(cents)}</span></div>`).join("")}</div>`);
+    const statement = box("statement", " g", `<span style="display:flex;justify-content:space-between"><b>Statement</b><span class="q n">Sea Otter</span></span>
+      <svg class="design-hm-paper" viewBox="0 0 80 100" style="width:100%"><rect x="0.5" y="0.5" width="79" height="99" rx="2"/><path d="M8 12h30M8 26h64M8 33h64M8 40h40M8 54h64M8 61h52M8 75h64M50 88h22"/></svg>`);
     const head = `<div class="design-hm-head"><b class="h">Invoices</b><span class="design-hm-stat"><b>${PAID[1]}</b><span class="q">invoices</span></span><span class="design-hm-stat"><b>${PAID[1] - PAID[0]}</b><span class="q">unpaid</span></span>${pdf ? `<span class="design-hm-btn">${em("download", 1.1)}PDF</span>` : ""}</div>`;
     const cols = pdf ? "1.6fr 1fr 1fr" : refunds ? "1.6fr 1fr" : "1fr";
     return `<div class="canvas design-frame"><div class="design-hm" role="img" aria-label="Ledgerline prototype, version ${version}">
       <div class="design-hm-bar">${em("receipt", 1.3)}<b>Ledgerline</b><b>Invoices</b><span class="q">Boaters</span><span class="q">Statements</span><span class="q" style="margin-left:auto">Tidewater</span></div>
       <div class="design-hm-body">${head}<div class="design-hm-cols" style="grid-template-columns:${cols}">${invoices}${refunds ? `<div class="design-hm-col">${paid}${back}</div>` : ""}${pdf ? statement : ""}</div></div></div>${overlay}</div>`;
   };
-  VC.mock = (s, version, pinned = "") => {
+  VC.mock = (s, version, overlay = "", put = () => "") => {
     const fixed = s.design.comments.filter((c) => c.fixedIn === version);
-    const at = (list) => `${list.map((c) => `<i class="design-changed" style="left:${c.x}%;top:${c.y}%" title="Changed for comment ${c.n}"></i>`).join("")}${pinned}`;
-    if (s.design.canvas === "harbor") return harbor(version, fixed, at(fixed.filter((c) => !PANEL[c.n])));
-    return s.design.canvas === "ledgerline" ? ledger(version, at(fixed)) : sketch(s, version, at(fixed));
+    marks = { put, hit: (name) => fixed.some((c) => c.panel === name) };
+    const html = s.design.canvas === "harbor" ? harbor(version, overlay) : s.design.canvas === "ledgerline" ? ledger(version, overlay) : sketch(s, version, overlay);
+    marks = { put: () => "", hit: () => false };
+    return html;
+  };
+  VC.pinAt = (frame, x, y) => {
+    const near = (r) => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
+    const panel = [...frame.querySelectorAll("[data-panel]")].map((el) => [el, el.getBoundingClientRect()]).sort((a, b) => near(a[1]) - near(b[1]))[0];
+    if (!panel) return null;
+    const [el, r] = panel;
+    const pct = (v, lo, size) => Math.round((Math.min(Math.max(v - lo, 12), size - 12) / size) * 1000) / 10;
+    return { panel: el.dataset.panel, x: pct(x, r.left, r.width), y: pct(y, r.top, r.height) };
   };
 
 
   const VERDICT = { approved: ["ok", "Approved"], changes: ["wait", "Changes wanted"], open: ["off", "Waiting for review"], none: ["off", "Waiting for review"] };
-  const THREAD = { working: ["run", "With an agent"], waiting: ["wait", "The agent has a question"], review: ["ok", "Fix ready to merge"] };
+  const THREAD = { working: ["run", "With an agent"], waiting: ["wait", "The agent has a question"], review: ["wait", "Fix ready for review"] };
   const MINE = { approved: ["ok", "approved"], changes: ["wait", "asked for changes"] };
 
   const commentsOn = (s, n) => s.design.comments.filter((c) => c.v === n);
@@ -207,7 +232,7 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
   const threadOf = (s, c) => c.thread && s.threads.find((x) => x.id === c.thread);
   const merged = (t) => t.state === "done" && /^Merged/.test(t.summary);
 
-  const pins = (s, n) => commentsOn(s, n).map((c) => `<button type="button" class="pin${c.state === "resolved" ? " done" : ""}" style="left:${c.x}%;top:${c.y}%" data-act="design-pin" data-n="${c.n}" aria-current="${s.ui.pin === c.n}" aria-label="Comment ${c.n}, ${esc(c.by)}">${c.n}</button>`).join("");
+  const pins = (s, n, panel) => commentsOn(s, n).filter((c) => c.panel === panel).map((c) => `<button type="button" class="pin${c.state === "resolved" ? " done" : ""}" style="left:${c.x}%;top:${c.y}%" data-act="design-pin" data-n="${c.n}" aria-current="${s.ui.pin === c.n}" aria-label="Comment ${c.n}, ${esc(c.by)}">${c.n}</button>`).join("");
   const comment = (s, c, foot = "", client = false) => {
     const on = s.ui.pin === c.n;
     const t = c.state === "sent" && threadOf(s, c);
@@ -260,8 +285,11 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
     const d = s.design;
     const sh = d.share;
     const newest = v === d.versions[0];
-    const [tone, word] = VERDICT[stateOf(s, v.n)];
-    const reviewers = newest ? d.reviewers.map((r) => `<div class="row">${ui.avatar(r.name)}<span class="clip grow">${esc(r.name)}</span>${seen(s, r) < v.n ? `<span class="small quiet nowrap">hasn't seen v${v.n}</span>` : ""}${ui.dot(...(MINE[r.verdict] || ["off", "no verdict"]))}</div>`).join("") : "";
+    const state = stateOf(s, v.n);
+    const yes = d.reviewers.filter((r) => r.verdict === "approved").length;
+    const [tone, word] = state === "open" && yes && newest ? ["ok", `${yes} of ${d.reviewers.length} approved`] : VERDICT[state];
+    const verdict = (r) => (MINE[r.verdict] ? `<span class="row tight small nowrap">${ui.dot(...MINE[r.verdict])}<span>${MINE[r.verdict][1]}</span></span>` : seen(s, r) < v.n ? `<span class="small quiet nowrap">hasn't seen v${v.n}</span>` : "");
+    const reviewers = newest ? d.reviewers.map((r) => `<div class="row">${ui.avatar(r.name)}<span class="clip grow">${esc(r.name)}</span>${verdict(r)}</div>`).join("") : "";
     return `<section class="card design-review" aria-label="Review">
       <div class="row between">${versionMenu(s, v)}<span class="row small">${ui.dot(tone, word)}<span>${word}</span></span></div>
       ${reviewers ? `<div class="stack">${reviewers}</div>` : ""}
@@ -285,7 +313,7 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
       return `<div class="page"><div class="design-grid">
         <div class="stack">
           ${v === newest ? "" : `<div class="design-viewing"><span>Viewing v${v.n}</span><span class="quiet">·</span><button type="button" class="plain link" data-act="design-version" data-n="${newest.n}">Back to v${newest.n}</button></div>`}
-          ${VC.mock(s, v.n, pins(s, v.n))}
+          ${VC.mock(s, v.n, "", (panel) => pins(s, v.n, panel))}
         </div>
         <div class="design-side">${review(s, v)}${groups(s, commentsOn(s, v.n), (c) => actions(s, c))}</div>
       </div></div>`;
@@ -302,6 +330,7 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
     const s = VC.state;
     if (VC.project().capPaused) { VC.toast("Paused at the cap. Nothing new starts"); return; }
     const t = VC.startThread(s, { title: "First screen", screen: true, messages: [{ from: "agent", text: "Drawing the first screen from the PRD." }] });
+    if (!t) return;
     VC.toast(`Thread started: ${t.title}`);
   });
 
@@ -323,6 +352,7 @@ i.design-changed { position: absolute; width: 24%; height: 18%; transform: trans
     if (VC.project().capPaused) { VC.toast("Paused at the cap. Nothing new starts"); return; }
     const t = VC.startThread(s, { title: gist(c.text), branch: `review-${c.n}`, diff: [18, 6], comment: c.n,
       messages: [{ from: "me", text: `${c.by} on version ${c.v} of the prototype: "${c.text}"` }, { from: "agent", text: "On it. Changing the prototype and the rule behind it." }] });
+    if (!t) return;
     c.state = "sent";
     c.thread = t.id;
     VC.toast("Sent to an agent");

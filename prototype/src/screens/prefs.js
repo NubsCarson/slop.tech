@@ -11,7 +11,7 @@
 .prefs-qr { width: 9.5rem; height: 9.5rem; flex: none; color: var(--foreground); }
 .prefs-code { font: 500 1.75rem/1.1 var(--mono); letter-spacing: 0.08em; }
 .prefs-spend { width: 4.5rem; }
-.prefs-leave { margin-top: 3rem; }
+.prefs > .prefs-leave { margin-top: 1rem; }
 .prefs-goes { display: flex; flex-direction: column; gap: 0.25rem; padding-left: 1rem; list-style: disc; }
 `);
 
@@ -39,7 +39,7 @@
   const owned = (s) => [{ org: s.org, team: s.team }, ...(s.orgs || [])].filter((o) => {
     const owners = (o.team || []).filter((m) => m.role === "Owner" && !m.pending);
     return owners.length === 1 && owners[0].email === s.me.email;
-  }).map((o) => o.org.name);
+  }).map((o) => ({ name: o.org.name, solo: (o.team || []).filter((m) => !m.pending).length === 1 }));
 
   const qr = (text) => {
     const n = 21;
@@ -104,7 +104,7 @@
     enter: (s, r) => { s.ui.reveal = BODY[r.seg] ? `prefs-${r.seg}` : null; },
     render: (s) => `<div class="page narrow prefs">
         ${SECTIONS.map(([id, label]) => `<section id="prefs-${id}" aria-labelledby="prefs-${id}-h"><h2 id="prefs-${id}-h">${id === "approvals" ? "Ask me first" : label}</h2>${BODY[id](s)}</section>`).join("")}
-        <section class="prefs-leave" aria-label="Delete my account"><div>${ui.btn("Delete my account", "open-delete", { kind: "ghost danger" })}</div></section>
+        <section class="prefs-leave" aria-label="Delete my account"><div>${ui.btn("Delete my account", "open-delete", { kind: "ghost danger", icon: "trash" })}</div></section>
       </div>`,
   });
 
@@ -212,17 +212,25 @@
     render: (s) => {
       const blocked = owned(s);
       if (blocked.length) {
-        return `<div class="stack loose"><div class="stack tight"><strong>Needs another owner first</strong>${blocked.map((n) => `<span>${esc(n)}</span>`).join("")}</div>
-          <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ui.btn("Open Team", null, { go: "team" })}</div></div>`;
+        return `<div class="stack loose"><p>You are the only owner of ${blocked.length === 1 ? "this organization" : "these organizations"}.</p>
+          <div class="card flush list">${blocked.map((o) => `<div><span class="stack tight grow"><strong class="clip">${esc(o.name)}</strong><span class="small quiet">${o.solo ? "Only you" : "Needs another owner first"}</span></span>${ui.btn(o.solo ? "Close it" : "Make someone else an owner", "prefs-owner-fix", { size: "sm", data: { name: o.name, solo: o.solo ? 1 : "" } })}</div>`).join("")}</div>
+          <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}</div></div>`;
       }
-      const logins = s.accounts.filter((a) => (a.where === "local" || a.where === "box") && a.owner === s.me.email).length;
+      const logins = s.accounts.filter((a) => a.where === "box" && a.owner === s.me.email).length;
       const ok = s.ui.deleteDraft.trim().toLowerCase() === s.me.email;
       return `<form class="stack loose" data-submit="delete-account">
-        <ul class="prefs-goes"><li>${ui.plural(s.prefs.passkeys.length, "passkey")}</li><li>${ui.plural(s.prefs.sessions.length, "signed-in device")}</li><li>${ui.plural(logins, "agent login")}</li><li>${ui.plural(1 + (s.orgs || []).length, "membership")}</li></ul>
+        <ul class="prefs-goes"><li>${ui.plural(s.prefs.passkeys.length, "passkey")}</li><li>${ui.plural(s.prefs.sessions.length, "signed-in device")}</li><li>${ui.plural(logins, "cloud-box login")}</li><li>${ui.plural(s.bridges.length, "paired computer")}</li><li>${ui.plural(1 + (s.orgs || []).length, "membership")}</li></ul>
+        ${s.bridges.length ? `<p class="small quiet">Agent logins on your computers stay there for you to remove.</p>` : ""}
         <label class="field"><span>Type ${esc(s.me.email)}</span><input class="input" id="prefs-delete" data-model="ui.deleteDraft" data-model-live value="${esc(s.ui.deleteDraft)}" autocomplete="off" spellcheck="false"></label>
         <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ok ? ui.passkey("delete-account", {}, "Delete your account", "", { label: "Delete my account", kind: "destructive" }) : ""}</div>
       </form>`;
     },
+  });
+  VC.on("prefs-owner-fix", (el) => {
+    const s = VC.state;
+    if (el.dataset.name !== s.org.name) VC.switchOrg(el.dataset.name);
+    VC.go("team/members");
+    if (el.dataset.solo) Object.assign(s.ui, { orgDraft: "", dialog: "delete-org" });
   });
   VC.on("delete-account", () => {
     const s = VC.state;

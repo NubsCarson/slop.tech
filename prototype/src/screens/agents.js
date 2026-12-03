@@ -3,37 +3,37 @@
   VC.css(`
 .agents-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
 .agents-list { padding: 0.5rem 0; }
-.agents-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 12rem 5.5rem; grid-template-areas: "mark name use acts"; align-items: center; gap: 0.25rem 1rem; padding: 0.75rem 1rem; }
+.agents-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 16rem 5.5rem; grid-template-areas: "mark name use acts"; align-items: center; gap: 0.25rem 1rem; padding: 0.75rem 1rem; }
 .agents-row > .mark { grid-area: mark; }
 .agents-name { grid-area: name; }
 .agents-use { grid-area: use; }
 .agents-acts { grid-area: acts; display: flex; align-items: center; justify-content: flex-end; gap: 0.125rem; }
 .agents-use { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
-.agents-use > span { display: flex; justify-content: space-between; gap: 0.5rem; }
-.agents-now { background: var(--brand); }
-.agents-gap { width: 1.75rem; flex: none; }
+.agents-use > span { display: flex; justify-content: space-between; gap: 0.5rem; white-space: nowrap; }
 .agents-moves { display: flex; gap: 0.125rem; opacity: 0; transition: opacity var(--fast); }
 .agents-row:hover .agents-moves, .agents-row:focus-within .agents-moves { opacity: 1; }
 .agents-moves [hidden] { display: inline-flex !important; visibility: hidden; }
 .agents-hop { display: flex; align-items: center; gap: 1rem; padding: 0 1rem; min-height: 1.5rem; color: var(--muted-foreground); }
-.agents-hop > svg { width: 2.25rem; }
+.agents-line { width: 2.25rem; align-self: stretch; flex: none; background: linear-gradient(var(--input), var(--input)) center / 1.5px 100% no-repeat; }
 .agents-end { display: flex; align-items: center; gap: 1rem; padding: 0.75rem 1rem; }
 .agents-end > .mark { width: 2.25rem; height: 2.25rem; border-radius: 8px; color: var(--muted-foreground); }
-@media (hover: none), (max-width: 767px) { .agents-moves { opacity: 1; } }
+@media (hover: none) { .agents-moves { opacity: 1; } }
+.agents-gap { width: 1.75rem; flex: none; }
 @media (max-width: 767px) {
-  .agents-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "mark name acts" "mark use use"; row-gap: 0.375rem; }
-  .agents-name { flex-direction: row; align-items: baseline; gap: 0.5rem; }
-  .agents-name > .row:first-child { flex: none; max-width: 70%; }
-  .agents-name > .row:last-child { flex: 1 1 0; }
-  .agents-use { flex-direction: row; align-items: center; gap: 0.75rem; }
-  .agents-use > .meter { flex: 1 1 auto; }
+  .agents-row { grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "mark name name acts" "mark where use use"; row-gap: 0.25rem; column-gap: 0.75rem; }
+  .agents-name { display: contents; }
+  .agents-name > .row:first-child { grid-area: name; }
+  .agents-name > .row:last-child { grid-area: where; }
+  .agents-use { flex-direction: row; align-items: center; gap: 0.5rem; }
+  .agents-use > .meter { display: none; }
   .agents-use > span { flex: none; }
-  .agents-use .agents-more, .agents-n { display: none; }
+  .agents-use .agents-more, .agents-n, .agents-moves { display: none; }
 }
 `);
 
   const PLAN = { claude: "Claude Pro", codex: "ChatGPT Plus", antigravity: "AI Pro", grok: "SuperGrok", muse: "Muse Plus" };
   const LENGTH = { "5 hours": 300, Week: 10080 };
+  const ASKED = "waiting on you";
   const COMPUTERS = [["ThinkPad X1", "Linux"], ["Mac Studio", "macOS"], ["Surface Laptop", "Windows"]];
 
   const account = (s, id) => s.accounts.find((a) => a.id === id);
@@ -45,7 +45,6 @@
     const list = ordered(s);
     return subscription(a) && list.slice(0, list.indexOf(a)).some((x) => subscription(x) && x.vendor === a.vendor);
   };
-  const current = (s) => (VC.nextAccount ? VC.nextAccount(s) : ordered(s).find((a) => !full(a) && !asksFirst(s, a) && !asleep(s, a)));
   const soonest = (s) => ordered(s).filter((a) => a.windows.length)
     .map((a) => ({ a, i: a.windows.reduce((best, w, i) => (w.used >= 1 && w.resetsMin > a.windows[best].resetsMin ? i : best), 0) }))
     .sort((x, y) => x.a.windows[x.i].resetsMin - y.a.windows[y.i].resetsMin)[0];
@@ -65,7 +64,7 @@
       const b = s.bridges.find((x) => x.name === a.device);
       return `<span class="row tight">${ui.dot(b && b.online ? "ok" : "off", b ? (b.online ? "online" : `asleep ${ui.ago(b.lastSeenMin)}`) : "not paired")}<span class="clip">${esc(a.device)}</span></span>`;
     }
-    if (a.where === "box") return "Cloud box";
+    if (a.where === "box") return "Your cloud box";
     if (a.where === "key") return `Your API key <span class="mono">••••${esc(a.last4 || "")}</span>`;
     return "Pay as you go";
   };
@@ -75,8 +74,8 @@
       const at = a.windows.reduce((best, w, i) => (w.used > a.windows[best].used ? i : best), 0);
       const w = a.windows[at];
       const rest = a.windows.filter((_, i) => i !== at);
-      return `${ui.meter(w.used, 1, w.used >= 1 ? "fail" : w.used >= 0.75 ? "warn" : "", `${a.label}, ${w.name} window used`)}
-        <span class="tiny"><span><span class="num">${Math.round(w.used * 100)}%</span><span class="quiet"> · resets </span><span class="num quiet" data-tick="reset-${a.id}-${at}">${ui.until(w.resetsMin)}</span></span>${rest.map((x) => `<span class="quiet agents-more">${esc(x.name)} <span class="num">${Math.round(x.used * 100)}%</span></span>`).join("")}</span>`;
+      return `${ui.meter(w.used, 1, w.used >= 1 ? "fail" : w.used >= 0.75 ? "warn" : "", `${a.label}, ${w.name === "5 hours" ? "5-hour" : "weekly"} window, ${Math.round(w.used * 100)}% used`)}
+        <span class="tiny"><span><span class="quiet">${esc(w.name)} </span><span class="num${w.used >= 1 ? " tone-fail" : w.used >= 0.75 ? " tone-warn" : ""}">${Math.round(w.used * 100)}%</span><span class="quiet"> · resets in </span><span class="num quiet" data-tick="reset-${a.id}-${at}">${ui.until(w.resetsMin)}</span></span>${rest.map((x) => `<span class="quiet agents-more">${esc(x.name)} <span class="num">${Math.round(x.used * 100)}%</span></span>`).join("")}</span>`;
     }
     if (a.capCents != null) {
       return `${ui.meter(a.spentCents, a.capCents, a.spentCents >= a.capCents ? "fail" : a.spentCents / a.capCents >= 0.75 ? "warn" : "", `${a.label}, monthly limit used`)}
@@ -86,15 +85,17 @@
     return `<a href="#" class="row tight small" data-act="toast" data-text="Opens ${esc(maker)}'s usage page">Usage at ${esc(maker)}${ui.icon("out", 14)}</a>`;
   };
 
-  const row = (s, a, i, last, now) => {
+  const row = (s, a, i, last) => {
     const n = open(s, a);
     const items = [
+      i > 0 && { label: "Move up", act: "agents-move", data: { id: a.id, dir: -1 } },
+      !last && { label: "Move down", act: "agents-move", data: { id: a.id, dir: 1 } },
       !working(s, a).length && { label: "Remove", act: "open-dialog", data: { name: "agents-remove", arg: a.id } },
       a.where === "local" && s.bridges.some((b) => b.name === a.device) && { label: "Forget this computer", act: "open-dialog", data: { name: "agents-forget", arg: s.bridges.find((b) => b.name === a.device).id } },
     ].filter(Boolean);
     const move = (dir, icon, word, hide) => `<button type="button" class="btn ghost icon sm" data-act="agents-move" data-id="${a.id}" data-dir="${dir}" aria-label="Move ${esc(a.label)} ${word}"${hide ? " hidden" : ""}>${ui.icon(icon, 14)}</button>`;
     return `<li class="agents-row">${ui.mark(a.vendor, "lg")}
-      <div class="stack tight agents-name"><span class="row"><strong class="clip">${esc(name(s, a))}</strong>${now ? `<span class="dot agents-now" role="img" aria-label="New work starts here" title="New work starts here"></span>` : ""}</span>
+      <div class="stack tight agents-name"><span class="row"><strong class="clip">${esc(name(s, a))}</strong></span>
         <span class="row small quiet"><span class="clip">${where(s, a)}</span>${n ? `<span class="nowrap agents-n">· ${ui.plural(n, "thread")}</span>` : ""}</span></div>
       <div class="agents-use">${usage(s, a)}</div>
       <div class="agents-acts"><span class="agents-moves">${move(-1, "up", "up", i === 0)}${move(1, "down", "down", last)}</span>
@@ -103,8 +104,8 @@
   };
 
   const hop = (s, a) => {
-    const label = asksFirst(s, a) ? "Asks first" : subscription(a) ? "" : `Asks over ${ui.dollars(s.prefs.approve.spendCents)}`;
-    return `<li class="agents-hop" aria-hidden="${label ? "false" : "true"}">${ui.icon("down", 14)}${label ? `<span class="tiny">${label}</span>` : ""}</li>`;
+    const label = asksFirst(s, a) ? "Asks you before switching" : a.capCents != null ? `Up to ${ui.dollars(a.capCents)} a month` : "";
+    return `<li class="agents-hop" aria-hidden="${label ? "false" : "true"}"><span class="agents-line"></span>${label ? `<span class="tiny">${label}</span>` : ""}</li>`;
   };
 
   const lastSwitch = (s) => {
@@ -126,13 +127,12 @@
     shell: "app", title: "Agents",
     render: (s) => {
       const list = ordered(s);
-      const now = current(s);
       const wait = soonest(s);
       return `<div class="page narrow">
         <div class="agents-head">${lastSwitch(s)}${ui.btn("Add an account", "agents-add", { kind: "primary", icon: "plus" })}</div>
-        ${list.length ? `<ol class="card agents-list" aria-label="Order when a limit hits">${list.map((a, i) => `${i ? hop(s, a) : ""}${row(s, a, i, i === list.length - 1, now && now.id === a.id)}`).join("")}
-          <li class="agents-hop" aria-hidden="true">${ui.icon("down", 14)}</li>
-          <li class="agents-end"><span class="mark">${ui.icon("pause", 14)}</span><span class="row grow">${now ? "" : `<span class="dot agents-now" role="img" aria-label="New work waits here"></span>`}<span>Then wait</span>${wait ? `<span class="quiet">·</span><span class="num quiet" data-tick="reset-${wait.a.id}-${wait.i}">${ui.until(wait.a.windows[wait.i].resetsMin)}</span>` : ""}</span></li>
+        ${list.length ? `<ol class="card agents-list" aria-label="Order when a limit hits">${list.map((a, i) => `${i ? hop(s, a) : ""}${row(s, a, i, i === list.length - 1)}`).join("")}
+          <li class="agents-hop" aria-hidden="true"><span class="agents-line"></span></li>
+          <li class="agents-end"><span class="mark">${ui.icon("pause", 14)}</span><span class="row grow"><span>Then wait</span>${wait ? `<span class="quiet">·</span><span class="num quiet" data-tick="reset-${wait.a.id}-${wait.i}">${ui.until(wait.a.windows[wait.i].resetsMin)}</span>` : ""}</span></li>
         </ol>` : ""}
         ${computers(s)}
       </div>`;
@@ -231,10 +231,11 @@
     const list = working(s, from);
     list.forEach(({ c, t }) => {
       sign(c, t, from.vendor);
-      c.messages[t.id].push({ from: "agent", vendor: to.vendor, text: `${from.label} hit its limit. That turn finished there; ${to.label} takes the next one.` });
+      c.messages[t.id].push({ from: "system", text: `${from.label} hit its limit. That turn finished there; ${to.label} takes the next one.` });
       t.account = to.id;
-      c.activity.filter((x) => x.thread === t.id && x.kind === "agent").forEach((x) => { x.label = v.harness; x.where = subscription(to) || !t.container ? to.device : t.container; });
+      c.activity.filter((x) => x.thread === t.id && x.kind === "agent").forEach((x) => Object.assign(x, { label: v.harness, where: subscription(to) || !t.container ? to.device : t.container }, x.detail === ASKED ? { state: "run", detail: "" } : {}));
     });
+    if (VC.syncChat) s.projects.forEach((p) => VC.syncChat(p));
     s.failover.lastSwitch = { from: from.id, to: to.id, thread: list.length === 1 ? list[0].t.title : null, count: list.length, minutesAgo: 0 };
     VC.toast(`${from.label} is full. ${list.length === 1 ? `“${list[0].t.title}” moves` : list.length ? `${list.length} threads move` : "New threads start"} on ${to.label}`);
   };
@@ -246,8 +247,11 @@
     const id = `switch-${to.id}`;
     s.inbox.unshift({ id, project: at ? at.p.id : null, thread: at ? at.t.id : null, kind: "switch", from: from.id, to: to.id, title: `Switch to ${to.label}?`, detail: `${from.label} hit its limit`, done: false, minutesAgo: 0,
       actions: [{ label: "Switch", act: "agents-ask-yes", data: { id } }, { label: "Skip", act: "agents-ask-skip", data: { id } }] });
+    list.forEach(({ c, t }) => c.activity.filter((x) => x.thread === t.id && x.kind === "agent").forEach((x) => Object.assign(x, { state: "wait", detail: ASKED })));
     if (at) at.p.waiting += 1;
-    VC.toast(`${from.label} is full. Switch to ${to.label}? It waits on you`);
+    if (VC.syncChat) s.projects.forEach((p) => VC.syncChat(p));
+    const next = VC.nextAccount && VC.nextAccount(s);
+    VC.toast(`${from.label} is full. Asked you about ${to.label}; ${list.length ? "this thread waits for your answer" : next ? `new work goes to ${next.label} meanwhile` : "new work waits meanwhile"}`);
   };
   const settleAsk = (s, item) => {
     item.done = true;

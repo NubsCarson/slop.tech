@@ -6,15 +6,17 @@
 .admin-table tr.revoked td { color: var(--muted-foreground); }
 .admin-table tr.revoked code, .admin-table tr.revoked .admin-label { text-decoration: line-through; }
 .admin-cards { display: none; }
+@media (max-width: 479px) { .list > .admin-stale { flex-wrap: wrap; } .admin-stale > .grow { flex-basis: 100%; } .admin-stale > .num { flex: 1; } }
 @media (max-width: 767px) {
   .admin-table.cards { display: none; }
   .admin-cards { display: flex; flex-direction: column; }
   .admin-cards > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.25rem 1rem; align-items: center; padding: 0.875rem 1rem; border-top: 1px solid var(--border); }
   .admin-cards > div:first-child { border-top: 0; }
+  .admin-cards > div > :nth-child(even) { justify-self: end; }
 }
 `);
 
-  Object.assign(VC_SEED.ui, { adminTab: "organizations", newKey: { kind: "percent", percent: 50, capCents: 5000, uses: 25, label: "", expires: "2027-06-30" } });
+  Object.assign(VC_SEED.ui, { adminTab: "organizations", newKey: { kind: "percent", percent: 50, capCents: 5000, uses: 25, label: "", expires: "2027-06-02" } });
   Object.assign(VC_SEED.platform, {
     swept: [["Machines put to sleep", 61], ["Sessions ended", 12], ["Previews deleted", 9], ["Cache entries expired", 14]],
     stale: [
@@ -28,6 +30,7 @@
   const SAMPLE = { plan: 1500, provider: 25000, markup: 5000, included: VC_SEED.billing.planIncludedCents };
   const usd = ui.usd;
   const discount = (k) => (k.kind === "unlimited" ? `Free usage to ${ui.dollars(k.capCents)} a month` : `${k.percent}% off`);
+  const later = (months) => new Date(Date.UTC(2026, 11 + months, 2)).toISOString().slice(0, 10);
   const ends = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
   /* An organization's month as its own Billing would bill it: plan fees for each builder, usage at provider price plus markup, less the usage the plan includes, all under its deal key. A trial pays nothing. */
@@ -42,36 +45,43 @@
   const awake = (s, t) => (t.suspended ? 0 : t.name === s.org.name ? s.projects.reduce((n, p) => n + VC.records(p.id).containers.filter((c) => c.state !== "hibernated").length, 0) : t.containers);
   const plan = (t) => (t.suspended ? "Suspended" : t.key ? `Deal key · ${t.plan.replace(/^Key: /, "")}` : t.flag ? `${t.plan} plan · ${t.flag}` : `${t.plan} plan`);
   const margin = (m) => `<span class="${m.revenue < m.cost ? "tone-fail" : ""}">${ui.money(m.revenue - m.cost)}</span>`;
-  const action = (t) => (t.suspended ? ui.btn("Reinstate", "restore-org", { kind: "ghost", size: "sm", data: { name: t.name } }) : ui.btn("Suspend", "open-dialog", { kind: "ghost", size: "sm", label: `Suspend ${t.name}`, data: { name: "suspend-org", arg: t.name } }));
+  /* Open is the read-only support view: it changes nothing and adds one Staff entry to that organization's Activity. */
+  const open = (t) => ui.btn("Open", "toast", { kind: "ghost", size: "sm", label: `Open ${t.name} read-only`, data: { text: `Opens ${t.name} read-only · its Owners see the visit in Activity` } });
+  const action = (t) => `<span class="row tight" style="justify-content:flex-end">${open(t)}${t.suspended ? ui.btn("Reinstate", "restore-org", { kind: "ghost", size: "sm", data: { name: t.name } }) : ui.btn("Suspend", "open-dialog", { kind: "ghost", size: "sm", label: `Suspend ${t.name}`, data: { name: "suspend-org", arg: t.name } })}</span>`;
 
   const organizations = (s) => {
     const p = s.platform;
-    const rows = s.tenants.map((t) => ({ t, m: month(s, t) })).sort((a, b) => (a.m.revenue - a.m.cost) - (b.m.revenue - b.m.cost));
+    const find = (s.ui.adminFind || "").trim().toLowerCase();
+    const rows = s.tenants.filter((t) => !find || t.name.toLowerCase().includes(find)).map((t) => ({ t, m: month(s, t) })).sort((a, b) => (a.m.revenue - a.m.cost) - (b.m.revenue - b.m.cost));
     const pct = Math.round(((p.monthRevenueCents - p.monthCostCents) / p.monthRevenueCents) * 100);
     return `<p class="small"><span class="quiet">${esc(s.billing.month)}</span> · Revenue ${ui.dollars(p.monthRevenueCents)} · Cost ${ui.dollars(p.monthCostCents)} · Margin ${ui.dollars(p.monthRevenueCents - p.monthCostCents)} (${pct}%)</p>
+      <div class="admin-head"><label class="grow" style="max-width:20rem"><span class="sr">Find an organization</span><input class="input" type="search" id="admin-find" data-model="ui.adminFind" data-model-live value="${esc(s.ui.adminFind || "")}" placeholder="Find an organization" autocomplete="off"></label>
+        <span class="small quiet">Lowest margin first · ${rows.length} of ${p.tenants.toLocaleString("en-US")}</span></div>
       <section class="card flush" aria-label="Organizations">
         <div class="scroll-x"><table class="table admin-table cards">
           <thead><tr><th>Organization</th><th class="r">Builders</th><th class="r">Revenue</th><th class="r">Cost</th><th class="r">Margin</th><th class="r">Machines</th><th></th></tr></thead>
           <tbody>${rows.map(({ t, m }) => `<tr><td><div class="stack tight"><strong>${esc(t.name)}</strong><span class="small quiet">${esc(plan(t))}</span></div></td>
             <td class="r num">${t.builders}</td><td class="r">${ui.money(m.revenue)}</td><td class="r">${ui.money(m.cost)}</td><td class="r">${margin(m)}</td><td class="r num">${awake(s, t)}</td><td class="r">${action(t)}</td></tr>`).join("")}</tbody>
         </table></div>
-        <div class="admin-cards">${rows.map(({ t, m }) => `<div><div class="stack tight"><strong class="clip">${esc(t.name)}</strong><span class="small quiet clip">${esc(plan(t))}</span></div><span class="big">${margin(m)}</span>
+        <div class="admin-cards">${rows.map(({ t, m }) => `<div><div class="stack tight"><strong class="clip">${esc(t.name)}</strong><span class="small quiet clip">${esc(plan(t))}</span></div><span class="big"><small class="small quiet">margin</small> ${margin(m)}</span>
           <span class="small quiet">Builders ${t.builders} · Machines ${awake(s, t)}</span><span>${action(t)}</span></div>`).join("")}</div>
-      </section>`;
+      </section>
+      ${rows.length < p.tenants && !find ? `<div>${ui.btn("Show more", "toast", { kind: "ghost", data: { text: "Loads the next 25 organizations" } })}</div>` : ""}`;
   };
 
-  const keys = (s) => `<div class="admin-head"><span class="small quiet">${ui.plural(s.keys.filter((k) => k.state === "active").length, "active key")}</span>${ui.btn("New key", "admin-new-key", { kind: "primary", icon: "plus" })}</div>
+  const keys = (s) => `<div class="admin-head"><span class="small quiet">${ui.plural(s.keys.filter((k) => k.state === "active").length, "active deal key")}</span>${ui.btn("New deal key", "admin-new-key", { kind: "primary", icon: "plus" })}</div>
       <section class="card flush" aria-label="Keys"><div class="scroll-x"><table class="table admin-table cards">
         <thead><tr><th>Key</th><th>Discount</th><th class="r">Uses</th><th>Expires</th><th></th></tr></thead>
         <tbody>${s.keys.map((k) => `<tr class="${k.state === "revoked" ? "revoked" : ""}">
-          <td><div class="stack tight"><code>${esc(k.code)}</code><span class="small quiet admin-label">${esc(k.label)}</span></div></td>
+          <td><div class="stack tight"><span class="row tight"><code>${esc(k.code)}</code>${copy(k)}</span><span class="small quiet admin-label">${esc(k.label)}</span></div></td>
           <td class="small">${esc(discount(k))}</td>
           <td class="r num small">${k.uses} of ${k.limit}</td>
           <td class="small">${esc(ends(k.expires))}</td>
           <td class="r">${revoke(k)}</td></tr>`).join("")}</tbody>
       </table></div>
-      <div class="admin-cards">${s.keys.map((k) => `<div class="${k.state === "revoked" ? "quiet" : ""}"><code class="clip">${k.state === "revoked" ? `<s>${esc(k.code)}</s>` : esc(k.code)}</code><span>${revoke(k)}</span>
+      <div class="admin-cards">${s.keys.map((k) => `<div class="${k.state === "revoked" ? "quiet" : ""}"><span class="row tight" style="min-width:0"><code class="clip">${k.state === "revoked" ? `<s>${esc(k.code)}</s>` : esc(k.code)}</code>${copy(k)}</span><span>${revoke(k)}</span>
         <span class="small quiet" style="grid-column:1/-1">${esc(k.label)} · ${esc(discount(k))} · ${k.uses} of ${k.limit} · ${esc(ends(k.expires))}</span></div>`).join("")}</div></section>`;
+  const copy = (k) => (k.state === "active" ? `<button type="button" class="btn ghost icon sm" data-act="copy" data-text="${esc(k.code)}" aria-label="Copy ${esc(k.code)}">${ui.icon("copy", 14)}</button>` : "");
   const revoke = (k) => (k.state === "active" ? ui.btn("Revoke", "open-dialog", { kind: "ghost", size: "sm", label: `Revoke ${k.code}`, data: { name: "revoke-key", arg: k.code } }) : `<span class="small quiet">Revoked</span>`);
 
   const cleanup = (s) => {
@@ -79,8 +89,8 @@
     const spent = p.stale.reduce((n, x) => n + x.cents, 0);
     return `<section class="stack" aria-label="Unowned at providers">
         <p>${p.stale.length ? `${p.stale.length} unowned at providers · ${usd(spent)} spent so far` : "Nothing unowned at providers"}</p>
-        ${p.stale.length ? `<div class="card flush list">${p.stale.map((x) => `<div><div class="stack tight grow"><span>${esc(x.what)} at ${esc(x.via)}</span><span class="tiny quiet mono clip">${esc(x.id)}</span></div>
-          <span class="small quiet num">${ui.ago(x.hours * 60)} · ${ui.cents(x.cents)}</span>${ui.btn("Delete at provider", "open-dialog", { kind: "ghost", size: "sm", label: `Delete ${x.id} at ${x.via}`, data: { name: "delete-stale", arg: x.id } })}</div>`).join("")}</div>` : ""}
+        ${p.stale.length ? `<div class="card flush list">${p.stale.map((x) => `<div class="admin-stale"><div class="stack tight grow"><span>${esc(x.what)} at ${esc(x.via)}</span><span class="tiny quiet mono clip">${esc(x.id)}</span></div>
+          <span class="small quiet num nowrap">${ui.ago(x.hours * 60)} · ${ui.cents(x.cents)}</span>${ui.btn("Delete", "open-dialog", { kind: "ghost", size: "sm", label: `Delete ${x.id} at ${x.via}`, data: { name: "delete-stale", arg: x.id } })}</div>`).join("")}</div>` : ""}
       </section>
       <section class="stack" aria-label="Cleaned up today">
         <p>Cleaned up today · ${p.sweptToday}</p>
@@ -114,7 +124,7 @@
     VC.state.ui.dialog = "new-key";
   });
   VC.dialog("new-key", {
-    title: "New key",
+    title: "New deal key",
     render: (s) => {
       const k = s.ui.newKey;
       return `<form class="stack loose" data-submit="issue-key">
@@ -125,16 +135,16 @@
             ? `<input type="range" id="admin-size" min="5" max="100" step="5" data-model="ui.newKey.percent" value="${k.percent}">`
             : `<input type="range" id="admin-size" min="500" max="50000" step="500" data-model="ui.newKey.capCents" value="${k.capCents}">`}</div>
         <div class="row"><label class="field" style="flex:0 0 6rem"><span>Uses</span><input class="input num" id="admin-uses" type="number" min="1" data-model="ui.newKey.uses" value="${esc(k.uses)}"></label>
-          <label class="field grow"><span>Expires</span><input class="input num" id="admin-expires" type="date" data-model="ui.newKey.expires" value="${esc(k.expires)}"></label></div>
+          <label class="field grow"><span>Expires</span><select class="select" id="admin-expires" data-model="ui.newKey.expires">${[3, 6, 12].map((n) => `<option value="${later(n)}"${later(n) === k.expires ? " selected" : ""}>In ${n} months · ${ends(later(n))}</option>`).join("")}</select></label></div>
         <p class="small quiet" data-tick="admin-sample">${sample(k)}</p>
-        <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}<button type="submit" class="btn primary">Issue key</button></div>
+        <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}<button type="submit" class="btn primary">Issue deal key</button></div>
       </form>`;
     },
   });
   VC.on("issue-key", () => {
     const s = VC.state;
     const k = s.ui.newKey;
-    if (!(k.uses >= 1)) { VC.toast("A key needs at least one use"); return; }
+    if (!(k.uses >= 1)) { VC.toast("A deal key needs at least one use"); return; }
     const label = k.label.trim() || (k.kind === "unlimited" ? "Free usage" : `${k.percent}% off`);
     const word = label.toUpperCase().replace(/[^A-Z0-9]+/g, "").slice(0, 10) || "KEY";
     const tail = Array.from({ length: 4 }, () => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 31)]).join("");

@@ -17,30 +17,35 @@ free-usage key is shown as Free usage.
 The organization either holds this key, holds some other key, or holds none.
 For it the model keeps how many builders it pays for, what it used of the
 allowance and paid past it this month, and what it has been charged while
-holding this key or none and the key has taken off so far. Staff and the
-customer act on the key. The model names a free-usage key's kind `Unlimited`.
+holding this key or none and the key has taken off so far, and the entries
+applying this key added to the organization's record. Staff and the
+organization's members act on the key, each as their role in
+[identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else)
+allows. The model names a free-usage key's kind `Unlimited`.
 
 ```quint
+import identity as I from "../identity"
 type Kind = Percent | Unlimited
 type Status = Unissued | Active | Exhausted | Expired | Revoked
 type Terms = ListPrice | PercentOff | Waived
-type Actor = Staff | Customer
 type Deal = {
   kind: Kind, percent: int, allowance: int, status: Status, usesLeft: int, daysLeft: int,
-  held: bool, holdsOther: bool, builders: int, used: int, pastAllowance: int, charged: int, saved: int
+  held: bool, holdsOther: bool, builders: int, used: int, pastAllowance: int, charged: int, saved: int,
+  recorded: int
 }
 
 pure val initial: Deal = {
   kind: Percent, percent: 0, allowance: 0, status: Unissued, usesLeft: 0, daysLeft: 0,
-  held: false, holdsOther: false, builders: 1, used: 0, pastAllowance: 0, charged: 0, saved: 0
+  held: false, holdsOther: false, builders: 1, used: 0, pastAllowance: 0, charged: 0, saved: 0,
+  recorded: 0
 }
 ```
 
 ### Without a key the plan is $15 a builder and usage is the provider's price plus 20%
 
 The markup is rounded down to a whole cent, so $1.00 of usage costs $1.20.
-The customer changes how many builders the organization pays for, which is
-never fewer than none.
+A member who may manage members changes how many builders the organization
+pays for, which is never fewer than none.
 
 ```quint
 import prices as P from "../billing/prices"
@@ -68,9 +73,9 @@ pure def lawListPriceIsCostPlusTwentyPercent(cost: int, percent: int, room: int)
   val paid = usagePrice(cost, ListPrice, percent, room)
   (cost > 0 implies (paid == cost + markupOn(cost) and paid * 100 <= cost * 120 and paid * 100 > cost * 120 - 100)) and
   usagePrice(100, ListPrice, percent, room) == 120 and planFee(ListPrice, percent) == 1500
-pure def canChangeBuilders(d: Deal, builders: int, by: Actor): bool =
-  by == Customer and builders >= 0 and builders != d.builders
-pure def changeBuilders(d: Deal, builders: int, by: Actor): Deal = { ...d, builders: builders }
+pure def canChangeBuilders(d: Deal, builders: int, by: I::Role): bool =
+  I::may(by, I::ManageMembers) and builders >= 0 and builders != d.builders
+pure def changeBuilders(d: Deal, builders: int, by: I::Role): Deal = { ...d, builders: builders }
 pure def alwaysBuildersAreNeverNegative(d: Deal): bool = d.builders >= 0
 ```
 
@@ -114,16 +119,43 @@ Redeeming takes one use. An organization holds at most one key at a time: to
 take another it gives up the one it has, and the use it took is not returned.
 
 ```quint
-pure def canRedeem(d: Deal, by: Actor): bool =
-  by == Customer and d.status == Active and d.usesLeft > 0 and not(d.held) and not(d.holdsOther)
-pure def redeem(d: Deal, by: Actor): Deal =
-  { ...d, held: true, usesLeft: d.usesLeft - 1, status: if (d.usesLeft == 1) Exhausted else Active }
-pure def canTakeOther(d: Deal, by: Actor): bool = by == Customer and not(d.held) and not(d.holdsOther)
-pure def takeOther(d: Deal, by: Actor): Deal = { ...d, holdsOther: true }
-pure def canGiveUp(d: Deal, by: Actor): bool = by == Customer and (d.held or d.holdsOther)
-pure def giveUp(d: Deal, by: Actor): Deal = { ...d, held: false, holdsOther: false }
+pure def canRedeem(d: Deal, by: I::Role): bool =
+  I::may(by, I::ManageCards) and d.status == Active and d.usesLeft > 0 and not(d.held) and not(d.holdsOther)
+pure def redeem(d: Deal, by: I::Role): Deal =
+  { ...d, held: true, usesLeft: d.usesLeft - 1, status: if (d.usesLeft == 1) Exhausted else Active,
+    recorded: d.recorded + 1 }
+pure def canTakeOther(d: Deal, by: I::Role): bool =
+  I::may(by, I::ManageCards) and not(d.held) and not(d.holdsOther)
+pure def takeOther(d: Deal, by: I::Role): Deal = { ...d, holdsOther: true }
+pure def canGiveUp(d: Deal, by: I::Role): bool = I::may(by, I::ManageCards) and (d.held or d.holdsOther)
+pure def giveUp(d: Deal, by: I::Role): Deal = { ...d, held: false, holdsOther: false }
 
 pure def alwaysOneKeyAtATime(d: Deal): bool = not(d.held and d.holdsOther)
+```
+
+### Only an Owner, an Admin or a Billing member applies a key or gives one up
+
+Applying a key, taking another and giving one up need ManageCards, as
+everything on Billing does: a Developer, a Reviewer and staff do none of them.
+
+```quint
+pure def lawOnlyOwnersAdminsAndBillingMembersApplyKeys(d: Deal, by: I::Role): bool =
+  (canRedeem(d, by) or canTakeOther(d, by) or canGiveUp(d, by)) implies
+    (by == I::Owner or by == I::Admin or by == I::Billing)
+```
+
+### Applying a key is recorded once
+
+Each time the organization applies this key, one entry is added to Team ›
+Activity under Keys, saying who, when, from which channel and what the key
+takes off
+([Identity](../identity/index.md#every-change-of-who-is-a-member-and-every-staff-action-is-recorded-once-and-only-an-owner-or-an-admin-reads-the-record)).
+Applying another key is that key's entry. Nothing else done with this key
+adds an entry, and nothing takes one away.
+
+```quint
+pure def stepApplyingAKeyIsRecorded(before: Deal, via: str, after: Deal): bool =
+  after.recorded == before.recorded + (if (via == "redeem") 1 else 0)
 ```
 
 ### A charge is priced by the key the organization holds, and its allowance is never overspent
@@ -182,7 +214,7 @@ pure def stepAMonthChargesThePlanFee(before: Deal, via: str, after: Deal): bool 
 pure def sometimesPastTheAllowance(d: Deal): bool =
   d.held and d.kind == Unlimited and d.used == d.allowance and d.pastAllowance > 0
 pure val eval_witness_sometimesPastTheAllowance =
-  (("issueUnlimited", 500, 1, 30, Staff), ("redeem", Customer), ("charge", 2400, Customer))
+  (("issueUnlimited", 500, 1, 30, I::Staff), ("redeem", I::Owner), ("charge", 2400, I::Owner))
 ```
 
 ### An organization can redeem a percent key and be charged less under it
@@ -190,7 +222,7 @@ pure val eval_witness_sometimesPastTheAllowance =
 ```quint
 pure def sometimesPercentKeyInUse(d: Deal): bool = d.held and d.kind == Percent and d.saved > 0
 pure val eval_witness_sometimesPercentKeyInUse =
-  (("issuePercent", 50, 1, 30, Staff), ("redeem", Customer), ("charge", 500, Customer))
+  (("issuePercent", 50, 1, 30, I::Staff), ("redeem", I::Owner), ("charge", 500, I::Owner))
 ```
 
 ## Story: Issue and revoke keys
@@ -208,13 +240,13 @@ pure val allowanceValues = Set(0, 500, 5000)
 pure val usesValues = Set(0, 1, 2, 3)
 pure val daysValues = Set(0, 1, 7, 30)
 
-pure def canIssuePercent(d: Deal, percent: int, uses: int, days: int, by: Actor): bool =
-  by == Staff and d.status == Unissued and 1 <= percent and percent <= 100 and uses > 0 and days > 0
-pure def issuePercent(d: Deal, percent: int, uses: int, days: int, by: Actor): Deal =
+pure def canIssuePercent(d: Deal, percent: int, uses: int, days: int, by: I::Role): bool =
+  by == I::Staff and d.status == Unissued and 1 <= percent and percent <= 100 and uses > 0 and days > 0
+pure def issuePercent(d: Deal, percent: int, uses: int, days: int, by: I::Role): Deal =
   { ...d, kind: Percent, percent: percent, allowance: 0, status: Active, usesLeft: uses, daysLeft: days }
-pure def canIssueUnlimited(d: Deal, allowance: int, uses: int, days: int, by: Actor): bool =
-  by == Staff and d.status == Unissued and allowance > 0 and uses > 0 and days > 0
-pure def issueUnlimited(d: Deal, allowance: int, uses: int, days: int, by: Actor): Deal =
+pure def canIssueUnlimited(d: Deal, allowance: int, uses: int, days: int, by: I::Role): bool =
+  by == I::Staff and d.status == Unissued and allowance > 0 and uses > 0 and days > 0
+pure def issueUnlimited(d: Deal, allowance: int, uses: int, days: int, by: I::Role): Deal =
   { ...d, kind: Unlimited, percent: 0, allowance: allowance, status: Active, usesLeft: uses, daysLeft: days }
 pure def alwaysIssuedKeyIsWellFormed(d: Deal): bool =
   if (d.status == Unissued) d.allowance == 0
@@ -239,8 +271,8 @@ pure def sometimesExhaustedElsewhere(d: Deal): bool = d.status == Exhausted and 
 
 ```quint
 pure def live(d: Deal): bool = d.status == Active or d.status == Exhausted
-pure def canRevoke(d: Deal, by: Actor): bool = by == Staff and live(d)
-pure def revoke(d: Deal, by: Actor): Deal = { ...d, status: Revoked, held: false }
+pure def canRevoke(d: Deal, by: I::Role): bool = by == I::Staff and live(d)
+pure def revoke(d: Deal, by: I::Role): Deal = { ...d, status: Revoked, held: false }
 pure def alwaysOnlyALiveKeyIsHeld(d: Deal): bool = d.held implies live(d)
 ```
 
@@ -269,7 +301,7 @@ pure def lawDaysPassingExpireAKeyOnItsEndDate(d: Deal, days: int): bool =
      else (after.status == Expired and after.daysLeft == 0))
 pure def sometimesExpiredAfterUse(d: Deal): bool = d.status == Expired and d.saved > 0
 pure val eval_witness_sometimesExpiredAfterUse =
-  (("issuePercent", 50, 1, 7, Staff), ("redeem", Customer), ("charge", 500, Customer), ("elapse", 7, Customer))
+  (("issuePercent", 50, 1, 7, I::Staff), ("redeem", I::Owner), ("charge", 500, I::Owner), ("elapse", 7, I::Owner))
 ```
 
 ### Revoking takes effect on the next charge, which is at list price
@@ -304,5 +336,5 @@ pure def stepDeadKeysStayDead(before: Deal, after: Deal): bool =
 ```quint
 pure def sometimesRevokedAfterUse(d: Deal): bool = d.status == Revoked and d.used > 0 and not(d.held)
 pure val eval_witness_sometimesRevokedAfterUse =
-  (("issueUnlimited", 500, 1, 30, Staff), ("redeem", Customer), ("charge", 100, Customer), ("revoke", Staff))
+  (("issueUnlimited", 500, 1, 30, I::Staff), ("redeem", I::Owner), ("charge", 100, I::Owner), ("revoke", I::Staff))
 ```

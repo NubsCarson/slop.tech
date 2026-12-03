@@ -65,8 +65,9 @@ pure def alwaysUnplannedIsEmpty(g: Goal): bool =
 
 ### A failed task is retried once, then waits on me until I send it back for another try
 
-The retry keeps the task's place among those running. Sending a waiting task
-back needs a free place under the parallel limit.
+A task fails when its agent ends without handing it in. The retry keeps the
+task's place among those running. Sending a waiting task back needs a free
+place under the parallel limit.
 
 ```quint
 pure def attempting(attempt: Attempt, g: Goal): int =
@@ -96,6 +97,23 @@ pure def canHandIn(g: Goal, attempt: Attempt): bool =
 pure def handIn(g: Goal, attempt: Attempt): Goal =
   if (attempt == First) { ...g, running: g.running - 1, review: g.review + 1 }
   else { ...g, retrying: g.retrying - 1, review: g.review + 1 }
+```
+
+### Failing checks send a task ready for review back to running when a place is free, and are not a failure
+
+Only the platform's checks say that a task ready for review failed them, and
+only of one that has not passed them. The task takes a place under the
+parallel limit again, as a running task on its first attempt, so a failure
+after it is still retried once. While no place is free it stays ready for
+review until one is.
+
+```quint
+pure def canReopen(g: Goal, by: Actor): bool =
+  g.phase == Running and g.review > g.reviewPassed and room(g) > 0 and by == Checks
+pure def reopen(g: Goal, by: Actor): Goal = { ...g, review: g.review - 1, running: g.running + 1 }
+
+pure val eval_witness_canReopen =
+  (("planGoal", 1, 1, 8, Chat), ("dispatch", Chat), ("handIn", First, Chat), ("reopen", Checks))
 ```
 
 ### I merge a task that is ready for review; the chat only with auto-merge on and the task's checks passed

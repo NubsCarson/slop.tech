@@ -162,6 +162,9 @@ pure val eval_witness_sometimesOpenedAtProofs = (
 > pay only for checks that still matter.
 
 Only a newer push cancels a run; no one cancels or re-runs one by hand.
+What is running lists a run without a Stop, and stopping the agent that
+pushed leaves it running
+([Chat](../chat/index.md#anything-running-can-be-stopped-and-stopping-the-agent-stops-what-it-started)).
 
 ### A newer push to the same branch cancels a run that is still running
 

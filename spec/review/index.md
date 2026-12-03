@@ -19,7 +19,7 @@ On screen the share link is the client link.
 A verdict counts for the newest version, which is the one the link opens.
 
 ```quint
-type Actor = Builder | Agent | Reviewer
+type Actor = Builder | Agent | Reviewer | Platform
 type Expiry = NoExpiry | ExpiresLater | Expired
 type Feedback = Commented | Replied | Approved | ChangesWanted
 type Review = { version: int, linkOn: bool, expiry: Expiry, reviewers: Set[int], subscribers: Set[int], seen: int -> int, openComments: int, sentComments: int, resolvedComments: int, replies: int, approvedBy: Set[int], changesBy: Set[int] }
@@ -159,6 +159,21 @@ pure def sendToAgent(r: Review, by: Actor): Review =
   { ...r, openComments: r.openComments - 1, sentComments: r.sentComments + 1 }
 ```
 
+### A comment whose agent thread closes without merging is open again
+
+VibeCloud takes it back from the agent when the thread closes, with no new
+version and no notice. The builder can then send it to an agent again or mark
+it as needing no change, and the version can be approved.
+
+```quint
+pure def canReturnToOpen(r: Review, by: Actor): bool = by == Platform and r.sentComments > 0
+pure def returnToOpen(r: Review, by: Actor): Review =
+  { ...r, sentComments: r.sentComments - 1, openComments: r.openComments + 1 }
+
+pure val eval_witness_canApprove =
+  (("share", Builder), ("joinReview", 1, true, false, Reviewer), ("comment", 1, Reviewer), ("sendToAgent", Builder), ("returnToOpen", Platform), ("markNoChangeNeeded", Builder), ("approve", 1, 1, Reviewer))
+```
+
 ### Each named reviewer gives at most one verdict on the newest version: approved, or changes wanted
 
 A verdict names the version it is for, and is refused once a newer one is
@@ -210,7 +225,7 @@ pure def stepVerdictsStandUntilNewVersion(before: Review, after: Review): bool =
 
 ### A comment is resolved by a new version after it was sent to an agent, or by the builder marking it as needing no change, and no comment is ever lost
 
-The builder marks an open comment, one not sent to an agent, as needing no
+The builder marks an open comment, one not with an agent, as needing no
 change, and it is resolved at once, with no new version and no notice.
 There is no other way to resolve one. Comments are counted for the
 prototype, not for each version, so one left on an older version is still
@@ -280,7 +295,8 @@ pure def alwaysSeenIsNotAhead(r: Review): bool = r.reviewers.forall(w => seenBy(
 
 A comment marked as needing no change counts as resolved. A comment sent to
 an agent stays unresolved until a version with its change is published, and
-that version waits for verdicts of its own.
+that version waits for verdicts of its own; if its thread closes without
+merging, it is open again.
 
 ```quint
 pure def approved(r: Review): bool =

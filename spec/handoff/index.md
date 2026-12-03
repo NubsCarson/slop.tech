@@ -59,6 +59,9 @@ pure def confirmCode(w: Work, by: Actor): Work = { ...w, access: SignedIn }
 
 ### A code that is not confirmed expires and signs nobody in
 
+A device code expires 10 minutes after it is shown, unless the person has
+confirmed it by then.
+
 ```quint
 pure def canExpireCode(w: Work): bool = w.access == CodeShown
 pure def expireCode(w: Work): Work = { ...w, access: SignedOut }
@@ -76,7 +79,7 @@ pure def alwaysNothingBeforeSignIn(w: Work): bool =
      w.containerRuns == 0)
 ```
 
-### Only the person signs a harness in to its vendor, on their machine, or in their cloud box where VibeCloud offers one for that vendor
+### Only the person signs a harness in to its vendor, on their computer or in their cloud box where VibeCloud offers one for that vendor
 
 VibeCloud holds no login: it only knows where one is. VibeCloud offers a
 cloud box for the vendor where the vendor's terms allow it, so a login in the
@@ -189,15 +192,19 @@ pure val eval_witness_sometimesHeavyFromMyMachine =
 
 When the computer that drives a thread goes quiet, the offer to continue in
 the cloud is the thread's pinned strip and an item in Waiting on you. Its
-confirm lists what moves, the branch, the uncommitted changes and a note,
-and never a login. The thread's ⋯ menu offers the move back to my computer.
+confirm lists what moves, the branch, "Uncommitted changes as of" the time of
+the last turn, and a note, and never a login. The thread's ⋯ menu offers the
+move back to my computer.
 
 ### Only the thread's one driver takes a turn or commits
 
 A turn adds an entry to the history and may leave changes uncommitted, never
 a negative number of them. A commit needs something uncommitted and leaves
 nothing uncommitted; it adds a commit to the branch, not an entry to the
-history. A computer that has gone quiet does neither until it is back.
+history. A computer that has gone quiet does neither until it is back. At
+the end of each turn the harness sends the thread's uncommitted changes to
+VibeCloud, so a handoff from a computer that has gone quiet carries them as
+of its last turn.
 
 ```quint
 pure def canTakeTurn(w: Work, edits: int, by: Actor): bool =
@@ -241,9 +248,10 @@ pure def handOff(w: Work, target: Driver, by: Actor): Work =
 
 ### When the computer that drives a thread goes quiet, the thread offers to continue in the cloud wherever a handoff to the cloud is allowed
 
-VibeCloud notices when the computer that drives a thread goes quiet, as when
-its laptop closes, and the harness on it clears that when it is back. Only a
-thread my computer drives can have its computer go quiet.
+VibeCloud notices when the computer that drives a thread goes quiet: 2 minutes
+pass without a heartbeat from its harness, as when its laptop closes. The
+harness on it clears that when it is back. Only a thread my computer drives
+can have its computer go quiet.
 
 ```quint
 pure def canLeaveMachine(w: Work, by: Actor): bool =

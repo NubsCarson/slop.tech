@@ -103,3 +103,40 @@ lemma removeStory_ensures(s: Section, id: int)
     }
   }
 }
+
+// spec/prd/index.md, "A section counts its story's rules failing and proved out of all of them, leads with the failing when any fail, and reads Checking while any is being checked"
+lemma ProvedCountBounds(a: int, rules: seq<Shown>)
+  ensures a <= Std.Collections.Seq.FoldLeft((n: int, r: Shown) => (if ruleState(r.rule).Proved? then (n + 1) else n), a, rules) <= a + |rules|
+  decreases |rules|
+{
+  if |rules| > 0 {
+    ProvedCountBounds(if ruleState(rules[0].rule).Proved? then a + 1 else a, rules[1..]);
+  }
+}
+
+lemma lawCountIsProvedOutOfAll_ensures(rules: seq<Shown>)
+  ensures (lawCountIsProvedOutOfAll(rules) == true)
+{
+  ProvedCountBounds(0, rules);
+}
+
+lemma FailingAndProvedBounds(f: int, p: int, rules: seq<Shown>)
+  ensures f <= Std.Collections.Seq.FoldLeft((n: int, r: Shown) => (if ruleState(r.rule).Failing? then (n + 1) else n), f, rules)
+  ensures Std.Collections.Seq.FoldLeft((n: int, r: Shown) => (if ruleState(r.rule).Failing? then (n + 1) else n), f, rules)
+    + Std.Collections.Seq.FoldLeft((n: int, r: Shown) => (if ruleState(r.rule).Proved? then (n + 1) else n), p, rules) <= f + p + |rules|
+  ensures (Std.Collections.Seq.FoldLeft((n: int, r: Shown) => (if ruleState(r.rule).Failing? then (n + 1) else n), f, rules) > f)
+    == (exists r :: r in rules && ruleState(r.rule).Failing?)
+  decreases |rules|
+{
+  if |rules| > 0 {
+    var r0 := rules[0];
+    FailingAndProvedBounds(if ruleState(r0.rule).Failing? then f + 1 else f, if ruleState(r0.rule).Proved? then p + 1 else p, rules[1..]);
+    assert forall r :: r in rules <==> (r == r0 || r in rules[1..]);
+  }
+}
+
+lemma lawCountLeadsWithTheFailing_ensures(rules: seq<Shown>)
+  ensures (lawCountLeadsWithTheFailing(rules) == true)
+{
+  FailingAndProvedBounds(0, 0, rules);
+}

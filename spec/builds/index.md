@@ -2,10 +2,12 @@
 
 One target of one app that asks something of the user, here iOS: the
 checklist only the user can finish, the signing key, the build, the test
-track, the submission for store review or, for a desktop target, the public
-download, and the device session an agent tries the app in. The person is a
+track, the submission for store review and the store's answer or, for a
+desktop target, the public download, and the device session an agent tries
+the app in. The person is a
 member whom identity allows to manage secrets and give
-approvals: an Owner or an Admin. Times are whole seconds. Why: [PRD, App
+approvals: an Owner or an Admin. A store or desktop build builds the latest
+checked version of main and writes no branch. Times are whole seconds. Why: [PRD, App
 builds and stores](../product/prd.md#app-builds-and-stores).
 
 ## Story: Build for every screen
@@ -44,23 +46,30 @@ pure def itemsFor(target: Platform): int =
 
 ### A store target starts with its checklist open, no signing key and no build
 
-`tracked` is the number of the build on the test track, and `download` the
-number of the build that is the public download, 0 for none.
+`tracked` is the number of the build on the test track, `sent` the number
+of the build last sent for store review, `released` the number of the build
+the store has put on sale, and `download` the number of the build that is
+the public download, 0 for none. `submission` is where the latest request
+stands: waiting on a person, sent and waiting for the store, in the store's
+review, or the store's answer. On screen the steps are the test track,
+"Apple review" or "Play review", and "App Store" or "Play".
 
 ```quint
 type Actor = Person | Agent
 type Build = NotBuilt | Building | Signing | Built | Failed
-type Submission = NotSubmitted | AwaitingApproval | Submitted
+type Submission = NotSubmitted | AwaitingApproval | Submitted | InReview | Rejected | Released
 type Device = NoDevice | Live | Ended
 type StoreTarget = {
   todo: int, hasKey: bool, build: Build, keyOut: bool, started: int, tracked: int,
-  submission: Submission, approved: bool, submissions: int, download: int,
+  submission: Submission, approved: bool, submissions: int, sent: int, released: int,
+  rejections: int, download: int,
   device: Device, idle: int, billed: int, opened: int, recordings: int
 }
 
 pure val initial: StoreTarget = {
   todo: itemsFor(Ios), hasKey: false, build: NotBuilt, keyOut: false, started: 0, tracked: 0,
-  submission: NotSubmitted, approved: false, submissions: 0, download: 0,
+  submission: NotSubmitted, approved: false, submissions: 0, sent: 0, released: 0,
+  rejections: 0, download: 0,
   device: NoDevice, idle: 0, billed: 0, opened: 0, recordings: 0
 }
 ```
@@ -128,12 +137,14 @@ pure def alwaysKeyIsOutOnlyWhileSigning(t: StoreTarget): bool = t.keyOut iff (t.
 ### A build that signs goes to the test track, and no other build is there
 
 It replaces the build that was there. A build that has not signed is never
-on the track.
+on the track. A request waiting on a person ends with the build it was for;
+a build already sent stays with the store.
 
 ```quint
 pure def canFinishBuild(t: StoreTarget): bool = t.build == Signing
 pure def finishBuild(t: StoreTarget): StoreTarget =
-  { ...t, build: Built, keyOut: false, tracked: t.started, submission: NotSubmitted, approved: false }
+  { ...t, build: Built, keyOut: false, tracked: t.started, approved: false,
+    submission: if (t.submission == AwaitingApproval) NotSubmitted else t.submission }
 
 pure def alwaysTheTrackHoldsTheLastBuildThatSigned(t: StoreTarget): bool =
   0 <= t.tracked and t.tracked <= t.started and ((t.build == NotBuilt) iff (t.started == 0)) and
@@ -142,13 +153,11 @@ pure def alwaysTheTrackHoldsTheLastBuildThatSigned(t: StoreTarget): bool =
 
 ### A build that starts or fails leaves the test track as it was
 
-Only a build that signs changes what is on the track, and a build sent for
-store review stays sent until another takes its place there.
+Only a build that signs changes what is on the track.
 
 ```quint
 pure def stepOnlyABuildThatSignsChangesTheTrack(before: StoreTarget, after: StoreTarget): bool =
-  (after.tracked != before.tracked implies (before.build == Signing and after.build == Built)) and
-  (before.submission == Submitted implies (after.submission == Submitted or after.tracked != before.tracked))
+  after.tracked != before.tracked implies (before.build == Signing and after.build == Built)
 
 pure def sometimesFailedWithTheLastBuildStillThere(t: StoreTarget): bool =
   t.build == Failed and t.tracked > 0 and t.submission == Submitted
@@ -172,13 +181,17 @@ pure val fair_finishBuild = "weak"
 ### Submitting for review waits for a person's approval
 
 The agent, or a member who may build, can ask to submit the build on the
-test track. Only a person approves, once for each request, or declines. The
-approval is one given through approvals: a request or an
-approval not used within 24 hours lapses, and the build must be asked for
-again.
+test track while no other request waits and no build is with the store; a
+build already released is not asked for again. Only a person approves,
+once for each request, or declines. The approval is one given through
+approvals: a request or an approval not used within 24 hours lapses, and the
+build must be asked for again.
 
 ```quint
-pure def canRequestReview(t: StoreTarget): bool = t.tracked > 0 and t.submission == NotSubmitted
+pure def canRequestReview(t: StoreTarget): bool =
+  t.tracked > 0 and
+  (t.submission == NotSubmitted or t.submission == Rejected or
+    (t.submission == Released and t.tracked > t.sent))
 pure def requestReview(t: StoreTarget): StoreTarget = { ...t, submission: AwaitingApproval }
 
 pure def canApproveReview(t: StoreTarget, by: Actor): bool =
@@ -193,25 +206,93 @@ pure def lapseRequest(t: StoreTarget): StoreTarget = { ...t, submission: NotSubm
 
 pure def canSubmitForReview(t: StoreTarget): bool = t.submission == AwaitingApproval and t.approved
 pure def submitForReview(t: StoreTarget): StoreTarget =
-  { ...t, submission: Submitted, approved: false, submissions: t.submissions + 1 }
+  { ...t, submission: Submitted, approved: false, submissions: t.submissions + 1, sent: t.tracked }
 
 pure val eval_witness_canDeclineReview = (
   ("completeItem", Person), ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
   ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("declineReview", Person))
 ```
 
+### A build sent for store review stays with the store until the store answers
+
+The store takes the build into its review, then approves or rejects it. No
+newer build on the track, and nothing VibeCloud does, takes it back.
+
+```quint
+pure def withTheStore(s: Submission): bool = s == Submitted or s == InReview
+
+pure def canBeginStoreReview(t: StoreTarget): bool = t.submission == Submitted
+pure def beginStoreReview(t: StoreTarget): StoreTarget = { ...t, submission: InReview }
+
+pure def stepASubmissionStaysWithTheStoreUntilItAnswers(before: StoreTarget, after: StoreTarget): bool =
+  withTheStore(before.submission) implies
+    (after.sent == before.sent and
+      (withTheStore(after.submission) or after.submission == Released or after.submission == Rejected))
+```
+
+### The store's approval puts the build on sale with no second approval
+
+The person approved it when it was sent, so nothing more is asked of them.
+Only the store's approval changes the build on sale, and it is always the
+build that was sent.
+
+```quint
+pure def canReleaseInStore(t: StoreTarget): bool = t.submission == InReview
+pure def releaseInStore(t: StoreTarget): StoreTarget = { ...t, submission: Released, released: t.sent }
+
+pure def alwaysTheReleaseWasSent(t: StoreTarget): bool =
+  0 <= t.released and t.released <= t.sent and t.sent <= t.tracked and
+  ((withTheStore(t.submission) or t.submission == Rejected) implies t.sent > 0)
+
+pure def stepOnlyTheStoresApprovalReleases(before: StoreTarget, after: StoreTarget): bool =
+  after.released != before.released implies
+    (before.submission == InReview and after.submission == Released and after.released == before.sent)
+
+pure def sometimesReleased(t: StoreTarget): bool = t.released > 0 and t.submission == Released
+```
+
+### The store's rejection reaches the person in a thread with the store's reason, and waits on them
+
+The rejection opens a thread that carries the store's reason and stands in
+Waiting on you, as a request for approval does, until a build is asked for
+again: the same build, once the store's request is met outside the app, or
+a newer one. Nothing is sent again without a new approval.
+
+```quint
+pure def waitsOnYou(t: StoreTarget): bool = t.submission == AwaitingApproval or t.submission == Rejected
+
+pure def canRejectInStore(t: StoreTarget): bool = t.submission == InReview
+pure def rejectInStore(t: StoreTarget): StoreTarget = { ...t, submission: Rejected, rejections: t.rejections + 1 }
+
+pure def stepARejectionWaitsOnYouUntilAskedAgain(before: StoreTarget, after: StoreTarget): bool =
+  after.rejections >= before.rejections and
+  (after.rejections != before.rejections implies
+    (before.submission == InReview and after.submission == Rejected and after.rejections == before.rejections + 1)) and
+  (before.submission == Rejected implies (after.submission == Rejected or after.submission == AwaitingApproval))
+
+pure def sometimesReleasedAfterARejection(t: StoreTarget): bool = t.submission == Released and t.rejections >= 1
+
+pure val eval_witness_sometimesReleasedAfterARejection = (
+  ("completeItem", Person), ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
+  ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Person),
+  ("submitForReview", Agent), ("beginStoreReview", Agent), ("rejectInStore", Agent), ("requestReview", Agent),
+  ("approveReview", Person), ("submitForReview", Agent), ("beginStoreReview", Agent), ("releaseInStore", Agent))
+```
+
 ### A desktop build becomes the public download only on an approval, and installed apps update to it from the feed
 
 The candidate is the build on the test track, asked for and approved as a
-store submission is, and the approval is used up. The update feed offers
-`download`, so installed apps update to the approved build and to no other.
-The download is always a build that has been on the track.
+store submission is, and the approval is used up. No store reviews it: it
+becomes the download at once. The update feed offers `download`, so
+installed apps update to the approved build and to no other. The download
+is always a build that has been on the track.
 
 ```quint
 pure def canPublishDownload(t: StoreTarget): bool =
   t.tracked > 0 and t.submission == AwaitingApproval and t.approved
 pure def publishDownload(t: StoreTarget): StoreTarget =
-  { ...t, download: t.tracked, submission: Submitted, approved: false, submissions: t.submissions + 1 }
+  { ...t, download: t.tracked, sent: t.tracked, submission: Released, approved: false,
+    submissions: t.submissions + 1 }
 
 pure def alwaysTheDownloadWasOnTheTrack(t: StoreTarget): bool = 0 <= t.download and t.download <= t.tracked
 
@@ -237,7 +318,8 @@ pure def stepSubmissionUsesAnApproval(before: StoreTarget, after: StoreTarget): 
 
 ### An approval is only for the build that waits on the test track
 
-A build that takes its place on the track ends the request and the approval.
+A build that takes its place on the track ends the request and the approval,
+and never a submission already with the store.
 
 ```quint
 pure def alwaysApprovalIsForTheWaitingBuild(t: StoreTarget): bool =
@@ -245,7 +327,7 @@ pure def alwaysApprovalIsForTheWaitingBuild(t: StoreTarget): bool =
   (t.submission != NotSubmitted implies t.tracked > 0) and t.submissions >= 0
 
 pure def stepAnApprovalDiesWithItsBuild(before: StoreTarget, after: StoreTarget): bool =
-  after.tracked != before.tracked implies (after.submission == NotSubmitted and not(after.approved))
+  after.tracked != before.tracked implies (after.submission != AwaitingApproval and not(after.approved))
 ```
 
 ### A second build can be submitted, with a second approval
@@ -256,8 +338,9 @@ pure def sometimesSubmittedAgain(t: StoreTarget): bool = t.submission == Submitt
 pure val eval_witness_sometimesSubmittedAgain = (
   ("completeItem", Person), ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
   ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Person),
-  ("submitForReview", Agent), ("startBuild", Agent), ("beginSigning", Agent), ("finishBuild", Agent),
-  ("requestReview", Agent), ("approveReview", Person), ("submitForReview", Agent))
+  ("submitForReview", Agent), ("beginStoreReview", Agent), ("releaseInStore", Agent), ("startBuild", Agent),
+  ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Person),
+  ("submitForReview", Agent))
 ```
 
 ## Story: Try it on a device I don't own

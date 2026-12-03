@@ -14,15 +14,18 @@ Why: [PRD, Hosting](../product/prd.md#hosting).
 
 ### An app has a newest pushed version, a newest checked version, a production version and every version production has run
 
-It also knows which thread pushed last; whether a production approval is
-pending or given, which role gave it and how many requests were declined;
-today; which threads have a preview, and whether each is live and on which
+It also knows which thread pushed last and which thread the checked version
+came from; which version main holds and which threads were merged to it;
+whether a production approval is
+pending or given, which role gave it, how many requests were declined and
+how many deploys failed; today; which threads have a preview, and whether each is live and on which
 day it was last deployed; which database it has, how many changes that has
 taken, the restore points taken and a restored copy waiting to be swapped
 in; how often production was rolled back; which fixed fees were accepted and
 where its long-running service stands; the names of the secrets each
-environment receives; and its custom domain's name and where it stands. A
-new app's database is SQLite.
+environment receives; its custom domain's name and where it stands; and how
+many entries it added to the organization's record. A new app's database is
+SQLite.
 
 ```quint
 type Role = Owner | Admin | Developer | Billing | Reviewer
@@ -35,21 +38,21 @@ type FixedFee = PostgresFee | DomainFee | ServiceFee
 type Service = NoService | Running | Asleep
 type Domain = NoDomain | AwaitingRecord | Serving | RenewalDue
 type App = {
-  pushed: int, newestThread: int, checked: int, production: int, shipped: List[int],
-  approval: Approval, approver: Role, refusals: int,
+  pushed: int, newestThread: int, checked: int, checkedThread: int, production: int, shipped: List[int],
+  main: int, merged: List[int], approval: Approval, approver: Role, refusals: int, failedDeploys: int,
   day: int, threads: List[int], previews: int -> Preview,
   engine: Engine, database: int, points: List[RestorePoint], copy: int, rollbacks: int,
   fees: Set[FixedFee], service: Service,
-  previewSecrets: Set[str], productionSecrets: Set[str], domain: Domain, hostname: str
+  previewSecrets: Set[str], productionSecrets: Set[str], domain: Domain, hostname: str, recorded: int
 }
 
 pure val initial: App = {
-  pushed: 0, newestThread: 0, checked: 0, production: 0, shipped: List(),
-  approval: NoApproval, approver: Developer, refusals: 0,
+  pushed: 0, newestThread: 0, checked: 0, checkedThread: 0, production: 0, shipped: List(),
+  main: 0, merged: List(), approval: NoApproval, approver: Developer, refusals: 0, failedDeploys: 0,
   day: 0, threads: List(), previews: Map(),
   engine: Sqlite, database: 0, points: List(), copy: -1, rollbacks: 0,
   fees: Set(), service: NoService,
-  previewSecrets: Set(), productionSecrets: Set(), domain: NoDomain, hostname: ""
+  previewSecrets: Set(), productionSecrets: Set(), domain: NoDomain, hostname: "", recorded: 0
 }
 
 pure val noPreview: Preview = { state: NoPreview, deployed: 0 }
@@ -58,8 +61,8 @@ pure def previewOf(thread: int, a: App): Preview = a.previews.getOr(thread, noPr
 
 ### Every push is a new version from its thread, and the newest push is deployed to that thread's preview when its checks pass
 
-It becomes the checked version. An approval asked for an older version is
-dropped: a newly checked version needs its own.
+It becomes the checked version, from that thread. An approval asked for an
+older version is dropped: a newly checked version needs its own.
 
 ```quint
 pure val threadValues = Set(1, 2)
@@ -68,7 +71,7 @@ pure def push(a: App, thread: int): App = { ...a, pushed: a.pushed + 1, newestTh
 
 pure def canPassChecks(a: App): bool = a.checked < a.pushed
 pure def passChecks(a: App): App = {
-  ...a, checked: a.pushed, approval: NoApproval,
+  ...a, checked: a.pushed, checkedThread: a.newestThread, approval: NoApproval,
   threads: if (a.threads.includes(a.newestThread)) a.threads else a.threads.append(a.newestThread),
   previews: a.previews.put(a.newestThread, { state: Live, deployed: a.day })
 }
@@ -164,12 +167,19 @@ pure val eval_witness_sometimesTwoPreviewsLive = (
 > and that an Owner or Admin approved, so that nothing reaches my users by
 > accident.
 
-### An Owner or a Developer asks for the checked version to go to production
+A thread's checked version can go to production before the thread is
+merged. The deploy then merges it, and the request and its approval say so
+("Merge and deploy …"): an approved deploy is the person's merge
+([Chat](../chat/index.md#the-person-merges-a-thread-that-is-ready-for-review-the-project-chat-only-with-auto-merge-on-and-checks-passed)).
+A merged or closed thread's own version is no longer offered: production
+then takes main's checked version, which holds every merged change.
+
+### An Owner, an Admin or a Developer asks for the checked version to go to production
 
 Only when it is newer than production and no approval is already open.
 
 ```quint
-pure def mayBuild(who: Role): bool = who == Owner or who == Developer
+pure def mayBuild(who: Role): bool = who == Owner or who == Admin or who == Developer
 pure def mayApprove(who: Role): bool = who == Owner or who == Admin
 
 pure def canRequestApproval(a: App, by: Role): bool =
@@ -212,15 +222,68 @@ pure def stepApprovalLastsADay(before: App, via: str, after: App): bool =
 ### Production takes the checked version once its approval is given
 
 The version joins the ones production has run, and the approval is used up.
+In the same step the version's thread is merged to main, unless it was merged
+already, and main then holds the version production runs.
 
 ```quint
 pure def canPromote(a: App): bool = a.approval == Given
-pure def promote(a: App): App =
-  { ...a, production: a.checked, shipped: a.shipped.append(a.checked), approval: NoApproval }
+pure def promote(a: App): App = {
+  ...a, production: a.checked, shipped: a.shipped.append(a.checked), approval: NoApproval, recorded: a.recorded + 1,
+  main: a.checked, merged: if (a.merged.includes(a.checkedThread)) a.merged else a.merged.append(a.checkedThread)
+}
 
 pure val weight_requestApproval = 4
 pure val weight_approve = 4
 pure val weight_promote = 4
+```
+
+### A deploy to production that fails leaves production on the version it ran and its database as it was, and spends its approval
+
+A version can fail to start, or its migration can fail. Production keeps
+serving the version it ran, and nothing joins the versions it has run. A
+migration the deploy began is undone from the restore point taken before
+it, so the database holds every change it held before the deploy. The
+deploy is all or nothing: its thread is not merged and main stays as it
+was. The approval is used up, so a retry needs a new request and a new
+approval. The failure and its reason are recorded in Team › Activity
+([below](#every-production-deploy-rollback-and-secret-change-is-recorded-once))
+and shown on Ship until the next deploy.
+
+```quint
+pure def canFailPromote(a: App): bool = a.approval == Given
+pure def failPromote(a: App): App =
+  { ...a, approval: NoApproval, failedDeploys: a.failedDeploys + 1, recorded: a.recorded + 1 }
+
+pure def stepAFailedDeployChangesNothingButSpendsItsApproval(before: App, via: str, after: App): bool =
+  (via == "failPromote" implies
+    (after.production == before.production and after.shipped == before.shipped and
+     after.main == before.main and after.merged == before.merged and
+     after.database == before.database and after.points == before.points and
+     after.approval == NoApproval and after.failedDeploys == before.failedDeploys + 1)) and
+  (after.failedDeploys != before.failedDeploys implies via == "failPromote")
+
+pure def alwaysFailedDeploysAreCounted(a: App): bool = a.failedDeploys >= 0
+
+pure def sometimesShippedAfterAFailedDeploy(a: App): bool =
+  a.failedDeploys >= 1 and a.production > 0 and a.production == a.checked
+
+pure val eval_witness_sometimesShippedAfterAFailedDeploy = (
+  ("push", 1, Developer), ("passChecks", Developer), ("requestApproval", Developer), ("approve", Admin),
+  ("failPromote", Admin), ("requestApproval", Developer), ("approve", Owner), ("promote", Owner)
+)
+```
+
+### A deploy to production merges its thread to main first, and production then runs main
+
+Nothing else in hosting merges a thread or moves main: a rollback leaves
+main as it is, and so does a deploy that fails.
+
+```quint
+pure def stepDeployMergesItsThread(before: App, via: str, after: App): bool =
+  (via == "promote" implies
+    (after.main == after.production and after.production == before.checked and
+     after.merged.includes(before.checkedThread))) and
+  (via != "promote" implies (after.main == before.main and after.merged == before.merged))
 ```
 
 ### Nothing reaches production that has not passed checks and been approved by an Owner or Admin
@@ -274,6 +337,27 @@ pure def stepVersionsOnlyGrow(before: App, after: App): bool =
   after.pushed >= before.pushed and after.checked >= before.checked
 ```
 
+### Every production deploy, rollback and secret change is recorded once
+
+Each adds one entry to Team › Activity, saying who, when and from which
+channel: a deploy under Deploys with the version, a deploy that failed under
+Deploys with the version and why, a rollback under Deploys with the version
+it restored, a secret change under Secrets with its name
+and environment, never its value
+([Identity](../identity/index.md#every-change-of-who-is-a-member-and-every-staff-action-is-recorded-once-and-only-an-owner-or-an-admin-reads-the-record)).
+The approval that let a deploy or a secret change through is its own entry,
+written by Approvals. Nothing else here adds an entry, and nothing takes
+one away.
+
+```quint
+pure def recordedHere(via: str): bool =
+  via == "promote" or via == "failPromote" or via == "rollBack" or via == "setPreviewSecret" or
+  via == "setProductionSecret"
+
+pure def stepDeploysRollbacksAndSecretsAreRecorded(before: App, via: str, after: App): bool =
+  after.recorded == before.recorded + (if (recordedHere(via)) 1 else 0)
+```
+
 ### Production can run an approved version while a newer push is still unchecked
 
 ```quint
@@ -305,7 +389,7 @@ pure val versionValues = Set(1, 2, 3)
 pure def canRollBack(a: App, version: int, by: Role): bool =
   mayApprove(by) and a.shipped.includes(version) and version != a.production
 pure def rollBack(a: App, version: int, by: Role): App = {
-  ...a, production: version, rollbacks: a.rollbacks + 1,
+  ...a, production: version, rollbacks: a.rollbacks + 1, recorded: a.recorded + 1,
   approval: if (version == a.checked) NoApproval else a.approval
 }
 ```
@@ -359,8 +443,9 @@ pure def stepRestorePointBeforeEveryChange(before: App, via: str, after: App): b
 
 ### The production database is restored into a copy, to a point taken in the last 30 days, and replaces production's database only with an Owner's or an Admin's approval
 
-An Owner or an Admin restores the copy, and an Owner or an Admin swaps it
-in. Nothing else takes the database back.
+The 30 days are the same for every engine, SQLite or Postgres. An Owner or
+an Admin restores the copy, and an Owner or an Admin swaps it in. Nothing
+else takes the database back.
 
 ```quint
 pure val restoreDays = 30
@@ -396,7 +481,7 @@ pure def stepRollbackKeepsTheDatabase(before: App, after: App): bool =
     after.database == before.database
 ```
 
-### The database is SQLite until an Owner or a Developer asks for Postgres, after accepting its monthly fee, and the move keeps every change
+### The database is SQLite until an Owner, an Admin or a Developer asks for Postgres, after accepting its monthly fee, and the move keeps every change
 
 Nothing but the request provisions Postgres, and it is not undone.
 
@@ -461,8 +546,8 @@ pure val eval_witness_sometimesSkippedBack = (
 
 ### A fixed fee is accepted, once its monthly price was shown, by whoever may start what it pays for
 
-Postgres and a long-running service by an Owner or a Developer, a custom
-domain by an Owner or an Admin. Each is accepted once. On screen a fixed fee
+Postgres and a long-running service by an Owner, an Admin or a Developer, a
+custom domain by an Owner or an Admin. Each is accepted once. On screen a fixed fee
 is called a monthly fee.
 
 ```quint
@@ -486,7 +571,7 @@ pure def alwaysFixedFeesAcceptedFirst(a: App): bool =
 
 ### A backend that declares a long-running process runs as a service only after its monthly fee was accepted, sleeps when idle and wakes on a request
 
-An Owner or a Developer starts it.
+An Owner, an Admin or a Developer starts it.
 
 ```quint
 pure def canStartService(a: App, by: Role): bool =
@@ -522,11 +607,11 @@ type SecretValue = str
 
 pure def canSetPreviewSecret(a: App, by: Role): bool = mayApprove(by)
 pure def setPreviewSecret(a: App, name: str, value: SecretValue, by: Role): App =
-  { ...a, previewSecrets: a.previewSecrets.union(Set(name)) }
+  { ...a, previewSecrets: a.previewSecrets.union(Set(name)), recorded: a.recorded + 1 }
 
 pure def canSetProductionSecret(a: App, by: Role): bool = mayApprove(by)
 pure def setProductionSecret(a: App, name: str, value: SecretValue, by: Role): App =
-  { ...a, productionSecrets: a.productionSecrets.union(Set(name)) }
+  { ...a, productionSecrets: a.productionSecrets.union(Set(name)), recorded: a.recorded + 1 }
 ```
 
 ### A secret reaches only the environment it was set for

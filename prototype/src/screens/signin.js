@@ -1,6 +1,6 @@
 (() => {
   const { ui, esc } = VC;
-  Object.assign(VC_SEED.ui, { signinEmail: "", signinMode: "in", startDone: null, deviceDone: null });
+  Object.assign(VC_SEED.ui, { signinEmail: "", signinMode: "in", startDone: null, deviceDone: null, deviceCode: "", deviceNote: null });
   const PROVIDERS = ["GitHub", "Google", "Apple"];
   const VOUCHED = "theo.park@example.com";
 
@@ -35,16 +35,40 @@
     const p = r.params;
     const harness = s.vendors[p.agent || (s.ui.connect.connect || {}).vendor || "claude"].harness;
     const computer = p.device || "MacBook Air";
-    if (!s.me.signedIn) return `<div class="page signin device"><h1>Confirm sign-in</h1>${doors(s, "signin-back", true)}</div>`;
+    if (!s.me.signedIn) {
+      return `<div class="page signin device"><h1>Confirm sign-in</h1>
+        <div class="card device-card"><p><strong>${esc(harness)} on ${esc(computer)}</strong> wants to sign in</p><div class="device-code">${esc(p.code)}</div></div>
+        ${doors(s, "signin-back", true)}
+        <p class="small quiet">New here? Continuing creates your account · $5 of usage, 30 days, no card</p></div>`;
+    }
     if (s.ui.deviceDone === p.code) return `<div class="page signin device"><h1>Confirm sign-in</h1><div class="row">${ui.dot("ok", "approved")}<span>You can go back to your terminal.</span></div></div>`;
     const asks = p.pair ? `<strong>${esc(p.pair)}</strong> wants to run ${esc(harness)} for <strong class="nowrap">${esc(s.me.name)}</strong>`
       : `<strong>${esc(harness)} on ${esc(computer)}</strong> wants to sign in as <strong class="nowrap">${esc(s.me.name)}</strong>`;
-    const data = { code: p.code, back: p.back, pair: p.pair };
+    const data = { code: p.code, back: p.back, pair: p.pair, key: p.key };
     return `<div class="page signin device"><h1>Confirm sign-in</h1>
       <div class="card device-card"><p>${asks}</p><div class="device-code">${esc(p.code)}</div>
         <div class="row end">${ui.btn("Cancel", "device-cancel", { kind: "ghost", data: { back: p.back } })}${ui.passkey("device-approve", data, p.pair ? `Pair ${p.pair}` : `Sign in ${harness} on ${computer}`, "", { label: "Approve" })}</div></div>
     </div>`;
   };
+
+  const typed = (s) => {
+    const note = s.ui.deviceNote;
+    return `<div class="page signin device"><h1>Enter the code</h1>
+      <form class="card device-card" data-submit="device-enter"><label class="field"><span>The code your terminal shows</span><input class="input mono" id="device-code" data-model="ui.deviceCode" value="${esc(s.ui.deviceCode || "")}" placeholder="XXXX-XXXX" maxlength="9" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false"${note ? ' aria-invalid="true" aria-describedby="device-note"' : ""}></label>
+        ${note ? `<span class="small tone-fail" id="device-note" role="alert">${esc(note)}</span>` : ""}
+        <div class="row end"><button type="submit" class="btn primary">Continue</button></div></form></div>`;
+  };
+  VC.on("device-enter", () => {
+    const s = VC.state;
+    const raw = (s.ui.deviceCode || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const code = `${raw.slice(0, 4)}-${raw.slice(4, 8)}`;
+    s.ui.deviceCode = raw.length > 4 ? code : raw;
+    s.ui.deviceNote = [s.connect.code, s.connect.boxCode].includes(code) ? null : "That code is wrong or expired. Run the command again.";
+    if (s.ui.deviceNote) { s.ui.focus = "device-code"; return; }
+    s.ui.deviceCode = "";
+    const { back, key } = route().params;
+    VC.go(`signin?code=${code}${back ? `&back=${back}` : ""}${key ? `&key=${key}` : ""}`);
+  });
 
   VC.screen("signin", {
     shell: "public", title: "Sign in",
@@ -52,10 +76,12 @@
       const mode = r.params.mode === "join" ? "join" : "in";
       if (mode !== s.ui.signinMode) s.ui.signinStep = "choose";
       s.ui.signinMode = mode;
+      if (r.params.key && !s.me.signedIn && !s.ui.joinKey) Object.assign(s.ui, { keyDraft: r.params.key, dealOpen: "signin-key" });
     },
     render: (s) => {
       const r = route();
       if (r.params.code) return device(s, r);
+      if (r.params.device) return typed(s);
       const join = s.ui.signinMode === "join";
       const prompt = s.ui.prompt.trim();
       return `<div class="page signin"><h1>${join ? "Start free" : "Sign in"}</h1>
@@ -71,7 +97,7 @@
   const TRIAL = { cents: 500, days: 30 };
   const newOrg = (s, name, me) => {
     const b = s.billing;
-    const k = b.key;
+    const k = s.ui.joinKey;
     return {
       org: { name, plan: "Trial", seats: 1 }, projects: [], deleted: [], here: null, records: {}, inbox: [], notices: [], ...VC.personal(s),
       team: [{ name: me.name, email: me.email, role: "Owner", lastMin: 0 }],
@@ -113,6 +139,7 @@
     const s = VC.state;
     const email = s.ui.signinStep === "sent" ? s.ui.signinEmail.trim() : VOUCHED;
     join(s, email);
+    s.ui.joinKey = null;
     keep(s);
     s.ui.startDone = null;
     VC.toast(`${email} confirmed. Trial started`);
@@ -128,9 +155,13 @@
   /* One confirm for every device code: an agent signing in from a terminal, or a computer being paired to run an agent. */
   VC.on("device-approve", (el) => {
     const s = VC.state;
-    const { code, back, pair } = el.dataset;
-    if (!pair && s.ui.connectStage === 1) s.ui.connectStage = 2;
-    VC.toast(pair ? `${pair} paired` : "Signed in. You can go back to your terminal");
+    const { code, back, pair, key } = el.dataset;
+    const slot = key && s.ui.connect[key];
+    const before = location.hash;
+    if (slot && VC.can(`connected-${key}`)) VC.act(`connected-${key}`, { vendor: slot.vendor, way: "local" });
+    else if (!pair && s.ui.connectStage === 1) s.ui.connectStage = 2;
+    if (!slot) VC.toast(pair ? `${pair} paired` : "Signed in. You can go back to your terminal");
+    if (location.hash !== before) return;
     if (back) VC.go(back);
     else s.ui.deviceDone = code;
   });

@@ -14,9 +14,10 @@
     { key: "domains", label: "Custom domains", max: 10, step: 1, fixed: true, of: [["Custom domain", 1]] },
     { key: "postgres", label: "Postgres", fixed: true, of: [["CPU", 0.025], ["Memory", 0.5], ["Disk", 1], ["Egress", 1]] },
   ];
+  const RECEIPT = { containerHours: "Machines", macMinutes: "Apple and Windows builds", ciRuns: "Checks", requestsM: "Hosting", dbGb: "Hosting", storageGb: "Hosting", postgres: "Hosting", cacheGb: "Cache", domains: "Custom domains" };
   const ZERO = Object.fromEntries(UNITS.map((u) => [u.key, u.max ? 0 : false]));
   const PRESETS = [
-    ["First version", "once", { containerHours: 60, ciRuns: 40, macMinutes: 20, cacheGb: 5 }],
+    ["First version", "the first month", { containerHours: 60, ciRuns: 40, macMinutes: 20, cacheGb: 5 }],
     ["Small app", "a month", { requestsM: 1, dbGb: 1, storageGb: 10, domains: 1 }],
     ["Busy app", "a month", { requestsM: 50, dbGb: 8, storageGb: 200, domains: 1 }],
   ];
@@ -71,9 +72,10 @@
   const listed = (s, item) => s.prices.find((p) => p.item === item).provider * 100;
   const fee = (cents) => ui.usd(cents, cents % 100 ? 2 : 0);
 
+  const keyOf = (s) => (s.me.signedIn ? s.billing.key : s.ui.joinKey || null);
   const terms = (s) => {
-    const { off, plan } = VC.applyKey(s.billing.key, { plan: s.billing.planCents || s.plans.find((p) => p.id === "builder").price * 100, provider: 0, markup: 0 });
-    return { key: s.billing.key, rate: s.billing.markup * (1 - off), planCents: plan };
+    const { off, plan } = VC.applyKey(keyOf(s), { plan: s.billing.planCents || s.plans.find((p) => p.id === "builder").price * 100, provider: 0, markup: 0 });
+    return { key: keyOf(s), rate: s.billing.markup * (1 - off), planCents: plan };
   };
   const was = (before, now) => (before === now ? now : `<s class="quiet">${before}</s> ${now}`);
 
@@ -84,41 +86,44 @@
       const qty = once ? Math.min(n, 1) * each : n * each;
       if (!qty) return;
       const name = u.key === "postgres" ? `Postgres ${item.toLowerCase()}` : nameOf(item);
-      const line = lines.find((l) => l.name === name) || lines[lines.push({ item, name, fixed: u.fixed || once, cents: listed(s, item), qty: 0 }) - 1];
+      const line = lines.find((l) => l.name === name) || lines[lines.push({ item, name, receipt: RECEIPT[u.key], fixed: u.fixed || once, cents: listed(s, item), qty: 0 }) - 1];
       line.qty += qty;
     }));
     const { rate } = terms(s);
-    lines.forEach((l) => { l.total = l.qty * l.cents; l.pay = l.total * (1 + rate); });
-    const provider = Math.round(lines.reduce((n, l) => n + l.total, 0));
+    lines.forEach((l) => { l.total = Math.round(l.qty * l.cents); l.pay = l.total + Math.floor(l.total * rate); });
+    const provider = lines.reduce((n, l) => n + l.total, 0);
     const plan = s.plans.find((p) => p.id === "builder");
-    const bill = VC.applyKey(s.billing.key, { plan: plan.price * 100, provider, markup: provider * s.billing.markup, included: plan.includedCents });
-    return { lines, provider, markup: bill.markup, usage: provider + bill.markup, free: bill.allowance + bill.included, planCents: bill.plan, total: bill.total };
+    const bill = VC.applyKey(keyOf(s), { plan: plan.price * 100, provider, markup: lines.reduce((n, l) => n + Math.floor(l.total * s.billing.markup), 0), included: plan.includedCents });
+    const rows = [...new Set(Object.values(RECEIPT))].map((name) => {
+      const mine = lines.filter((l) => l.receipt === name);
+      return { name, total: mine.reduce((n, l) => n + l.total, 0), pay: mine.reduce((n, l) => n + l.pay, 0) };
+    }).filter((r) => r.total);
+    return { lines, rows, provider, markup: bill.markup, usage: provider + bill.markup, free: bill.allowance + bill.included, planCents: bill.plan, total: bill.total };
   };
 
   const applied = (s) => {
-    const key = s.billing.key;
+    const key = keyOf(s);
     return `<div class="row small">${ui.dot("ok", "deal key applied")}<span class="grow"><strong class="mono">${esc(key.code || key.label)}</strong> <span class="quiet">${key.kind === "unlimited" ? `no plan fee, no markup, ${ui.dollars(key.capCents)} of usage a month` : `${key.percent}% off the plan and the markup`}</span></span>${ui.btn("", "remove-key", { kind: "ghost icon sm", icon: "x", label: "Remove the deal key" })}</div>`;
   };
 
   ui.deal = {
     terms, pct,
     pays: (s, item) => listed(s, item) * (1 + terms(s).rate),
-    field: (s, id) => (s.billing.key ? applied(s)
+    field: (s, id) => (keyOf(s) ? applied(s)
       : `<div class="stack tight">${ui.dealKey({ id, model: "ui.keyDraft", act: "redeem-key" })}${s.ui.keyNote && s.ui.dealOpen === id ? `<span class="small tone-fail" role="alert">${esc(s.ui.keyNote)}</span>` : ""}</div>`),
   };
 
   const plans = (s) => {
     const t = terms(s);
     const builder = s.plans.find((p) => p.id === "builder");
-    const start = s.me.signedIn ? "" : `<div class="push">${ui.btn("Start free", "signin-mode", { kind: "primary", data: { mode: "join" } })}</div>`;
-    const startGhost = s.me.signedIn ? "" : `<div class="push">${ui.btn("Start free", "signin-mode", { data: { mode: "join" } })}</div>`;
+    const start = s.me.signedIn ? "" : `<div class="push">${ui.btn("Start free", "signin-mode", { data: { mode: "join" } })}</div>`;
     return `<div class="pricing-plans">
       <div class="card"><strong>Trial</strong>
         <div class="row base"><span class="huge">$5</span><span class="quiet">of usage</span></div>
-        <ul><li>30 days</li><li>No card</li></ul>${startGhost}</div>
+        <ul><li>30 days</li><li>No card</li></ul>${start}</div>
       <div class="card"><strong>Builder</strong>
         <div class="row base wrap"><span class="huge">${was(fee(builder.price * 100), fee(t.planCents))}</span><span class="quiet">per builder, a month</span></div>
-        <ul><li>${ui.dollars(builder.includedCents)} of usage included</li><li>${was(`+${pct(s.billing.markup)}`, `+${pct(t.rate)}`)} on hosting and builds</li><li>+$0 on your agent</li></ul>${start}</div>
+        <ul><li>${ui.dollars(builder.includedCents)} of usage included</li><li>${was(`+${pct(s.billing.markup)}`, `+${pct(t.rate)}`)} on hosting and builds</li><li>+$0 on your own agent</li></ul>${start}</div>
     </div>`;
   };
 
@@ -136,7 +141,7 @@
     const t = terms(s);
     const paid = q.usage ? (q.usage - q.free) / q.usage : 0;
     const covered = q.usage > 0 && q.free >= q.usage;
-    return `<div class="row between base"><span class="quiet">This month</span><span class="huge">${ui.money(q.total)}</span></div>
+    return `<div class="row between base"><span class="quiet">A month</span><span class="huge">${ui.money(q.total)}</span></div>
       ${ui.bar([{ value: q.provider * paid, tone: "s1", label: "Provider price" }, { value: q.markup * paid, tone: "s2", label: "Markup" }, { value: q.free, tone: "pricing-free", label: "Included usage" }, { value: q.planCents, tone: "s5", label: "Builder plan" }], "What you pay: provider price, markup and the Builder plan, with the included usage outlined")}
       <div class="stack tight">
         ${covered ? "" : `<div class="line"><span class="swatch s1"></span><span>Provider price</span>${ui.money(q.provider)}</div>
@@ -148,10 +153,10 @@
 
   const lines = (s) => {
     const q = quote(s, s.ui.calc);
-    if (!q.lines.length) return `<span class="small quiet">Nothing yet</span>`;
-    const line = (l) => `<div class="line small"><span class="clip">${esc(l.name)}</span><span class="quiet pricing-provider">${ui.money(Math.round(l.total))}</span>${ui.money(Math.round(l.pay))}</div>`;
+    if (!q.rows.length) return `<span class="small quiet">Nothing yet</span>`;
+    const line = (l) => `<div class="line small"><span class="clip">${esc(l.name)}</span><span class="quiet pricing-provider">${ui.money(l.total)}</span>${ui.money(l.pay)}</div>`;
     return `<div class="line tiny quiet"><span class="pricing-provider">Provider</span><span>You pay</span></div>
-      ${q.lines.map(line).join("")}`;
+      ${q.rows.map(line).join("")}`;
   };
 
   const estimate = (s) => `<section class="pricing-est" aria-label="Estimate">

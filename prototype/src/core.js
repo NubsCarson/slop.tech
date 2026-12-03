@@ -10,7 +10,7 @@
     sheet(state) -> true while the screen shows an open thread, sheet or panel: the phone's bottom tab bar hides and the screen's own back arrow takes its place.
   Routes: #name/segment/segment?key=value. VC.route() is { name, seg, segs, params, hash } after aliases. VC.go("settings/machines") or VC.go("chat/t4?panel=checks").
     Aliases redirect: #specs/<spec> to #prd/<its section> (ui.prdSection, ui.prdStory), #runs to the newest running or failed thread's checks,
-    #runs?device=<id> to #ship/<target>?session=<id>, #containers and #cache to #settings/machines, #repo to #settings/code, a signed-in #signin with no ?code to #projects.
+    #runs?device=<id> to #ship/<target>?session=<id>, #containers and #cache to #settings/machines, #repo to #settings/code, a signed-in #signin with no ?code or ?device to #projects.
   Records: every project keeps its own records under the keys in VC.PLACE (threads, prd, specs, design, runs, envs, containers, cache, repo, ship...).
     The open project's sit at the top level of the state, where every screen reads them; every other project's wait in state.records under its id,
     and state.here names the project whose records are at the top. A render brings ui.project's records to the top. VC.records(id) is a project's records wherever they are.
@@ -150,7 +150,7 @@ const VC = (() => {
     icon: (name, size = 16) => (FILLED.has(name)
       ? `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`
       : `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[name] || ICONS.box}"/></svg>`),
-    usd: (cents, digits = 2) => `${cents < 0 ? "-" : ""}$${(Math.abs(cents) / 100).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`,
+    usd: (cents, digits = 2) => `${cents < 0 ? "−" : ""}$${(Math.abs(cents) / 100).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`,
     money: (cents, opts = {}) => `<span class="money">${ui.usd(cents, opts.precise ? 4 : 2)}</span>`,
     dollars: (cents) => `$${Math.round(cents / 100).toLocaleString("en-US")}`,
     cents: (cents) => (cents > 0 && cents < 1 ? "<$0.01" : ui.usd(cents)),
@@ -189,6 +189,7 @@ const VC = (() => {
     },
     passkey: (act, data, what, size = "", opts = {}) => `<button type="button" class="btn ${opts.kind || "primary"} ${size}" data-act="passkey" data-run="${act}" data-what="${esc(what)}"${attrs(data)}>${ui.icon("shield")}<span>${esc(opts.label || "Approve with passkey")}</span></button>`,
     confirm: (label, act, opts = {}) => (needs(opts.key, opts.cents) ? ui.passkey(act, opts.data, opts.what || label) : ui.btn(label, act, { kind: opts.kind ?? "danger", icon: opts.icon, data: opts.data })),
+    amount: (o) => `<div class="row wrap amount">${ui.seg(o.model, o.presets.map((d) => [d, `$${d}`]), { label: o.presetsLabel || "Common amounts" })}<label class="money-field"><span aria-hidden="true">$</span><span class="sr">${esc(o.label)}</span><input class="input num" id="${o.id}" inputmode="numeric" autocomplete="off" data-model="${o.model}"${o.live ? " data-model-live" : ""} value="${esc(get(o.model) ?? "")}"${o.invalid ? ' aria-invalid="true"' : ""}></label></div>`,
     cmd: (text) => `<div class="cmd"><code>${esc(text)}</code><button type="button" class="btn ghost icon sm" data-act="copy" data-text="${esc(text)}" aria-label="Copy command">${ui.icon("copy", 14)}</button></div>`,
     ago: (minutes) => (minutes < 1 ? "now" : minutes < 60 ? `${Math.round(minutes)}m` : minutes < 1440 ? `${Math.round(minutes / 60)}h` : `${Math.round(minutes / 1440)}d`),
     until: (minutes) => (minutes >= 1440 ? `${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h` : ui.dur(Math.max(0, minutes) * 60)),
@@ -197,7 +198,7 @@ const VC = (() => {
 
     menu: (id, opts) => {
       const open = state.ui.menu === id;
-      const item = (x) => (x === "sep" ? "<hr>" : `<button type="button" role="menuitem"${x.go ? ` data-go="${x.go}"` : ` data-act="${x.act}"`}${attrs(x.data)}${x.danger ? ' class="danger"' : ""}${x.current ? ' aria-current="true"' : ""}><span class="stack tight grow"><span>${esc(x.label)}</span>${x.sub ? `<span class="tiny quiet">${esc(x.sub)}</span>` : ""}</span></button>`);
+      const item = (x) => (x === "sep" ? "<hr>" : `<button type="button" role="${x.current == null ? "menuitem" : "menuitemradio"}"${x.go ? ` data-go="${x.go}"` : ` data-act="${x.act}"`}${attrs(x.data)}${x.danger ? ' class="danger"' : ""}${x.current == null ? "" : ` aria-checked="${!!x.current}"`}><span class="stack tight grow"><span>${esc(x.label)}</span>${x.sub ? `<span class="tiny quiet">${esc(x.sub)}</span>` : ""}</span>${x.current ? ui.icon("check", 14) : ""}</button>`);
       return `<div class="menu-wrap"><button type="button" class="${opts.kind ?? "btn ghost"}" data-act="menu" data-id="${esc(id)}" aria-haspopup="menu" aria-expanded="${open}"${opts.label ? ` aria-label="${esc(opts.label)}"` : ""}>${opts.button}</button>
         ${open ? `<div class="menu-pop${opts.align === "left" ? " left" : ""}" role="menu">${opts.items.filter(Boolean).map(item).join("")}</div>` : ""}</div>`;
     },
@@ -220,10 +221,10 @@ const VC = (() => {
     },
 
     dealKey: (o) => (state.ui.dealOpen === o.id
-      ? `<form class="row deal-key" data-submit="${o.act}"><label class="sr" for="${o.id}">Deal key</label><input class="input mono" id="${o.id}" data-model="${o.model}" value="${esc(get(o.model) ?? "")}" placeholder="VC-LAUNCH-50" autocomplete="off"><button type="submit" class="btn">Apply</button></form>`
+      ? `<form class="row deal-key" data-submit="${o.act}"><label class="sr" for="${o.id}">Deal key</label><input class="input mono" id="${o.id}" data-model="${o.model}" value="${esc(get(o.model) ?? "")}" placeholder="VC-XXXX-XX" autocomplete="off"><button type="submit" class="btn">Apply</button></form>`
       : `<button type="button" class="plain link deal-link" data-act="deal-open" data-id="${o.id}">Have a deal key?</button>`),
 
-    consequence: (o) => `<div class="stack loose"><p>${esc(o.text)}</p><div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${needs(o.key, o.cents)
+    consequence: (o) => `<div class="stack loose"><p>${esc(o.text)}</p>${o.more || ""}<div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${needs(o.key, o.cents)
       ? ui.passkey(o.act, o.data, o.what || o.button, "", { label: o.button, kind: "destructive" })
       : ui.btn(o.button, o.act, { kind: "destructive", data: o.data })}</div></div>`,
   };
@@ -259,7 +260,7 @@ const VC = (() => {
 
   /* The person's role in the open organization, and the organization places each role may open. */
   const role = () => (state.team.find((m) => m.email === state.me.email) || { role: "Owner" }).role;
-  const MAY = { agents: ["Owner", "Admin", "Developer"], usage: ["Owner", "Admin", "Billing"], team: ["Owner", "Admin", "Developer"], topUp: ["Owner", "Admin", "Billing"] };
+  const MAY = { agents: ["Owner", "Admin", "Developer"], usage: ["Owner", "Admin", "Billing"], team: ["Owner", "Admin", "Developer"], topUp: ["Owner", "Admin", "Billing"], caps: ["Owner", "Admin", "Billing"], build: ["Owner", "Admin", "Developer"] };
   const may = (place) => !MAY[place] || MAY[place].includes(role());
 
   const SPINE = [
@@ -284,14 +285,14 @@ const VC = (() => {
     const paused = r.threads.some((t) => t.capPaused) || p.capPaused;
     const rules = r.specs.flatMap((sp) => sp.stories.flatMap((st) => st.rules));
     const failing = rules.filter((x) => x.state === "fail").length;
-    const behind = r.prd.filter((x) => x.sync && x.sync !== "ok").length;
+    const behind = r.prd.filter((x) => x.sync === "prd" || x.sync === "spec").length;
     const main = r.runs.find((x) => x.trigger === "merge");
     const live = r.envs.find((e) => e.id === "production");
     const deploy = state.inbox.some((i) => !i.done && i.project === p.id && i.kind === "deploy");
     const held = r.builds.some((b) => b.state === "wait");
     return {
       chat: worst(waiting && ["warn", `${ui.plural(waiting, "thread")} waiting on you`], paused && ["warn", "paused at the cap"]),
-      prd: worst(failing && ["fail", `${ui.plural(failing, "rule")} failing`], behind && ["warn", `${ui.plural(behind, "section")} out of step`]),
+      prd: worst(failing && ["fail", `${ui.plural(failing, "rule")} failing`], behind && ["warn", `${ui.plural(behind, "section")} out of date`]),
       design: p.spine && p.spine.design && p.spine.design[0] === "wait" ? ["warn", p.spine.design[1]] : null,
       ship: worst(live && live.state === "stopped" && ["fail", "production stopped"], main && main.state === "fail" && ["fail", "a check on main failed"], deploy && ["warn", "deploy waiting on you"], held && ["warn", "store builds paused at the cap"]),
     };
@@ -304,10 +305,11 @@ const VC = (() => {
     const paused = ratio >= 1;
     return {
       when: b.trial ? `Trial, ${b.trial.daysLeft}d left` : b.month,
-      label: `${ui.usd(b.spentCents)} of ${ui.usd(b.capCents)} ${b.trial ? `trial used, ${b.trial.daysLeft} days left` : `spent in ${b.month}`}${paused ? ", builds paused at the cap" : ""}`,
+      label: `${ui.usd(b.spentCents)} of ${ui.dollars(b.capCents)} ${b.trial ? `trial used, ${b.trial.daysLeft} days left` : `spent in ${b.month}`}${paused ? ", builds paused at the cap" : ""}`,
       bar: ui.meter(b.spentCents, b.capCents, paused ? "fail" : ratio >= 0.8 ? "warn" : "", "Spend against the monthly cap"),
       paused,
-      icon: paused ? `<span class="tone-fail" role="img" aria-label="builds paused at the cap" title="builds paused at the cap">${ui.icon("pause", 14)}</span>` : "",
+      icon: b.stop ? `<span class="tone-fail" role="img" aria-label="${stopsIn(b)}" title="${stopsIn(b)}">${ui.icon("stop", 14)}</span>`
+        : paused ? `<span class="tone-fail" role="img" aria-label="builds paused at the cap" title="builds paused at the cap">${ui.icon("pause", 14)}</span>` : "",
     };
   };
 
@@ -341,7 +343,7 @@ const VC = (() => {
         </nav>
         <nav class="nav" aria-label="Organization">${ORG_NAV.filter(([n]) => may(n)).map(([n, l, i]) => `<a href="#${n}" data-go="${n}"${name === n ? ' aria-current="page"' : ""}>${ui.icon(i)}<span class="clip grow">${l}</span></a>`).join("")}</nav>
       </div>
-      ${name === "usage" ? "" : `<button type="button" class="card pick rail-meter" data-go="usage" aria-label="${m.label}">
+      ${name === "usage" || !may("usage") ? "" : `<button type="button" class="card pick rail-meter" data-go="usage" aria-label="${m.label}">
         <span class="row between small"><span class="quiet">${esc(m.when)}</span>${m.icon}</span>
         <span class="big" data-tick="spend">${ui.money(state.billing.spentCents)}</span>
         ${m.bar}
@@ -351,23 +353,23 @@ const VC = (() => {
   };
 
   const bell = () => {
-    const n = state.inbox.filter((i) => !i.done).length;
+    const n = waiting(state).length;
     const words = `${n} waiting on you`;
     return `<button type="button" class="btn ghost icon bell" data-act="open-drawer" data-name="inbox" aria-label="${words}" title="${words}">${ui.icon("bell")}${n ? `<span class="num tiny tone-warn">${n}</span>` : ""}</button>`;
   };
   const meterAmount = () => {
     const m = spend();
     const b = state.billing;
-    return `<a class="topbar-meter" href="#usage" data-go="usage" aria-label="${m.label}">${b.stop ? `<span class="tone-fail" role="img" aria-label="${stopsIn(b)}" title="${stopsIn(b)}">${ui.icon("stop", 12)}</span>` : m.icon}<span data-tick="spend">${ui.money(b.spentCents)}</span></a>`;
+    return `<a class="topbar-meter" href="#usage" data-go="usage" aria-label="${m.label}">${m.icon}<span data-tick="spend">${ui.money(b.spentCents)}</span></a>`;
   };
   const avatarMenu = () => `<div class="avatar-menu">${ui.menu("account", { kind: "plain avatar-btn", button: ui.avatar(state.me.name), label: `${state.me.name}, your account`, items: accountItems() })}</div>`;
   const railButton = `<button type="button" class="btn ghost icon rail-btn" data-act="toggle-rail" aria-label="Menu">${ui.icon("menu")}</button>`;
 
   const topbar = (name, screen) => {
     const p = project();
-    const right = (extra) => `<div class="row right topbar-right">${extra}${meterAmount()}${bell()}${avatarMenu()}</div>`;
+    const right = (extra) => `<div class="row right topbar-right">${extra}${may("usage") ? meterAmount() : ""}${bell()}${avatarMenu()}</div>`;
     if (screen.shell !== "project") {
-      const title = name === "projects" ? state.org.name : screen.title || "";
+      const title = name === "projects" ? state.org.name : name === "settings" && p ? `${p.name} settings` : screen.title || "";
       return `<header class="topbar">${railButton}<h1 class="clip grow">${esc(title)}</h1>${right("")}</header>`;
     }
     const status = tabStatus(p);
@@ -392,9 +394,8 @@ const VC = (() => {
   const banner = () => {
     const b = state.billing;
     if (!b.stop) return "";
-    const text = b.stop.stopped ? "Production stopped · data kept 30 days" : stopsIn(b);
-    const add = b.autoTopUp.amountCents;
-    return `<div class="banner" role="status">${ui.dot("fail", "production")}<span class="grow" data-tick="${b.stop.stopped ? "stop-banner-done" : "stop"}">${esc(text)}</span>${may("topUp") && b.card ? ui.btn(`Add ${ui.dollars(add)}`, "banner-top-up", { kind: "danger", size: "sm" }) : ""}</div>`;
+    const text = b.stop.stopped ? "Production stopped · data, domains and secrets kept 30 days" : stopsIn(b);
+    return `<div class="banner" role="status">${ui.dot("fail", "production")}<span class="grow" data-tick="${b.stop.stopped ? "stop-banner-done" : "stop"}">${esc(text)}</span>${ui.topUp(state, "sm", "danger")}</div>`;
   };
 
   const tabbar = (name, screen) => {
@@ -462,7 +463,7 @@ const VC = (() => {
     containers: () => "settings/machines",
     cache: () => "settings/machines",
     repo: () => "settings/code",
-    signin: (r) => (state.me.signedIn && !r.params.code ? "projects" : null),
+    signin: (r) => (state.me.signedIn && !r.params.code && !r.params.device ? "projects" : null),
   };
   const route = () => {
     let r = parse(location.hash);
@@ -479,7 +480,7 @@ const VC = (() => {
     const hash = route().name;
     const name = screens[hash] ? hash : screens.home ? "home" : Object.keys(screens)[0];
     const needsProject = screens[name].shell === "project" || name === "review" || name === "settings";
-    return needsProject && !state.projects.length && screens.projects ? "projects" : name;
+    return (needsProject && !state.projects.length) || (!may(name) && state.me.signedIn) ? (screens.projects ? "projects" : name) : name;
   };
 
   const keyOf = (el) => {
@@ -494,9 +495,13 @@ const VC = (() => {
 
   const SCROLLERS = ["#view", ".scroll-x", ".drawer-body", ".dialog", ".rail-scroll"];
 
-  let pinAt = null;
+  let rendering = false;
   const render = () => {
-    if (ticking) { dirty = true; return; }
+    if (ticking || rendering) { dirty = true; return; }
+    rendering = true;
+    try { paint(); } finally { rendering = false; }
+  };
+  const paint = () => {
     const root = document.getElementById("app");
     focus(state.ui.project);
     const name = current();
@@ -519,16 +524,20 @@ const VC = (() => {
     const spine = root.querySelector(".spine");
     const here = spine && spine.querySelector('[aria-current="page"]');
     if (here) spine.scrollLeft = here.offsetLeft - (spine.clientWidth - here.offsetWidth) / 2;
-    const wide = root.querySelector(".design-wide");
-    const pin = wide && wide.querySelector('.pin[aria-current="true"]');
-    if (pin && (!same || state.ui.pin !== pinAt)) wide.scrollLeft += pin.getBoundingClientRect().left - wide.getBoundingClientRect().left - (wide.clientWidth - pin.offsetWidth) / 2;
-    pinAt = state.ui.pin;
-    const foot = root.querySelector(".chat-foot");
-    if (foot) document.documentElement.style.setProperty("--composer-h", `${foot.offsetHeight}px`);
-    else document.documentElement.style.removeProperty("--composer-h");
+    const measure = (sel, prop) => {
+      const el = root.querySelector(sel);
+      if (el && el.offsetHeight) document.documentElement.style.setProperty(prop, `${el.offsetHeight}px`);
+      else document.documentElement.style.removeProperty(prop);
+    };
+    measure(".chat-foot", "--composer-h");
+    measure(".tabbar:not([hidden])", "--tabbar-h");
     const reveal = state.ui.reveal && document.getElementById(state.ui.reveal);
     state.ui.reveal = null;
-    if (reveal) reveal.scrollIntoView({ block: "start" });
+    if (reveal) {
+      const pane = reveal.closest("#view, .drawer-body, .dialog") || document.scrollingElement;
+      pane.scrollTo({ top: pane.scrollTop + reveal.getBoundingClientRect().top - pane.getBoundingClientRect().top - 16 });
+    }
+    if (root.querySelector(".shell")) document.scrollingElement.scrollTop = 0;
     painters.forEach((fn) => fn(state, name));
 
     const { dialog, drawer } = state.ui;
@@ -596,7 +605,7 @@ const VC = (() => {
     state.ui.dialog = "new-project";
   });
   on("account-sign-out", () => {
-    Object.assign(state.ui, { signinMode: "in", menu: null, rail: false });
+    Object.assign(state.ui, { signinMode: "in", menu: null, rail: false, joinKey: null, keyDraft: "" });
     state.me.signedIn = false;
     toast("Signed out");
     go("signin?mode=in");
@@ -633,16 +642,17 @@ const VC = (() => {
     render: (s) => {
       const p = s.ui.pending;
       if (!p) return "";
-      return `<div class="stack"><strong>${esc(p.title)}</strong>${p.detail ? `<p class="small quiet">${esc(p.detail)}</p>` : ""}
-        ${ui.passkey(p.act, p.data, p.title, "lg")}
-        ${p.act === "approve" ? ui.btn("Decline", "refuse", { kind: "ghost", data: { id: p.data.id, ...(p.data.channel && { channel: p.data.channel }) } }) : ui.btn("Cancel", "close-dialog", { kind: "ghost" })}</div>`;
+      return `<div class="stack loose"><div class="stack tight"><strong>${esc(p.title)}</strong>${p.detail ? `<p class="small quiet">${esc(p.detail)}</p>` : ""}</div>
+        <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ui.passkey(p.act, p.data, p.title)}</div></div>`;
     },
   };
 
   /* What waits on the person, most urgent first: production and the wallet, then questions and approvals, then spend raises, oldest first within each.
      On a project's screens its own asks come first. */
   const RANK = { wallet: 0, production: 0, question: 1, deploy: 1, approval: 1, handoff: 1, switch: 1, spend: 2 };
-  const waiting = (s, here) => s.inbox.filter((i) => !i.done)
+  const settles = (i) => (["deploy", "production", "restore"].includes(i.kind) ? ["Owner", "Admin"].includes(role())
+    : i.kind === "spend" ? may("caps") : i.kind === "wallet" ? may("topUp") : may("build"));
+  const waiting = (s, here) => s.inbox.filter((i) => !i.done && settles(i))
     .map((i, at) => ({ i, at }))
     .sort((a, b) => (here ? (b.i.project === here) - (a.i.project === here) : 0) || (RANK[a.i.kind] ?? 1) - (RANK[b.i.kind] ?? 1) || b.i.minutesAgo - a.i.minutesAgo || a.at - b.at)
     .map(({ i }) => i);
@@ -653,7 +663,7 @@ const VC = (() => {
   };
   ui.waitActions = (s, i) => {
     if (i.actions) return i.actions.map((a) => ui.btn(a.label, a.act, { size: "sm", icon: a.icon, data: a.data })).join("");
-    if (i.kind === "wallet") return ui.btn("Top up", "open-top-up", { size: "sm" });
+    if (i.kind === "wallet") return ui.topUp(s, "sm");
     if (i.kind === "question") return `${optionsOf(s, i).map((o) => ui.btn(o, "answer", { size: "sm", data: { project: i.project, thread: i.thread, text: o } })).join("")}${ui.btn("Open thread", "inbox-answer", { kind: "ghost", size: "sm", data: { id: i.id } })}`;
     const verb = i.kind === "spend" ? `Raise to ${ui.dollars(i.capCents)}` : "Approve";
     return `${ui.btn(verb, "approve", { size: "sm", icon: VC.needs(i.approve, i.cents) ? "shield" : "", data: { id: i.id } })}${ui.btn("Decline", "refuse", { kind: "ghost", size: "sm", data: { id: i.id } })}`;
@@ -662,6 +672,8 @@ const VC = (() => {
       <span class="tiny quiet">${i.project && i.project === here ? "" : `${esc((s.projects.find((x) => x.id === i.project) || s.org).name)} · `}${ui.ago(i.minutesAgo)}</span>
       <strong>${esc(i.title)}</strong>
       <div class="row wrap wait-acts">${ui.waitActions(s, i)}</div></div>`;
+  ui.topUp = (s, size = "", kind = "") => (may("topUp") && s.billing.card ? ui.btn(`Add ${ui.dollars(s.billing.autoTopUp.amountCents)}`, "banner-top-up", { kind, size }) : may("topUp") ? ui.btn("Add a card", null, { kind, size, go: "usage" }) : "");
+  ui.deployTitle = (v, merged) => `${merged ? "Deploy" : "Merge and deploy"} ${v} to production`;
   ui.waitList = (s, items, here) => `<div class="card flush waits">${items.map((i) => ui.waitRow(s, i, here)).join("")}</div>`;
 
   /* Connecting an agent: a vendor, then where it runs (only the ways that vendor permits, pay as you go never on a trial), then that way's panel.
@@ -677,8 +689,10 @@ const VC = (() => {
     const c = slot(key);
     return `<div class="vendors${opts.compact ? " compact" : ""}" role="radiogroup" aria-label="Agent">${Object.entries(s.vendors).map(([id, v]) => `<button type="button" role="radio" aria-checked="${c.vendor === id}" data-act="connect-vendor" data-key="${key}" data-id="${id}">${ui.mark(id, opts.compact ? "" : "lg")}<span class="small clip">${esc(v.name)}</span></button>`).join("")}</div>`;
   };
-  const wayRows = (s, key, c) => `<div class="ways" role="radiogroup" aria-label="Runs on">${waysFor(s, c.vendor).map((w) => `<button type="button" role="radio" class="way" aria-checked="${c.way === w.id}" data-act="connect-way" data-key="${key}" data-id="${w.id}"><span class="way-radio" aria-hidden="true"></span><strong>${esc(w.name)}</strong><span class="small quiet clip">${esc(w.line)}</span></button>`).join("")}</div>`;
-  const limitField = (key, c) => `<label class="field"><span>Monthly limit</span><span class="row tight"><span class="quiet">$</span><input class="input num limit-input" type="number" min="1" step="1" data-model="ui.connect.${key}.limit" value="${esc(c.limit)}"></span></label>`;
+  const wayRows = (s, key, c, steps) => (steps
+    ? `<div class="ways" role="group" aria-label="Runs on">${waysFor(s, c.vendor).map((w) => `<button type="button" class="way" data-act="connect-way" data-key="${key}" data-id="${w.id}"><strong>${esc(w.name)}</strong><span class="small quiet clip">${esc(w.line)}</span><span class="way-go">${ui.icon("arrow", 14)}</span></button>`).join("")}</div>`
+    : `<div class="ways" role="radiogroup" aria-label="Runs on">${waysFor(s, c.vendor).map((w) => `<button type="button" role="radio" class="way" aria-checked="${c.way === w.id}" data-act="connect-way" data-key="${key}" data-id="${w.id}"><span class="way-radio" aria-hidden="true"></span><strong>${esc(w.name)}</strong><span class="small quiet clip">${esc(w.line)}</span></button>`).join("")}</div>`);
+  const limitField = (key) => `<div class="field"><span>Monthly limit</span>${ui.amount({ model: `ui.connect.${key}.limit`, presets: [10, 25, 50, 100], id: `connect-${key}-limit`, label: "Monthly limit in dollars", presetsLabel: "Common limits" })}</div>`;
   const connectPanel = (s, key, c, opts) => {
     const v = s.vendors[c.vendor];
     const verb = opts.verb || "Connect";
@@ -690,9 +704,10 @@ const VC = (() => {
         return `<div class="stack connect-panel"><div class="ways" role="radiogroup" aria-label="Computer">${online.map((b) => `<button type="button" role="radio" class="way" aria-checked="${b.id === pick}" data-act="set" data-path="ui.connect.${key}.bridge" data-value="${b.id}"><span class="way-radio" aria-hidden="true"></span><strong>${esc(b.name)}</strong>${ui.dot("ok", "online")}</button>`).join("")}</div>
           <div class="row end">${done(verb === "Connect" ? "Add" : verb, { bridge: pick })}</div></div>`;
       }
-      return `<div class="stack connect-panel" data-connect-wait="${key}">${ui.cmd(s.connect.installs[c.vendor].cmd)}
-        <div class="row between wrap base"><span class="quiet">Open ${esc(s.connect.link)} and enter</span><span class="big mono">${esc(s.connect.code)}</span></div>
-        <div class="row">${ui.dot("run", "waiting")}<span>Waiting for your computer</span></div></div>`;
+      const link = `signin?device=1&back=${current()}&key=${key}`;
+      return `<div class="stack connect-panel"${opts.done ? "" : ` data-connect-wait="${key}"`}>${ui.cmd(s.connect.installs[c.vendor].cmd)}
+        <div class="row between wrap base"><span class="quiet">Open <a href="#${link}" data-go="${link}">${esc(s.connect.link)}</a> and enter</span><span class="big mono">${esc(s.connect.code)}</span></div>
+        <div class="row">${opts.done ? `${ui.dot("ok", "done")}<span>${esc(opts.done)}</span>` : `${ui.dot("run", "waiting")}<span>Waiting for your computer</span>`}</div></div>`;
     }
     if (c.way === "box") {
       if (!c.box) return `<div class="stack connect-panel"><div class="row wrap small quiet">${ui.icon("shield", 14)}<span>Login stays in your box</span><span class="right">${esc(s.ways.find((w) => w.id === "box").rate)}</span></div>
@@ -704,18 +719,18 @@ const VC = (() => {
     }
     if (c.way === "key") return `<form class="stack connect-panel" data-submit="connect-submit" data-key="${key}">
         <label class="field"><span>${esc(v.maker)} API key</span><input class="input mono" type="password" id="connect-${key}-key" data-model="ui.connect.${key}.apiKey" value="${esc(c.apiKey)}" autocomplete="off"></label>
-        ${limitField(key, c)}<div class="row end"><button type="submit" class="btn primary">${esc(verb)}</button></div></form>`;
+        ${limitField(key)}<div class="row end"><button type="submit" class="btn primary">${esc(verb)}</button></div></form>`;
     return `<form class="stack connect-panel" data-submit="connect-submit" data-key="${key}"><span class="quiet">${esc(s.ways.find((w) => w.id === "metered").line)}</span>
-        ${limitField(key, c)}<div class="row end"><button type="submit" class="btn primary">${esc(verb)}</button></div></form>`;
+        ${limitField(key)}<div class="row end"><button type="submit" class="btn primary">${esc(verb)}</button></div></form>`;
   };
   ui.connectAgent = (s, key, opts = {}) => {
     const c = slot(key);
     if (opts.ways === false) c.way = "local";
     const label = (text) => `<span class="field-label">${text}</span>`;
-    if (opts.steps && c.step === 2) return `<div class="stack loose connect-agent" data-connect="${key}">${connectPanel(s, key, c, opts)}<div class="row">${ui.btn("Back", "connect-back", { kind: "ghost", icon: "back", data: { key } })}</div></div>`;
+    if (opts.steps && c.step === 2) return `<div class="stack loose connect-agent" data-connect="${key}"><div class="row">${ui.mark(c.vendor)}<strong class="grow clip">${esc(s.vendors[c.vendor].name)} · ${esc((s.ways.find((w) => w.id === c.way) || {}).name || "")}</strong>${ui.btn("Change", "connect-back", { kind: "ghost", size: "sm", data: { key } })}</div>${connectPanel(s, key, c, opts)}</div>`;
     return `<div class="stack loose connect-agent" data-connect="${key}">
       <div class="stack tight">${opts.steps ? label("Agent") : ""}${ui.vendorRow(s, key, { compact: opts.steps })}</div>
-      ${opts.ways === false ? "" : `<div class="stack tight">${label("Runs on")}${wayRows(s, key, c)}</div>`}
+      ${opts.ways === false ? "" : `<div class="stack tight">${label("Runs on")}${wayRows(s, key, c, opts.steps)}</div>`}
       ${opts.steps ? "" : connectPanel(s, key, c, opts)}
     </div>`;
   };
@@ -789,6 +804,8 @@ const VC = (() => {
     const bind = (ev) => {
       const el = ev.target.closest("[data-model]");
       if (!el) return;
+      const typing = el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !["checkbox", "radio", "range", "file"].includes(el.type));
+      if (typing && ev.type === "change" && el.hasAttribute("data-model-live")) return;
       const value = el.type === "checkbox" ? el.checked : el.type === "range" || el.type === "number" ? Number(el.value) : el.value;
       put(el.dataset.model, value);
       if (el.type === "range" && ev.type === "input") Object.entries((screens[current()].live || (() => ({})))(state)).forEach(([key, html]) => setText(key, html));
@@ -820,7 +837,7 @@ const VC = (() => {
     const unlimited = !!key && key.kind === "unlimited";
     const off = !key ? 0 : unlimited ? 1 : key.percent / 100;
     const plan = Math.round(bill.plan * (1 - off));
-    const markup = Math.round(bill.markup * (1 - off));
+    const markup = Math.floor(bill.markup * (1 - off));
     const allowance = unlimited ? Math.min(key.capCents, bill.provider) : 0;
     const spend = bill.provider + markup - allowance;
     const included = unlimited ? 0 : Math.min(bill.included || 0, spend);
@@ -835,7 +852,7 @@ const VC = (() => {
     const rows = b.lines.map((l) => ({ ...l, qty: l.own ? l.qty : VC_QTY(l.unit, (l.amount || 0) + metered(l)), provider: l.costCents, markup: l.markupCents }));
     const live = b.spentCents + b.keyOff.provider + b.keyOff.markup - sum(rows.map((r) => r.provider + r.markup));
     const own = Object.fromEntries(rows.map((r) => [r.cat, sum(Object.values((b.live || {})[r.cat] || {}))]));
-    const add = (r, cents) => { const provider = Math.round(cents / (1 + b.markup)); r.provider += provider; r.markup += cents - provider; };
+    const add = (r, cents) => { const provider = Math.ceil(cents / (1 + b.markup)); r.provider += provider; r.markup += cents - provider; };
     rows.forEach((r) => add(r, own[r.cat]));
     add(rows[0], live - sum(Object.values(own)));
     const plan = b.planCents * s.org.seats;
@@ -884,7 +901,7 @@ const VC = (() => {
     get state() { return state; },
     applyKey, bill, needs, ask, lineOf,
     ui, esc, put, on, act, go, toast, render, project, account, personal, vendorOf, boot, current, setText, SPINE, PLACE, ORG, records, focus, switchOrg, wallet, charge, boxId, checkBox, stopsIn,
-    route, tabStatus, role, may, waiting, waysFor, setTheme, SETTINGS, ORG_NAV,
+    route, tabStatus, role, may, waiting, settles, hourly: (s) => Math.round(s.containers.filter((b) => b.state === "busy" || b.state === "ready").reduce((n, b) => n + b.rate, 0)), waysFor, setTheme, SETTINGS, ORG_NAV,
     can: (name) => !!actions[name],
     afterRender: (fn) => painters.push(fn),
     screen: (name, def) => { screens[name] = def; },

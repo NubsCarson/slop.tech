@@ -22,6 +22,8 @@
   let open = false;
   const waitingOn = () => document.querySelector("#app [data-connect-wait]");
   const macbook = (s) => s.bridges.find((b) => b.name === "MacBook Pro");
+  const VIEWS = ["Owner", "Developer", "Billing"];
+  const nextView = (s) => VIEWS.slice(VIEWS.indexOf(VC.role()) + 1).concat(VIEWS).find((r) => s.team.some((m) => m.role === r));
 
   const ITEMS = [
     ["phone", () => "Phone view", () => true],
@@ -34,6 +36,11 @@
     ["say-build", () => "Say what to build", (s, at) => at === "connect" && s.ui.connectStage === 2],
     ["finish-pairing", () => "Finish pairing", () => waitingOn() && waitingOn().dataset.connectWait === "add"],
     ["builder", () => "Open as builder", (s, at) => at === "review"],
+    ["block-merge", () => "Block the next merge", (s, at) => at === "chat" && !s.repo.blockNext],
+    ["github-app", () => "Finish the GitHub install", (s) => !!s.github.pending && !s.github.installed],
+    ["decline-card", () => "Decline the next card charge", (s) => !!s.billing.card && !s.billing.declineNext],
+    ["fail-deploy", () => "Fail the next deploy", (s, at) => at === "ship" && !s.ship.failNext],
+    ["view-as", (s) => `View as ${nextView(s)}`, (s) => s.me.signedIn && nextView(s) && nextView(s) !== VC.role()],
   ];
 
   const paint = (s, at) => {
@@ -83,6 +90,20 @@
   VC.on("demo-say-build", () => VC.act("connect-next"));
   VC.on("demo-finish-pairing", () => finish("add"));
   VC.on("demo-builder", () => VC.go("design"));
+  VC.on("demo-block-merge", () => { VC.state.repo.blockNext = true; VC.toast("The next merge will conflict with main"); });
+  VC.on("demo-github-app", () => {
+    const gh = VC.state.github;
+    Object.assign(gh, { installed: true, pending: false });
+    VC.toast(`GitHub connected on ${gh.account}`);
+  });
+  VC.on("demo-decline-card", () => { VC.state.billing.declineNext = true; VC.toast("The next card charge will be declined"); });
+  VC.on("demo-view-as", () => {
+    const s = VC.state;
+    const m = s.team.find((x) => x.role === nextView(s));
+    Object.assign(s.me, { name: m.name, email: m.email });
+    VC.toast(`Viewing as ${m.name}, ${m.role}`);
+  });
+  VC.on("demo-fail-deploy", () => { VC.state.ship.failNext = true; VC.toast("The next deploy will fail"); });
 
   /* The phone: what reached it, newest first, each opening what it asks for, and a message to the conversation in view. */
   VC.dialog("demo-phone", {

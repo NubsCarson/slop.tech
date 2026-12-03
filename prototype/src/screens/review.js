@@ -22,12 +22,13 @@
   const me = (s) => s.design.reviewers.find((r) => r.name === s.ui.reviewName);
   const notify = (s, title, pin = 0) => s.notices.unshift({ project: s.here, title, pin, minutesAgo: 0 });
   const newest = (s) => s.design.versions[0];
-  const nameField = (s, id = "review-name") => (s.ui.reviewName ? "" : `<label class="sr" for="${id}">Your name</label><input class="input" id="${id}" data-model="ui.reviewNameDraft" value="${esc(s.ui.reviewNameDraft)}" placeholder="Your name" autocomplete="name">`);
+  const nameField = (s, id = "review-name") => (s.ui.reviewName ? "" : `<label class="sr" for="${id}">Your name</label><input class="input" id="${id}" data-model="ui.reviewNameDraft" value="${esc(s.ui.reviewNameDraft)}" placeholder="Your name" autocomplete="name"${s.ui.reviewNameNote === id ? ` aria-invalid="true" aria-describedby="${id}-note"` : ""}>${s.ui.reviewNameNote === id ? `<span class="small tone-fail" id="${id}-note" role="alert">Add your name first</span>` : ""}`);
 
   const named = (s, field = "review-name") => {
     if (me(s)) return me(s);
     const typed = s.ui.reviewNameDraft.trim();
-    if (!typed) { VC.toast("Add your name first"); s.ui.focus = field; return null; }
+    if (!typed) { s.ui.reviewNameNote = field; s.ui.focus = field; return null; }
+    s.ui.reviewNameNote = null;
     const known = s.design.reviewers.find((r) => r.name.toLowerCase() === typed.toLowerCase());
     const who = known || { name: typed, org: VC.project().client, lastSeenMin: 0, verdict: null };
     if (!known) s.design.reviewers.push(who);
@@ -38,7 +39,7 @@
 
   const verdict = (s, v) => {
     const mine = me(s) && me(s).verdict;
-    if (mine) return `<div class="row small"><span class="row tight">${ui.dot(...R.MINE[mine])}<span>${mine === "approved" ? `You approved v${v.n}` : "You asked for changes"}</span></span><span class="quiet">·</span><button type="button" class="plain link" data-act="review-change">Change</button></div>`;
+    if (mine) return `<div class="row small"><span class="row tight">${ui.dot(...R.MINE[mine])}<span>${mine === "approved" ? `You approved v${v.n}` : "You asked for changes"}</span></span></div>`;
     const ask = s.ui.reviewAsk;
     if (ask && !me(s)) {
       return `<form class="row review-name" data-submit="review-verdict" data-value="${ask}">${nameField(s, "review-verdict-name")}
@@ -92,16 +93,17 @@
       const drop = commenting ? s.ui.reviewDrop : null;
       const next = Math.max(0, ...d.comments.map((c) => c.n)) + 1;
       const who = me(s);
-      const overlay = commenting ? `<button type="button" class="review-drop" data-act="review-drop" aria-label="Pin a comment on the prototype"></button>${R.pins(s, v.n)}${drop ? `<span class="pin review-new" style="left:${drop.x}%;top:${drop.y}%">${next}</span>` : ""}` : "";
+      const overlay = commenting ? `<button type="button" class="review-drop" data-act="review-drop" aria-label="Pin a comment on the prototype"></button>` : "";
+      const put = (panel) => (commenting ? `${R.pins(s, v.n, panel)}${drop && drop.panel === panel ? `<span class="pin review-new" style="left:${drop.x}%;top:${drop.y}%">${next}</span>` : ""}` : "");
       const foot = (c) => (c.state === "resolved" ? "" : reply(s));
       return `<div class="review-page">
         <header class="review-head"><div class="row"><h1 class="clip">${esc(p.name)}</h1><span class="num quiet">v${v.n}</span></div>
           <div class="row wrap">${verdict(s, v)}${who ? `<button type="button" class="btn ghost icon" data-act="review-leave" title="Not ${esc(who.name.split(" ")[0])}? Change name" aria-label="${esc(who.name)}. Change name">${ui.avatar(who.name)}</button>` : ""}</div></header>
         ${since(s)}
         <div class="design-grid">
-          <div class="stack">${ui.seg("ui.reviewMode", [["comment", "Comment"], ["try", "Try it"]], { label: "Mode" })}${VC.mock(s, v.n, overlay)}</div>
+          <div class="stack">${ui.seg("ui.reviewMode", [["comment", "Comment"], ["try", "Try it"]], { label: "Mode" })}${VC.mock(s, v.n, overlay, put)}</div>
           <div class="design-side">
-            ${drop ? composer(s, next) : commenting && !list.length ? `<p class="quiet">Click the screen to comment</p>` : ""}
+            ${drop ? composer(s, next) : commenting && !(who && s.design.comments.some((c) => c.by === who.name)) ? `<p class="quiet"><span class="on-hover">Click</span><span class="on-touch">Tap</span> the screen to comment</p>` : ""}
             ${email(s)}
             ${R.groups(s, list, foot, { agent: false })}
           </div></div>
@@ -110,12 +112,12 @@
   });
 
   VC.on("review-leave", () => { Object.assign(VC.state.ui, { reviewName: "", reviewSince: null, reviewAsk: null, reviewEmailAsk: false }); });
-  VC.on("review-change", () => { const who = me(VC.state); if (who) who.verdict = null; });
 
   VC.on("review-drop", (el, ev) => {
     const box = el.getBoundingClientRect();
-    const at = ev && ev.detail ? [(ev.clientX - box.left) / box.width, (ev.clientY - box.top) / box.height] : [0.5, 0.5];
-    Object.assign(VC.state.ui, { reviewDrop: { x: Math.round(at[0] * 1000) / 10, y: Math.round(at[1] * 1000) / 10 }, pin: null, focus: "review-new" });
+    const [x, y] = ev && ev.detail ? [ev.clientX, ev.clientY] : [box.left + box.width / 2, box.top + box.height / 2];
+    const drop = VC.pinAt(el.parentElement, x, y);
+    if (drop) Object.assign(VC.state.ui, { reviewDrop: drop, pin: null, focus: "review-new" });
   });
   VC.on("review-cancel", () => { Object.assign(VC.state.ui, { reviewDrop: null, reviewDraft: "" }); });
 
@@ -127,7 +129,7 @@
     const who = named(s);
     if (!who) return;
     const n = Math.max(0, ...s.design.comments.map((c) => c.n)) + 1;
-    s.design.comments.push({ n, x: drop.x, y: drop.y, by: who.name, text, state: "open", thread: null, minutesAgo: 0, v: newest(s).n, replies: [] });
+    s.design.comments.push({ n, panel: drop.panel, x: drop.x, y: drop.y, by: who.name, text, state: "open", thread: null, minutesAgo: 0, v: newest(s).n, replies: [] });
     Object.assign(s.ui, { reviewDrop: null, reviewDraft: "", pin: n });
     R.spine(s);
     notify(s, `${who.name} commented on version ${newest(s).n}`, n);

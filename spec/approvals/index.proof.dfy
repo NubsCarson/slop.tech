@@ -20,10 +20,15 @@ lemma UnpairChannelDropsOne(a: Ask, by_: Actor, origin: Channel, channel: Channe
 }
 
 lemma unpairChannel_ensures(a: Ask, by_: Actor, origin: Channel, channel: Channel)
+  ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysOnlyAnApprovalIsRisky(unpairChannel(a, by_, origin, channel)))
+  ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysVibeCloudOnlyAsksAQuestion(unpairChannel(a, by_, origin, channel)))
+  ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysAMemberRaisesOnlyTheseApprovals(unpairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysSentOnlyToAPairedChannel(unpairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysSentAsSoonAsItMayBe(unpairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysRepliesComeFromWhereItWasSent(unpairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysProductionDeploysAndDatabaseRestoresNeedApproval(unpairChannel(a, by_, origin, channel)))
+  ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysApprovedBySelfIsTheOwnActionDoneWithAPasskey(unpairChannel(a, by_, origin, channel)))
+  ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysEachSettledApprovalIsRecordedOnce(unpairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysRiskyIsGivenOnlyWithAPasskey(unpairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysEachKindIsSettledItsOwnWay(unpairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysALiveApprovalIsUnderADayOld(unpairChannel(a, by_, origin, channel)))
@@ -45,10 +50,15 @@ lemma RequireApprovalIs(a: Ask, by_: Actor, origin: Channel, change: Change, req
 }
 
 lemma requireApproval_ensures(a: Ask, by_: Actor, origin: Channel, change: Change, required: bool)
+  ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysOnlyAnApprovalIsRisky(requireApproval(a, by_, origin, change, required)))
+  ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysVibeCloudOnlyAsksAQuestion(requireApproval(a, by_, origin, change, required)))
+  ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysAMemberRaisesOnlyTheseApprovals(requireApproval(a, by_, origin, change, required)))
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysSentOnlyToAPairedChannel(requireApproval(a, by_, origin, change, required)))
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysSentAsSoonAsItMayBe(requireApproval(a, by_, origin, change, required)))
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysRepliesComeFromWhereItWasSent(requireApproval(a, by_, origin, change, required)))
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysProductionDeploysAndDatabaseRestoresNeedApproval(requireApproval(a, by_, origin, change, required)))
+  ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysApprovedBySelfIsTheOwnActionDoneWithAPasskey(requireApproval(a, by_, origin, change, required)))
+  ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysEachSettledApprovalIsRecordedOnce(requireApproval(a, by_, origin, change, required)))
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysRiskyIsGivenOnlyWithAPasskey(requireApproval(a, by_, origin, change, required)))
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysEachKindIsSettledItsOwnWay(requireApproval(a, by_, origin, change, required)))
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysALiveApprovalIsUnderADayOld(requireApproval(a, by_, origin, change, required)))

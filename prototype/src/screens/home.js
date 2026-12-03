@@ -53,8 +53,8 @@
     const fee = ui.usd(deal.planCents, deal.planCents % 100 ? 2 : 0);
     const adds = `+${ui.deal.pct(deal.rate)}`;
     const cell = (big, small) => `<span class="stack tight"><span class="big">${big}</span><span class="small quiet">${small}</span></span>`;
-    return `<a class="card pick home-price" href="#pricing" data-go="pricing" aria-label="Pricing: ${fee} per builder, a month; ${adds} on hosting and builds; +$0 on your agent">
-      ${cell(fee, "per builder, a month")}${cell(adds, "on hosting and builds")}${cell("+$0", "on your agent")}</a>`;
+    return `<a class="card pick home-price" href="#pricing" data-go="pricing" aria-label="Pricing: ${fee} per builder, a month; ${adds} on hosting and builds; +$0 on your own agent">
+      ${cell(fee, "per builder, a month")}${cell(adds, "on hosting and builds")}${cell("+$0", "on your own agent")}</a>`;
   };
 
   VC.screen("home", {

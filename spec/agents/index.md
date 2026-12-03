@@ -2,12 +2,12 @@
 
 What one person's new work in one project runs on: their own subscription, in
 the vendor's harness on their computer or in their own cloud box, or a key; and
-where it goes when a limit hits. The logins, windows, key and the order when a
+where it goes when a limit hits. The logins, windows, keys and the order when a
 limit hits are the person's, the same in each of their projects; only the
-account new work uses is the project's, such as the choice between two of the
-person's accounts of one vendor. Two vendors stand for all of them, and the person
-may hold a second account with the first. Usage is a percent of a window;
-key spend is in cents. Why: [PRD, Agents and subscriptions](../product/prd.md#agents-and-subscriptions).
+choice among the person's accounts of one vendor, which of them new work uses,
+is the project's. Two vendors stand for all of them, and the person
+may hold a second account with the first; one key stands for their keys. Usage
+is a percent of a window; key spend is in cents. Why: [PRD, Agents and subscriptions](../product/prd.md#agents-and-subscriptions).
 
 ## Story: Bring my own subscriptions
 
@@ -17,7 +17,9 @@ key spend is in cents. Why: [PRD, Agents and subscriptions](../product/prd.md#ag
 
 On screen the ways are named your computer (the vendor's harness on a computer
 I paired), your cloud box, and, for the key, your API key or pay as you go; a
-key's cap is shown as its monthly limit. Pairing a computer is the your-computer
+key's cap is shown as its monthly limit. Each key, my own API key or pay as you
+go, has a monthly limit of its own, and pay as you go is offered only for a
+vendor that confirmed it in writing. Pairing a computer is the your-computer
 path: the computer shows a device code, and I confirm it on the same VibeCloud
 page that confirms an agent's sign-in.
 
@@ -31,12 +33,14 @@ type Vendor = VendorA | VendorB
 type Account = FirstA | SecondA | OnlyB
 type Consent = NotAsked | Asked | Agreed | Declined
 type Order = VendorFirst | KeyFirst
-type Reason = Started | Chosen | SignedIn | LoginGone | AtLimit | SecondAccount | Resumed
-type Work = { way: Way, account: Account, reason: Reason, loginA: Login, loginB: Login, hasSecond: bool,
-  consent: Consent, order: Order, boxA: bool, boxB: bool, rotation: bool, usedFirst: int, usedSecond: int,
-  usedOther: int, resetFirst: int, resetSecond: int, resetOther: int, keySpend: int, keyCap: int, turn: bool }
+type Reason = Started | Chosen | SignedIn | LoginGone | PayAsYouGoGone | AtLimit | SecondAccount | Resumed
+type Work = { way: Way, account: Account, reason: Reason, loginA: Login, loginB: Login, loginSecond: Login,
+  consent: Consent, order: Order, boxA: bool, boxB: bool, meteredA: bool, meteredB: bool, payAsYouGo: bool,
+  rotation: bool, usedFirst: int, usedSecond: int, usedOther: int, resetFirst: int, resetSecond: int,
+  resetOther: int, keySpend: int, keyCap: int, turn: bool }
 pure val initial: Work = { way: ByKey, account: FirstA, reason: Started, loginA: SignedOut, loginB: SignedOut,
-  hasSecond: false, consent: NotAsked, order: VendorFirst, boxA: false, boxB: false, rotation: false,
+  loginSecond: SignedOut, consent: NotAsked, order: VendorFirst, boxA: false, boxB: false, meteredA: false,
+  meteredB: false, payAsYouGo: false, rotation: false,
   usedFirst: 0, usedSecond: 0, usedOther: 0, resetFirst: 0, resetSecond: 0, resetOther: 0, keySpend: 0,
   keyCap: 0, turn: false }
 ```
@@ -45,17 +49,21 @@ pure val initial: Work = { way: ByKey, account: FirstA, reason: Started, loginA:
 
 I sign in with each vendor separately, and in a cloud box only where VibeCloud
 offers it for that vendor. If the account new work uses is signed out, new work
-moves to the vendor I just signed in with. My second account shares my first's login.
+moves to the vendor I just signed in with. My second account of a vendor has a
+login of its own, added only while my first is signed in, and it may be on my
+computer or in my cloud box whichever way my first runs.
 
 ```quint
 pure def wayFor(login: Login): Way =
   if (login == OnDevice) OnMyMachine else if (login == InBoxVolume) InMyCloudBox else ByKey
 pure def vendorOf(account: Account): Vendor = if (account == OnlyB) VendorB else VendorA
 pure def loginOf(vendor: Vendor, w: Work): Login = if (vendor == VendorB) w.loginB else w.loginA
+pure def loginOn(account: Account, w: Work): Login =
+  if (account == SecondA) w.loginSecond else loginOf(vendorOf(account), w)
+pure def hasSecond(w: Work): bool = w.loginSecond != SignedOut
 pure def boxOffered(vendor: Vendor, w: Work): bool = if (vendor == VendorB) w.boxB else w.boxA
-pure def wayOn(account: Account, w: Work): Way = wayFor(loginOf(vendorOf(account), w))
-pure def signedIn(account: Account, w: Work): bool =
-  loginOf(vendorOf(account), w) != SignedOut and (account == SecondA implies w.hasSecond)
+pure def wayOn(account: Account, w: Work): Way = wayFor(loginOn(account, w))
+pure def signedIn(account: Account, w: Work): bool = loginOn(account, w) != SignedOut
 pure def canSignIn(w: Work, by: Actor, vendor: Vendor, home: Login): bool =
   by == Owner and home != SignedOut and loginOf(vendor, w) == SignedOut and not(w.turn) and
   (home == InBoxVolume implies boxOffered(vendor, w))
@@ -63,16 +71,16 @@ pure def signIn(w: Work, by: Actor, vendor: Vendor, home: Login): Work =
   val signed = if (vendor == VendorB) { ...w, loginB: home } else { ...w, loginA: home }
   if (signedIn(w.account, w)) signed
   else { ...signed, account: if (vendor == VendorB) OnlyB else FirstA, way: wayFor(home), reason: SignedIn }
-pure def canAddSecondAccount(w: Work, by: Actor): bool = by == Owner and w.loginA != SignedOut and not(w.hasSecond)
-pure def addSecondAccount(w: Work, by: Actor): Work = { ...w, hasSecond: true }
+pure def canAddSecondAccount(w: Work, by: Actor, home: Login): bool =
+  by == Owner and home != SignedOut and w.loginA != SignedOut and not(hasSecond(w)) and not(w.turn) and
+  (home == InBoxVolume implies w.boxA)
+pure def addSecondAccount(w: Work, by: Actor, home: Login): Work = { ...w, loginSecond: home }
 ```
 
 ### New work is on an account I am signed in to, or by the key
 
 ```quint
-pure def alwaysWorkIsOnASignedInAccount(w: Work): bool =
-  (w.way != ByKey implies signedIn(w.account, w)) and (w.hasSecond implies w.loginA != SignedOut) and
-  (w.account == SecondA implies w.hasSecond)
+pure def alwaysWorkIsOnASignedInAccount(w: Work): bool = w.way != ByKey implies signedIn(w.account, w)
 ```
 
 ### VibeCloud never holds a subscription login
@@ -84,7 +92,9 @@ it only ends, and the harness runs beside it.
 ```quint
 pure def stepALoginIsNeverMoved(before: Work, via: str, after: Work): bool =
   (after.loginA == before.loginA or after.loginA == SignedOut or (before.loginA == SignedOut and via == "signIn")) and
-  (after.loginB == before.loginB or after.loginB == SignedOut or (before.loginB == SignedOut and via == "signIn"))
+  (after.loginB == before.loginB or after.loginB == SignedOut or (before.loginB == SignedOut and via == "signIn")) and
+  (after.loginSecond == before.loginSecond or after.loginSecond == SignedOut or
+    (before.loginSecond == SignedOut and via == "addSecondAccount"))
 pure def alwaysHarnessRunsWhereTheLoginIs(w: Work): bool =
   (w.way == OnMyMachine or w.way == InMyCloudBox) implies w.way == wayOn(w.account, w)
 ```
@@ -93,40 +103,90 @@ pure def alwaysHarnessRunsWhereTheLoginIs(w: Work): bool =
 
 VibeCloud deletes a box's login with the box, or when the member leaves; a
 login on my computer is mine alone to remove. A teammate cannot remove either,
-and nobody removes one under a running turn. My second account and any question
-about it go with the first vendor's login. Work on the other vendor is not
+and nobody removes one under a running turn. Each account's login ends on its
+own, my second account's too, and any question about my second account goes
+when either of that vendor's logins ends. Work on another account is not
 touched; work on this one moves to the other vendor if I am signed in with it,
-or else to the key. If that vendor's window is full, the work goes by the key
-or waits, as my order would put it at a limit.
+or else goes by the key on the same account. If that vendor's window is full,
+the work goes on from there as my order sends work at a limit.
 
 ```quint
-pure def canRemoveLogin(w: Work, by: Actor, vendor: Vendor): bool =
-  (by == Owner or (by == VibeCloud and loginOf(vendor, w) == InBoxVolume)) and
-  loginOf(vendor, w) != SignedOut and not(w.turn)
-pure def removeLogin(w: Work, by: Actor, vendor: Vendor): Work =
-  val gone = if (vendor == VendorB) { ...w, loginB: SignedOut }
-    else { ...w, loginA: SignedOut, hasSecond: false, consent: NotAsked }
+pure def canRemoveLogin(w: Work, by: Actor, account: Account): bool =
+  (by == Owner or (by == VibeCloud and loginOn(account, w) == InBoxVolume)) and
+  loginOn(account, w) != SignedOut and not(w.turn)
+pure def removeLogin(w: Work, by: Actor, account: Account): Work =
+  val gone = if (account == OnlyB) { ...w, loginB: SignedOut }
+    else if (account == SecondA) { ...w, loginSecond: SignedOut, consent: NotAsked }
+    else { ...w, loginA: SignedOut, consent: NotAsked }
   val elsewhere = other(w.account)
-  if (vendorOf(w.account) != vendor) gone
-  else if (signedIn(elsewhere, gone)) { ...gone, account: elsewhere, reason: LoginGone,
-    way: if (usedOf(elsewhere, gone) < windowFull) wayOn(elsewhere, gone) else fallback(gone) }
-  else { ...gone, way: ByKey, account: if (vendor == VendorB) OnlyB else FirstA, reason: LoginGone }
+  val there = { ...gone, account: elsewhere, way: wayOn(elsewhere, gone), reason: LoginGone }
+  if (w.account != account) gone
+  else if (not(signedIn(elsewhere, gone))) { ...gone, way: ByKey, reason: LoginGone }
+  else if (usedOf(elsewhere, gone) < windowFull) there
+  else { ...reroute(there, by), reason: LoginGone }
 ```
 
 ### A cloud box holds a vendor's login only while VibeCloud offers it under that vendor's terms
 
 Each vendor has a switch that only VibeCloud turns, off until the vendor permits
 it ([PRD, Vendor terms](../product/prd.md#vendor-terms)). Withdrawing one deletes
-that vendor's login from my box, as deleting the box would, but not under a running turn.
+that vendor's logins from my box, my second account's too, as deleting the box
+would, but not under a running turn.
 
 ```quint
+pure def inBox(account: Account, w: Work): bool = loginOn(account, w) == InBoxVolume
+pure def boxHoldsLogin(vendor: Vendor, w: Work): bool =
+  if (vendor == VendorB) inBox(OnlyB, w) else inBox(FirstA, w) or inBox(SecondA, w)
 pure def canOfferBox(w: Work, by: Actor, vendor: Vendor, offered: bool): bool =
-  by == VibeCloud and (offered or loginOf(vendor, w) != InBoxVolume or not(w.turn))
+  by == VibeCloud and (offered or not(boxHoldsLogin(vendor, w)) or not(w.turn))
 pure def offerBox(w: Work, by: Actor, vendor: Vendor, offered: bool): Work =
-  val kept = if (offered or loginOf(vendor, w) != InBoxVolume) w else removeLogin(w, by, vendor)
+  val first = if (vendor == VendorB) OnlyB else FirstA
+  val withoutFirst = if (offered or not(inBox(first, w))) w else removeLogin(w, by, first)
+  val kept = if (offered or vendor == VendorB or not(inBox(SecondA, withoutFirst))) withoutFirst
+    else removeLogin(withoutFirst, by, SecondA)
   if (vendor == VendorB) { ...kept, boxB: offered } else { ...kept, boxA: offered }
 pure def alwaysCloudBoxOnlyWhereOffered(w: Work): bool =
-  (w.loginA == InBoxVolume implies w.boxA) and (w.loginB == InBoxVolume implies w.boxB)
+  (w.loginA == InBoxVolume implies w.boxA) and (w.loginB == InBoxVolume implies w.boxB) and
+  (w.loginSecond == InBoxVolume implies w.boxA)
+```
+
+### Pay as you go is offered for a vendor only while VibeCloud's switch for it is on
+
+Each vendor has a second switch that only VibeCloud turns, off until the vendor
+confirms metered inference on VibeCloud's key in writing ([PRD, Vendor
+terms](../product/prd.md#vendor-terms)). Only I choose whether my key is my own
+API key or pay as you go, never under a running turn, and I add pay as you go
+only for the vendor of the account new work uses while its switch is on. A turn
+by pay as you go starts only while that vendor's switch is on. VibeCloud does not
+turn a switch off under a turn by pay as you go for that vendor; when it turns
+one off, work by pay as you go for that vendor moves as when a login ends: back
+to my subscription if I am signed in and its window has room, on as my order
+sends work at a limit if that window is full, and otherwise it stays by the key
+and starts no turn. I can work by pay as you go.
+
+```quint
+pure def meteredOffered(vendor: Vendor, w: Work): bool = if (vendor == VendorB) w.meteredB else w.meteredA
+pure def keyUsable(w: Work): bool = not(w.payAsYouGo) or meteredOffered(vendorOf(w.account), w)
+pure def onPayAsYouGo(vendor: Vendor, w: Work): bool =
+  w.way == ByKey and w.payAsYouGo and vendorOf(w.account) == vendor
+pure def canChooseKey(w: Work, by: Actor, payAsYouGo: bool): bool =
+  by == Owner and not(w.turn) and payAsYouGo != w.payAsYouGo and
+  (payAsYouGo implies meteredOffered(vendorOf(w.account), w))
+pure def chooseKey(w: Work, by: Actor, payAsYouGo: bool): Work = { ...w, payAsYouGo: payAsYouGo }
+pure def canOfferMetered(w: Work, by: Actor, vendor: Vendor, offered: bool): bool =
+  by == VibeCloud and (offered or not(w.turn) or not(onPayAsYouGo(vendor, w)))
+pure def offerMetered(w: Work, by: Actor, vendor: Vendor, offered: bool): Work =
+  val switched = if (vendor == VendorB) { ...w, meteredB: offered } else { ...w, meteredA: offered }
+  if (offered or not(onPayAsYouGo(vendor, w))) switched
+  else if (offRoute(switched)) { ...reroute(switched, by), reason: PayAsYouGoGone }
+  else if (offSubscription(switched) and not(atLimit(switched))) { ...resume(switched, by), reason: PayAsYouGoGone }
+  else switched
+pure def alwaysPayAsYouGoOnlyWhereOffered(w: Work): bool =
+  (w.way == ByKey and w.turn and w.payAsYouGo) implies meteredOffered(vendorOf(w.account), w)
+pure def sometimesWorkingPayAsYouGo(w: Work): bool = w.way == ByKey and w.turn and w.payAsYouGo
+pure val eval_witness_sometimesWorkingPayAsYouGo = (
+  ("offerMetered", VibeCloud, VendorA, true), ("chooseKey", Owner, true), ("setKeyCap", Owner, 500),
+  ("startKeyTurn", Owner, 50))
 ```
 
 ### Work by a key spends up to a cap that only I set, and never past it
@@ -136,7 +196,7 @@ pure val centsValues = Set(0, 50, 500, 2000)
 pure def canSetKeyCap(w: Work, by: Actor, cents: int): bool = by == Owner and cents >= w.keySpend
 pure def setKeyCap(w: Work, by: Actor, cents: int): Work = { ...w, keyCap: cents }
 pure def canStartKeyTurn(w: Work, by: Actor, cents: int): bool =
-  by == Owner and w.way == ByKey and not(w.turn) and cents > 0 and w.keySpend + cents <= w.keyCap
+  by == Owner and w.way == ByKey and not(w.turn) and cents > 0 and w.keySpend + cents <= w.keyCap and keyUsable(w)
 pure def startKeyTurn(w: Work, by: Actor, cents: int): Work = { ...w, turn: true, keySpend: w.keySpend + cents }
 pure def alwaysKeySpendIsWithinItsCap(w: Work): bool = 0 <= w.keySpend and w.keySpend <= w.keyCap
 ```
@@ -237,31 +297,52 @@ pure def resetWindow(w: Work, by: Actor, account: Account): Work =
 > never to another of my accounts without asking me, so that I keep working
 > and stay inside each vendor's terms.
 
-### I choose, for each project, the account new work uses, among those I am signed in to that have room
+My order is one list of my accounts and keys, the same in every project, which
+only I rearrange; a key may sit above a subscription. At a limit, new work goes
+to the first entry in the list that has room, that I am signed in to, and whose
+computer is awake; an asleep computer is skipped like a full window, and sleep
+is outside this record. Of two subscriptions of one vendor, the lower in the
+list is my second account: work moves to it only after I say yes, and VibeCloud
+never moves work from it up to the higher while it is signed in. Each key, my
+own API key or pay as you go, spends up to its own monthly limit. In the rules
+below the key stands for the first key in the list that has room, its kind says
+whether it is pay as you go, and the order
+says only whether a key sits above my other vendor (KeyFirst) or below it
+(VendorFirst); moving entries changes it only when a key passes that vendor.
+Each new thread starts on the first entry in my order that has room, using the
+project's chosen account for each vendor; a thread already moved stays where it
+moved.
 
-Only I choose, and not under a running turn. My choice settles any question
+### I choose, for each project, which of my accounts of one vendor new work uses, among those I am signed in to that have room
+
+The choice is between accounts of the vendor new work is on, never another
+vendor's: my order decides when work goes to another vendor. Only I choose, and
+not under a running turn. My choice settles any question
 about my second account. On screen it is the project's "New work uses" setting,
 in its project settings.
 
 ```quint
 pure def canChooseAccount(w: Work, by: Actor, account: Account): bool =
-  by == Owner and not(w.turn) and account != w.account and signedIn(account, w) and usedOf(account, w) < windowFull
+  by == Owner and not(w.turn) and account != w.account and vendorOf(account) == vendorOf(w.account) and
+  signedIn(account, w) and usedOf(account, w) < windowFull
 pure def chooseAccount(w: Work, by: Actor, account: Account): Work =
   { ...w, account: account, way: wayOn(account, w), consent: NotAsked, reason: Chosen }
 ```
 
-### At a limit new work follows the order I set: another vendor with room and the key up to its cap, then the reset
+### At a limit new work goes to the first entry in my order with room: another vendor or the key up to its cap, then the reset
 
-Another vendor comes first unless I put the key first; only I set the order,
-and it is the same in each of my projects.
-Another vendor has room only if I am signed in with it, and its account is never
-my second with the same vendor. Only VibeCloud sends work on, and work at a
-limit never stays anywhere but where my order puts it: last of all, waiting.
+Another vendor comes first unless I put a key above it, and only I set the
+order. Another vendor has room only if I am
+signed in with it and its window is not full, and its account is never my
+second with the same vendor. The key has room only below its cap, and pay as you
+go only while the vendor of the account new work uses offers it. Only VibeCloud sends work on, it never passes an
+entry with room for a later one, and work at a limit never stays anywhere but
+where my order puts it: last of all, waiting.
 
 ```quint
 pure def other(account: Account): Account = if (account == OnlyB) FirstA else OnlyB
 pure def otherHasRoom(w: Work): bool = signedIn(other(w.account), w) and usedOf(other(w.account), w) < windowFull
-pure def keyHasRoom(w: Work): bool = w.keySpend < w.keyCap
+pure def keyHasRoom(w: Work): bool = w.keySpend < w.keyCap and keyUsable(w)
 pure def toVendor(w: Work): bool = otherHasRoom(w) and not(w.order == KeyFirst and keyHasRoom(w))
 pure def fallback(w: Work): Way = if (keyHasRoom(w)) ByKey else Waiting
 pure def offRoute(w: Work): bool =
@@ -274,6 +355,11 @@ pure def reroute(w: Work, by: Actor): Work =
   else { ...w, way: fallback(w), reason: AtLimit }
 pure def lawTheOtherAccountIsAnotherVendors(account: Account): bool =
   vendorOf(other(account)) != vendorOf(account) and other(account) != SecondA
+pure def lawRerouteNeverSkipsAnEntryWithRoom(w: Work): bool =
+  val sent = reroute(w, VibeCloud)
+  (otherHasRoom(w) and (w.order == VendorFirst or not(keyHasRoom(w))) implies sent.account == other(w.account)) and
+  (keyHasRoom(w) and (w.order == KeyFirst or not(otherHasRoom(w))) implies sent.way == ByKey) and
+  (sent.way == Waiting implies not(otherHasRoom(w)) and not(keyHasRoom(w)))
 pure def leadsToWorkAtALimitFollowsMyOrder(w: Work, later: Work): bool = offRoute(w) implies not(offRoute(later))
 pure val fair_reroute = "strong"
 ```
@@ -295,13 +381,14 @@ pure def leadsToWaitingEndsWhenAnythingHasRoom(w: Work, later: Work): bool =
 
 ### Whenever new work moves, it says to which account and why
 
-The reason is the account I chose, a sign-in, a login that ended, a limit, the move to
-my second account, or the window's room again.
+The reason is the account I chose, a sign-in, a login that ended, pay as you go
+withdrawn, a limit, the move to my second account, or the window's room again.
 
 ```quint
 pure def reasonFor(via: str): Reason =
   if (via == "chooseAccount") Chosen else if (via == "signIn") SignedIn
-  else if (via == "removeLogin" or via == "offerBox") LoginGone else if (via == "reroute") AtLimit
+  else if (via == "removeLogin" or via == "offerBox") LoginGone else if (via == "offerMetered") PayAsYouGoGone
+  else if (via == "reroute") AtLimit
   else if (via == "moveToSecond") SecondAccount else if (via == "resume") Resumed else Started
 pure def stepEachMoveSaysWhy(before: Work, via: str, after: Work): bool =
   (after.account != before.account or after.way != before.way) implies after.reason == reasonFor(via)
@@ -312,7 +399,7 @@ pure def stepEachMoveSaysWhy(before: Work, via: str, after: Work): bool =
 ```quint
 pure def stepRunningTurnIsNotMoved(before: Work, after: Work): bool =
   before.turn implies (after.way == before.way and after.account == before.account and
-    after.loginA == before.loginA and after.loginB == before.loginB)
+    after.loginA == before.loginA and after.loginB == before.loginB and after.loginSecond == before.loginSecond)
 ```
 
 ### Moving to my second account of the same vendor asks first, and each move uses up one yes
@@ -321,14 +408,15 @@ Only VibeCloud asks and moves, only I answer, and only while VibeCloud's switch
 for the vendor's terms is on. It asks, and later moves, only while new work is
 at a limit, whichever account it last used; the question stays open only while
 my first account is at its limit and my second has room. A no stands until the
-first window resets or I choose an account. An account I choose myself needs no
-question, and VibeCloud never moves work from my second account back to my first.
+first window resets, either account's login ends, or I choose an account. An
+account I choose myself needs no question, and VibeCloud never moves work from
+my second account back to my first while my second is signed in.
 
 ```quint
 pure def canOfferRotation(w: Work, by: Actor, offered: bool): bool = by == VibeCloud and offered != w.rotation
 pure def offerRotation(w: Work, by: Actor, offered: bool): Work = { ...w, rotation: offered, consent: NotAsked }
 pure def canAskForSecond(w: Work, by: Actor): bool =
-  by == VibeCloud and w.rotation and w.hasSecond and w.account != SecondA and atLimit(w) and
+  by == VibeCloud and w.rotation and hasSecond(w) and w.account != SecondA and atLimit(w) and
   w.usedFirst >= windowFull and w.usedSecond < windowFull and w.consent == NotAsked
 pure def askForSecond(w: Work, by: Actor): Work = { ...w, consent: Asked }
 pure def canAnswer(w: Work, by: Actor): bool = by == Owner and w.consent == Asked
@@ -336,14 +424,14 @@ pure def answer(w: Work, by: Actor, yes: bool): Work = { ...w, consent: if (yes)
 pure def canMoveToSecond(w: Work, by: Actor): bool =
   by == VibeCloud and w.consent == Agreed and not(w.turn) and atLimit(w)
 pure def moveToSecond(w: Work, by: Actor): Work =
-  { ...w, account: SecondA, way: wayFor(w.loginA), consent: NotAsked, reason: SecondAccount }
+  { ...w, account: SecondA, way: wayOn(SecondA, w), consent: NotAsked, reason: SecondAccount }
 pure def stepSecondAccountOnlyAfterAYes(before: Work, via: str, after: Work): bool =
   via == "chooseAccount" or (
     ((after.account == SecondA and before.account != SecondA) implies
       (before.consent == Agreed and after.consent == NotAsked)) and
-    ((before.account == SecondA and after.account == FirstA) implies after.loginA == SignedOut))
+    ((before.account == SecondA and after.account == FirstA) implies after.loginSecond == SignedOut))
 pure def alwaysQuestionIsOpenOnlyAtTheLimit(w: Work): bool =
-  w.consent != NotAsked implies (w.rotation and w.hasSecond and w.account != SecondA and
+  w.consent != NotAsked implies (w.rotation and hasSecond(w) and w.account != SecondA and
     w.usedFirst >= windowFull and w.usedSecond < windowFull)
 ```
 
@@ -371,7 +459,9 @@ pure val fair_resume = "weak"
 
 With one vendor only, work at a limit goes to the key or waits. My second
 account is reached after both vendors' first accounts filled. With the key
-first, work goes by the key while another vendor has room. A no can stand.
+first, work goes by the key while another vendor has room. A no can stand. My
+second account can be signed in another way than my first. Work can move off pay
+as you go when VibeCloud withdraws it.
 
 ```quint
 pure def sometimesOnTheOtherVendor(w: Work): bool = w.account == OnlyB and onSubscription(w)
@@ -382,9 +472,16 @@ pure def sometimesOnMySecondAccount(w: Work): bool =
   w.account == SecondA and w.turn and w.usedFirst >= windowFull and w.usedOther >= windowFull
 pure def sometimesByTheKeyFirst(w: Work): bool = w.order == KeyFirst and w.way == ByKey and w.turn and otherHasRoom(w)
 pure def sometimesANoStands(w: Work): bool = w.consent == Declined
+pure def sometimesMovedOffPayAsYouGo(w: Work): bool = w.reason == PayAsYouGoGone
+pure val eval_witness_sometimesMovedOffPayAsYouGo = (
+  ("offerMetered", VibeCloud, VendorA, true), ("signIn", Owner, VendorA, OnDevice), ("chooseKey", Owner, true),
+  ("setKeyCap", Owner, 500), ("startTurn", Owner, 100), ("endTurn", VibeCloud), ("reroute", VibeCloud),
+  ("offerMetered", VibeCloud, VendorA, false))
+pure def sometimesMySecondAccountRunsAnotherWay(w: Work): bool =
+  w.account == SecondA and w.turn and w.loginA != SignedOut and wayOn(SecondA, w) != wayOn(FirstA, w)
 pure val eval_witness_sometimesOnMySecondAccount = (
-  ("offerRotation", VibeCloud, true), ("signIn", Owner, VendorA, OnDevice), ("signIn", Owner, VendorB, OnDevice),
-  ("addSecondAccount", Owner), ("startTurn", Owner, 100), ("endTurn", VibeCloud), ("reroute", VibeCloud),
+  ("offerRotation", VibeCloud, true), ("offerBox", VibeCloud, VendorA, true), ("signIn", Owner, VendorA, OnDevice),
+  ("signIn", Owner, VendorB, OnDevice), ("addSecondAccount", Owner, InBoxVolume), ("startTurn", Owner, 100), ("endTurn", VibeCloud), ("reroute", VibeCloud),
   ("startTurn", Owner, 100), ("endTurn", VibeCloud), ("reroute", VibeCloud), ("askForSecond", VibeCloud),
   ("answer", Owner, true), ("moveToSecond", VibeCloud), ("startTurn", Owner, 40))
 ```

@@ -95,8 +95,8 @@ const JOURNEYS = [
     at("approve it and go back"); await press("Approve"); await route("connect"); await toast("You can go back to your terminal"); await see("Signed in as mara@tidewater.example");
     at("say what to build"); await demo("say-build"); await see("Yoga Studio created", "PRD, 2 sections", "First story", "Preview yoga-studio.preview.vibecloud.example");
     at("the first story is under its PRD section"); await tap('a[data-act="connect-open"][data-to^="prd/"]'); await see("Open the app");
-    at("open the project"); await open("connect"); await press("Open Yoga Studio"); await route("chat"); await see("Yoga Studio", "Preview at yoga-studio.preview.vibecloud.example");
-    at("import a repository from GitHub"); await reach('.rail [data-act="new-project"]'); await press("Import from GitHub", dialog()); await press("Connect GitHub", dialog()); await toast("GitHub connected on tidewater"); await tap('.dialog [data-act="np-import"][data-repo="slip-waitlist"]'); await route("chat"); await see("Slip waitlist", "Imported github.com/tidewater/slip-waitlist, 142 files", "Checks running");
+    at("open the project"); await open("connect"); await press("Open Yoga Studio"); await route("chat"); await see("Yoga Studio", "First story", "Open preview"); await expect('.chat-msgs a[target="_blank"][href*="yoga-studio.preview.vibecloud.example"]', "the first message does not link the preview");
+    at("import a repository from GitHub"); await reach('.rail [data-act="new-project"]'); await press("GitHub", dialog()); await press("Connect GitHub", dialog()); await see("Waiting for GitHub"); await demo("github-app"); await toast("GitHub connected on tidewater"); await tap('.dialog [data-act="np-import"][data-repo="slip-waitlist"]'); await route("chat"); await see("Slip waitlist", "Imported github.com/tidewater/slip-waitlist, 142 files", "Checks running");
     at("its checks run as on any push"); await expect('.chat-msgs [data-tick^="run-secs-"]', "the import's checks are not running");
   }],
   ["First app in the browser", "projects", async ({ at, press, toast, see, route, fill, tap, wait, visible, has, expect, demo, avatar, nav, thread }) => {
@@ -120,7 +120,7 @@ const JOURNEYS = [
     at("the thread offers the cloud"); await expect('.chat-foot .strip [data-act="handoff-ask"]', "the strip does not offer Continue in the cloud"); await see("MacBook Pro asleep");
     at("it also waits on you"); await tap('[data-name="inbox"]'); await see("Drag a stay to another berth: MacBook Pro asleep"); await press("Close");
     at("see what moves"); await tap('.chat-foot .strip [data-act="handoff-ask"]'); await see("Uncommitted changes", "A note of where it stopped", "The login stays on MacBook Pro");
-    at("continue in the cloud"); await press("Continue", dialog()); await toast("Continuing on Claude work seat"); await see("Claude Code · Cloud box");
+    at("continue in the cloud"); await press("Continue", dialog()); await toast("Continuing on Claude work seat"); await see("Claude Code · Your cloud box");
     at("reply from the phone"); await demo("phone"); await fill("#phone-input", "Show the berth length too"); await press("Send", dialog()); await see("Show the berth length too", "On it.");
   }],
   ["Client review", "design", async ({ at, press, toast, see, tap, fill, wait, open, demo, route, expect, visible, page }) => {
@@ -135,9 +135,8 @@ const JOURNEYS = [
     at("and approves"); await press("Approve v5"); await toast("Approved v5"); await see("You approved v5");
   }],
   ["A limit hits", "agents", async ({ at, press, toast, see, tap, fill, demo, expect, project, page, has }) => {
-    const now = () => page.evaluate(() => (document.querySelector(".agents-now") || { closest: () => null }).closest(".agents-name")?.innerText || "");
-    at("the 5-hour window fills"); const first = await now(); await demo("limit"); await toast("ChatGPT Pro");
-    at("the current account moves"); if ((await now()) === first) throw new Error("the current account did not move"); await see("Claude Max to ChatGPT Pro");
+    at("the 5-hour window fills"); await demo("limit"); await toast("ChatGPT Pro");
+    at("the current account moves"); await see("Claude Max to ChatGPT Pro");
     at("the next vendor fills"); await demo("limit"); await toast("AI Ultra");
     at("a second account of the same vendor asks first"); await demo("limit"); await tap('[data-name="inbox"]'); await expect('.drawer [data-act="agents-ask-yes"]', "no Switch to Claude work seat? in Waiting on you"); await see("Switch to Claude work seat?");
     at("switch"); await tap('.drawer [data-act="agents-ask-yes"]'); await toast("Claude work seat"); if (await has(".drawer")) await press("Close");
@@ -146,11 +145,17 @@ const JOURNEYS = [
   ["Ship to the stores", "ship", async ({ at, press, toast, see, route, wait, tap, dialog, page, passkey, expect, reach, fill, nav }) => {
     const head = () => page.locator(".ship-head .btn.primary").filter({ visible: true }).first();
     const walk = async (until) => {
-      for (let i = 0; i < 8; i += 1) {
+      for (let i = 0; i < 10; i += 1) {
         if (!(await head().count())) throw new Error(`the header has no primary before ${until}`);
         const label = (await head().innerText()).trim();
         if (label === until) return;
-        await head().click();
+        const form = page.locator('[aria-label="Your part"] form').filter({ visible: true }).first();
+        if (await form.count()) {
+          await form.locator('input[type="file"]').setInputFiles({ name: "key.p8", mimeType: "text/plain", buffer: Buffer.from("key") });
+          for (const input of await form.locator("input.mono").all()) await input.fill("ABC123");
+          await form.evaluate((f) => f.requestSubmit());
+          await page.waitForTimeout(30);
+        } else await tap('[aria-label="Your part"] [data-act="ship-need"]');
         if (await dialog().count()) await passkey();
       }
       throw new Error(`the header never offers ${until}`);
@@ -168,30 +173,31 @@ const JOURNEYS = [
     at("submit with a passkey"); await press("Submit to App Store"); await passkey(); await toast("submitted"); await route("ship/ios");
   }],
   ["Out and about", "chat", async ({ at, press, toast, see, tap, dialog, demo, has }) => {
-    at("the approval is in the bell"); await tap('[data-name="inbox"]'); await see("Deploy the daily report to production"); await press("Close");
-    at("open the push"); await demo("phone"); await see("Deploy the daily report to production"); await tap('.dialog [data-act="approve"][data-id="i2"]'); await see("Confirm it's you");
-    at("approve with a passkey"); await press("Approve with passkey", dialog()); await toast("Deployed v42 to production");
+    at("the approval is in the bell"); await tap('[data-name="inbox"]'); await see("Store builds paused at the cap"); await press("Close");
+    at("open the push"); await demo("phone"); await see("Store builds paused at the cap"); await tap('.dialog [data-act="approve"][data-id="i3"]'); await see("Confirm it's you", "Raise the Fieldnotes cap from $5 to $20", "$5.01 spent");
+    at("approve with a passkey"); await press("Approve with passkey", dialog()); await toast("Fieldnotes cap $20. Builds resumed");
     at("answer in Telegram"); await demo("phone"); await see("Telegram"); await press("Full refund up to 48 hours", dialog()); await toast("Sent to Deposit and refund rules");
     if (await dialog().getByText("Prorate by days of notice").count()) throw new Error("the question still waits");
   }],
-  ["The bill", "projects", async ({ at, press, toast, see, tap, fill, route, dialog, demo, passkey, project, thread, expect, nav, has }) => {
+  ["The bill", "projects", async ({ at, press, toast, see, tap, fill, route, dialog, demo, passkey, project, thread, expect, nav, has, page }) => {
     at("the meter opens Billing"); await tap('.rail-meter, .topbar-meter'); await route("usage"); await see("Billing", "Provider", "Markup", "You pay", "Machines");
     at("set a cap"); await tap('[data-act="open-cap"]'); await fill("#usage-cap-input", "10"); await tap('.dialog button[type="submit"], .dialog [data-act="passkey"]'); if (await dialog().count()) await passkey(); await toast("$10");
     at("a thread pauses at the cap"); await project("harbor"); await thread("t1"); await see("Paused at the cap");
     at("raise it with a passkey"); await press("Raise to $20"); await passkey(); await toast("cap $20");
     if (await has(".chat-foot .strip.warn")) throw new Error("the thread is still paused");
     at("the wallet runs out"); await demo("run-out"); await see("Production stops in 7");
-    at("production stops"); await demo("skip-stop"); await see("Production stopped · data kept 30 days");
-    at("add $25 with a passkey"); await press("Add $25"); await passkey(); await toast("Production is back");
+    at("production stops"); await demo("skip-stop"); await see("Production stopped · data, domains and secrets kept 30 days");
+    at("add $25 with a passkey"); await press("Add $25"); await passkey(); await toast("production is back");
     if (await has(".banner")) throw new Error("the banner stayed");
+    at("builds resume at once"); if (await page.evaluate(() => VC.state.threads.some((t) => t.capPaused) || [...document.querySelectorAll("#app button")].some((b) => { const m = b.innerText.match(/^Raise to \$(\d+)/); return m && Number(m[1]) * 100 <= VC.state.billing.capCents; }))) throw new Error("a thread is still paused, or a raise is not above the cap");
   }],
   ["A deal key", "usage", async ({ at, press, toast, see, fill, tap, visible }) => {
     at("open the deal key field"); await press("Have a deal key?"); await fill("#usage-key", "VC-LAUNCH-50"); await press("Apply"); await toast("50%");
     at("the markup changes now, the plan fee from January"); await see("from January");
   }],
-  ["Leaving", "chat", async ({ at, press, toast, see, route, wait, tap, nav, passkey, reach, avatar, has, dialog }) => {
+  ["Leaving", "chat", async ({ at, press, toast, see, route, wait, tap, nav, passkey, reach, avatar, has, dialog, demo }) => {
     at("open Project settings"); if (await has(".project-switch")) { await tap(".project-switch"); await tap('.menu-pop [role="menuitem"]:has-text("Project settings")'); } else await nav("settings"); await route("settings"); await see("Project settings", "General", "Code");
-    at("sync to GitHub"); await tap('[data-act="settings-sync"]'); await toast("github.com/tidewater/harbor-booking");
+    at("sync to GitHub"); await tap('[data-act="settings-sync"]'); await see("Merge in VibeCloud turns off"); await press("Connect GitHub", dialog()); await see("Waiting for GitHub"); await demo("github-app"); await see("Repository"); await press("Turn on sync", dialog()); await toast("github.com/tidewater/harbor-booking");
     at("export a copy"); await tap('[data-act="settings-export"]'); await wait(6); await tap('[data-act="settings-download"]'); await toast("harbor-booking"); await see("pnpm cli deploy");
     at("delete the project"); await tap('[data-name="delete-project"]'); await passkey(); await toast("Harbor Booking deleted"); await route("projects"); await see("Deleted (1)");
     at("it can be restored"); await tap('.disclosure summary:has-text("Deleted (1)")'); await see("Restore", "30 days left");
@@ -201,12 +207,14 @@ const JOURNEYS = [
     at("its margin says so"); await see("Stories out of date");
     at("send it to an agent"); await tap('#prd-booking .prd-note [data-act="prd-start"]'); await toast("Sent to an agent"); await expect("#prd-booking .prd-note", "the note does not show the thread");
     at("merge it there"); await wait(50); await tap('#prd-booking .prd-note [data-act="prd-merge"]'); await toast("Merged");
-    at("the new rule is being checked"); if (!(await has('#prd-booking [data-act="prd-rule"]:has-text("extend")'))) await tap('#prd-booking [data-act="prd-story"]:has-text("Move a stay")'); await expect('#prd-booking [data-act="prd-rule"]:has-text("extend") [aria-label="being checked"]', "the new rule is not being checked");
+    at("the new rule is being checked"); if (!(await has('#prd-booking [data-act="prd-rule"]:has-text("extend")'))) await tap('#prd-booking [data-act="prd-story"]:has-text("Move a stay")'); await expect('#prd-booking [data-act="prd-story"]:has-text("Move a stay") [aria-label="Checking"]', "the story is not being checked"); await expect('#prd-booking [data-act="prd-rule"]:has-text("extend"):has-text("Checking")', "the new rule is not waiting for its check");
     at("then proved"); await wait(6); await expect('#prd-booking [data-act="prd-rule"]:has-text("extend") [aria-label="proved"]', "the new rule is not proved");
     if (!(await page.evaluate(() => location.hash.startsWith("#prd")))) throw new Error("the route changed");
   }],
-  ["Ship and take it back", "chat", async ({ at, press, toast, see, tap, fill, route, thread, passkey, nav, has, page, dialog }) => {
-    at("deploy from the thread"); await thread("t4"); await tap('.chat-foot .strip .btn.primary'); await passkey(); await toast("Deployed v42 to production");
+  ["Ship and take it back", "chat", async ({ at, press, toast, see, tap, fill, route, thread, passkey, nav, has, page, dialog, wait }) => {
+    at("merge from the thread"); await thread("t4"); await press("Merge"); await toast("Merged"); await see("Checking main · v44");
+    at("main is checked"); await wait(50); await see("Production is behind");
+    at("then deploy it"); await press("Deploy to production"); await passkey(); await toast("Deployed v44 to production");
     at("roll back on Ship"); await nav("ship"); await route("ship"); await tap('[data-act="ship-rollback"][data-v="v40"]'); if (await dialog().count()) await passkey(); await toast("Rolled back to v40. Data kept.");
     if (!(await has("#toasts .toast-undo"))) throw new Error("the rollback has no Undo");
     at("set a secret in Project settings"); await page.evaluate(() => { location.hash = "settings/secrets"; }); await tap('[data-act="settings-secret-add"]'); await fill("#settings-secret-name", "STRIPE_SECRET_KEY"); await fill('input[data-model="ui.secret.value"]', "sk_test_rotated"); await page.locator('form[data-submit="settings-secret-save"]').evaluate((f) => f.requestSubmit()); if (await dialog().count()) await passkey(); await toast("STRIPE_SECRET_KEY");

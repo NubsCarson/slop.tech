@@ -19,19 +19,23 @@ the first message.
 
 ### A project is absent, provisioning, active, deleted or purged
 
-An Owner or Builder is a member whose role may Build in identity's table; a
-Member is any other seated member.
+A builder is a member whose role may Build in identity's table: an Owner, or
+an Admin or Developer, who is a Builder here. A Member is any other seated
+member, such as Billing, who may clone but not build. A project also knows
+whether it was made from a prompt, whether its PRD holds that prompt, and how
+many stories its first thread wrote there.
 
 ```quint
 type Phase = Absent | Provisioning | Active | Deleted | Purged
 type Actor = Owner | Builder | Member | Outsider | Sweeper
 type Origin = Named | Prompted | Imported
 type Export = { repository: bool, data: bool, deployFile: bool, made: bool }
-type Project = { phase: Phase, provisioned: int, running: int, mirrored: bool, deployed: bool, serving: bool, daysDeleted: int, exported: Export, keptPrompt: bool }
+type Project = { phase: Phase, provisioned: int, running: int, mirrored: bool, deployed: bool, serving: bool, daysDeleted: int, exported: Export, keptPrompt: bool, fromPrompt: bool, prdHoldsPrompt: bool, prdStories: int }
 
 pure val initial: Project = {
   phase: Absent, provisioned: 0, running: 0, mirrored: false, deployed: false, serving: false, daysDeleted: 0,
-  exported: { repository: false, data: false, deployFile: false, made: false }, keptPrompt: false
+  exported: { repository: false, data: false, deployFile: false, made: false }, keptPrompt: false,
+  fromPrompt: false, prdHoldsPrompt: false, prdStories: 0
 }
 
 pure def builds(by: Actor): bool = by == Owner or by == Builder
@@ -50,13 +54,15 @@ pure val eval_witness_sometimesMadeFromKeptPrompt =
    ("provision", Builder), ("provision", Builder), ("provision", Builder), ("provision", Builder))
 ```
 
-### A member creates a project from a name, a prompt or an existing repository, and nothing else is asked
+### A builder creates a project from a name, a prompt or an existing repository, and nothing else is asked
 
-An imported repository is checked as any push is.
+An imported repository is checked as any push is. The project remembers
+whether it was made from a prompt, and its PRD holds nothing yet.
 
 ```quint
 pure def canCreate(p: Project, origin: Origin, by: Actor): bool = builds(by) and p.phase == Absent
-pure def create(p: Project, origin: Origin, by: Actor): Project = { ...p, phase: Provisioning }
+pure def create(p: Project, origin: Origin, by: Actor): Project =
+  { ...p, phase: Provisioning, fromPrompt: origin == Prompted, prdHoldsPrompt: false, prdStories: 0 }
 ```
 
 ### The repository, cache namespace, preview environment and first container are provisioned one after another, and the project is active once all four are there
@@ -104,11 +110,14 @@ pure def alwaysPartsFollowPhase(p: Project): bool =
   (p.phase == Absent implies p.provisioned == 0)
 ```
 
-### Only a member starts work, and only in an active project
+### Only a builder starts work, and only in an active project
 
 ```quint
 pure def canStartWork(p: Project, by: Actor): bool = builds(by) and p.phase == Active
-pure def startWork(p: Project, by: Actor): Project = { ...p, running: p.running + 1 }
+pure def startWork(p: Project, by: Actor): Project =
+  val writesPrd = p.fromPrompt and p.prdStories == 0
+  { ...p, running: p.running + 1, prdHoldsPrompt: p.prdHoldsPrompt or writesPrd,
+    prdStories: if (writesPrd) 1 else p.prdStories }
 
 pure def canFinishWork(p: Project): bool = p.running > 0
 pure def finishWork(p: Project): Project = { ...p, running: p.running - 1 }
@@ -116,7 +125,27 @@ pure def finishWork(p: Project): Project = { ...p, running: p.running - 1 }
 pure def alwaysOnlyActiveRuns(p: Project): bool = p.running >= 0 and (p.phase != Active implies p.running == 0)
 ```
 
-### Only an active project that a member has deployed serves its site
+### A project made from a prompt starts with a PRD section holding the prompt and one story, written by its first thread
+
+The story comes with its rules. The first thread writes them as it starts; a
+project made from a name or a repository has no such section.
+
+```quint
+pure def alwaysPromptedPrdHasOneStory(p: Project): bool =
+  (p.prdHoldsPrompt implies p.fromPrompt) and p.prdStories == (if (p.prdHoldsPrompt) 1 else 0)
+
+pure def stepFirstThreadWritesThePrd(before: Project, after: Project): bool =
+  (before.fromPrompt and after.running > before.running) implies
+    (after.prdHoldsPrompt and after.prdStories == 1)
+
+pure def sometimesPrdFromThePrompt(p: Project): bool = p.prdHoldsPrompt and p.running > 0
+
+pure val eval_witness_sometimesPrdFromThePrompt =
+  (("create", Prompted, Builder), ("provision", Builder), ("provision", Builder), ("provision", Builder),
+   ("provision", Builder), ("startWork", Builder))
+```
+
+### Only an active project that a builder has deployed serves its site
 
 ```quint
 pure def canDeploy(p: Project, by: Actor): bool = builds(by) and p.phase == Active
@@ -155,7 +184,7 @@ pure def alwaysCloneWindow(p: Project): bool =
   ((p.phase == Absent or p.phase == Purged) implies not(canCloneRepository(p, Member)))
 ```
 
-### A member turns the mirror to their own GitHub on and off, and a mirrored project is reviewed there
+### A builder turns the mirror to their own GitHub on and off, and a mirrored project is reviewed there
 
 VibeCloud reports on the pull request there as a check; without a mirror a
 change is reviewed in VibeCloud. A mirror needs a repository to mirror.
@@ -174,7 +203,7 @@ pure def reviewSurface(p: Project): Surface = if (p.mirrored) OnGitHub else InVi
 pure def alwaysMirrorNeedsRepository(p: Project): bool = p.mirrored implies hasRepository(p)
 ```
 
-### A member can export an active project whenever they ask
+### A builder can export an active project whenever they ask
 
 Nobody else can. Neither the mirror nor running work stands in its way.
 
@@ -194,7 +223,12 @@ pure def alwaysExportWhole(p: Project): bool =
   p.exported.made implies (p.exported.repository and p.exported.data and p.exported.deployFile)
 ```
 
-### Deleting a project stops everything it runs at once and keeps its repository, its data and its mirror setting
+### A builder deletes an active project, which stops everything it runs at once and keeps its repository, its data and its mirror setting
+
+An Admin or Developer deletes as an Owner does, and no Owner or Admin
+approves it for them. It is the builder's own passkey step when deletions are
+on their approval list, as they are by default
+([Approvals](../approvals/index.md#a-persons-own-risky-action-on-the-approval-list-goes-ahead-only-after-their-passkey-in-a-session)).
 
 ```quint
 pure def canRemove(p: Project, by: Actor): bool = builds(by) and p.phase == Active
@@ -241,7 +275,7 @@ pure def stepKeptUntilPurged(before: Project, after: Project): bool =
     (after.provisioned == before.provisioned and after.mirrored == before.mirrored))
 ```
 
-### A member restores a deleted project within 30 days, and it comes back whole
+### A builder restores a deleted project within 30 days, and it comes back whole
 
 Whole is every part set up, the mirror setting as it was, and a deployed
 site served again. A container that ended in the meantime is made again when

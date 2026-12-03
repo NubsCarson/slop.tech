@@ -6,9 +6,10 @@
 .view > .page.prd-page { max-width: 64rem; container-type: inline-size; gap: 0; }
 .prd-row { display: grid; grid-template-columns: minmax(0, 48rem); justify-content: center; column-gap: 2rem; }
 .prd-head { padding-bottom: 1.5rem; }
-.prd-head > div { display: flex; justify-content: flex-end; }
-.prd-sec { grid-template-areas: "head" "note" "text" "stories"; padding-block: 2rem; border-top: 1px solid var(--border); scroll-margin-top: 1rem; }
-.prd-sec:first-of-type { border-top: 0; padding-top: 0.5rem; }
+.prd-head > div { display: flex; justify-content: flex-end; align-items: center; gap: 1rem; }
+.prd-head .prd-jump { margin-right: auto; }
+.prd-sec { grid-template-areas: "head" "note" "text" "stories"; padding-block: 1.5rem; scroll-margin-top: 1rem; }
+.prd-sec:first-of-type { padding-top: 0.5rem; }
 .prd-sec > .prd-title { grid-area: head; display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
 .prd-sec > .prd-text { grid-area: text; font-size: 0.9375rem; line-height: 1.7; margin-top: 0.5rem; cursor: text; }
 .prd-sec > .prd-text.empty { color: var(--muted-foreground); }
@@ -41,7 +42,7 @@
 .prd-story-body { display: flex; flex-direction: column; gap: 1rem; padding: 0 1rem 1rem 2rem; }
 .prd-rules > li > button { display: flex; align-items: flex-start; gap: 0.75rem; width: 100%; padding: 0.4375rem 0; border: 0; background: none; text-align: left; color: inherit; }
 .prd-rules > li > button > .dot { margin-top: 0.4375rem; }
-.prd-rules > li > button:hover > span:last-child { text-decoration: underline; text-decoration-color: var(--border); }
+.prd-rules > li > button:hover > .grow { text-decoration: underline; text-decoration-color: var(--border); }
 .prd-rules pre { margin: 0.25rem 0 0.5rem 1.25rem; }
 .prd-loose { padding-top: 2.5rem; }
 .prd-loose .prd-story-head { flex-wrap: wrap; row-gap: 0; padding-right: 1rem; }
@@ -62,8 +63,8 @@
 }
 `);
 
-  const RULE = { ok: "proved", sim: "tested on simulated runs, not proved", run: "being checked", fail: "failing", off: "not checked", wait: "not checked" };
-  const THREAD = { working: ["run", "Working"], waiting: ["wait", "Waiting on you"], review: ["ok", "Ready to merge"] };
+  const RULE = { ok: "proved", sim: "tested on simulated runs, not proved", fail: "failing", off: "not checked", wait: "not checked" };
+  const THREAD = { working: ["run", "Working"], waiting: ["wait", "Waiting on you"], review: ["wait", "Ready for review"] };
   const HAND_IN = 8;
   const SETTLE = 4;
 
@@ -79,12 +80,15 @@
   const incoming = (s, sec) => (sec.sync === "spec" ? linked(s, sec).flatMap(({ story }) => story.rules.map((r) => r.title)).filter((title) => !sec.body.includes(title)) : []);
   const keyOf = (spec, story) => `${spec.id}:${story.title}`;
 
-  const count = (rules) => {
+  const branched = (s, r) => !!r.thread && (s.threads.find((t) => t.id === r.thread) || {}).state === "review";
+  const checks = (s, r) => r.checking && !branched(s, r);
+  const count = (s, rules) => {
     const ok = rules.filter((r) => r.state === "ok").length;
     const fail = rules.filter((r) => r.state === "fail").length;
-    if (fail) return `<span class="prd-count tone-fail">${fail} failing</span>`;
-    const lead = ok === rules.length ? `<span class="tone-ok">${ui.icon("check", 14)}</span>` : rules.some((r) => r.state === "run") ? ui.dot("run", "being checked") : "";
-    return `<span class="prd-count quiet">${lead}<span class="num">${ok}/${rules.length}</span> proved</span>`;
+    const checking = rules.some((r) => checks(s, r));
+    const branch = rules.filter((r) => branched(s, r)).length;
+    const lead = fail ? `<span class="tone-fail nowrap">${fail} failing ·</span>` : checking ? ui.dot("run", "Checking") : branch ? `<span class="nowrap">${branch} proved on the branch ·</span>` : ok === rules.length ? `<span class="tone-ok">${ui.icon("check", 14)}</span>` : "";
+    return `<span class="prd-count quiet">${lead}${checking ? "<span>Checking</span>" : ""}<span class="num">${ok} of ${rules.length}</span> proved</span>`;
   };
 
   const COLOR = { ok: "var(--ok)", run: "var(--brand)", fail: "var(--destructive)" };
@@ -170,7 +174,7 @@
   const rules = (s, spec, story, at) => `<ul class="prd-rules">${story.rules.map((r, i) => {
     const key = `${spec.id}:${at}:${i}`;
     const open = s.ui.prdRule === key || s.ui.prdRule === r.title;
-    return `<li><button type="button" data-act="prd-rule" data-key="${esc(key)}" aria-expanded="${open}">${ui.dot(r.state, RULE[r.state])}<span>${esc(r.title)}</span></button>${open ? `<pre class="code">${esc(r.quint)}</pre>` : ""}</li>`;
+    return `<li><button type="button" data-act="prd-rule" data-key="${esc(key)}" aria-expanded="${open}">${branched(s, r) ? ui.dot("ok", "proved on the branch") : checks(s, r) && r.state === "off" ? ui.dot("run", "Checking") : ui.dot(r.state, RULE[r.state])}<span class="grow">${esc(r.title)}</span>${branched(s, r) ? `<span class="small quiet">Proved on the branch · Merge to apply</span>` : checks(s, r) ? `<span class="small quiet nowrap">Checking</span>` : ""}</button>${open ? `<pre class="code">${esc(r.quint)}</pre>` : ""}</li>`;
   }).join("") || `<li class="row small quiet">${ui.dot("run", "being written")}<span>Rules being written</span></li>`}</ul>`;
 
   const storyMenu = (key, title, extra = []) => ui.menu(`prd-story-${key}`, {
@@ -182,7 +186,7 @@
     const key = keyOf(spec, st);
     const open = s.ui.prdOpen[key] ?? auto(spec, st);
     return `<li class="prd-story">
-      <div class="prd-story-head"><button type="button" class="plain" data-act="prd-story" data-key="${esc(key)}" data-was="${open}" aria-expanded="${open}"><span class="clip grow">${esc(st.title)}</span>${count(st.rules)}</button>${storyMenu(key, st.title)}</div>
+      <div class="prd-story-head"><button type="button" class="plain" data-act="prd-story" data-key="${esc(key)}" data-was="${open}" aria-expanded="${open}"><span class="clip grow">${esc(st.title)}</span>${count(s, st.rules)}</button>${storyMenu(key, st.title)}</div>
       ${open ? `<div class="prd-story-body">${st.as ? `<p class="quiet">${esc(st.as)}</p>` : ""}${rules(s, spec, st, at)}${ui.disclosure(`prd-diagram-${spec.id}-${at}`, "Diagram", diagram(spec))}</div>` : ""}
     </li>`;
   };
@@ -193,10 +197,10 @@
       return `<div class="prd-note"><a class="row" href="#chat/${t.id}" data-go="chat/${t.id}">${ui.dot(...THREAD[t.state])}<span>${esc(t.title)}</span></a>
         ${t.state === "review" ? ui.btn("Merge", "prd-merge", { kind: "primary", size: "sm", data: { id: t.id } }) : ""}</div>`;
     }
-    if (sec.sync === "prd") return `<div class="prd-note"><span class="row">${ui.dot("wait", "out of step")}<span>${sec.stories.length > 1 ? "Stories" : "Story"} out of date</span></span>${ui.btn("Send to an agent", "prd-start", { size: "sm", data: { id: sec.id } })}</div>`;
+    if (sec.sync === "prd") return `<div class="prd-note"><span class="row">${ui.dot("wait", `${sec.stories.length > 1 ? "Stories" : "Story"} out of date`)}<span>${sec.stories.length > 1 ? "Stories" : "Story"} out of date</span></span>${ui.btn("Send to an agent", "prd-start", { size: "sm", data: { id: sec.id } })}</div>`;
     if (sec.sync === "spec") {
       const adds = incoming(s, sec);
-      return `<div class="prd-note"><span class="row">${ui.dot("wait", "out of step")}<span>PRD out of date</span></span>
+      return `<div class="prd-note"><span class="row">${ui.dot("wait", "PRD out of date")}<span>PRD out of date</span></span>
         ${adds.length ? `<ul aria-label="In the stories, not in the PRD">${adds.map((x) => `<li>${ui.icon("plus", 12)}<span>${esc(x)}</span></li>`).join("")}</ul>` : ""}
         ${ui.btn("Add to the PRD", "prd-add-to", { size: "sm", data: { id: sec.id } })}</div>`;
     }
@@ -234,7 +238,7 @@
       <h2 id="prd-loose">Stories with no PRD section</h2>
       <ul class="prd-stories">${list.map(({ spec, story: st }) => {
         const key = keyOf(spec, st);
-        return `<li class="prd-story"><div class="prd-story-head"><span class="clip grow">${esc(st.title)}</span>${count(st.rules)}
+        return `<li class="prd-story"><div class="prd-story-head"><span class="clip grow">${esc(st.title)}</span>${count(s, st.rules)}
           <span class="prd-acts">${ui.menu(`prd-link-${key}`, { kind: "btn sm", button: "Link to a section", items: s.prd.map((p) => ({ label: p.title, act: "prd-link", data: { key, id: p.id } })) })}
           ${ui.btn("Remove", "open-dialog", { kind: "ghost danger", size: "sm", data: { name: "prd-remove-story", arg: key } })}</span></div></li>`;
       }).join("")}</ul></div></section>`;
@@ -251,8 +255,10 @@
     },
     render: (s) => {
       const routed = VC.route().seg;
+      const behind = s.prd.filter((x) => x.sync === "prd" || x.sync === "spec");
+      const jump = behind.length && !routed ? `<button type="button" class="plain link small prd-jump" data-act="prd-jump" data-id="${behind[0].id}">${ui.plural(behind.length, "section")} out of date ↓</button>` : "";
       return `<div class="page narrow prd-page">
-        <div class="prd-row prd-head"><div>${ui.btn("Add section", "prd-add", { kind: "ghost", size: "sm", icon: "plus" })}</div></div>
+        <div class="prd-row prd-head"><div>${jump}${ui.btn("Add section", "prd-add", { kind: "ghost", size: "sm", icon: "plus" })}</div></div>
         ${s.prd.map((sec) => section(s, sec, routed)).join("")}
         ${unlinked(s)}
       </div>`;
@@ -261,6 +267,7 @@
 
   const sectionOf = (s, id) => s.prd.find((x) => x.id === id);
 
+  VC.on("prd-jump", (el) => { VC.state.ui.reveal = `prd-${el.dataset.id}`; });
   VC.on("prd-story", (el) => { VC.state.ui.prdOpen[el.dataset.key] = el.dataset.was !== "true"; });
   VC.on("prd-rule", (el) => {
     const u = VC.state.ui;
@@ -325,8 +332,8 @@
   const write = (s, sec, t) => {
     const first = sentences(sec.body)[0] || sec.title;
     const all = { rules: s.specs.flatMap((f) => f.stories.flatMap((x) => x.rules)) };
-    const { diagram: drawn, ...st } = structuredClone(s.storyDrafts[sec.id] || { title: sec.title, as: "", rules: [{ title: first, kind: kindOf(first), state: "run", quint: quintOf(all, first, kindOf(first)) }] });
-    st.rules.forEach((r) => { r.state = "run"; r.thread = t.id; });
+    const { diagram: drawn, ...st } = structuredClone(s.storyDrafts[sec.id] || { title: sec.title, as: "", rules: [{ title: first, kind: kindOf(first), state: "off", checking: true, quint: quintOf(all, first, kindOf(first)) }] });
+    st.rules.forEach((r) => Object.assign(r, { state: "off", checking: true, thread: t.id }));
     let spec = s.specs.find((f) => f.id === sec.id);
     if (!spec) { spec = { id: sec.id, path: `spec/${sec.id}/index.md`, title: sec.title, prd: [sec.id], stories: [], diagram: drawn }; s.specs.push(spec); }
     spec.stories.push(st);
@@ -343,7 +350,7 @@
     const score = ({ story: st }) => shared(mine, [st.title, st.as, ...st.rules.map((r) => r.title)].join(" ")) + shared(mine, st.title);
     const best = linked(s, sec).reduce((b, x) => (!b || score(x) > score(b) ? x : b), null);
     if (!best) return "Rules rewritten to match the PRD.";
-    if (!best.story.rules.some((r) => r.title === title)) best.story.rules.push({ title, kind, state: "run", thread: t.id, quint: quintOf(best.story, title, kind) });
+    if (!best.story.rules.some((r) => r.title === title)) best.story.rules.push({ title, kind, state: "off", checking: true, thread: t.id, quint: quintOf(best.story, title, kind) });
     return `Rule added to ${best.story.title}: ${title}.`;
   };
   const handIn = (s, t) => {
@@ -368,8 +375,8 @@
   };
   const settle = (s) => {
     const checking = s.runs.some((r) => r.state === "run");
-    const due = allRules(s).filter((r) => r.state === "run" && !r.thread && (r.left != null ? --r.left <= 0 : !checking));
-    due.forEach((r) => { r.state = "ok"; delete r.left; });
+    const due = allRules(s).filter((r) => r.checking && !r.thread && (r.left != null ? --r.left <= 0 : !checking));
+    due.forEach((r) => { r.state = "ok"; delete r.left; delete r.checking; });
     if (due.length && VC.current() === "prd") VC.toast(due.length === 1 ? "Rule proved" : `${due.length} rules proved`);
     return due.length > 0;
   };
