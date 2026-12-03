@@ -77,7 +77,7 @@
     const b = s.billing;
     const k = b.key;
     return {
-      org: { name, plan: "Trial", seats: 1 }, projects: [], deleted: [], here: null, records: {}, inbox: [], reviewers: [],
+      org: { name, plan: "Trial", seats: 1 }, projects: [], deleted: [], here: null, records: {}, inbox: [], notices: [],
       team: [{ name: me.name, email: me.email, role: "Owner", lastMin: 0 }],
       audit: [{ icon: "shield", what: "Started the trial", by: me.name, channel: "web", minutesAgo: 0 }],
       billing: { ...b, spentCents: 0, capCents: TRIAL.cents, card: null, trial: { daysLeft: TRIAL.days }, autoTopUp: { ...b.autoTopUp, on: false }, stop: null, ledger: [],

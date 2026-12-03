@@ -10,8 +10,6 @@
 .specs-bars > .ok { background: var(--ok); }
 .specs-bars > .run { background: var(--brand); animation: pulse 1.4s ease-in-out infinite; }
 .specs-bars > .fail { background: var(--destructive); }
-.specs-going { min-width: 9rem; background: linear-gradient(90deg, var(--muted) var(--done), var(--card) var(--done)); }
-.specs-now::first-letter { text-transform: uppercase; }
 .dot.sim { background: linear-gradient(90deg, var(--ok) 50%, transparent 50%); box-shadow: inset 0 0 0 1.5px var(--ok); }
 .specs-remove { color: var(--muted-foreground); }
 .specs-grid { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: 1.25rem; align-items: start; }
@@ -59,11 +57,9 @@
     const label = `Check ${r.id}: ${passed} of ${r.stages.length} stages passed${at ? `, ${at[0]} ${at[1] === "fail" ? "failed" : at[3]}` : ""}`;
     return `<div class="card specs-check">
       <a href="#runs" data-act="specs-open-run" data-id="${r.id}" aria-label="${esc(label)}" title="${esc(label)}">
-        ${at ? `<span class="row tight small" aria-hidden="true">${ui.dot(at[1], at[1] === "run" ? "running" : "failed")}<span class="specs-now">${esc(at[0])}</span><span class="num quiet clip">${esc(at[3])}</span></span>` : ""}
+        ${at ? `<span class="row tight small" aria-hidden="true">${ui.dot(at[1], at[1] === "run" ? "running" : "failed")}<span class="clip">${esc(r.title)}</span><span class="quiet nowrap">· ${esc(at[0])} ${esc(at[1] === "fail" ? "failed" : at[3])}</span></span>` : ""}
         <span class="specs-bars">${r.stages.map((x) => `<i class="${x[1]}"></i>`).join("")}</span></a>
-      ${r.state === "run"
-        ? `<button type="button" class="btn specs-going" data-act="specs-open-run" data-id="${r.id}" style="--done:${((passed / r.stages.length) * 100).toFixed(0)}%" aria-label="Checking, ${passed} of ${r.stages.length} stages done">${ui.dot("run", "running")}<span>Checking</span><span class="num quiet">${passed}/${r.stages.length}</span></button>`
-        : ui.btn("Run checks", "specs-run", { kind: "primary", icon: "play", data: { id: r.id } })}
+      ${r.state === "run" ? "" : ui.btn("Run checks", "specs-run", { kind: "primary", icon: "play", data: { id: r.id } })}
     </div>`;
   };
 

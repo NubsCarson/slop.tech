@@ -25,7 +25,7 @@
   .usage-receipt td, .usage-receipt th { padding-inline: 0.5rem; }
   .usage-receipt td:nth-child(2), .usage-receipt th:nth-child(2) { display: none; }
   .usage-receipt td:first-child { white-space: normal; }
-  .usage-rate, .usage-receipt th s, .usage-qty { display: block; }
+  .usage-rate, .usage-qty { display: block; }
 }
 .usage-picks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; }
 .usage-picks .card.pick { text-align: center; padding: 0.75rem 0.25rem; font: 500 1.125rem/1.2 var(--mono); }
@@ -188,7 +188,7 @@
     return `<div class="usage-days" role="img" aria-label="Spend per day for the last ${values.length} days. Today ${usd(values[last])}, highest ${usd(peak)}">
       <div class="usage-axis num tiny quiet"><span>${usd(top)}</span><span>${usd(top / 2)}</span><span>$0</span></div>
       <div class="usage-plot">${values.map((v, i) => `<i class="${i === last ? "today" : last - i < b.day ? "month" : ""}" style="height:${((v / top) * 100).toFixed(1)}%" title="${at(last - i)} ${usd(v)}"></i>`).join("")}</div>
-      <span></span><div class="row between tiny quiet"><span class="num">${at(last)}</span><span class="num tone-brand">Today ${usd(values[last])}</span></div>
+      <span></span><div class="row between wrap tiny quiet"><span class="num">${at(last)}</span><span class="row loose">${b.day > 1 ? `<span class="row tight num"><i class="swatch s1"></i>${esc(b.month)} ${usd(b.spentCents)}</span>` : ""}<span class="row tight num tone-brand"><i class="swatch s2"></i>Today ${usd(values[last])}</span></span></div>
     </div>`;
   };
 
@@ -205,11 +205,10 @@
     const k = bl.key;
     const off = bl.keyOff;
     const rate = (f) => `${Math.round(bl.markup * f * 100)}%`;
-    const keyRate = k ? 1 - VC.applyKey(k, { plan: 0, provider: 0, markup: 0 }).off : 1;
     const seats = (each) => `${s.org.seats} × ${usd(each)}`;
     const line = (name, qty, provider, markup, sum, cls = "") => `<tr class="${cls}"><td>${name}${qty ? `<div class="small quiet num usage-qty">${qty}</div>` : ""}</td><td class="num small">${qty}</td><td class="r">${provider}</td><td class="r">${markup}</td><td class="r">${sum}</td></tr>`;
     return `<div class="scroll-x"><table class="table usage-receipt">
-      <thead><tr><th aria-label="Category"></th><th>Quantity</th><th class="r">Provider</th><th class="r">Markup <span class="usage-rate">${keyRate < 1 ? `<s>${rate(1)}</s> ` : ""}${rate(keyRate)}</span></th><th class="r">Total</th></tr></thead>
+      <thead><tr><th aria-label="Category"></th><th>Quantity</th><th class="r">Provider</th><th class="r">Markup <span class="usage-rate">${rate(1)}</span></th><th class="r">Total</th></tr></thead>
       <tbody>${b.rows.filter((r) => r.provider + r.markup || (r.own && r.qty)).map((r) => line(`<button type="button" class="plain row" data-act="usage-line" data-cat="${esc(r.cat)}" aria-label="${esc(r.cat)}: the readings behind it">${ui.icon(r.icon)}<strong>${esc(r.cat)}</strong></button>`, esc(r.qty), r.own ? `<span class="quiet small">yours</span>` : ui.money(r.provider), ui.money(r.markup), ui.money(r.provider + r.markup))).join("")}
         ${line("Usage", "", ui.money(b.provider), ui.money(b.markup), ui.money(b.provider + b.markup), "sum")}
         ${k || off.provider + off.markup ? line(`<div class="row">${ui.icon("key")}<span>${k ? esc(k.label) : "Deal key"}</span></div>`, k && k.kind === "unlimited" ? `<div class="row">${ui.meter(k.off.provider, k.capCents, "ok", "Allowance used this month")}<span>of ${usd(k.capCents)}</span></div>` : "", ui.money(-off.provider), ui.money(-off.markup), ui.money(-off.provider - off.markup)) : ""}
@@ -229,9 +228,11 @@
         <button type="submit" class="btn">Redeem</button></div>
         ${s.ui.keyNote ? `<span class="small tone-fail" role="alert">${esc(s.ui.keyNote)}</span>` : ""}</form>`;
     }
-    const plan = b.planCents * s.org.seats;
+    const each = b.planCents || s.plans.find((x) => x.id === "builder").price * 100;
+    const after = VC.applyKey(k, { plan: each, provider: 0, markup: 0 });
+    const pct = (f) => `${Math.round(b.markup * f * 100)}%`;
     return `<div class="row wrap">${ui.icon("key")}<span class="grow">${esc(k.label)}</span>
-      <span class="small nowrap">${MONTHS[(MONTHS.indexOf(b.month) + 1) % 12]} plan <s class="quiet">${ui.money(plan)}</s> ${ui.money(VC.applyKey(k, { plan, provider: 0, markup: 0 }).plan)}</span>
+      <span class="small usage-deal">${MONTHS[(MONTHS.indexOf(b.month) + 1) % 12]}: plan <s class="quiet">${ui.money(each)}</s> ${ui.money(after.plan)} a builder, markup <s class="quiet">${pct(1)}</s> ${pct(1 - after.off)}</span>
       ${ui.btn("Remove", "remove-key", { size: "sm" })}</div>`;
   };
 
@@ -243,7 +244,7 @@
 
   /* Fixed fees run whether or not anyone uses the app; one a spec asks for is listed with its estimate before it starts. */
   const fixed = (s) => {
-    const rows = s.billing.fixed.filter((f) => f.cents > 0);
+    const rows = s.billing.fixed.filter((f) => f.cents > 0 && s.projects.some((p) => p.id === f.project));
     const sv = s.projects.map((p) => [p, VC.records(p.id).ship.service]).find(([, x]) => x && x.state === "off");
     if (!rows.length && !sv) return "";
     return `<section class="card stack" aria-label="Fixed fees"><div class="row between"><span class="small quiet">Fixed each month</span>${rows.length > 1 ? ui.money(total(rows.map((f) => f.cents))) : ""}</div>

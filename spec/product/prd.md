@@ -28,20 +28,21 @@ on the web and Codex cloud run one vendor's agent and host nothing.
 | Goal | Held by |
 |---|---|
 | From a prompt to a deployed, checked app with no vendor console | The user names what they want (a preview, a database, an iOS build); VibeCloud chooses and operates the provider. |
-| Any agent: Claude, Codex, Antigravity, Grok Build and Muse, on the user's own subscription or key, through the vendor's own harness | The vendor's unmodified binary, signed in by its owner; VibeCloud never reads a subscription login. Metered inference on VibeCloud's key is the one exception: it runs the vendor's agent SDK, since a vendor's own harness may not run on a platform's key. |
-| Every change specified and simulated, and proved where a proof exists, before it ships, as vibestack already does, with a PRD a client can read | The PRD says why, stories say what, Quint says exactly; a change that breaks a rule does not ship. |
+| Any agent: Claude, Codex, Antigravity, Grok Build and Muse, on the user's own subscription or key, through the vendor's own harness | [Agents](#agents-and-subscriptions), [Vendor terms](#vendor-terms) |
+| Every change specified and simulated, and proved where a proof exists, before it ships, as vibestack already does, with a PRD a client can read | [PRD and specs](#prd-and-specs), [Checks](#checks) |
 | Parallel by default: a goal becomes a swarm, each task in its own container, and the user can see every agent and command that is running | [Goals and swarm](#goals-and-swarm), [Chat](#chat) |
 | Web, installable web app, iOS, Android, macOS and Windows from one project | [App builds and stores](#app-builds-and-stores) |
 | One bill in dollars that shows what each provider charged and what VibeCloud added | Provider price and markup are separate columns on every line. No credits. |
-| Nothing left running: every resource has an owner, a last use and an end | Provisioned things hibernate, expire and are deleted on a schedule the user can read. |
+| Nothing left running: every resource has an owner, a last use and an end | [Cleanup](#cleanup) |
 | Leaving is one click | `git clone` always works, and an export deploys to the user's own Cloudflare account. |
 
 ## Not goals
 
 - Selling inference as the product, or marking up a subscription. Thinking
   runs on the user's own subscription or key, which VibeCloud never bills.
-  Metered inference on VibeCloud's key is a fallback the user turns on: vendor
-  list price plus the same 20%, under a cap the user sets.
+  Metered inference on VibeCloud's key, at list price plus 20% under a cap the
+  user sets, ships only for a vendor that confirms it in writing
+  ([Vendor terms](#vendor-terms)).
 - Proxying, pooling or sharing subscription accounts, as
   [elizaOS/pool](./research/claude-and-pool.md) does. Its own join page says it
   breaks the vendor's terms.
@@ -112,15 +113,15 @@ prototype by `node prototype/journeys.mjs`, at desktop and phone widths.
 
 | # | Journey | Steps | Requirements |
 |---|---|---|---|
-| 1 | **First app from my agent** | Run one command in Claude Code → sign in by device code → say what to build → the agent calls VibeCloud to create the project, PRD and first spec → preview link in the terminal | [Connect](#connect-your-agent), [Projects](#projects-and-repositories) |
-| 2 | **First app in the browser** | Type a prompt on the home page → sign up, the prompt is kept → pick how the agent thinks → watch the plan become threads → preview | [Chat](#chat), [Agents](#agents-and-subscriptions) |
+| 1 | **First app from my agent** | Run one command in Claude Code → sign in by device code → say what to build → the agent calls VibeCloud to create the project, PRD and first spec → preview link in the terminal | [Connect](#connect-your-agent), [Projects](#projects-and-repositories), [PRD and specs](#prd-and-specs) |
+| 2 | **First app in the browser** | Type a prompt on the home page → sign up, the prompt is kept → pick how the agent thinks → watch the plan become threads → preview | [Projects](#projects-and-repositories), [PRD and specs](#prd-and-specs), [Chat](#chat), [Agents](#agents-and-subscriptions) |
 | 3 | **Start local, continue in the cloud** | Close the laptop mid-task → the thread offers "Continue in the cloud" → work moves as a branch and a note → resume from the browser or phone | [Handoff](#start-local-continue-in-the-cloud) |
 | 4 | **Client review** | Share the prototype → the client opens the link, types a name, pins a comment → the builder sends the comment to an agent → the client sees what changed in the next version and approves | [Review](#prototype-and-client-review) |
 | 5 | **A limit hits** | The 5-hour window fills → the next thread opens on another vendor's agent, or on an API key under a cap, or waits for the reset; a second account of the same vendor asks first | [Agents](#agents-and-subscriptions) |
 | 6 | **Ship to the stores** | Add iOS → follow the checklist for the Apple account → build, test in a simulator, upload to TestFlight → approve the submission | [App builds](#app-builds-and-stores) |
 | 7 | **Out and about** | A push arrives: "Deploy the daily report to production?" → open, Face ID, approve → reply to a question in Telegram | [Messaging](#messaging-and-approvals) |
 | 8 | **The bill** | Open Usage → see each provider line and the markup → set a cap → builds pause at the cap, production stays up | [Billing](#billing) |
-| 9 | **A deal key** | Paste a deal key at sign-up or in Usage → the plan fee and markup change on the next line | [Deal keys](#deal-keys) |
+| 9 | **A deal key** | Paste a deal key at sign-up or in Usage → the markup changes on the next line, and the plan fee from next month | [Deal keys](#deal-keys) |
 | 10 | **Leaving** | Mirror to GitHub, or export → deploy to my own Cloudflare account → delete the project | [Projects](#projects-and-repositories) |
 | 11 | **Change the requirements** | Edit a PRD section → its link shows PRD ahead → send it to an agent → the story and rule are updated → the rule is proved | [PRD and specs](#prd-and-specs), [Checks](#checks) |
 | 12 | **Ship and take it back** | Open a thread's preview → request production → approve → something is wrong → restore the earlier version in one step | [Hosting](#hosting) |
@@ -136,7 +137,10 @@ Spec: [projects](../projects/). Prototype: `#projects`, `#repo`.
   repository, cache namespace, preview environment and first container are
   provisioned without a question. A project can also start from an existing
   repository, pushed from the CLI or imported through the GitHub App; the
-  checks run on it as on any push.
+  checks run on it as on any push. A prompt typed on the home page before
+  sign-up is kept, and the first project is made from it with nothing else
+  asked. A project made from a prompt starts with a PRD that holds the prompt
+  and a first story with its rules, written by its first thread.
 - The repository is managed and hidden. Every thread works on its own branch.
   A change is reviewed in VibeCloud: files, diff, checks, preview, merge.
 - `git clone` works for every member at any time. A project can mirror to the
@@ -308,10 +312,11 @@ Spec: [hosting](../hosting/). Prototype: `#ship`.
 
 - An app has a frontend, a backend, a database, a cache and file storage
   without the user choosing a product for any of them. The database is SQLite
-  by default; Postgres is provisioned when the spec or the user asks for it.
+  by default; Postgres is provisioned when an Owner or Developer asks for it
+  and accepts its fee.
 - A backend that needs a long-running process (a socket server, a worker, a
   binary) says so in its spec. VibeCloud runs it as a service, shows its
-  monthly estimate as a fixed fee before it starts, and lets it sleep when
+  monthly fee, starts it only once the fee is accepted, and lets it sleep when
   idle.
 - Every thread has a preview at its own address. A preview expires 7 days
   after its last deploy.
@@ -371,14 +376,15 @@ Stories: [Build for every screen](../builds/index.md#story-build-for-every-scree
 
 Spec: [agents](../agents/). Prototype: `#agents`.
 
-An agent thinks in one of three ways. Which are offered depends on what each
+An agent thinks in one of four ways. Which are offered depends on what each
 vendor permits, recorded in [Vendor terms](#vendor-terms).
 
 | Way | Where the harness runs | Who is billed for inference | VibeCloud markup |
 |---|---|---|---|
 | **My machine** | The vendor's app or CLI on a computer the user paired | The user's subscription | 0% |
 | **My cloud box** | The vendor's unmodified binary in a container that belongs to one user, who signed in there through the vendor's own flow | The user's subscription | 0% on inference; the box is a container |
-| **A key** | A cloud container; on VibeCloud's key, the vendor's agent SDK | The user's own API key, or VibeCloud's at list price | 0% for the user's key; the flat markup for VibeCloud's |
+| **A key** | A cloud container; on VibeCloud's key, the vendor's agent SDK | The user's own API key, or VibeCloud's where the vendor allows, at list price | 0% for the user's key; the flat markup for VibeCloud's |
+| **The vendor's cloud** | The vendor's own hosted agent, reached only by its handoff from my machine | The user's subscription | 0% |
 
 - An account belongs to exactly one person and is never used for another
   member's work.
@@ -402,8 +408,7 @@ vendor permits, recorded in [Vendor terms](#vendor-terms).
   silently.
 - A running thread is never moved mid-turn. The switch applies to the next
   turn, and the thread says which agent is now working and why.
-- **Warm** means a container that is awake, a restored cache and a signed-in
-  harness. VibeCloud never sends a prompt to hold or start a limit window.
+- VibeCloud never sends a prompt to hold or start a limit window.
 
 Stories: [Bring my own subscriptions](../agents/index.md#story-bring-my-own-subscriptions),
 [See my limits](../agents/index.md#story-see-my-limits),
@@ -426,8 +431,9 @@ configuration.
 | Muse | `vibecloud connect muse` |
 
 - Sign-in from a terminal is a device code: a short code, a link, done.
-- From the agent, the user can do everything the browser can: create a
-  project, edit the PRD, run checks, preview, deploy, read usage.
+- From the agent the user can create a project, edit the PRD, run checks,
+  open a preview, request production and read usage; approvals, payments and
+  settings open the browser.
 - Heavy commands the agent runs (`pnpm install`, `pnpm check`, builds, tests,
   dev servers) run in the project's container, as `vibestack-remote` does
   today, so a laptop is never the limit.
@@ -440,9 +446,12 @@ Spec: [handoff](../handoff/). Prototype: `#chat`, `#connect`.
 
 - A thread has exactly one driver at a time: a harness on a paired machine,
   or a harness in the cloud.
-- Handing off moves the work: the branch, the uncommitted changes and a note
+- When the machine driving a thread goes quiet, the thread offers Continue in
+  the cloud wherever a handoff is allowed.
+- Handing off, either way, moves the work: the branch, the uncommitted changes and a note
   of what was being done. It never moves a login or a vendor session.
-- Where a vendor has its own handoff to its own cloud, VibeCloud starts that.
+- Where a vendor has its own handoff to its own cloud, VibeCloud starts that;
+  its branch and history come back to the thread.
 - The thread's history is one history, whoever drove it.
 
 Stories: [Start on my machine, continue in the browser](../handoff/index.md#story-start-on-my-machine-continue-in-the-browser).
@@ -455,11 +464,12 @@ Spec: [approvals](../approvals/). Prototype: `#prefs`, the phone view in `#chat`
   replies. A channel is paired once from a signed-in session.
 - From any channel the user can read status, answer a question, start a
   thread and stop one.
-- What needs approval is the user's setting. By default: production deploys,
-  store submissions and desktop releases, deletions, database restores,
-  secret changes, and any spend above $5. An approval for any of these is
-  never given by a text reply: it opens an approval page that asks for a
-  passkey.
+- Production deploys and database restores always need an Owner's or Admin's
+  approval. The user's setting covers the rest: by default store submissions,
+  desktop releases, deletions, secret changes and any spend above $5. What is on
+  the default list, and any spend above $5, is approved only on an approval
+  page with a passkey, never by a text reply; anything else the user adds to
+  the list can be approved by a reply.
 - An approval is for one action. It expires after 24 hours, and once given or
   refused it cannot be used again.
 - During quiet hours only what the user marked urgent is sent; the rest
@@ -479,7 +489,7 @@ Spec: [identity](../identity/). Prototype: `#signin`, `#team`.
 | Role | May |
 |---|---|
 | Owner | Everything, including deleting the organization |
-| Admin | Members, secrets, domains, production approvals |
+| Admin | Everything a Developer may, plus members, secrets, domains, production approvals |
 | Developer | Build, preview, request production |
 | Billing | Usage, cards, invoices, caps |
 | Reviewer | Comment on a shared prototype; no account |
@@ -491,11 +501,13 @@ Spec: [identity](../identity/). Prototype: `#signin`, `#team`.
 - Every approval, deploy, secret change, role change, key redemption and
   staff access is recorded with who, when and from which channel. Owners and
   Admins read and export the record on `#team`; it is kept 12 months.
-- Deleting an organization stops everything it runs, keeps its data for 30
-  days as a deleted project's is, then deletes it and sends a final invoice.
+- Deleting an organization stops everything it runs and keeps its data for 30
+  days, in which an Owner can restore it; then it is deleted and a final
+  invoice is sent.
 
 Stories: [Work as a team](../identity/index.md#story-work-as-a-team),
-[Remove someone completely](../identity/index.md#story-remove-someone-completely).
+[Remove someone completely](../identity/index.md#story-remove-someone-completely),
+[Close the organization](../identity/index.md#story-close-the-organization).
 
 ### Billing
 
@@ -518,17 +530,19 @@ Spec: [billing](../billing/). Prototype: `#usage`, `#pricing`.
   registries, GitHub and the agent vendors. It stops at zero or at day 30.
 - **Fixed fees** that run whether or not anyone uses the app (a custom
   domain; a long-running service; a Postgres database, about $0.50 to $3 a
-  month idle and about $6 lightly used) are listed apart, before they start.
-- **Caps**: per organization and per project, monthly. Alerts at 50%, 80% and
-  100%. At the cap, builds and previews pause: whatever is running finishes
+  month idle and about $6 lightly used) are quoted apart and accepted before
+  they start, then charged once a month while production is up.
+- **Caps**: per organization and per project, monthly, each starting at $50.
+  Alerts at 50%, 80% and 100%. At the cap, or when the wallet is empty, builds
+  and previews pause: whatever is running finishes
   its current step (at most 10 minutes), nothing new starts, and each waiting
   thread shows one action, top up or raise the cap. Production stays up until
   the wallet is empty and for 72 hours after, with a warning each day.
 - **Stopped production** keeps its data, domains and secrets for 30 days and
   charges no fixed fees; a top-up brings it back. After that it is treated as
   a deleted project.
-- A charge is never larger than the usage it is for, and the balance shown is
-  the balance: every line can be traced to a meter reading.
+- A charge is never larger than the usage it is for, and every line traces to
+  a meter reading.
 
 Stories: [Know what everything costs](../billing/index.md#story-know-what-everything-costs),
 [Never be surprised by a bill](../billing/index.md#story-never-be-surprised-by-a-bill),
@@ -557,7 +571,7 @@ Stories: [Redeem a key](../keys/index.md#story-redeem-a-key),
 |---|---|---|---|
 | Container | 10 idle minutes | 7 days asleep | [containers](../containers/) |
 | Project snapshot | never | 14 days unused | none yet |
-| Device or browser session | 10 idle minutes | at once | [builds](../builds/) |
+| Device or browser session | never | 10 idle minutes, or when its run ends | [builds](../builds/) |
 | Session recording | never | 30 days | none yet |
 | Build that was not released | never | 30 days | none yet |
 | Preview | never | 7 days after its last deploy | [hosting](../hosting/) |
@@ -576,10 +590,13 @@ saved in `#containers`. The daily sweep has no story yet.
 Prototype: `#admin`.
 
 Issue and revoke keys; see each organization's revenue against provider cost;
-see what the sweeper found; suspend an organization.
+see what the sweeper found; suspend an organization. Suspending an
+organization stops its containers, and nothing new starts for any member until
+staff reinstate it.
 
-Stories: [Issue and revoke keys](../keys/index.md#story-issue-and-revoke-keys). Revenue against cost, the
-sweeper report and suspension have no story yet.
+Stories: [Issue and revoke keys](../keys/index.md#story-issue-and-revoke-keys),
+[Suspend an organization](../identity/index.md#story-suspend-an-organization).
+Revenue against cost and the sweeper report have no story yet.
 
 ## Architecture
 
@@ -667,18 +684,19 @@ What the pricing page says, in this order. Arithmetic:
 | Log storage | GB-month | $0.10 | $0.12 | 0.35 |
 | App | month | $0.02 | $0.024 | 1 |
 | Custom domain | month | $0.10 | $0.12 | 1 |
-| **A service or Postgres, when the spec asks** | | | | |
+| **A service or Postgres, once its fee is accepted** | | | | |
 | CPU | vCPU-month | $20.00 | $24.00 | |
 | Memory | GB-month | $10.00 | $12.00 | |
 | Disk | GB-month | $0.15 | $0.18 | |
 | Egress | GB | $0.05 | $0.06 | |
 | **Thinking** | | | | |
 | Inference, your subscription or key | | yours | $0 | all of it |
-| Inference, metered on VibeCloud's key | vendor list price | list | list + 20% | |
+| Inference on VibeCloud's key, where the vendor allows | vendor list price | list | list + 20% | |
 
 An empty cell is a meter the average app does not use, or uses for under a
 cent. A check is container time, about a cent. A service or Postgres is
-billed on measured use, not on its size. Each request is taken as 5 ms of
+charged a monthly fee quoted from these rows and accepted before it starts.
+Each request is taken as 5 ms of
 compute, one database call that reads 20 rows and writes 1, a tenth of a file
 write, one file read and 1.5 KB of logs: $2.82 per million at provider price,
 itemized in the [research](./research/cloudflare.md#41-small-app-1m-requests-per-month).
@@ -742,7 +760,7 @@ why store accounts stay the user's.
 
 | Risk | Effect | What we do |
 |---|---|---|
-| boat.dev is a three-person company, EU regions only, with a daily cap on starts and fees of $0.03 to $0.07 per extra start and $1.68 a month per extra saved snapshot | Slow or refused starts; latency from the US; cost above the listed hour | Provider interface from day one; Cloudflare Containers and dedicated hosts as second sources; reuse running boxes; a volume agreement; the snapshot limit in [Cleanup](#cleanup) |
+| boat.dev is a three-person company, EU regions only, with a daily cap on starts and fees of $0.03 to $0.07 per extra start and $1.68 a month per extra saved snapshot | Slow or refused starts; latency from the US; cost above the listed hour | Provider interface from day one; Cloudflare Containers and dedicated hosts as second sources; reuse running boxes; a volume agreement; the snapshot expiry in [Cleanup](#cleanup) |
 | Cloudflare Artifacts is in beta | Repository limits or changes | GitHub mirror always available; repositories are plain Git |
 | Vendor terms move, and several cells above are grey | A feature must be withdrawn | Each way of thinking is a switch per vendor; re-read terms before each release |
 | A swarm on a subscription fills its limits in minutes, and vendors have acted against heavy automated use of consumer plans | "Parallel always" stalls; the user's account is at risk | Cloud swarms default to a key; cross-vendor failover; honest countdowns |
@@ -755,6 +773,7 @@ why store accounts stay the user's.
 | Better Auth on D1 or Durable Objects, and Alchemy v2 deploying into a dispatch namespace, are unproven | Sign-in or deploys need another path | A spike on each before release 1; WorkOS AuthKit and the upload API as fallbacks |
 | Every tenant shares one Cloudflare account: its limits, its API cap of 1,200 requests per 5 minutes, one suspension | An outage for everyone | Queue provisioning calls; ask Cloudflare for platform terms |
 | Proof results in a shared cache could be poisoned | A false pass | Signed manifests; only trusted runs write trusted results |
+| A Durable Object restores in place, not into a copy | The restore-into-a-copy-first promise | Restore a bookmark into a new object by replaying an export, or take the copy step out of the Hosting bullet; decide before release 2 |
 
 Open: the name and address of the product; whether Builder's included usage
 rolls over (assumed not); the length of the refund window and how long an

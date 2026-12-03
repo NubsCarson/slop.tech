@@ -214,6 +214,14 @@ svg { display: block; flex: none; }
 .list > a, .list > button { color: inherit; background: none; border-left: 0; border-right: 0; border-bottom: 0; width: 100%; text-align: left; }
 .list > a:hover, .list > button:hover { background: var(--muted); text-decoration: none; }
 .list > [aria-current="true"] { background: var(--accent); }
+.wait-list > div { flex-wrap: wrap; align-items: flex-start; }
+.wait-list .dot { margin-top: 0.4375rem; }
+.wait-list .row.right { align-self: center; }
+.wait-list .what { flex: 1 1 14rem; }
+.wait-cap { position: relative; display: block; max-width: 16rem; margin-block: 0.25rem; }
+.wait-cap > b { position: absolute; top: -0.1875rem; bottom: -0.1875rem; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--foreground); }
+.deletion { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.deletion > i { flex: 1 1 1.5rem; height: 2px; background: var(--border); }
 
 /* controls */
 .btn {
@@ -258,7 +266,7 @@ kbd { font-size: 0.75rem; padding: 0.0625rem 0.3125rem; border: 1px solid var(--
 .dot.wait { background: var(--warn); }
 .dot.fail { background: var(--destructive); }
 .dot.off { background: none; box-shadow: inset 0 0 0 1.5px var(--input); }
-@keyframes pulse { 50% { opacity: 0.35; } }
+@keyframes pulse { 50% { opacity: 0.65; } }
 @media (prefers-reduced-motion: reduce) { .dot.run { animation: none; } * { transition: none !important; } }
 .avatar { width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--accent); display: inline-flex; align-items: center; justify-content: center; font-size: 0.6875rem; font-weight: 600; flex: none; }
 .avatar.lg { width: 2rem; height: 2rem; font-size: 0.8125rem; }

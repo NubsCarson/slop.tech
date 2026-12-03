@@ -7,8 +7,10 @@
   VC.css(`
 .design-grid { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr) 21rem; align-items: start; }
 @media (max-width: 64rem) { .design-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 40rem) { .design-wide > .design-frame { width: 46rem; } }
 .design-frame { container-type: inline-size; aspect-ratio: 16 / 10; border: 1px solid var(--border); }
 .design-frame .pin { padding: 0; cursor: pointer; z-index: 1; }
+.design-changed { position: absolute; width: 24%; height: 18%; transform: translate(-50%, -50%); border: 2px dashed var(--ok); border-radius: 0.5rem; background: color-mix(in oklch, var(--ok) 10%, transparent); pointer-events: none; }
 .design-frame .pin[aria-current="true"] { outline: 2px solid var(--foreground); outline-offset: 2px; }
 .design-n { position: static; margin: 0; box-shadow: none; flex: none; display: inline-block; }
 .design-thumbs { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
@@ -22,6 +24,7 @@
 .design-mark.off { background: none; box-shadow: inset 0 0 0 1.5px var(--input); }
 .design-mark.lg { width: 2rem; height: 2rem; }
 .design-off { opacity: 0.5; }
+.design-link > code { font-size: 0.75rem; white-space: normal; overflow-wrap: anywhere; }
 
 .design-hm { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--background); font-size: 1.6cqw; line-height: 1.3; }
 .design-hm * { min-width: 0; }
@@ -177,7 +180,11 @@
       <div class="design-hm-bar">${em("receipt", 1.3)}<b>Ledgerline</b><b>Invoices</b><span class="q">Boaters</span><span class="q">Statements</span><span class="q" style="margin-left:auto">Tidewater</span></div>
       <div class="design-hm-body">${head}<div class="design-hm-cols" style="grid-template-columns:${cols}">${invoices}${refunds ? `<div class="design-hm-col">${paid}${back}</div>` : ""}${pdf ? statement : ""}</div></div></div>${overlay}</div>`;
   };
-  VC.mock = (s, version, overlay = "") => (s.design.canvas === "harbor" ? harbor(version, overlay) : s.design.canvas === "ledgerline" ? ledger(version, overlay) : sketch(s, version, overlay));
+  /* Each version marks where it changed what a comment asked for. */
+  VC.mock = (s, version, pinned = "") => {
+    const overlay = `${s.design.comments.filter((c) => c.fixedIn === version).map((c) => `<i class="design-changed" style="left:${c.x}%;top:${c.y}%" title="Changed for comment ${c.n}"></i>`).join("")}${pinned}`;
+    return s.design.canvas === "harbor" ? harbor(version, overlay) : s.design.canvas === "ledgerline" ? ledger(version, overlay) : sketch(s, version, overlay);
+  };
 
   const STATE = { approved: ["ok", "Approved", "check"], changes: ["wait", "Changes wanted", "undo"], open: ["wait", "Comments open", "comment"], none: ["off", "No verdict yet", ""] };
   const COMMENT = { open: ["wait", "Open"], resolved: ["ok", "Resolved"] };
@@ -239,7 +246,7 @@
     const link = `https://${sh.url}`;
     return `<section class="card stack" aria-label="Share">
       <div class="row"><label class="row grow" for="design-share">${ui.icon("link")}<strong>Share link</strong></label><input type="checkbox" class="switch" id="design-share" data-model="design.share.on"${sh.on ? " checked" : ""}></div>
-      <div class="cmd${sh.on ? "" : " design-off"}"><code>${esc(link)}</code><button type="button" class="btn ghost icon sm" data-act="copy" data-text="${esc(link)}" aria-label="Copy link"${sh.on ? "" : " disabled"}>${ui.icon("copy", 14)}</button></div>
+      <div class="cmd design-link${sh.on ? "" : " design-off"}"><code>${esc(sh.url)}</code><button type="button" class="btn ghost icon sm" data-act="copy" data-text="${esc(link)}" aria-label="Copy link"${sh.on ? "" : " disabled"}>${ui.icon("copy", 14)}</button></div>
       <div class="row between wrap"><div class="row small"><span class="quiet">Expires</span>${ui.seg("design.share.expires", [["never", "Never"], ["7", "7 days"], ["30", "30 days"]], { label: "Link expires" })}</div>
         <span class="row tight quiet" title="Views">${ui.icon("eye", 14)}<span class="num">${sh.views}</span><span class="sr">views</span></span></div>
       ${ui.btn("Open as a client", null, { go: "review", icon: "arrow" })}
@@ -261,7 +268,7 @@
         <button type="button" class="design-cover" data-act="design-version" data-n="${x.n}" aria-pressed="${x === v}" aria-label="Version ${x.n}, ${esc(x.note)}, by ${esc(x.by)}"></button></div>`;
       return `<div class="page"><div class="design-grid">
         <div class="stack">
-          ${VC.mock(s, v.n, pins(s, v.n))}
+          <div class="scroll-x design-wide">${VC.mock(s, v.n, pins(s, v.n))}</div>
           <div class="design-thumbs" role="group" aria-label="Versions">${d.versions.map(thumb).join("")}</div>
         </div>
         <div class="stack">
@@ -300,7 +307,7 @@
   VC.on("design-send", (el) => {
     const s = VC.state;
     const c = s.design.comments.find((x) => x.n === Number(el.dataset.n));
-    const t = VC.startThread(s, { title: gist(c.text), branch: `review-${c.n}`, summary: `From ${c.by}'s comment on version ${c.v}.`, comment: c.n,
+    const t = VC.startThread(s, { title: gist(c.text), branch: `review-${c.n}`, diff: [18, 6], comment: c.n,
       messages: [{ from: "me", text: `${c.by} on version ${c.v} of the prototype: "${c.text}"` }, { from: "agent", text: "On it. Changing the prototype and the rule behind it." }] });
     c.state = "sent";
     c.thread = t.id;
@@ -315,17 +322,6 @@
     VC.toast(`Comment ${c.n} resolved`);
   });
 
-  /* The agent's change, its preview and its passed check, handed in for review. */
-  const handIn = (s, t) => {
-    t.diff = [18, 6];
-    t.summary = "Prototype changed. Checks passed.";
-    s.envs.push({ id: `preview-${t.id}`, name: `Preview: comment ${t.comment}`, url: `${t.branch}.${s.here}.preview.vibecloud.example`, state: "ok", version: "rc", deployedMin: 0, by: vendor(s, t).harness, expiresDays: 7 });
-    s.runs.unshift({ id: `r-${Math.max(0, ...s.runs.map((r) => Number(r.id.slice(2)))) + 1}`, title: t.title, thread: t.id, trigger: "push", state: "ok", secs: 171, costCents: 1, cacheHit: 0.95, box: t.container,
-      stages: [["restore", "ok", 3, ""], ["gen", "ok", 2, ""], ["model", "ok", 4, ""], ["simulate", "ok", 24, ""], ["replay", "ok", 6, ""], ["types", "ok", 10, ""], ["proof", "ok", 62, "64 of 64"], ["tests", "ok", 29, ""], ["explore", "ok", 25, ""], ["preview", "ok", 6, `${t.branch}.${s.here}.preview`]] });
-    VC.act("hand-in", { project: s.here, id: t.id });
-    VC.toast(`Ready for review: ${t.title}`);
-  };
-
   const publish = (s, t, fixed) => {
     const d = s.design;
     const prev = d.versions[0];
@@ -338,20 +334,13 @@
     if (s.ui.designVersion === prev.n) s.ui.designVersion = n;
     const folder = s.repo.files.find((f) => f[0] === "prototype/");
     if (folder) folder[1] = `version ${n}`;
-    VC.toast(`Version ${n} published, reviewers told`);
+    (s.messages.root ||= []).push({ from: "agent", text: `Version ${n} of the prototype published, reviewers told.` });
   };
 
-  /* The agent's side of the review loop: a thread started from a comment hands in after a few seconds, and a merged one publishes the next version. */
+  /* A merged thread publishes the next version of the prototype: its first screen, or the fix for the comments sent to it. */
   VC.tick((s) => {
     let changed = false;
     s.threads.forEach((t) => {
-      if (t.comment != null && t.state === "working" && s.activity.some((x) => x.thread === t.id && x.state === "run")) {
-        t.left = (t.left ?? 8) - 1;
-        if (t.left > 0) return;
-        delete t.left;
-        handIn(s, t);
-        changed = true;
-      }
       if (!merged(t)) return;
       if (t.screen && !s.design.versions.length) {
         s.design.versions.unshift({ n: 1, minutesAgo: 0, by: vendor(s, t).harness, note: "First screen", fixes: [] });

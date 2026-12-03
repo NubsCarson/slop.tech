@@ -10,6 +10,15 @@
 .admin-pair { display: grid; grid-template-columns: minmax(6rem, 1fr) auto; gap: 0.375rem 0.75rem; align-items: center; min-width: 12rem; }
 .admin-pair .meter.cost > i { background: var(--input); }
 .admin-swept { display: grid; grid-template-columns: minmax(0, auto) minmax(4rem, 1fr) auto; gap: 0.625rem 0.75rem; align-items: center; }
+@media (max-width: 40rem) {
+  .admin-keys, .admin-orgs { min-width: 0; }
+  .admin-keys thead, .admin-orgs thead { display: none; }
+  .admin-keys tr, .admin-orgs tr { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 0.5rem 0.75rem; padding: 0.75rem 1rem; border-top: 1px solid var(--border); }
+  .admin-keys td, .admin-orgs td, .admin-orgs td.r { display: block; padding: 0; border: 0; text-align: left; }
+  .admin-keys td[data-label]::before, .admin-orgs td[data-label]::before { content: attr(data-label); display: block; font-size: 0.75rem; color: var(--muted-foreground); }
+  .admin-keys .admin-wide, .admin-orgs .admin-wide { grid-column: 1 / -1; }
+  .admin-keys .row.end, .admin-orgs .admin-act { justify-content: flex-start; }
+}
 .admin-sample td, .admin-sample th { padding-inline: 0.5rem; }
 .admin-sample td:first-child, .admin-sample th:first-child { padding-left: 0; }
 .admin-sample td:last-child, .admin-sample th:last-child { padding-right: 0; }
@@ -19,7 +28,7 @@
   Object.assign(VC_SEED.platform, {
     swept: [["Containers put to sleep", 61], ["Sessions ended", 12], ["Previews deleted", 9], ["Cache entries expired", 14]],
     stale: [
-      { id: "boat-7f3a91", what: "Container", via: "boat.dev", hours: 31, cents: 134 },
+      { id: "boat-7f3a91", what: "Container", via: "boat.dev", hours: 31, cents: 112 },
       { id: "mac-pool-4", what: "Mac runner", via: "hosted macOS", hours: 2, cents: 960 },
       { id: "pr-218.kite.preview", what: "Preview", via: "Cloudflare Workers", hours: 212, cents: 0 },
     ],
@@ -33,11 +42,11 @@
   const keysTable = (s) => `<div class="scroll-x"><table class="table admin-keys">
       <thead><tr><th>Key</th><th>Gives</th><th>Uses</th><th>Ends</th><th aria-label="State"></th></tr></thead>
       <tbody>${s.keys.map((k) => `<tr class="${k.state === "revoked" ? "revoked" : ""}">
-        <td><div class="stack tight"><div class="row tight"><code>${esc(k.code)}</code>${ui.btn("", "copy", { kind: "ghost icon sm", icon: "copy", label: `Copy ${k.code}`, data: { text: k.code } })}</div><span class="small quiet">${esc(k.label)}</span></div></td>
-        <td>${gives(k)}</td>
-        <td><div class="row">${ui.meter(k.uses, k.limit, k.uses >= k.limit ? "warn" : "", `${k.label} uses`)}<span class="num small">${k.uses} / ${k.limit}</span></div></td>
-        <td class="num small">${esc(ends(k.expires))}</td>
-        <td><div class="row end">${ui.dot(k.state === "active" ? "ok" : "fail", k.state)}${k.state === "active" ? ui.btn("Revoke", "open-dialog", { size: "sm", kind: "danger", data: { name: "revoke-key", arg: k.code } }) : `<span class="small">Revoked</span>`}</div></td></tr>`).join("")}</tbody>
+        <td class="admin-wide"><div class="stack tight"><div class="row tight"><code>${esc(k.code)}</code>${ui.btn("", "copy", { kind: "ghost icon sm", icon: "copy", label: `Copy ${k.code}`, data: { text: k.code } })}</div><span class="small quiet">${esc(k.label)}</span></div></td>
+        <td data-label="Gives">${gives(k)}</td>
+        <td data-label="Uses"><div class="row">${ui.meter(k.uses, k.limit, k.uses >= k.limit ? "warn" : "", `${k.label} uses`)}<span class="num small">${k.uses} / ${k.limit}</span></div></td>
+        <td class="num small" data-label="Ends">${esc(ends(k.expires))}</td>
+        <td class="admin-wide"><div class="row end">${ui.dot(k.state === "active" ? "ok" : "fail", k.state)}${k.state === "active" ? ui.btn("Revoke", "open-dialog", { size: "sm", kind: "danger", data: { name: "revoke-key", arg: k.code } }) : `<span class="small">Revoked</span>`}</div></td></tr>`).join("")}</tbody>
     </table></div>`;
 
   const sample = (k) => {
@@ -96,6 +105,9 @@
     return { revenue: VC.applyKey(key, { plan: b.planCents * t.builders, provider: t.costCents, markup: Math.round(t.costCents * b.markup), included: b.planIncludedCents * t.builders }).total, cost: t.costCents };
   };
 
+  /* An organization's awake containers: this one's from its projects' records, any other's as reported; none while suspended. */
+  const awake = (s, t) => (t.suspended ? 0 : t.name === s.org.name ? s.projects.reduce((n, p) => n + VC.records(p.id).containers.filter((c) => c.state !== "hibernated").length, 0) : t.containers);
+
   const stat = (n, icon, label) => `<div class="card stack tight">${ui.icon(icon)}<span class="huge">${n.toLocaleString("en-US")}</span><span class="small quiet">${label}</span></div>`;
 
   const orgs = (s) => {
@@ -112,12 +124,12 @@
       <section class="card flush" aria-label="Organizations"><div class="scroll-x"><table class="table admin-orgs">
       <thead><tr><th>Organization</th><th class="r">Builders</th><th><span class="row"><span class="row tight"><i class="swatch s1"></i>Revenue</span><span class="row tight"><i class="swatch s5"></i>Provider cost</span></span></th><th class="r">Margin</th><th class="r">Containers</th><th></th></tr></thead>
       <tbody>${s.tenants.map((t) => `<tr>
-        <td><div class="stack tight"><span class="row">${t.suspended ? ui.dot("fail", "suspended") : t.flag ? ui.dot("wait", t.flag) : ui.dot("ok", "healthy")}<strong>${esc(t.name)}</strong></span><span class="small quiet">${esc(t.suspended ? "Suspended" : t.flag || t.plan)}</span></div></td>
-        <td class="r num">${t.builders}</td>
-        <td>${pair(months.get(t).revenue, months.get(t).cost, peak)}</td>
-        <td class="r">${margin(months.get(t).revenue, months.get(t).cost)}</td>
-        <td class="r num">${t.containers}</td>
-        <td class="r">${t.suspended ? ui.btn("Restore", "restore-org", { size: "sm", data: { name: t.name } }) : ui.btn("Suspend", "open-dialog", { size: "sm", kind: "danger", data: { name: "suspend-org", arg: t.name } })}</td></tr>`).join("")}</tbody>
+        <td class="admin-wide"><div class="stack tight"><span class="row">${t.suspended ? ui.dot("fail", "suspended") : t.flag ? ui.dot("wait", t.flag) : ui.dot("ok", "healthy")}<strong>${esc(t.name)}</strong></span><span class="small quiet">${esc(t.suspended ? "Suspended" : t.flag || t.plan)}</span></div></td>
+        <td class="r num" data-label="Builders">${t.builders}</td>
+        <td class="admin-wide">${pair(months.get(t).revenue, months.get(t).cost, peak)}</td>
+        <td class="r" data-label="Margin">${margin(months.get(t).revenue, months.get(t).cost)}</td>
+        <td class="r num" data-label="Containers">${awake(s, t)}</td>
+        <td class="r admin-wide admin-act">${t.suspended ? ui.btn("Restore", "restore-org", { size: "sm", data: { name: t.name } }) : ui.btn("Suspend", "open-dialog", { size: "sm", kind: "danger", data: { name: "suspend-org", arg: t.name } })}</td></tr>`).join("")}</tbody>
     </table></div></section>`;
   };
 
@@ -184,7 +196,7 @@
       const tile = (n, icon, label) => `<div class="well stack tight" style="align-items:center;flex:1">${ui.icon(icon)}<span class="big">${n}</span><span class="small quiet">${label}</span></div>`;
       return `<div class="stack">
         <div class="row">${ui.dot(t.flag ? "wait" : "ok", t.flag || "healthy")}<strong class="grow clip">${esc(t.name)}</strong><span class="small quiet">${esc(t.flag || t.plan)}</span></div>
-        <div class="row" role="group" aria-label="Stops at once">${tile(t.containers, "box", "containers stop")}${tile(t.builders, "team", "builders locked out")}</div>
+        <div class="row" role="group" aria-label="Stops at once">${tile(awake(s, t), "box", "containers stop")}${tile(t.builders, "team", "builders locked out")}</div>
         <div class="row end">${ui.btn("Cancel", "close-dialog")}${ui.btn("Suspend", "suspend-org", { kind: "danger", icon: "pause", data: { name: t.name } })}</div>
       </div>`;
     },
@@ -192,16 +204,14 @@
   VC.on("suspend-org", (el) => {
     const s = VC.state;
     const t = s.tenants.find((x) => x.name === el.dataset.name);
-    s.platform.activeContainers -= t.containers;
-    t.suspended = { containers: t.containers };
-    t.containers = 0;
+    t.suspended = { containers: awake(s, t) };
+    s.platform.activeContainers -= t.suspended.containers;
     s.ui.dialog = null;
     VC.toast(`Suspended ${t.name}. ${t.suspended.containers} containers stopped`);
   });
   VC.on("restore-org", (el) => {
     const t = VC.state.tenants.find((x) => x.name === el.dataset.name);
-    t.containers = t.suspended.containers;
-    VC.state.platform.activeContainers += t.containers;
+    VC.state.platform.activeContainers += t.suspended.containers;
     t.suspended = null;
     VC.toast(`Restored ${t.name}`);
   });

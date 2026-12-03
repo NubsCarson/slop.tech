@@ -6,20 +6,19 @@
 .team-grid th:first-child, .team-grid td:first-child { text-align: left; padding-left: 1rem; }
 .team-grid td svg { margin-inline: auto; }
 .team-grid .team-mine { background: var(--accent); }
+.team-short { display: none; }
+@media (max-width: 40rem) {
+  .team-grid th, .team-grid td { padding-inline: 0.375rem; }
+  .team-grid th:first-child, .team-grid td:first-child { padding-left: 0.75rem; }
+  .team-long { display: none; }
+  .team-short { display: inline; }
+}
 .team-ends { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
 .team-record > div { flex-wrap: wrap; }
 .team-record .what { flex: 1 1 14rem; min-width: 0; }
-.team-keep { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-.team-keep > i { flex: 1 1 1.5rem; height: 2px; background: var(--border); }
 `);
 
   Object.assign(VC_SEED.ui, { invite: { email: "", role: "Developer" }, auditKind: "all", auditShown: 6 });
-  VC_SEED.memberEnds = {
-    "mara@tidewater.example": { sessions: 3, containers: 5, boxes: 1 },
-    "jonas@tidewater.example": { sessions: 2, containers: 1, boxes: 1 },
-    "priya@tidewater.example": { sessions: 1, containers: 0, boxes: 0 },
-    "ana@tidewater.example": { sessions: 1, containers: 0, boxes: 0 },
-  };
   VC_SEED.permissions = [
     ["Comment on prototypes", ["Owner", "Admin", "Developer", "Billing", "Reviewer"]],
     ["Build and preview", ["Owner", "Admin", "Developer"]],
@@ -49,14 +48,20 @@
   const lastOwner = (s, m) => m.role === "Owner" && !m.pending && s.team.filter((x) => x.role === "Owner" && !x.pending).length === 1;
   const countSeats = (s) => { s.org.seats = s.team.filter((m) => !m.pending && BUILDERS.includes(m.role)).length; };
   const needsOwner = (s) => `${s.org.name} needs an owner. Make someone else an owner first.`;
-  const ends = (s, m) => s.memberEnds[m.email] || { sessions: 0, containers: 0, boxes: 0 };
+  /* What removing a member ends: their signed-in sessions, the awake containers of threads on their own agent logins, and their cloud boxes. */
+  const ends = (s, m) => {
+    const theirs = (id) => VC.account(id).owner === m.email;
+    const containers = s.projects.flatMap((p) => {
+      const r = VC.records(p.id);
+      return r.containers.filter((c) => c.state !== "hibernated" && r.threads.some((t) => t.id === c.thread && theirs(t.account)));
+    }).length;
+    return { sessions: m.email === s.me.email ? s.prefs.sessions.length : 0, containers, boxes: s.accounts.filter((a) => a.where === "box" && a.owner === m.email).length };
+  };
   const isOwner = (s) => (member(s, s.me.email) || {}).role === "Owner";
-  const purgeDay = (s) => new Date(2026, 11, s.billing.day + 30).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
   /* Deleting the organization: everything stops today, the data waits 30 days as a deleted project's does, then goes, with the final invoice. */
   const back = (s) => (s.billing.trial ? 0 : Math.max(0, VC.wallet(s).balance));
   const card = (s) => (s.billing.card || "card").toLowerCase();
-  const keep = (s) => `<div class="team-keep small" role="img" aria-label="Everything stops today. The organization can be restored for 30 days, then it is deleted on ${purgeDay(s)}, the final invoice of ${ui.usd(VC.bill(s).total)} is sent${back(s) ? ` and the wallet's ${ui.usd(back(s))} goes back to ${card(s)}` : ""}">
-      ${ui.dot("fail", "stops")}<span>Stops today</span><i></i><span class="quiet">30 days to restore</span><i></i><span class="row tight nowrap">${purgeDay(s)}${ui.icon("receipt", 14)}${ui.money(VC.bill(s).total)}</span>${back(s) ? `<span class="row tight nowrap">${ui.icon("undo", 14)}${ui.money(back(s))}<span class="quiet">back to ${esc(card(s))}</span></span>` : ""}</div>`;
+  const clients = (s) => s.projects.flatMap((p) => VC.records(p.id).design.reviewers.map((r) => ({ r, p })));
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : word.endsWith("x") ? "es" : "s"}`;
 
   const memberRow = (s, m) => `<div class="row wrap">
@@ -69,9 +74,9 @@
 
   const grid = (s) => {
     const mine = (member(s, s.me.email) || {}).role;
-    const count = (role) => (role === "Reviewer" ? s.reviewers.filter((r) => !r.off).length : s.team.filter((m) => m.role === role).length);
+    const count = (role) => (role === "Reviewer" ? clients(s).filter(({ r }) => !r.off).length : s.team.filter((m) => m.role === role).length);
     return `<div class="scroll-x"><table class="table team-grid">
-      <thead><tr><th aria-label="May"></th>${s.roles.map(([role, what]) => `<th class="${role === mine ? "team-mine" : ""}" title="${esc(what)}"><strong>${role}</strong> <span class="num">${count(role)}</span></th>`).join("")}</tr></thead>
+      <thead><tr><th aria-label="May"></th>${s.roles.map(([role, what]) => `<th class="${role === mine ? "team-mine" : ""}" title="${role}: ${esc(what)}" aria-label="${role}, ${count(role)}"><strong><span class="team-long">${role}</span><span class="team-short">${role[0]}</span></strong> <span class="num">${count(role)}</span></th>`).join("")}</tr></thead>
       <tbody>${s.permissions.map(([what, roles]) => `<tr><td>${esc(what)}</td>${s.roles.map(([role]) => `<td class="${role === mine ? "team-mine" : ""}" aria-label="${roles.includes(role) ? "yes" : "no"}">${roles.includes(role) ? ui.icon("check") : ""}</td>`).join("")}</tr>`).join("")}</tbody>
     </table></div>`;
   };
@@ -88,20 +93,17 @@
     ${all.length > shown.length ? `<div class="row between"><span class="small quiet num">${shown.length} of ${all.length}</span>${ui.btn("Older", "team-older", { size: "sm", icon: "down" })}</div>` : ""}</div>`;
   };
 
-  const reviewers = (s) => `<div class="list"><div class="small quiet">Client reviewers</div>${s.reviewers.map((r, i) => {
-    const p = s.projects.find((x) => x.name === r.project);
-    return `<div class="row wrap">${ui.avatar(r.name, "lg")}
+  const reviewers = (s) => `<div class="list"><div class="small quiet">Client reviewers</div>${clients(s).map(({ r, p }) => `<div class="row wrap">${ui.avatar(r.name, "lg")}
       <div class="stack tight team-who"><strong class="clip">${esc(r.name)}</strong><span class="small quiet clip">${esc(r.org)}</span></div>
-      ${p ? `<button type="button" class="btn ghost sm" data-act="open-project" data-id="${p.id}">${ui.icon("eye", 14)}<span>${esc(r.project)}</span></button>` : `<span class="small">${esc(r.project)}</span>`}
-      <span class="num small quiet">${ui.ago(r.lastMin)}</span>
-      <input type="checkbox" class="switch" data-act="toggle-reviewer" data-i="${i}" aria-label="${esc(r.name)} can open ${esc(r.project)}"${r.off ? "" : " checked"}>
-    </div>`;
-  }).join("")}</div>`;
+      <span class="row"><button type="button" class="btn ghost sm" data-act="open-project" data-id="${p.id}">${ui.icon("eye", 14)}<span>${esc(p.name)}</span></button>
+        <span class="num small quiet">${ui.ago(r.lastSeenMin)}</span>
+        <input type="checkbox" class="switch" data-act="toggle-reviewer" data-project="${p.id}" data-name="${esc(r.name)}" aria-label="${esc(r.name)} can open ${esc(p.name)}"${r.off ? "" : " checked"}></span>
+    </div>`).join("")}</div>`;
 
   VC.screen("team", {
     shell: "app", title: "Team",
     render: (s) => {
-      const open = s.reviewers.filter((r) => !r.off).length;
+      const open = clients(s).filter(({ r }) => !r.off).length;
       return `<div class="page">
         <div class="row between wrap">
           <div class="row loose wrap">
@@ -115,7 +117,7 @@
         <section class="card flush" aria-label="What each role may do">${grid(s)}</section>
         <section class="card flush" aria-label="Client reviewers">${reviewers(s)}</section>
         ${RECORDERS.includes((member(s, s.me.email) || {}).role) ? `<section class="card flush" aria-label="Record">${audit(s)}</section>` : ""}
-        ${isOwner(s) ? `<section class="card row wrap" aria-label="Delete the organization"><div class="grow">${keep(s)}</div>${ui.btn("Delete organization", "open-delete-org", { kind: "danger", size: "sm", icon: "trash" })}</section>` : ""}
+        ${isOwner(s) ? `<section class="row end" aria-label="Delete the organization">${ui.btn("Delete organization", "open-delete-org", { kind: "danger", size: "sm", icon: "trash" })}</section>` : ""}
       </div>`;
     },
   });
@@ -153,7 +155,7 @@
       const tile = (n, icon, label) => `<div class="well stack tight" style="align-items:center">${ui.icon(icon)}<span class="big">${n}</span><span class="small quiet">${label}</span></div>`;
       return `<div class="stack">
         <div class="row">${ui.avatar(m.name, "lg")}<div class="stack tight grow"><strong class="clip">${esc(m.name)}</strong><span class="small quiet clip">${esc(m.email)}</span></div><span class="small">${esc(m.role)}</span></div>
-        <div class="team-ends" role="group" aria-label="Ends at once">${tile(e.sessions, "desktop", e.sessions === 1 ? "session" : "sessions")}${tile(e.containers, "box", e.containers === 1 ? "container" : "containers")}${tile(e.boxes, "cloud", e.boxes === 1 ? "cloud box" : "cloud boxes")}</div>
+        ${e.sessions + e.containers + e.boxes ? `<div class="team-ends" role="group" aria-label="Ends at once">${tile(e.sessions, "desktop", e.sessions === 1 ? "session" : "sessions")}${tile(e.containers, "box", e.containers === 1 ? "container" : "containers")}${tile(e.boxes, "cloud", e.boxes === 1 ? "cloud box" : "cloud boxes")}</div>` : ""}
         <div class="row between wrap"><span class="num small quiet">${BUILDERS.includes(m.role) ? `−${ui.usd(seatCents(s))} a month` : ""}</span>
           <div class="row">${ui.btn("Cancel", "close-dialog")}${ui.confirm("Remove", "remove-member", { key: "deletes", icon: "trash", data: { email: m.email }, what: `Remove ${m.name}` })}</div></div>
       </div>`;
@@ -168,7 +170,8 @@
     countSeats(s);
     note(s, "trash", `Removed ${m.name}`);
     s.ui.dialog = null;
-    VC.toast(`Removed ${m.name}. Ended ${plural(e.sessions, "session")}, ${plural(e.containers, "container")}, ${plural(e.boxes, "cloud box")}`);
+    const ended = [[e.sessions, "session"], [e.containers, "container"], [e.boxes, "cloud box"]].filter(([n]) => n).map(([n, word]) => plural(n, word));
+    VC.toast(`Removed ${m.name}${ended.length ? `. Ended ${ended.join(", ")}` : ""}`);
   });
 
   VC.on("open-invite", () => { VC.state.ui.invite = { email: "", role: "Developer" }; VC.state.ui.dialog = "invite"; });
@@ -195,12 +198,10 @@
   VC.dialog("delete-org", {
     get title() { return `Delete ${VC.state.org.name}?`; },
     render: (s) => {
-      const awake = s.containers.filter((c) => c.state === "busy" || c.state === "ready").length;
+      const awake = s.projects.flatMap((p) => VC.records(p.id).containers).filter((c) => c.state === "busy" || c.state === "ready").length;
       const live = s.projects.filter((p) => p.spine.ship[0] === "ok").length;
-      const tile = (n, icon, label) => `<div class="well stack tight" style="align-items:center">${ui.icon(icon)}<span class="big">${n}</span><span class="small quiet">${label}</span></div>`;
-      return `<form class="stack" data-submit="delete-org">
-        <div class="team-ends" role="group" aria-label="Stops at once">${tile(s.projects.length, "branch", "projects stop")}${tile(awake, "box", "containers stop")}${tile(live, "globe", "apps go offline")}</div>
-        ${keep(s)}
+      return `<form class="stack loose" data-submit="delete-org">
+        ${ui.deletion({ stops: [[s.projects.length, "projects stop"], [awake, "containers stop"], [live, "apps go offline"]], purge: ui.purgeDay(s), then: [["receipt", VC.bill(s).total, "final invoice"], ...(back(s) ? [["undo", back(s), `back to ${card(s)}`]] : [])] })}
         <label class="field"><span>Type ${esc(s.org.name)}</span><input class="input" id="team-delete-org" data-model="ui.orgDraft" value="${esc(s.ui.orgDraft)}" autocomplete="off" spellcheck="false"></label>
         <div class="row end">${ui.btn("Cancel", "close-dialog")}<button type="submit" class="btn danger">${ui.icon("key")}<span>Delete with passkey</span></button></div>
       </form>`;
@@ -219,7 +220,7 @@
     s.audit.unshift({ icon: "trash", what: `Deleted ${s.org.name}`, by: s.me.name, channel: "web", minutesAgo: 0 });
     s.ui.dialog = null;
     s.me.signedIn = false;
-    VC.toast(`${s.org.name} deleted. Restore it within 30 days; the final invoice of ${ui.usd(invoice)}${refund ? ` and ${ui.usd(refund)} back to ${card(s)} follow` : " follows"} on ${purgeDay(s)}`);
+    VC.toast(`${s.org.name} deleted. Restore it within 30 days; the final invoice of ${ui.usd(invoice)}${refund ? ` and ${ui.usd(refund)} back to ${card(s)} follow` : " follows"} on ${ui.purgeDay(s)}`);
     VC.go("signin");
   });
 
@@ -232,8 +233,9 @@
   VC.on("team-older", () => { VC.state.ui.auditShown += PAGE; });
 
   VC.on("toggle-reviewer", (el) => {
-    const r = VC.state.reviewers[Number(el.dataset.i)];
+    const p = VC.state.projects.find((x) => x.id === el.dataset.project);
+    const r = VC.records(p.id).design.reviewers.find((x) => x.name === el.dataset.name);
     r.off = !r.off;
-    VC.toast(r.off ? `${r.name} can no longer open ${r.project}` : `${r.name} can open ${r.project} again`);
+    VC.toast(r.off ? `${r.name} can no longer open ${p.name}` : `${r.name} can open ${p.name} again`);
   });
 })();

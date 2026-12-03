@@ -89,25 +89,30 @@ const JOURNEYS = [
     at("connect the agent"); await press("Enter the code"); await see("connected from"); await press("Continue");
     at("the prompt is kept"); if ((await visible("#start-prompt").inputValue()) !== "A kayak rental with deposits and a waiver") throw new Error("the prompt was lost");
     at("create the project"); await press("Create"); await route("chat"); await see("PRD and first spec", "First screen", "0 / 2");
-    at("the plan becomes threads with a preview"); await wait(45); await tap('[data-act="open-thread"][data-id="t11"]'); await see("All checks passed"); await press("Preview"); await route("ship"); await see("preview.vibecloud.example");
+    at("the plan becomes threads with a preview"); await wait(50); await see("PRD and first spec is ready for review"); await tap('[data-act="open-thread"][data-id="t11"]'); await see("All checks passed"); await press("Preview"); await route("ship"); await see("preview.vibecloud.example");
+    at("merging both reports the goal done"); await nav("chat"); if (await visible('[aria-label="All threads"]').count()) await press("All threads"); await tap('[data-act="open-thread"][data-id="root"]'); await press("Merge"); await press("Merge"); await see("Goal done.", "Checks running", "2 / 2");
+    at("main is checked and goes to the preview"); await wait(50); await see("All checks passed"); await press("Preview"); await route("ship"); await see("v2-rc");
     at("its PRD holds the prompt"); await nav("prd"); await see("What this is", "A kayak rental with deposits and a waiver");
     at("its first spec has a story"); await nav("specs"); await see("Open the app");
     at("the trial is on the meter"); await nav("usage"); await see("Trial left", "$5.00", "30", "Add a card"); if (await visible('[aria-label="VibeCloud staff"]').count()) throw new Error("a new person sees the staff console");
   }],
-  ["Start local, continue in the cloud", "chat", async ({ at, press, toast, see, tap, fill, nav, reach, visible }) => {
+  ["Start local, continue in the cloud", "chat", async ({ at, press, toast, see, tap, fill, nav, reach, visible, dialog }) => {
     at("close the laptop mid-task"); await nav("agents"); await press("Computers"); await press("Sleep MacBook Pro"); await toast("MacBook Pro is asleep");
     at("the thread shows its driver asleep"); await reach('[data-act="open-project"][data-id="harbor"]'); await tap('[data-act="open-thread"][data-id="t1"]'); await see("Claude Code on MacBook Pro", "asleep");
     if (!(await visible('.chat-head .btn.primary[data-act="handoff"]').count())) throw new Error("Continue in the cloud is not the thread's main action");
     at("continue in the cloud"); await press("Continue in the cloud"); await toast("Continuing on Mara, work seat"); await see("login stays", "Cloud box");
     at("resume from the browser"); await fill("#chat-input", "Keep the dates when a stay moves"); await press("Send"); await see("Keep the dates when a stay moves", "On it.");
+    at("resume from the phone"); await press("On your phone"); await fill("#phone-input", "Show the berth length too"); await press("Send", dialog()); await see("Show the berth length too");
+    if (!(await visible('.chat-head h2:text-is("Drag a stay to another berth")').count())) throw new Error("the phone message left the thread");
   }],
-  ["Client review", "design", async ({ at, press, toast, see, route, tap, fill, wait, nav }) => {
+  ["Client review", "design", async ({ at, press, toast, see, route, tap, fill, wait, nav, open, visible }) => {
     at("share the prototype"); await press("Open as a client"); await route("review");
     at("the client types a name"); await fill("#review-name", "Ines Ortega"); await fill("#review-email", "ines@portofastoria.example"); await press("Continue"); await toast("New versions will be sent to ines@portofastoria.example");
     at("the client pins a comment"); await tap(".review-drop"); await fill("#review-new", "Show the tide time beside each arrival"); await press("Post"); await toast("Comment 4 posted");
-    at("the builder sends it to an agent"); await nav("design"); await press("Send to an agent"); await toast("Sent to");
-    at("the agent's fix is merged"); await wait(10); await press("Merge"); await wait(2); await see("v5");
-    at("the client sees what changed and approves"); await press("Open as a client"); await see("Fixed in v5"); await press("Approve"); await toast("Approved version 5");
+    at("the builder is told on the phone"); await open("chat"); await press("On your phone"); await see("Ines Ortega commented on version 4"); await tap('.dialog [data-act="open-pin"]'); await route("design");
+    at("the builder sends it to an agent"); await press("Send to an agent"); await toast("Sent to");
+    at("the agent's fix is merged"); await wait(50); await press("Merge"); await wait(2); await see("v5");
+    at("the client sees what changed and approves"); await press("Open as a client"); await see("Fixed in v5"); if (!(await visible(".design-changed").count())) throw new Error("v5 does not mark what changed"); await press("Approve"); await toast("Approved version 5");
   }],
   ["A limit hits", "agents", async ({ at, press, toast, see, dialog, reach, fill }) => {
     at("open the order"); await press("When a limit hits");
@@ -117,21 +122,24 @@ const JOURNEYS = [
     at("skip it for the API key under a cap"); await press("Skip it", dialog()); await toast("Studio API key");
     at("the next thread opens on the key"); await reach('[data-act="open-project"][data-id="harbor"]'); await fill("#chat-input", "Add a waitlist"); await press("Send"); await see("because Mara, Max is full");
   }],
-  ["Ship to the stores", "ship", async ({ at, press, toast, see, route, wait, nav, dialog, tap }) => {
+  ["Ship to the stores", "ship", async ({ at, press, toast, see, route, wait, nav, dialog, tap, reach, fill }) => {
     at("add macOS"); await press("Apps"); await tap('[data-path="ui.shipTarget"][data-value="macos"]'); await see("Not set up", "0 of 1");
     at("follow the checklist"); await press("Create certificate"); await toast("Developer ID certificate created and encrypted"); await see("1 of 1");
     at("build it"); await press("Build"); await toast("Build 1 started"); await wait(12); await see("Build 1 notarized");
     at("test on a desktop"); await press("Test on desktop"); await route("runs"); await see("macOS desktop");
     at("approve the release"); await nav("ship"); await press("Release"); await press("Approve with passkey", dialog()); await toast("macOS build 1 is the public download"); await see("HarborBooking-1.dmg");
-    at("open iOS"); await tap('[data-path="ui.shipTarget"][data-value="ios"]'); await see("iOS", "4 of 4");
-    at("build for TestFlight"); await press("Build"); await toast("Build 15 started"); await wait(12); await see("Build 15 in TestFlight");
-    at("test in a simulator"); await press("Test in simulator"); await route("runs"); await see("iPhone 17");
-    at("approve the submission"); await nav("ship"); await press("Submit for review"); await press("Approve with passkey", dialog()); await toast("Build 15 submitted for App Store review");
+    at("start a new project"); await reach('[data-act="new-project"]'); await fill("#np-prompt", "A booking page for my yoga studio with class passes"); await fill("#np-name", "Yoga Studio"); await press("Create", dialog()); await route("chat");
+    at("add iOS"); await nav("ship"); await press("Apps"); await tap('[data-path="ui.shipTarget"][data-value="ios"]'); await see("Not set up", "0 of 4");
+    at("follow the Apple checklist"); for (const verb of ["Join", "Upload key", "Create record", "Answer"]) await press(verb); await toast("Privacy answers sent"); await see("4 of 4");
+    at("build for TestFlight"); await press("Build"); await toast("Build 1 started"); await wait(12); await see("Build 1 in TestFlight");
+    at("test the build in a simulator"); await press("Test in simulator"); await route("runs"); await see("Build 1 on iPhone 17");
+    at("approve the submission"); await nav("ship"); await press("Submit for review"); await press("Approve with passkey", dialog()); await toast("Build 1 submitted for App Store review");
+    at("Ledgerline's browser session opens"); await reach('[data-act="open-project"][data-id="ledgerline"]'); await nav("runs"); await press("Devices"); await tap('[data-act="runs-device"][data-id="browser"]'); await see("Chromium", "Check each line");
   }],
   ["Out and about", "chat", async ({ at, press, toast, see, tap, dialog, route }) => {
     at("open the push"); await press("On your phone"); await tap('.dialog [data-act="approve"][data-id="i2"]'); await see("Confirm it's you");
     at("approve with Face ID"); await press("Approve with passkey", dialog()); await toast("Deployed v42 to production");
-    at("reply to a question"); await press("On your phone"); await tap('.dialog [data-act="inbox-answer"][data-id="i1"]'); await route("chat"); await press("Full refund up to 48 hours"); await see("Thanks. Writing the rule");
+    at("reply to a question in Telegram"); await press("On your phone"); await see("Telegram"); await press("Full refund up to 48 hours", dialog()); await toast("Sent to Deposit and refund rules"); if (await dialog().getByText("Prorate by days of notice").count()) throw new Error("the question still waits");
   }],
   ["The bill", "usage", async ({ at, press, toast, see, tap, reach, nav, visible, dialog, wait }) => {
     at("see each provider line and the markup"); await see("Containers", "Mac runners", "Provider", "Markup");
@@ -148,20 +156,20 @@ const JOURNEYS = [
   }],
   ["A deal key", "usage", async ({ at, press, toast, see, fill, visible }) => {
     at("paste a deal key"); await fill("#usage-key", "VC-LAUNCH-50"); await press("Redeem"); await toast("50% off the plan fee and the markup");
-    at("the plan fee and markup change"); const rate = await visible(".usage-rate").innerText(); if (!/20%\s*10%/.test(rate)) throw new Error(`markup reads "${rate}"`); await see("January plan");
+    at("next month's plan fee and markup change"); const deal = await visible(".usage-deal").innerText(); if (!/^January: plan \$15\.00\s*\$7\.50 a builder, markup 20%\s*10%$/.test(deal.trim())) throw new Error(`the key reads "${deal}"`);
   }],
   ["Leaving", "repo", async ({ at, press, toast, see, route, wait, dialog }) => {
     at("open what is yours"); await press("Yours");
     at("mirror to GitHub"); await press("Install the GitHub App"); await toast("Mirroring to github.com/tidewater/harbor-booking");
-    at("export"); await press("Export"); await see("pnpm cli deploy"); await wait(6); await toast("Export ready");
+    at("export"); await press("Export"); await see("pnpm cli deploy"); await wait(6); await toast("Export ready"); await see("harbor-booking-export.tar.gz"); await press("Download"); await toast("Downloading harbor-booking-export.tar.gz");
     at("delete the project"); await press("Delete project"); await press("Approve with passkey", dialog()); await toast("Harbor Booking deleted. Restore it within 30 days"); await route("projects"); await see("Harbor Booking");
   }],
   ["Change the requirements", "prd", async ({ at, press, toast, see, tap, fill, visible, wait, nav }) => {
     at("edit a PRD section"); await tap('[data-act="prd-edit"]'); await fill("#prd-body", "A stay has an arrival and a departure date. No two stays may occupy the same berth on the same night. Checkout day is free for the next arrival. The harbormaster can move a stay to another berth that fits, and extend it by a night when the berth is free."); await press("Save"); await toast("ahead of its spec");
     at("its link shows PRD ahead"); if (!(await visible('[aria-label="PRD ahead of the spec"]').count())) throw new Error("the link does not show PRD ahead");
     at("send it to an agent"); await press("Update the spec"); await toast("Thread started");
-    at("the story and rule are updated"); await wait(10); await press("Merge"); await toast("Merged"); if (!(await visible('#prd-picked [aria-label="In step"]').count())) throw new Error("the link is not back in step");
-    at("the rule is proved"); await nav("specs"); await wait(240); await see("Booking"); const checking = await visible('[aria-label="being checked"]').count(); if (checking) throw new Error("a rule is still being checked");
+    at("the story and rule are updated"); await wait(50); await press("Merge"); await toast("Merged"); if (!(await visible('#prd-picked [aria-label="In step"]').count())) throw new Error("the link is not back in step");
+    at("the rule is proved"); await nav("specs"); await see("extend it by a night when the berth is free"); if (!(await visible('.specs-rule button:has-text("extend it by a night") [aria-label="proved"]').count())) throw new Error("the new rule is not proved");
   }],
   ["Ship and take it back", "chat", async ({ at, press, toast, see, tap, route, dialog, fill }) => {
     at("open the thread's preview"); await tap('[data-act="open-thread"][data-id="t4"]'); await press("Preview"); await route("ship"); await see("daily-report.harbor.preview.vibecloud.example");

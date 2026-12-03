@@ -13,7 +13,7 @@
 .prd-inline .prd-panel { border: 0; padding: 0; background: none; }
 .prd-side { position: sticky; top: 0; }
 .dot.behind { background: none; box-shadow: inset 0 0 0 1.5px var(--warn); }
-.prd-map { display: grid; grid-template-columns: minmax(0, 1fr) 4.5rem minmax(0, 1fr); }
+.prd-map { display: grid; grid-template-columns: minmax(0, 1fr) 3rem minmax(0, 1fr); }
 .prd-map svg { width: 100%; }
 .prd-map button { display: flex; align-items: center; gap: 0.375rem; width: 100%; height: 1.75rem; min-width: 0; padding: 0 0.375rem; border: 0; border-radius: 4px; background: none; font-size: 0.8125rem; text-align: left; }
 .prd-map button:hover { background: var(--muted); }
@@ -98,12 +98,12 @@
     const to = (j) => { const l = links.find((x) => x.j === j); return l ? { ok: "ok", prd: "behind", spec: "wait" }[l.p.sync] : "off"; };
     const stroke = (p, rest) => `stroke="${working(s, p) ? "var(--brand)" : rest}" stroke-width="${p === sec ? 3 : 1.5}" vector-effect="non-scaling-stroke"`;
     return `<div class="prd-map">
-      <div class="from">${s.prd.map((p) => `<button type="button" data-act="prd-pick" data-id="${p.id}" aria-current="${p === sec}"><span class="clip grow">${esc(p.title)}</span><i class="dot ${from(p)}"></i>${settled(p) ? "" : `<span class="sr">${SYNC[p.sync][1]}</span>`}</button>`).join("")}</div>
+      <div class="from">${s.prd.map((p) => `<button type="button" data-act="prd-pick" data-id="${p.id}" aria-current="${p === sec}" title="${esc(p.title)}"><span class="clip grow">${esc(p.title)}</span><i class="dot ${from(p)}"></i>${settled(p) ? "" : `<span class="sr">${SYNC[p.sync][1]}</span>`}</button>`).join("")}</div>
       <svg height="${Math.max(s.prd.length, stories.length) * H}" viewBox="0 0 100 ${Math.max(s.prd.length, stories.length) * H}" preserveAspectRatio="none" fill="none" stroke-linecap="round" role="img" aria-label="${label}">
         ${links.map((l) => `<path d="M0 ${y(l.i)}C50 ${y(l.i)} 50 ${y(l.j)} 100 ${y(l.j)}" ${stroke(l.p, l.p.sync === "ok" ? "var(--ok)" : "var(--warn)")}/>`).join("")}
         ${s.prd.map((p, i) => (p.sync === "none" ? `<path d="M0 ${y(i)}h40" ${stroke(p, "var(--input)")} stroke-dasharray="3 4"/>` : "")).join("")}
       </svg>
-      <div>${stories.map((x, j) => `<button type="button" data-act="prd-open-story" data-spec="${x.spec.id}"><i class="dot ${to(j)}"></i><span class="clip grow">${esc(x.title)}</span></button>`).join("")}</div>
+      <div>${stories.map((x, j) => `<button type="button" data-act="prd-open-story" data-spec="${x.spec.id}" title="${esc(x.title)}"><i class="dot ${to(j)}"></i><span class="clip grow">${esc(x.title)}</span></button>`).join("")}</div>
     </div>`;
   };
 
@@ -164,6 +164,7 @@
     const title = d.title.trim() || sec.title;
     const body = d.body.trim();
     const ahead = sec.stories.length > 0 && (title !== sec.title || body !== sec.body);
+    if (ahead) sec.was ??= sec.body;
     sec.title = title;
     sec.body = body;
     if (ahead) sec.sync = "prd";
@@ -182,8 +183,9 @@
     VC.startThread(s, { title, branch: `prd-${sec.id}`, summary: opening, messages: [{ from: "agent", text: opening }], prd: sec.id });
     VC.toast(`Thread started: ${title}`);
   });
+  const sentences = (text) => (text.match(/[^.?!]+[.?!]?/g) || []).map((x) => x.trim().replace(/[.?!]$/, "")).filter(Boolean);
   const write = (s, sec) => {
-    const first = (sec.body.match(/^.*?[.?!](?=\s|$)/) || [sec.title])[0].replace(/[.?!]$/, "");
+    const first = sentences(sec.body)[0] || sec.title;
     const { diagram, ...story } = structuredClone(s.storyDrafts[sec.id] || { title: sec.title, as: "", rules: [{ title: first, kind: "always", state: "ok", quint: "" }] });
     let spec = s.specs.find((f) => f.id === sec.id);
     if (!spec) { spec = { id: sec.id, path: `spec/${sec.id}/index.md`, title: sec.title, prd: [sec.id], stories: [], diagram }; s.specs.push(spec); }
@@ -192,12 +194,21 @@
     sec.sync = "prd";
     return `Story written: ${story.title}, ${ui.plural(story.rules.length, "rule")}.`;
   };
+  /* A section ahead of its spec gives its first story a rule for the sentence the edit added, checked by the thread's run. */
+  const rewrite = (s, sec) => {
+    const said = sentences(sec.was || "");
+    const title = sentences(sec.body).find((x) => !said.includes(x)) || sentences(sec.body).pop() || sec.title;
+    const { story } = linked(s, sec)[0] || {};
+    delete sec.was;
+    if (!story) return "Rules rewritten to match the PRD.";
+    if (!story.rules.some((r) => r.title === title)) story.rules.push({ title, kind: "always", state: "run", quint: "" });
+    return `Rule added to ${story.title}: ${title}.`;
+  };
   const handIn = (s, t) => {
     const sec = s.prd.find((x) => x.id === t.prd);
-    t.summary = sec && !sec.stories.length ? write(s, sec) : "Rules rewritten to match the PRD.";
+    if (sec) t.summary = sec.stories.length ? rewrite(s, sec) : write(s, sec);
     t.diff = [24, 6];
     VC.act("hand-in", { project: s.here, id: t.id });
-    VC.toast(`Ready for review: ${t.title}`);
   };
   const reconcile = (s) => {
     const done = s.threads.filter((t) => t.prd && merged(t));

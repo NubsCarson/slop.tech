@@ -4,7 +4,7 @@
 .cache-hero { display: grid; gap: 1.5rem 2rem; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); align-items: start; }
 .cache-r0 { background: var(--foreground); }
 .cache-r1 { background: color-mix(in oklch, var(--foreground) 55%, transparent); }
-.cache-r2 { background: color-mix(in oklch, var(--foreground) 26%, transparent); }
+.cache-r2 { background: color-mix(in oklch, var(--foreground) 40%, transparent); }
 .cache-lane { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr) 3.25rem; gap: 0.375rem 0.75rem; align-items: center; }
 .cache-lane > .cache-name { grid-area: 1 / 1; }
 .cache-lane > .cache-track { grid-area: 1 / 2; }

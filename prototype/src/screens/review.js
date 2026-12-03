@@ -13,6 +13,7 @@
 `);
 
   const me = (s) => s.design.reviewers.find((r) => r.name === s.ui.reviewName);
+  const notify = (s, title, pin = 0) => s.notices.unshift({ project: s.here, title, pin, minutesAgo: 0 });
   const back = `<a class="quiet tiny review-back" href="#design" data-go="design">Builder's view</a>`;
 
   const gate = (s, p, v) => `<div class="review-page"><form class="review-gate card stack" data-submit="review-enter">
@@ -57,9 +58,9 @@
           <div class="row">${ui.seg("ui.reviewMode", [["comment", "Comment", "comment"], ["look", "Look", "eye"]], { label: "Mode" })}
             <button type="button" class="btn ghost icon" data-act="review-leave" aria-label="${esc(s.ui.reviewName)}. Change name">${ui.avatar(s.ui.reviewName)}</button></div></header>
         <div class="design-grid">
-          <div class="stack">${VC.mock(s, v.n, overlay)}${verdict(s, v)}</div>
+          <div class="stack"><div class="scroll-x design-wide">${VC.mock(s, v.n, overlay)}</div>${verdict(s, v)}</div>
           <div class="stack">
-            ${drop ? composer(s, next) : commenting ? `<div class="well row small quiet">${ui.icon("comment")}<span>Click the screen to pin a comment</span></div>` : ""}
+            ${drop ? composer(s, next) : commenting ? `<div class="well row small quiet">${ui.icon("comment")}<span>Pick a spot on the screen to pin a comment</span></div>` : ""}
             <ul class="stack" aria-label="Comments">${list.map((c) => R.comment(s, c, reply(s))).join("")}</ul>
           </div></div>
         ${back}</div>`;
@@ -75,10 +76,7 @@
     const email = s.ui.reviewEmailDraft.trim();
     const who = known || { name: typed, org: p.client, lastSeenMin: 0, verdict: null };
     if (email) who.email = email;
-    if (!known) {
-      s.design.reviewers.push(who);
-      s.reviewers.push({ name: who.name, org: who.org, project: p.name, lastMin: 0 });
-    }
+    if (!known) s.design.reviewers.push(who);
     who.lastSeenMin = 0;
     s.design.share.views += 1;
     s.ui.reviewName = who.name;
@@ -108,6 +106,7 @@
     s.ui.reviewDraft = "";
     s.ui.pin = n;
     R.spine(s);
+    notify(s, `${s.ui.reviewName} commented on version ${s.design.versions[0].n}`, n);
     VC.toast(`Comment ${n} posted`);
   });
 
@@ -117,6 +116,7 @@
     const c = s.design.comments.find((x) => x.n === s.ui.pin);
     if (!text || !c) return;
     c.replies.push({ by: s.ui.reviewName, text });
+    notify(s, `${s.ui.reviewName} replied to comment ${c.n}`, c.n);
     s.ui.reviewReply = "";
     VC.toast("Reply posted");
   });
@@ -127,6 +127,7 @@
     who.verdict = el.dataset.value;
     who.lastSeenMin = 0;
     R.spine(s);
+    notify(s, `${who.name} ${who.verdict === "approved" ? "approved" : "asked for changes to"} version ${s.design.versions[0].n}`);
     VC.toast(who.verdict === "approved" ? `Approved version ${s.design.versions[0].n}` : `Asked for changes to version ${s.design.versions[0].n}`);
   });
 })();

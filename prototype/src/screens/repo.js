@@ -1,7 +1,7 @@
 (() => {
   const { ui, esc } = VC;
 
-  /* repo.exported is unset, then the seconds left while an export is packed, then "ready". */
+  /* repo.exported is unset, then the seconds left while an export is packed, then "ready", when repo.export names its file and size. */
 
   VC.css(`
 .repo-grid { display: grid; gap: 1rem; grid-template-columns: 21rem minmax(0, 1fr); align-items: start; }
@@ -30,8 +30,7 @@
 .repo-flow { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 0.5rem; }
 .repo-flow > .well { display: flex; flex-direction: column; gap: 0.375rem; }
 .repo-wide { max-width: 52rem; }
-.repo-keep { display: flex; align-items: center; gap: 0.5rem; }
-.repo-keep > i { flex: 1; height: 2px; background: var(--border); }
+.repo-file { overflow-wrap: anywhere; }
 `);
 
   const TABS = [["changes", "Changes"], ["files", "Files"], ["history", "History"], ["yours", "Yours"]];
@@ -39,6 +38,18 @@
   const stateOf = (t) => STATE[t.state === "done" && !/^Merged/.test(t.summary) ? "stopped" : t.state];
   const ORDER = ["review", "waiting", "working", "done"];
   const STAGES = { restore: "Restore", gen: "Generate", model: "Model", simulate: "Simulate", replay: "Replay", types: "Types", proof: "Proofs", tests: "Tests", explore: "Explore", preview: "Preview" };
+
+  /* With the mirror on, pull requests on GitHub are where a change is reviewed and merged; VibeCloud's checks report to them. */
+  const pull = (s, t) => {
+    const n = 30 + Number(t.id.slice(1));
+    return { n, url: `https://github.com/${s.repo.mirror.target.replace("github.com/", "")}/pull/${n}` };
+  };
+  ui.mergeOrPull = (s, t, icon = "") => {
+    if (!s.repo.mirror.on) return ui.btn("Merge", "merge-thread", { kind: "primary", size: "sm", icon, data: { id: t.id } });
+    const pr = pull(s, t);
+    return `<a class="btn primary sm" href="${pr.url}" target="_blank" rel="noopener">${ui.icon("branch")}<span>Open pull request #${pr.n}</span></a>`;
+  };
+  ui.download = (x) => `<div class="well row">${ui.icon("download")}<span class="stack tight grow"><code class="repo-file small">${esc(x.file)}</code><span class="small quiet num">${ui.bytes(x.mb)}</span></span>${ui.btn("Download", "repo-download", { kind: "primary", size: "sm", icon: "download", data: { file: x.file } })}</div>`;
 
   const changes = (s) => s.threads.filter((t) => t.branch && t.branch !== "main" && t.diff[0] + t.diff[1] > 0).sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
   const counts = (add, del) => `<span class="num small nowrap"><span class="tone-ok">+${add}</span> <span class="tone-fail">−${del}</span></span>`;
@@ -95,7 +106,7 @@
     return `<div class="card stack">
       ${run ? `<div class="steps repo-steps" role="img" aria-label="Checks: ${run.stages.map((st) => `${STAGES[st[0]]} ${st[1]}`).join(", ")}">${run.stages.map(([name, tone, secs, detail]) => `<div class="step ${tone}" title="${esc(detail)}"><span class="small clip">${STAGES[name]}</span><span class="tiny quiet num">${secs ? ui.dur(secs) : "&nbsp;"}</span></div>`).join("")}</div>` : ""}
       ${at ? `<p class="small ${at[1] === "fail" ? "tone-fail" : "tone-brand"}"><strong>${STAGES[at[0]]}</strong> ${esc(at[3])}</p>` : ""}
-      <div class="row wrap small">${run ? `<a href="#runs" data-act="repo-run" data-id="${run.id}" class="mono">${run.id}</a>` : ""}
+      <div class="row wrap small">${run ? `<a href="#runs" data-act="repo-run" data-id="${run.id}" class="mono">${run.id}</a>${s.repo.mirror.on ? `<span class="quiet">reported to pull request #${pull(s, t).n}</span>` : ""}` : ""}
         ${env ? `<a href="#ship" data-act="open-env" data-id="${env.id}" class="row tight right clip">${ui.icon("globe", 14)}<span class="clip">${esc(env.url)}</span></a>` : ""}</div>
     </div>`;
   };
@@ -104,11 +115,10 @@
     const files = filesOf(s, t);
     const max = Math.max(...files.map((f) => f[1] + f[2]), 1);
     const a = VC.account(t.account);
-    const mirror = s.repo.mirror;
     return `<section class="stack" aria-label="Change">
       <div class="row between wrap"><div class="row">${ui.dot(...stateOf(t))}<h2 class="clip">${esc(t.title)}</h2></div>
-        <div class="row">${ui.btn("Thread", "open-thread", { size: "sm", icon: "chat", data: { id: t.id } })}${t.state === "review" ? ui.btn("Merge", "merge-thread", { kind: "primary", size: "sm", icon: "branch", data: { id: t.id } }) : ""}</div></div>
-      <div class="row wrap small quiet">${ui.mark(a.vendor)}<span>${esc(s.vendors[a.vendor].harness)}</span><span class="mono row tight">${esc(t.branch)}${ui.icon("arrow", 12)}main</span>${mirror.on ? `<code class="clip">${esc(mirror.target.replace("github.com/", ""))}#${30 + Number(t.id.slice(1))}</code>` : ""}<span class="right">${counts(t.diff[0], t.diff[1])}</span></div>
+        <div class="row">${ui.btn("Thread", "open-thread", { size: "sm", icon: "chat", data: { id: t.id } })}${t.state === "review" ? ui.mergeOrPull(s, t, "branch") : ""}</div></div>
+      <div class="row wrap small quiet">${ui.mark(a.vendor)}<span>${esc(s.vendors[a.vendor].harness)}</span><span class="mono row tight">${esc(t.branch)}${ui.icon("arrow", 12)}main</span><span class="right">${counts(t.diff[0], t.diff[1])}</span></div>
       ${checks(s, t)}
       <div class="card flush list" aria-label="Files changed">${files.map(([path, add, del]) => {
         const cut = path.lastIndexOf("/") + 1;
@@ -178,18 +188,12 @@
             <div class="well"><span class="row">${ui.icon("branch", 14)}Repository</span><span class="row">${ui.icon("db", 14)}Data</span><span class="row">${ui.icon("doc", 14)}<code class="clip">alchemy.run.ts</code></span></div>
             ${ui.icon("arrow", 14)}<div class="well"><span class="row">${ui.icon("cloud", 14)}Your Cloudflare</span></div></div>
           ${ui.cmd("pnpm cli deploy")}
-          <div class="row wrap small">${ui.btn("Export", "repo-export", { size: "sm", icon: "download", disabled: packing })}
-            ${s.repo.exported ? `${packing ? ui.dot("run", "being packed") : ui.dot("ok", "ready")}<a href="#chat" data-act="open-thread" data-id="root">${packing ? "Arrives" : "Ready"} in the project chat</a>` : ""}</div>
+          <div class="row wrap small">${ui.btn("Export", "repo-export", { size: "sm", icon: "download", disabled: packing })}${packing ? `${ui.dot("run", "being packed")}<span>Packing</span>` : ""}</div>
+          ${r.exported === "ready" ? ui.download(r.export) : ""}
         </section>
       </div>
-      <section class="card row wrap" aria-label="Delete project"><div class="grow">${keep(s)}</div>${ui.btn("Delete project", "open-dialog", { kind: "danger", size: "sm", icon: "trash", data: { name: "delete-project" } })}</section>
+      <section class="row end" aria-label="Delete project">${ui.btn("Delete project", "open-dialog", { kind: "danger", size: "sm", icon: "trash", data: { name: "delete-project" } })}</section>
     </div>`;
-  };
-
-  const keep = (s) => {
-    const end = new Date(2026, 11, s.billing.day + 30).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-    return `<div class="repo-keep small" role="img" aria-label="Everything stops today. The project can be restored for 30 days, then it is deleted on ${end}">
-      ${ui.dot("fail", "stops")}<span>Stops today</span><i></i><span class="quiet">30 days to restore</span><i></i><span>${end}</span>${ui.dot("off", "deleted")}</div>`;
   };
 
   VC.screen("repo", {
@@ -201,6 +205,7 @@
   VC.on("repo-run", (el) => { VC.state.ui.run = el.dataset.id; VC.state.ui.runsTab = "checks"; VC.go("runs"); });
   VC.on("repo-spec", (el) => { VC.state.ui.specFile = el.dataset.id; VC.go("specs"); });
 
+  VC.on("repo-download", (el) => VC.toast(`Downloading ${el.dataset.file}`));
   VC.on("repo-mirror", () => { VC.state.repo.mirror.on = false; VC.toast("Mirror stopped"); });
   VC.on("repo-connect", () => {
     const mirror = VC.state.repo.mirror;
@@ -214,14 +219,15 @@
     const s = VC.state;
     s.repo.exported = 5;
     s.messages.root.push({ from: "agent", text: `Packing an export of ${VC.project().name}.` });
-    VC.toast("Export will arrive in the project chat");
+    VC.toast("Packing the export");
   });
   VC.tick((s) => {
     if (typeof s.repo.exported !== "number") return;
     s.repo.exported -= 1;
     if (s.repo.exported > 0) return;
-    const data = parseInt(s.resources.find((x) => x.kind === "Database").detail, 10);
-    s.messages.root.push({ from: "agent", text: `Export ready: ${s.repo.clone.replace(/^.*\/|\.git$/g, "")}-export.tar.gz, ${ui.bytes(s.repo.sizeMb + data)}. Unpack it and run pnpm cli deploy to put it on your own Cloudflare account.` });
+    const data = parseInt(s.resources.find((x) => x.kind === "Database").detail, 10) || 0;
+    s.repo.export = { file: `${s.repo.clone.replace(/^.*\/|\.git$/g, "")}-export.tar.gz`, mb: s.repo.sizeMb + data };
+    s.messages.root.push({ from: "agent", text: "Export ready. Unpack it and run pnpm cli deploy to put it on your own Cloudflare account.", card: { kind: "export" } });
     s.repo.exported = "ready";
     VC.toast("Export ready");
     VC.render();

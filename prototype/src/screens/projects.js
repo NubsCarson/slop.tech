@@ -17,14 +17,9 @@
 .projects-pipe > .off { color: var(--input); }
 .card.projects-new { border-style: dashed; background: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; min-height: 9.5rem; color: var(--muted-foreground); }
 .card.projects-new:hover { color: var(--foreground); }
-.projects-wait > div { flex-wrap: wrap; align-items: flex-start; }
-.projects-wait .dot { margin-top: 0.4375rem; }
-.projects-wait .row.right { align-self: center; }
-.projects-wait .what { flex: 1 1 14rem; }
 .projects-deleted { color: var(--muted-foreground); }
 @media (prefers-reduced-motion: reduce) { .projects-pipe > .run::before { animation: none; } }
 `);
-
 
   const TARGET = { web: ["Web", "globe"], pwa: ["Installable web app", "phone"], ios: ["iOS", "apple"], android: ["Android", "android"], macos: ["macOS", "desktop"], windows: ["Windows", "desktop"] };
   /* The six places of a project, in order, each colored by its state. */
@@ -45,15 +40,7 @@
   const waiting = (s) => {
     const open = s.inbox.filter((i) => !i.done);
     if (!open.length) return "";
-    return `<section class="card flush list projects-wait" aria-label="Waiting on you">${open.map((i) => {
-      const p = s.projects.find((x) => x.id === i.project) || s.org;
-      return `<div>${ui.dot(i.kind === "wallet" ? "fail" : "wait", "waiting on you")}
-        <div class="what stack tight"><div class="row wrap"><strong>${esc(i.title)}</strong><span class="small quiet">${esc(p.name)}</span></div><span class="small quiet">${esc(i.detail)}</span></div>
-        <div class="row right">${i.kind === "wallet" ? ui.btn("Top up", "open-top-up", { kind: "primary", size: "sm", icon: "plus" }) : i.kind === "question"
-          ? ui.btn("Answer", "inbox-answer", { kind: "primary", size: "sm", icon: "chat", data: { id: i.id } })
-          : `${i.thread ? ui.btn("", "inbox-answer", { kind: "ghost icon sm", icon: "chat", label: `Open the thread for ${i.title}`, data: { id: i.id } }) : ""}${ui.btn("Approve", "approve", { kind: "primary", size: "sm", icon: VC.needs(i.approve, i.cents) ? "shield" : "check", data: { id: i.id } })}`}</div>
-      </div>`;
-    }).join("")}</section>`;
+    return `<section class="card flush list wait-list" aria-label="Waiting on you">${open.map((i) => ui.waitRow(s, i)).join("")}</section>`;
   };
 
   /* A deleted project waits here until its days run out. */

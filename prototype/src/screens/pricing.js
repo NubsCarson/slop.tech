@@ -16,11 +16,11 @@
   ];
   const ZERO = Object.fromEntries(UNITS.map((u) => [u.key, u.max ? 0 : false]));
   const PRESETS = [
-    ["First version", "to build", { containerHours: 60, ciRuns: 40, macMinutes: 20, cacheGb: 5 }],
-    ["Small app", "a month", { requestsM: 1, dbGb: 1, storageGb: 10, domains: 1 }],
-    ["Busy app", "a month", { requestsM: 50, dbGb: 8, storageGb: 200, domains: 1 }],
+    ["First version", "usage to build", { containerHours: 60, ciRuns: 40, macMinutes: 20, cacheGb: 5 }],
+    ["Small app", "usage a month", { requestsM: 1, dbGb: 1, storageGb: 10, domains: 1 }],
+    ["Busy app", "usage a month", { requestsM: 50, dbGb: 8, storageGb: 200, domains: 1 }],
   ];
-  VC_SEED.ui.calc = { ...ZERO, ...PRESETS[0][2], ...PRESETS[1][2] };
+  VC_SEED.ui.calc = { ...ZERO, ...PRESETS[1][2] };
 
   VC.css(`
 .pricing-say { display: grid; gap: 1.5rem 2rem; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }
@@ -30,6 +30,8 @@
 .pricing-sliders { display: grid; gap: 1rem 1.5rem; grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); }
 .pricing-receipt .line { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
 .pricing-receipt .line > :last-child { margin-left: auto; white-space: nowrap; }
+.pricing-receipt .line > .pricing-provider { margin-left: auto; white-space: nowrap; }
+.pricing-receipt .line > .pricing-provider + * { margin-left: 0; min-width: 3.75rem; text-align: right; }
 .pricing-receipt .rule { border-top: 1px dashed var(--input); padding-top: 0.75rem; }
 .bar > .pricing-free { background: none; }
 .swatch.pricing-free { box-shadow: inset 0 0 0 1.5px var(--input); }
@@ -47,8 +49,10 @@
 }
 `);
 
-  const fine = (cents) => Math.abs(cents - Math.round(cents)) > 1e-9;
-  const price = (cents) => ui.money(cents, { precise: fine(cents) });
+  const price = (cents) => {
+    const [whole, part] = (cents / 100).toFixed(4).replace(/0+$/, "").split(".");
+    return `<span class="money">$${whole}.${part.padEnd(2, "0")}</span>`;
+  };
   const pct = (rate) => `${+(rate * 100).toFixed(1)}%`;
   const listed = (s, item) => s.prices.find((p) => p.item === item).provider * 100;
 
@@ -122,11 +126,12 @@
     const q = quote(s, s.ui.calc);
     const t = terms(s);
     const paid = q.usage ? (q.usage - q.free) / q.usage : 0;
-    const line = (l) => `<div class="line small"><span class="clip">${esc(l.name)}</span><span class="quiet nowrap">${l.qty.toLocaleString("en-US", { maximumSignificantDigits: 3 })} × ${price(l.cents)}</span>${ui.money(l.total)}</div>`;
+    const line = (l) => `<div class="line small"><span class="clip">${esc(l.name)}</span><span class="quiet nowrap">${l.qty.toLocaleString("en-US", { maximumSignificantDigits: 3 })} × ${price(l.cents)}</span><span class="quiet pricing-provider">${ui.money(l.total)}</span>${ui.money(l.total * (1 + t.rate))}</div>`;
     const usage = q.lines.filter((l) => !l.fixed);
     const fixed = q.lines.filter((l) => l.fixed);
     return `<div class="row between base"><span class="quiet">This month</span><span class="huge">${ui.money(q.total)}</span></div>
       ${ui.bar([{ value: q.provider * paid, tone: "s1", label: "Provider price" }, { value: q.markup * paid, tone: "s2", label: "Markup" }, { value: q.planCents, tone: "s5", label: "Plan" }, { value: q.free, tone: "pricing-free", label: "Included usage" }], "What you pay: provider price, markup and plan fee, with the included usage left empty")}
+      ${q.lines.length ? `<div class="line tiny quiet"><span class="pricing-provider">Provider</span><span>You pay</span></div>` : ""}
       ${usage.length ? `<div class="stack tight">${usage.map(line).join("")}</div>` : ""}
       ${fixed.length ? `<div class="stack tight"><span class="tiny quiet">Every month, used or not</span>${fixed.map(line).join("")}</div>` : ""}
       <div class="stack tight rule">
@@ -146,7 +151,7 @@
       const priced = cents !== null && !p.own;
       const cells = p.own ? [`<span class="quiet">yours</span>`, ui.money(0), `<strong>${ui.money(0)}</strong>`]
         : !priced ? [`<span class="quiet">list price</span>`, `+${pct(t.rate)}`, `<strong>list + ${pct(t.rate)}</strong>`]
-        : [[cents, "span"], [cents * t.rate, "span class=\"quiet\""], [cents * (1 + t.rate), "strong"]].map(([c, tag], i, all) => `<${tag}>${ui.money(c, { precise: all.some(([x]) => fine(x)) })}</${tag.split(" ")[0]}>`);
+        : [price(cents), `<span class="quiet">${price(cents * t.rate)}</span>`, `<strong>${price(cents * (1 + t.rate))}</strong>`];
       return `<tr><td><span>${esc(p.item)}</span> ${priced ? `<span class="small quiet unit nowrap">per ${esc(p.unit)}</span>` : ""}<span class="small quiet via nowrap">${priced ? ", " : ""}${esc(p.via)}</span></td>${cells.map((c) => `<td class="r nowrap">${c}</td>`).join("")}</tr>`;
     };
     return `<div class="card flush scroll-x"><table class="table pricing-table"><thead><tr><th><span class="sr">Item</span></th><th class="r">Provider</th><th class="r">Markup ${was(pct(s.billing.markup), pct(t.rate))}</th><th class="r">You pay</th></tr></thead>

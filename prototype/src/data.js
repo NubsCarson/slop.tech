@@ -32,6 +32,7 @@ const VC_PRICES = [
   { group: "Run", item: "Database reads", unit: "million rows", provider: 0.001, via: "Cloudflare Durable Objects" },
   { group: "Run", item: "Database writes", unit: "million rows", provider: 1.0, via: "Cloudflare Durable Objects" },
   { group: "Run", item: "Database storage", unit: "GB-month", provider: 0.2, via: "Cloudflare Durable Objects" },
+  { group: "Run", item: "Key-value reads", unit: "million", provider: 0.5, via: "Cloudflare KV" },
   { group: "Run", item: "Files", unit: "GB-month", provider: 0.015, via: "Cloudflare R2" },
   { group: "Run", item: "File writes", unit: "million", provider: 4.5, via: "Cloudflare R2" },
   { group: "Run", item: "File reads", unit: "million", provider: 0.36, via: "Cloudflare R2" },
@@ -49,6 +50,8 @@ const VC_PRICES = [
 /* What a container costs the user, in cents per hour: its price-list row plus the markup. */
 const VC_RATE = (item, perHour) => Math.round(VC_PRICES.find((p) => p.item === item).provider * perHour * (1 + VC_MARKUP) * 1e6) / 1e4;
 const VC_RATES = { "4 vCPU, 8 GB": VC_RATE("Container, 4 vCPU and 8 GB", 1), "8 vCPU, 16 GB": VC_RATE("Container, 8 vCPU and 16 GB", 1), "M4, 8 cores": VC_RATE("Mac runner", 60), "Windows, 4 cores": VC_RATE("Windows runner", 60) };
+/* What a check costs: its seconds on its own 8 vCPU box, as the bill meters it. */
+const VC_RUN_CENTS = (secs) => (secs * VC_RATES["8 vCPU, 16 GB"]) / 3600;
 
 const VC_SEED = {
   ui: {
@@ -72,15 +75,15 @@ const VC_SEED = {
   /* where: "local" = the vendor's own harness on a paired computer, signed in by its owner; "box" = the same harness in a cloud box only that person signs in to;
      "key" = an API key the user holds, used in cloud containers; "metered" = VibeCloud buys inference at list price plus markup. */
   accounts: [
-    { id: "a1", vendor: "claude", label: "Mara, Max", where: "local", device: "MacBook Pro",
+    { id: "a1", vendor: "claude", label: "Mara, Max", where: "local", device: "MacBook Pro", owner: "mara@tidewater.example",
       windows: [{ name: "5 hours", used: 0.78, resetsMin: 128 }, { name: "Week", used: 0.46, resetsMin: 4380 }] },
-    { id: "a2", vendor: "codex", label: "Mara, ChatGPT Pro", where: "local", device: "MacBook Pro",
+    { id: "a2", vendor: "codex", label: "Mara, ChatGPT Pro", where: "local", device: "MacBook Pro", owner: "mara@tidewater.example",
       windows: [{ name: "Week", used: 0.31, resetsMin: 6100 }] },
-    { id: "a3", vendor: "antigravity", label: "Mara, AI Ultra", where: "local", device: "Studio Mac mini",
+    { id: "a3", vendor: "antigravity", label: "Mara, AI Ultra", where: "local", device: "Studio Mac mini", owner: "mara@tidewater.example",
       windows: [{ name: "5 hours", used: 0.12, resetsMin: 210 }, { name: "Week", used: 0.08, resetsMin: 6100 }] },
     { id: "a4", vendor: "claude", label: "Studio API key", where: "key", device: "Cloud containers", spentCents: 1420, capCents: 5000, windows: [] },
     { id: "a5", vendor: "codex", label: "VibeCloud metered", where: "metered", device: "Cloud containers", spentCents: 0, capCents: 2500, windows: [] },
-    { id: "a6", vendor: "claude", label: "Mara, work seat", where: "box", device: "Cloud box",
+    { id: "a6", vendor: "claude", label: "Mara, work seat", where: "box", device: "Cloud box", owner: "mara@tidewater.example",
       windows: [{ name: "5 hours", used: 0.22, resetsMin: 204 }, { name: "Week", used: 0.35, resetsMin: 7300 }] },
   ],
   /* When a limit hits, new work goes to the first account in order that still has room. */
@@ -114,8 +117,8 @@ const VC_SEED = {
     pushed: { name: "ramp-permits", what: "Launch ramp permits by the day or the season", files: 88, tree: [["spec/", "1 area, 1 story, 3 rules"], ["apps/app/", "React, 58 files"], ["apps/api/", "Worker, 24 files"], ["alchemy.run.ts", "deploy"]], sizes: [0.01, 1.6, 0.6, 0.004] },
   },
   bridges: [
-    { id: "b1", name: "MacBook Pro", os: "macOS", online: true, sessions: 3, lastSeenMin: 0 },
-    { id: "b2", name: "Studio Mac mini", os: "macOS", online: true, sessions: 0, lastSeenMin: 2 },
+    { id: "b1", name: "MacBook Pro", os: "macOS", online: true, lastSeenMin: 0 },
+    { id: "b2", name: "Studio Mac mini", os: "macOS", online: true, lastSeenMin: 2 },
   ],
 
   /* here names the project whose records are the flat collections below (goal to ship); every other project's are under records, by id.
@@ -140,7 +143,7 @@ const VC_SEED = {
     { id: "t1", title: "Drag a stay to another berth", state: "working", account: "a1", container: "hb-2", branch: "berth-drag", costCents: 0, startedMin: 46, summary: "Drag a stay on the calendar to a berth that fits; no stay can overlap after a move.", diff: [184, 22] },
     { id: "t2", title: "Deposit and refund rules", state: "waiting", account: "a2", container: "hb-3", branch: "deposits", costCents: 0, startedMin: 190, summary: "Needs your call: refund the deposit in full up to 48 hours before arrival, or prorate?", diff: [96, 8] },
     { id: "t3", title: "iOS build for TestFlight", state: "working", account: "a4", container: "hb-6", branch: "main", costCents: 0, startedMin: 9, summary: "Archive running on a Mac runner; upload follows.", diff: [0, 0] },
-    { id: "t4", title: "Harbormaster daily report", state: "review", account: "a1", container: "hb-4", branch: "daily-report", costCents: 0, startedMin: 260, endedMin: 95, summary: "Arrivals, departures and unpaid deposits on one page, with a print view.", diff: [312, 40] },
+    { id: "t4", title: "Harbormaster daily report", state: "review", account: "a1", container: "hb-4", branch: "daily-report", costCents: 0, startedMin: 260, endedMin: 24, summary: "Arrivals, departures and unpaid deposits on one page, with a print view.", diff: [312, 40] },
     { id: "t7", title: "Android internal track", state: "working", account: "a4", container: "hb-5", branch: "main", costCents: 0, startedMin: 6, summary: "Building the app bundle; emulator smoke test queued.", diff: [0, 0] },
     { id: "t5", title: "Import NOAA tide tables", state: "done", account: "a3", container: null, branch: "tides", costCents: 0, startedMin: 1500, endedMin: 1440, summary: "Merged. Tide height shows on every arrival.", diff: [140, 3] },
     { id: "t6", title: "Fix double booking on back-to-back stays", state: "done", account: "a1", container: null, branch: "fix-overlap", costCents: 3, startedMin: 2900, endedMin: 2840, summary: "Merged. The model found it: checkout day could be booked twice.", diff: [28, 11] },
@@ -150,7 +153,7 @@ const VC_SEED = {
   activity: [
     { id: "x1", thread: "t1", kind: "agent", label: "Claude Code", where: "MacBook Pro", state: "run", secs: 2760 },
     { id: "x2", thread: "t1", kind: "subagent", label: "Explore: pointer and touch drag handlers", where: "MacBook Pro", state: "ok", secs: 94, parent: "x1" },
-    { id: "x3", thread: "t1", kind: "command", label: "pnpm check", where: "hb-2", state: "run", secs: 131, parent: "x1", detail: "proof 41 of 58", run: "r-482" },
+    { id: "x3", thread: "t1", kind: "command", label: "pnpm check", where: "hb-c482", state: "run", secs: 131, parent: "x1", detail: "proof 41 of 58", run: "r-482" },
     { id: "x4", thread: "t1", kind: "command", label: "pnpm exec playwright test berth-drag", where: "hb-2", state: "wait", secs: 0, parent: "x1", detail: "queued behind check", ends: 35 },
     { id: "x5", thread: "t3", kind: "agent", label: "Claude Code", where: "hb-6", state: "run", secs: 540 },
     { id: "x6", thread: "t3", kind: "command", label: "xcodebuild archive -scheme HarborBooking", where: "mac-1", state: "run", secs: 242, parent: "x5", detail: "Archive", build: "b-14" },
@@ -178,7 +181,7 @@ const VC_SEED = {
     t3: [{ from: "agent", text: "Signing with the Port of Astoria team certificate. Archive is compiling; upload to TestFlight follows." }],
     t4: [
         { from: "agent", text: "The report lists today's arrivals, departures and unpaid deposits. Preview is live." },
-        { from: "agent", text: "All checks passed. 2 new rules, all proved.", card: { kind: "review", thread: "t4" } },
+        { from: "agent", text: "All checks passed. 2 new rules: 1 proved, 1 simulated.", card: { kind: "review", thread: "t4" } },
     ],
     t7: [{ from: "agent", text: "Bundle is building. I'll run the smoke test on a Pixel 9 emulator, then upload to the internal track." }],
     t5: [{ from: "agent", text: "Merged. Tide height at arrival shows on each booking." }],
@@ -187,7 +190,7 @@ const VC_SEED = {
   /* What waits on the person. An approval names the kind it is (approve, a key of prefs.approve); a spend approval names the one cap it sets and how much more it lets be spent (cents). */
   inbox: [
     { id: "i1", project: "harbor", thread: "t2", kind: "question", title: "Deposit refund rule", detail: "Full refund up to 48 hours before arrival, or prorate?", done: false, minutesAgo: 14 },
-    { id: "i2", project: "harbor", thread: "t4", kind: "deploy", approve: "production", title: "Deploy the daily report to production", detail: "book.portofastoria.example, checks passed, 2 new rules proved", done: false, minutesAgo: 31 },
+    { id: "i2", project: "harbor", thread: "t4", kind: "deploy", approve: "production", title: "Deploy the daily report to production", detail: "book.portofastoria.example, checks passed, 2 new rules: 1 proved, 1 simulated", done: false, minutesAgo: 20 },
     { id: "i3", project: "fieldnotes", thread: null, kind: "spend", approve: "spend", capCents: 2000, title: "Raise the Fieldnotes cap to $20.00", detail: "", done: false, minutesAgo: 205 },
   ],
 
@@ -268,7 +271,7 @@ const VC_SEED = {
   ],
   /* The prototype a client reviews. Pins are placed in percent of the canvas. */
   design: {
-    versions: [{ n: 4, minutesAgo: 95, by: "Claude Code", note: "Report page, print view" }, { n: 3, minutesAgo: 1500, by: "Claude Code", note: "Tide at arrival" }, { n: 2, minutesAgo: 4300, by: "Codex CLI", note: "Checkout with deposit" }, { n: 1, minutesAgo: 8700, by: "Claude Code", note: "Berth calendar" }],
+    versions: [{ n: 4, minutesAgo: 95, by: "Claude Code", note: "Report page, print view" }, { n: 3, minutesAgo: 1500, by: "agy", note: "Tide at arrival" }, { n: 2, minutesAgo: 4300, by: "Codex CLI", note: "Checkout with deposit" }, { n: 1, minutesAgo: 8700, by: "Claude Code", note: "Berth calendar" }],
     share: { on: true, url: "review.vibecloud.example/r/astoria-7fk2", expires: "never", views: 14 },
     reviewers: [{ name: "Dale Whitcombe", org: "Port of Astoria", lastSeenMin: 38, verdict: "changes" }, { name: "Rin Takeda", org: "Port of Astoria", lastSeenMin: 52, verdict: "approved" }],
     comments: [
@@ -280,20 +283,20 @@ const VC_SEED = {
 
   /* Checks. A running one carries plan: how long each stage takes and how it ends, so it finishes by itself. */
   runs: [
-    { id: "r-482", title: "Drag a stay to another berth", thread: "t1", trigger: "push", state: "run", secs: 131, costCents: 1, cacheHit: 0.96, box: "hb-2",
+    { id: "r-482", title: "Drag a stay to another berth", thread: "t1", trigger: "push", state: "run", secs: 131, cacheHit: 0.96, box: "hb-c482",
       plan: [["ok", 3], ["ok", 2], ["ok", 4], ["ok", 22], ["ok", 6], ["ok", 9], ["ok", 121, "58 of 58"], ["ok", 24, "12 journeys"], ["ok", 20, "no broken state"], ["ok", 6, "berth-drag.harbor.preview"]].map(([end, secs, note = ""]) => ({ end, secs, note })),
       stages: [["restore", "ok", 3, "snapshot + 212 MB from cache"], ["gen", "ok", 2, ""], ["model", "ok", 4, "4 specs"], ["simulate", "ok", 22, "48,000 traces"], ["replay", "ok", 6, ""], ["types", "ok", 9, ""], ["proof", "run", 85, "41 of 58"], ["tests", "wait", 0, ""], ["explore", "wait", 0, ""], ["preview", "wait", 0, ""]] },
-    { id: "r-481", title: "Harbormaster daily report", thread: "t4", trigger: "push", state: "ok", secs: 214, costCents: 1, cacheHit: 0.91, box: "hb-4",
+    { id: "r-481", title: "Harbormaster daily report", thread: "t4", trigger: "push", state: "ok", secs: 214, cacheHit: 0.91, box: "hb-c481",
       stages: [["restore", "ok", 3, ""], ["gen", "ok", 2, ""], ["model", "ok", 4, ""], ["simulate", "ok", 31, ""], ["replay", "ok", 7, ""], ["types", "ok", 11, ""], ["proof", "ok", 96, "64 of 64"], ["tests", "ok", 28, "12 journeys"], ["explore", "ok", 26, "no broken state"], ["preview", "ok", 6, "daily-report.harbor.preview"]] },
-    { id: "r-480", title: "Deposit and refund rules", thread: "t2", trigger: "push", state: "fail", secs: 58, costCents: 1, cacheHit: 0.97, box: "hb-3",
+    { id: "r-480", title: "Deposit and refund rules", thread: "t2", trigger: "push", state: "fail", secs: 58, cacheHit: 0.97, box: "hb-c480",
       stages: [["restore", "ok", 2, ""], ["gen", "ok", 2, ""], ["model", "ok", 4, ""], ["simulate", "fail", 19, "a refund exceeded the amount paid after a lapsed hold"], ["replay", "off", 0, ""], ["types", "off", 0, ""], ["proof", "off", 0, ""], ["tests", "off", 0, ""], ["explore", "off", 0, ""], ["preview", "off", 0, ""]] },
-    { id: "r-479", title: "Import NOAA tide tables", thread: "t5", trigger: "merge", state: "ok", secs: 187, costCents: 1, cacheHit: 0.88, box: "hb-1",
+    { id: "r-479", title: "Import NOAA tide tables", thread: "t5", trigger: "merge", state: "ok", secs: 187, cacheHit: 0.88, box: "hb-c479",
       stages: [["restore", "ok", 4, ""], ["gen", "ok", 2, ""], ["model", "ok", 4, ""], ["simulate", "ok", 24, ""], ["replay", "ok", 6, ""], ["types", "ok", 10, ""], ["proof", "ok", 71, "52 of 52"], ["tests", "ok", 30, ""], ["explore", "ok", 26, ""], ["preview", "ok", 10, "production"]] },
   ],
   devices: [
     { id: "ios", name: "iPhone 17", kind: "iOS Simulator", thread: "t3", state: "ok", secs: 96, by: "Claude Code", steps: ["Open app", "Pick dates 12 to 14 Dec", "Choose slip C-14", "Pay deposit (test card)", "See confirmation"], costCents: 19 },
     { id: "android", name: "Pixel 9", kind: "Android Emulator", state: "wait", secs: 0, by: "Claude Code", steps: ["Open app", "Pick dates", "Choose slip", "Pay deposit", "See confirmation"], costCents: 0 },
-    { id: "browser", name: "Chromium", kind: "Browser use", thread: "t4", state: "ok", secs: 41, by: "Claude Code", steps: ["Open preview", "Sign in as harbormaster", "Open daily report", "Print view"], costCents: 1 },
+    { id: "browser", name: "Chromium", kind: "Browser use", thread: "t4", state: "ok", secs: 41, by: "Claude Code", steps: ["Open preview", "Sign in as harbormaster", "Open daily report", "Print view"], costCents: 0 },
     { id: "desktop", name: "macOS desktop", kind: "Computer use", state: "off", secs: 0, by: "", steps: [], costCents: 0 },
   ],
 
@@ -306,8 +309,8 @@ const VC_SEED = {
   resources: [
     { kind: "Frontend", what: "Static assets", detail: "412 files, 3.1 MB", state: "ok", monthCents: 0, icon: "globe" },
     { kind: "Backend", what: "Worker", detail: "", cpuMs: 5, state: "ok", monthCents: 0, icon: "bolt" },
-    { kind: "Database", what: "SQLite", detail: "212 MB, 1.4M rows written", state: "ok", monthCents: 173, icon: "db" },
-    { kind: "Cache", what: "Key-value", detail: "38,000 reads", state: "ok", monthCents: 2, icon: "cache" },
+    { kind: "Database", what: "SQLite", detail: "", gb: 0.212, state: "ok", monthCents: 0, icon: "db" },
+    { kind: "Cache", what: "Key-value", detail: "", reads: 38000, state: "ok", monthCents: 0, icon: "cache" },
     { kind: "Files", what: "Object storage", detail: "1.4 GB", state: "ok", monthCents: 3, icon: "box" },
     { kind: "Domain", what: "book.portofastoria.example", detail: "certificate renews itself", state: "ok", monthCents: 12, icon: "link" },
   ],
@@ -324,7 +327,7 @@ const VC_SEED = {
     { id: "web", name: "Web", icon: "globe", state: "ok", status: "Live", detail: "book.portofastoria.example", needs: [] },
     { id: "pwa", name: "Installable web app", icon: "phone", state: "ok", status: "Live", detail: "Add to Home Screen, offline shell", needs: [] },
     { id: "ios", name: "iOS", icon: "apple", state: "run", status: "Build 14 archiving", detail: "TestFlight, then App Store", needs: [["Apple Developer membership", true], ["App Store Connect API key", true], ["App record created", true], ["Privacy answers", true]] },
-    { id: "android", name: "Android", icon: "android", state: "run", status: "Bundle building", detail: "Internal track", needs: [["Play Console account", true], ["Play API access", true], ["App record created", true], ["12 testers for 14 days", true]] },
+    { id: "android", name: "Android", icon: "android", state: "run", status: "Bundle building", detail: "Internal track", needs: [["Play Console account", true], ["Play API access", true], ["App record created", true]] },
     { id: "macos", name: "macOS", icon: "desktop", state: "off", status: "Not set up", detail: ".app in a .dmg, notarized", needs: [["Developer ID certificate", false]] },
     { id: "windows", name: "Windows", icon: "desktop", state: "off", status: "Not set up", detail: ".exe installer", needs: [["Signing identity", false]] },
   ],
@@ -342,7 +345,8 @@ const VC_SEED = {
   containers: [
     { id: "hb-2", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "busy", thread: "t1", idleSecs: 0, billedSecs: 2760, rate: VC_RATES["4 vCPU, 8 GB"], start: "snapshot", startSecs: 4 },
     { id: "hb-3", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "ready", thread: "t2", idleSecs: 410, billedSecs: 11400, rate: VC_RATES["4 vCPU, 8 GB"], start: "snapshot", startSecs: 3 },
-    { id: "hb-4", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "hibernated", thread: "t4", idleSecs: 0, billedSecs: 6900, rate: 0, start: "snapshot", startSecs: 4, asleepMin: 61 },
+    { id: "hb-4", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "hibernated", thread: "t4", idleSecs: 0, billedSecs: 6900, rate: 0, start: "snapshot", startSecs: 4, asleepMin: 14 },
+    { id: "hb-c482", role: "Check", size: "8 vCPU, 16 GB", state: "busy", thread: "t1", idleSecs: 0, billedSecs: 131, rate: VC_RATES["8 vCPU, 16 GB"], start: "snapshot", startSecs: 3 },
     { id: "hb-5", role: "Android build", size: "8 vCPU, 16 GB", state: "busy", thread: "t7", idleSecs: 0, billedSecs: 360, rate: VC_RATES["8 vCPU, 16 GB"], start: "snapshot", startSecs: 5 },
     { id: "hb-6", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "busy", thread: "t3", idleSecs: 0, billedSecs: 540, rate: VC_RATES["4 vCPU, 8 GB"], start: "warm pool", startSecs: 1 },
     { id: "mac-1", role: "Mac runner", size: "M4, 8 cores", state: "busy", thread: "t3", idleSecs: 0, billedSecs: 242, rate: VC_RATES["M4, 8 cores"], start: "pool", startSecs: 12 },
@@ -352,8 +356,8 @@ const VC_SEED = {
   rates: VC_RATES,
   containerPolicy: { idleMin: 10, keepDays: 7, warmSpares: 1, maxParallel: 8 },
   sweeps: [
-    { minutesAgo: 61, what: "Put hb-4 to sleep after 10 idle minutes", savedCents: 4 },
-    { minutesAgo: 1440, what: "Put hb-1 to sleep after 10 idle minutes", savedCents: 104 },
+    { minutesAgo: 14, what: "Put hb-4 to sleep after 10 idle minutes" },
+    { minutesAgo: 1440, what: "Put hb-1 to sleep after 10 idle minutes" },
     { minutesAgo: 2880, what: "Deleted 3 previews older than 7 days", savedCents: 0 },
     { minutesAgo: 4320, what: "Deleted 2 containers asleep for 7 days", savedCents: 0 },
     { minutesAgo: 4320, what: "Expired 1.8 GB of build cache unused for 14 days", savedCents: 3 },
@@ -379,7 +383,7 @@ const VC_SEED = {
       { id: "8d1f2c4", what: "Add the harbormaster daily report with a print view", by: "Claude Code", thread: "t4", minutesAgo: 95 },
       { id: "c0a93be", what: "Show tide height at arrival on each booking", by: "agy", thread: "t5", minutesAgo: 1500 },
       { id: "71be0a2", what: "Free the checkout day for the next arrival", by: "Claude Code", thread: "t6", minutesAgo: 2900 },
-      { id: "3f6a7d9", what: "Hold a berth for 15 minutes while the deposit is paid", by: "Codex CLI", thread: "t2", minutesAgo: 4300 },
+      { id: "3f6a7d9", what: "Hold a berth for 15 minutes while the deposit is paid", by: "Codex CLI", thread: null, minutesAgo: 4300 },
     ],
     files: [["spec/", "4 areas, 5 stories, 12 rules"], ["apps/app/", "React, 62 files"], ["apps/api/", "Worker, 18 files"], ["packages/ui/", "24 components"], ["prototype/", "version 4"], ["alchemy.run.ts", "deploy"]],
     changeFiles: { t4: [["spec/reports/index.md", 96, 0], ["apps/app/src/report/DailyReport.tsx", 118, 0], ["apps/app/src/report/print.css", 41, 0], ["apps/api/src/report.vibe", 57, 12], ["apps/app/src/nav.tsx", 0, 28]] },
@@ -414,7 +418,7 @@ const VC_SEED = {
     invoices: [["November", 9612, "paid"], ["October", 3890, "paid"], ["September", 2204, "paid"]],
     /* The wallet's own history, newest first: top-ups in, and each closed month's usage past what the plan included out. November's bill was the plan on the card and this on the wallet. */
     ledger: [
-      { minutesAgo: 2021, cents: -5112, what: "November usage past the included $15.00", month: "November" },
+      { minutesAgo: 2021, cents: -5112, what: "November past $15.00 included", month: "November" },
       { minutesAgo: 20000, cents: 2500, what: "Card ending 4242" },
       { minutesAgo: 42000, cents: 5000, what: "Card ending 4242" },
     ],
@@ -438,10 +442,14 @@ const VC_SEED = {
     { icon: "key", what: "Set NOAA_TOKEN for All", by: "Jonas Lind", channel: "web", minutesAgo: 1600 },
     { icon: "shield", what: "Approved deleting 3 old previews", by: "Mara Okafor", channel: "phone", minutesAgo: 2880 },
     { icon: "team", what: "Ana Souza: Billing", by: "Mara Okafor", channel: "web", minutesAgo: 7100 },
+    { icon: "key", what: "Set PUSH_KEY for All", by: "Jonas Lind", channel: "web", minutesAgo: 3000 },
     { icon: "key", what: "Set STRIPE_WEBHOOK_SECRET for Production", by: "Mara Okafor", channel: "web", minutesAgo: 12000 },
+    { icon: "key", what: "Set STRIPE_SECRET_KEY for Production", by: "Mara Okafor", channel: "web", minutesAgo: 12000 },
+    { icon: "key", what: "Set STRIPE_SECRET_KEY for Production", by: "Mara Okafor", channel: "web", minutesAgo: 26000 },
     { icon: "eye", what: "Staff opened Usage for a billing question", by: "VibeCloud support", channel: "staff", minutesAgo: 30200 },
   ],
-  reviewers: [{ name: "Dale Whitcombe", org: "Port of Astoria", project: "Harbor Booking", lastMin: 38 }, { name: "Rin Takeda", org: "Port of Astoria", project: "Harbor Booking", lastMin: 52 }],
+  /* What reached the builder's channels without waiting on them: a reviewer's comment, reply or verdict. */
+  notices: [],
 
   prefs: {
     channels: [{ id: "push", name: "This phone", on: true }, { id: "telegram", name: "Telegram", on: true }, { id: "email", name: "Email", on: false }],
@@ -460,9 +468,9 @@ const VC_SEED = {
   ],
   /* Each organization's month: what its providers charged (costCents) and its deal key. Its revenue is its bill, worked out as #usage works out this one's; a trial pays nothing. */
   tenants: [
-    { name: "Tidewater Studio", plan: "Builder", builders: 3, costCents: 0, containers: 6, flag: "" },
+    { name: "Tidewater Studio", plan: "Builder", builders: 3, costCents: 0, flag: "" },
     { name: "Northlight Labs", plan: "Builder", builders: 7, costCents: 15350, containers: 14, flag: "" },
-    { name: "kite.dev", plan: "Trial", builders: 1, costCents: 1940, containers: 2, flag: "egress spike" },
+    { name: "kite.dev", plan: "Trial", builders: 1, costCents: 410, containers: 2, flag: "stopped at zero" },
     { name: "Brightwater Co-op", plan: "Key: Design partners", key: "VC-FRIENDS-9Q2M", builders: 2, costCents: 6120, containers: 3, flag: "" },
   ],
   platform: { tenants: 412, activeContainers: 287, monthRevenueCents: 2184000, monthCostCents: 1702000, sweptToday: 96 },
@@ -606,9 +614,9 @@ VC_SEED.records.fieldnotes = {
     ] },
   },
   runs: [
-    { id: "r-31", title: "Photos on a note", thread: "f2", trigger: "merge", state: "ok", secs: 196, costCents: 1, cacheHit: 0.93, box: "fn-1", cached: ["gen", "model"], env: "preview-f2", day: 1, stages: VC_STAGES("photos.fieldnotes.preview", [3, 2, 4, 21, 6, 9, 74, 33, 38, 6]) },
-    { id: "r-30", title: "Photos on a note", thread: "f2", trigger: "push", state: "ok", secs: 204, costCents: 1, cacheHit: 0.9, box: "fn-1", cached: ["gen"], env: "preview-f2", day: 1, stages: VC_STAGES("photos.fieldnotes.preview", [3, 2, 4, 23, 6, 10, 79, 33, 38, 6]) },
-    { id: "r-29", title: "Queue notes offline and sync", thread: "f1", trigger: "merge", state: "ok", secs: 188, costCents: 1, cacheHit: 0.87, box: "fn-1", cached: [], day: 1, stages: VC_STAGES("", [4, 2, 4, 20, 6, 9, 70, 31, 36, 6]) },
+    { id: "r-31", title: "Photos on a note", thread: "f2", trigger: "merge", state: "ok", secs: 196, cacheHit: 0.93, box: "fn-c31", cached: ["gen", "model"], env: "preview-f2", day: 1, stages: VC_STAGES("photos.fieldnotes.preview", [3, 2, 4, 21, 6, 9, 74, 33, 38, 6]) },
+    { id: "r-30", title: "Photos on a note", thread: "f2", trigger: "push", state: "ok", secs: 204, cacheHit: 0.9, box: "fn-c30", cached: ["gen"], env: "preview-f2", day: 1, stages: VC_STAGES("photos.fieldnotes.preview", [3, 2, 4, 23, 6, 10, 79, 33, 38, 6]) },
+    { id: "r-29", title: "Queue notes offline and sync", thread: "f1", trigger: "merge", state: "ok", secs: 188, cacheHit: 0.87, box: "fn-c29", cached: [], day: 1, stages: VC_STAGES("", [4, 2, 4, 20, 6, 9, 70, 31, 36, 6]) },
   ],
   runTraces: {},
   devices: VC_IDLE_DEVICES().map((d) => (d.id === "ios" || d.id === "android"
@@ -627,7 +635,7 @@ VC_SEED.records.fieldnotes = {
   secrets: [{ name: "PUSH_KEY", env: "All", setMin: 3000 }],
   targets: [
     { id: "ios", name: "iOS", icon: "apple", state: "wait", status: "Build 1 waits on the cap", detail: "TestFlight, then App Store", needs: [["Apple Developer membership", true], ["App Store Connect API key", true], ["App record created", true], ["Privacy answers", true]] },
-    { id: "android", name: "Android", icon: "android", state: "wait", status: "Build 1 waits on the cap", detail: "Internal track", needs: [["Play Console account", true], ["Play API access", true], ["App record created", true], ["12 testers for 14 days", true]] },
+    { id: "android", name: "Android", icon: "android", state: "wait", status: "Build 1 waits on the cap", detail: "Internal track", needs: [["Play Console account", true], ["Play API access", true], ["App record created", true]] },
   ],
   /* Builds that would pass the project's cap wait, each with what it is expected to cost (needsCents), and start together once the cap leaves room for all. */
   builds: [
@@ -635,11 +643,11 @@ VC_SEED.records.fieldnotes = {
     { id: "b-android-1", target: "android", owner: "android", n: 1, state: "wait", secs: 0, costCents: 0, needsCents: 40, where: "fn-2", step: "Waits on the cap", phases: [["Bundle", 4], ["Sign", 2], ["Upload", 3]], phase: 0, phaseSecs: 0, done: "Internal track, 4 testers" },
   ],
   containers: [
-    { id: "fn-1", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "hibernated", thread: "f2", idleSecs: 0, billedSecs: 50400, rate: 0, start: "snapshot", startSecs: 4, asleepMin: 1490, day: 1 },
+    { id: "fn-1", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "hibernated", thread: "f2", idleSecs: 0, billedSecs: 7800, rate: 0, start: "snapshot", startSecs: 4, asleepMin: 1490, day: 1 },
     { id: "fn-2", role: "Android build", size: "8 vCPU, 16 GB", state: "hibernated", thread: null, idleSecs: 0, billedSecs: 0, rate: 0, start: "snapshot", startSecs: 5, asleepMin: 1490 },
   ],
   containersDeleted: 1,
-  sweeps: [{ minutesAgo: 1490, what: "Put fn-1 to sleep after 10 idle minutes", savedCents: 3 }],
+  sweeps: [{ minutesAgo: 1490, what: "Put fn-1 to sleep after 10 idle minutes" }],
   cache: {
     hitRate: 0.89, savedMin: 96, sizeMb: 2950, capMb: 20000,
     kinds: [
@@ -719,10 +727,15 @@ VC_SEED.records.ledgerline = {
     reviewers: [{ name: "Ruth Calloway", org: "Moorage office", lastSeenMin: 4300, verdict: "approved" }],
     comments: [],
     canvas: "ledgerline",
+    screen: { phone: false, nav: ["Invoices", "Statements"], panels: [
+      { title: "Invoices", rows: [["Sea Otter, December", "$412.00"], ["Nordlys, December", "paid"], ["Kittiwake, December", "paid"]] },
+      { title: "Statement", rows: [["Sea Otter", "PDF"], ["Payments", "2"], ["Refunds", "1"]] },
+      { title: "Statement lines", rows: [["1 Dec, card", "$412.00"], ["3 Dec, refund", "$40.00"]] },
+    ] },
   },
   runs: [
-    { id: "r-58", title: "Moorage statements as PDF", thread: "l1", trigger: "merge", state: "ok", secs: 141, costCents: 1, cacheHit: 0.95, box: "ll-1", cached: ["gen", "model"], env: "production", stages: VC_STAGES("production", [3, 2, 3, 14, 5, 8, 52, 25, 23, 6]) },
-    { id: "r-57", title: "Moorage statements as PDF", thread: "l1", trigger: "push", state: "ok", secs: 150, costCents: 1, cacheHit: 0.92, box: "ll-1", cached: ["gen"], stages: VC_STAGES("statements.ledgerline.preview", [3, 2, 3, 15, 5, 8, 57, 26, 25, 6]) },
+    { id: "r-58", title: "Moorage statements as PDF", thread: "l1", trigger: "merge", state: "ok", secs: 141, cacheHit: 0.95, box: "ll-c58", cached: ["gen", "model"], env: "production", stages: VC_STAGES("production", [3, 2, 3, 14, 5, 8, 52, 25, 23, 6]) },
+    { id: "r-57", title: "Moorage statements as PDF", thread: "l1", trigger: "push", state: "ok", secs: 150, cacheHit: 0.92, box: "ll-c57", cached: ["gen"], stages: VC_STAGES("statements.ledgerline.preview", [3, 2, 3, 15, 5, 8, 57, 26, 25, 6]) },
   ],
   runTraces: {},
   devices: VC_IDLE_DEVICES().map((d) => (d.id === "browser"
@@ -732,7 +745,7 @@ VC_SEED.records.ledgerline = {
   resources: [
     { kind: "Frontend", what: "Static assets", detail: "96 files, 0.8 MB", state: "ok", monthCents: 0, icon: "globe" },
     { kind: "Backend", what: "Worker", detail: "", cpuMs: 6, state: "ok", monthCents: 0, icon: "bolt" },
-    { kind: "Database", what: "SQLite", detail: "18 MB, 41k rows written", state: "ok", monthCents: 6, icon: "db" },
+    { kind: "Database", what: "SQLite", detail: "", gb: 0.018, state: "ok", monthCents: 0, icon: "db" },
     { kind: "Files", what: "Object storage", detail: "220 MB of statements", state: "ok", monthCents: 1, icon: "box" },
     { kind: "Domain", what: "ledger.tidewater.example", detail: "certificate renews itself", state: "ok", monthCents: 12, icon: "link" },
   ],
@@ -747,7 +760,7 @@ VC_SEED.records.ledgerline = {
   builds: [{ id: "b-12", target: "web", n: 12, state: "ok", secs: 31, costCents: 1, where: "ll-1", step: "Deployed" }],
   containers: [{ id: "ll-1", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "hibernated", thread: "l1", idleSecs: 0, billedSecs: 7200, rate: 0, start: "snapshot", startSecs: 4, asleepMin: 4370 }],
   containersDeleted: 0,
-  sweeps: [{ minutesAgo: 4370, what: "Put ll-1 to sleep after 10 idle minutes", savedCents: 1 }],
+  sweeps: [{ minutesAgo: 4370, what: "Put ll-1 to sleep after 10 idle minutes" }],
   cache: {
     hitRate: 0.95, savedMin: 58, sizeMb: 1240, capMb: 20000,
     kinds: [
@@ -803,7 +816,7 @@ const VC_FRESH = (p, prompt, owner) => {
     storyDrafts: {},
     design: { versions: [], share: { on: false, url: `review.vibecloud.example/r/${slug}`, expires: "never", views: 0 }, reviewers: [], comments: [],
       screen: { phone: false, nav: [p.name, "Home"], panels: [{ title: p.name, rows: [[what.split(/[.,]/)[0].slice(0, 40), ""], ["Start", ""]] }] } },
-    runs: [{ id: "r-1", title: "First version", thread: "root", trigger: "push", state: "ok", secs: 96, costCents: 1, cacheHit: 0, box, cached: [], env: "preview-root", stages: VC_STAGES(`${slug}.preview`, [9, 2, 2, 8, 3, 6, 21, 18, 21, 6]) }],
+    runs: [{ id: "r-1", title: "First version", thread: "root", trigger: "push", state: "ok", secs: 96, costCents: VC_RUN_CENTS(96), cacheHit: 0, box: `${p.short}-c1`, cached: [], env: "preview-root", day: VC_SEED.billing.day, stages: VC_STAGES(`${slug}.preview`, [9, 2, 2, 8, 3, 6, 21, 18, 21, 6]) }],
     runTraces: {},
     devices: VC_IDLE_DEVICES(),
     envs: [{ id: "preview-root", name: "Preview", url: `${slug}.preview.vibecloud.example`, state: "ok", version: "v1-rc", deployedMin: 0, by: owner, expiresDays: 7 }],
@@ -818,10 +831,12 @@ const VC_FRESH = (p, prompt, owner) => {
     targets: [
       { id: "web", name: "Web", icon: "globe", state: "ok", status: "Preview live", detail: p.url, needs: [] },
       { id: "pwa", name: "Installable web app", icon: "phone", state: "off", status: "Not set up", detail: "Add to Home Screen", needs: [] },
+      { id: "ios", name: "iOS", icon: "apple", state: "off", status: "Not set up", detail: "TestFlight, then App Store", needs: [["Apple Developer membership", false], ["App Store Connect API key", false], ["App record created", false], ["Privacy answers", false]] },
+      { id: "android", name: "Android", icon: "android", state: "off", status: "Not set up", detail: "Internal track", needs: [["Play Console account", false], ["Play API access", false], ["App record created", false]] },
       { id: "macos", name: "macOS", icon: "desktop", state: "off", status: "Not set up", detail: ".app in a .dmg, notarized", needs: [["Developer ID certificate", false]] },
       { id: "windows", name: "Windows", icon: "desktop", state: "off", status: "Not set up", detail: ".exe installer", needs: [["Signing identity", false]] },
     ],
-    containers: [{ id: box, role: "Warm spare", size: "4 vCPU, 8 GB", state: "ready", thread: null, idleSecs: 0, billedSecs: 0, rate: VC_RATES["4 vCPU, 8 GB"], start: "warm pool", startSecs: 1 }],
+    containers: [{ id: box, role: "Warm spare", size: "4 vCPU, 8 GB", state: "ready", thread: null, idleSecs: 0, billedSecs: 0, rate: VC_RATES["4 vCPU, 8 GB"], start: "warm pool", startSecs: 1, day: VC_SEED.billing.day }],
     containersDeleted: 0, sweeps: [],
     cache: { hitRate: 0, savedMin: 0, sizeMb: 180, capMb: 20000, kinds: [{ name: "Installed packages", what: "node_modules image", sizeMb: 180, hits: 1, keepDays: 14, restoreSecs: 3 }],
       week: [0, 0, 0, 0, 0, 0, 0], readers: [["Containers", 1], ["Checks", 1], ["Your machine", 0]], start: { cached: [["Snapshot", 2], ["180 MB restored", 1]], cold: [["Install", 24], ["Browsers", 12], ["Toolchains", 0]] } },
@@ -832,6 +847,9 @@ const VC_FRESH = (p, prompt, owner) => {
     ship: { domains: [{ name: p.url, state: "ok" }], errors: Array(30).fill(0), db: { tables: [["Visits", 0, 0]], taken: [], copy: null }, service: null, logs: [] },
   };
 };
+
+/* What creating a project made, as its agent reports it. */
+const VC_MADE = (r) => [`PRD, ${VC.ui.plural(r.prd.length, "section")}`, `First spec, ${VC.ui.plural(r.specs[0].stories[0].rules.length, "rule")} proved`];
 
 /* An organization's month, worked out from the records of every one of its projects, so every screen that shows a number shows the same one:
    each project's hosting from its traffic, and each line, project and day of the bill from the meter readings. */
@@ -856,14 +874,27 @@ const VC_DERIVE = (o) => {
     if (backend && live) {
       backend.detail = `${Math.round(requests / 1000)}k requests, ${backend.cpuMs} ms median`;
       backend.monthCents = Math.round(((requests / 1e6) * price("Requests") + ((requests * backend.cpuMs) / 1e6) * price("Compute") + price("App")) * (1 + VC_MARKUP));
+      const db = r.resources.find((x) => x.kind === "Database" && x.gb != null);
+      if (db) {
+        db.detail = `${Math.round(db.gb * 1000)} MB, ${Math.round(requests / 1000)}k rows written`;
+        db.monthCents = Math.round(((requests / 1e6) * (price("Database writes") + price("Database requests") + 20 * price("Database reads")) + db.gb * price("Database storage")) * (1 + VC_MARKUP));
+      }
     }
+    r.resources.filter((x) => x.reads).forEach((x) => Object.assign(x, { detail: `${x.reads.toLocaleString("en-US")} reads`, monthCents: Math.round((x.reads / 1e6) * price("Key-value reads") * (1 + VC_MARKUP)) }));
     const hosting = sum(r.resources.filter((x) => x.kind !== "Domain").map((x) => x.monthCents)) / (1 + VC_MARKUP);
     const domain = r.resources.find((x) => x.kind === "Domain" && x.monthCents);
+    r.runs.forEach((x) => { x.costCents = VC_RUN_CENTS(x.secs); });
     const checks = r.runs.filter((x) => x.day);
+    const sessions = r.devices.filter((d) => d.secs).map((d) => [d, reading("Devices", id, `${d.name} ${d.kind === "Browser use" ? "browser" : d.kind.replace(/^iOS |^Android /, "").toLowerCase()}`, d.day, d.secs / 60, d.kind === "Browser use" ? "Browser session" : undefined)]);
+    sessions.forEach(([d, x]) => { d.costCents = x.costCents + x.markupCents; });
+    r.sweeps.forEach((w) => {
+      const box = r.containers.find((c) => w.what === `Put ${c.id} to sleep after 10 idle minutes`);
+      if (box) w.savedCents = Math.round((box.asleepMin / 60) * VC_RATES[box.size]);
+    });
     return [
-      ...r.containers.filter((c) => c.role !== "Mac runner" && c.day).map((c) => reading("Containers", id, c.id, c.day, c.billedSecs / 3600, sizeOf(c))),
+      ...r.containers.filter((c) => c.role !== "Mac runner" && c.role !== "Check" && c.day).map((c) => reading("Containers", id, c.id, c.day, c.billedSecs / 3600, sizeOf(c))),
       ...r.builds.filter((x) => /^mac/.test(x.where) && x.day).map((x) => reading("Mac runners", id, `iOS build ${x.n}`, x.day, x.secs / 60)),
-      ...r.devices.filter((d) => d.day).map((d) => reading("Devices", id, `${d.name} ${d.kind === "Browser use" ? "browser" : d.kind.replace(/^iOS |^Android /, "").toLowerCase()}`, d.day, d.secs / 60, d.kind === "Browser use" ? "Browser session" : undefined)),
+      ...sessions.filter(([d]) => d.day).map(([, x]) => x),
       ...(checks.length ? [reading("Checks", id, checks.map((x) => x.id).reverse().join(", "), Math.max(...checks.map((x) => x.day)), sum(checks.map((x) => x.secs)) / 3600)] : []),
       ...(live ? [reading("Hosting", id, `${live.url}, ${b.day} days`, 2, 1, null, (hosting * b.day) / 30)] : []),
       ...(r.cache.sizeMb ? [reading("Storage", id, `Build cache, ${b.day} days`, 2, r.cache.sizeMb / 1000)] : []),
@@ -881,10 +912,11 @@ const VC_DERIVE = (o) => {
   b.spentCents = spentOf(b.readings);
   o.projects.forEach((p) => { p.spentCents = spentOf(b.readings.filter((r) => r.project === p.id)); });
   b.daily[b.daily.length - 2] = spentOf(b.readings.filter((r) => r.day === 1));
-  const hostnames = b.readings.filter((r) => r.line === "Domains");
-  if (hostnames.length) b.fixed.unshift({ what: `Custom hostnames, ${hostnames.length}`, cents: spentOf(hostnames) });
-  const apps = all.filter(([, r]) => r.envs.some((e) => e.id === "production")).length;
-  if (apps) b.fixed.unshift({ what: `Apps, ${apps}`, cents: Math.round(apps * price("App") * (1 + VC_MARKUP)) });
+  all.filter(([, r]) => r.envs.some((e) => e.id === "production")).forEach(([id]) => {
+    const name = o.projects.find((p) => p.id === id).name;
+    b.fixed.push({ what: `App, ${name}`, project: id, cents: Math.round(price("App") * (1 + VC_MARKUP)) });
+    b.readings.filter((r) => r.line === "Domains" && r.project === id).forEach((r) => b.fixed.push({ what: `Hostname, ${r.what}`, project: id, cents: spentOf([r]) }));
+  });
   all.forEach(([, r]) => r.threads.forEach((t) => {
     const boxes = r.containers.filter((c) => c.thread === t.id).map((c) => (VC_RATES[c.size] * c.billedSecs) / 3600);
     const devices = r.devices.filter((d) => d.thread === t.id).map((d) => d.costCents);
@@ -897,26 +929,27 @@ const VC_DERIVE = (o) => {
   VC_DERIVE(s);
   const fieldnotes = s.projects.find((p) => p.id === "fieldnotes");
   const raise = s.inbox.find((i) => i.id === "i3");
-  Object.assign(raise, { cents: raise.capCents - fieldnotes.capCents, detail: `${VC.ui.usd(fieldnotes.spentCents)} of ${VC.ui.usd(fieldnotes.capCents)} spent. Store builds wait on the cap` });
+  const needs = s.records.fieldnotes.builds.filter((b) => b.state === "wait").reduce((n, b) => n + b.needsCents, 0);
+  Object.assign(raise, { cents: raise.capCents - fieldnotes.capCents, spentCents: fieldnotes.spentCents, atCents: fieldnotes.capCents, detail: `The store builds need ${VC.ui.usd(needs)} more` });
 
   /* Mara's own trial, the other organization she belongs to. */
   const tide = { id: "tideclock", short: "tc", name: "Tide clock", client: "Mara Okafor", org: "mara-okafor", running: 0, waiting: 0, spentCents: 0, url: "tide-clock.vibecloud.example", targets: ["web"],
     spine: { chat: ["ok", "idle"], prd: ["ok", "in step"], specs: ["ok", "2 rules proved"], design: ["off", "no prototype"], runs: ["ok", "last check passed"], ship: ["ok", "preview live"] } };
   const own = {
     org: { name: "Mara Okafor", plan: "Trial", seats: 1 },
-    projects: [tide], deleted: [], here: tide.id, records: {}, inbox: [], reviewers: [],
+    projects: [tide], deleted: [], here: tide.id, records: {}, inbox: [], notices: [],
     team: [{ name: s.me.name, email: "mara.okafor@example.com", role: "Owner", lastMin: 9000 }],
     audit: [{ icon: "shield", what: "Started the trial", by: s.me.name, channel: "web", minutesAgo: 12960 }],
     billing: { ...s.billing, spentCents: 0, capCents: 500, card: null, trial: { daysLeft: 21 }, autoTopUp: { ...s.billing.autoTopUp, on: false }, stop: null,
       planCents: 0, planIncludedCents: 0, key: null, keyOff: { provider: 0, markup: 0 }, redeemed: [],
       lines: s.billing.lines.map((l) => ({ ...l, costCents: 0, markupCents: 0, qty: l.own ? "" : `0 ${l.unit}` })),
-      earlier: [], daily: s.billing.daily.map(() => 0), invoices: [], ledger: [], fixed: [] },
+      earlier: [["Containers", tide.id, "tc-1", 1, 696 / 3600], ["Checks", tide.id, "r-1", 1, 96 / 3600]], daily: s.billing.daily.map(() => 0), invoices: [], ledger: [], fixed: [] },
     ...VC_FRESH(tide, "A tide clock for the Astoria waterfront that shows the next high and low water", s.me.name),
   };
   own.messages.root.push({ from: "me", text: "A tide clock for the Astoria waterfront that shows the next high and low water" }, { from: "agent", text: "Started from your prompt. The first check passed and the preview is live." });
-  own.runs[0].day = 1;
-  own.containers[0].state = "hibernated";
-  Object.assign(own.containers[0], { rate: 0, asleepMin: 8990, billedSecs: 5400, day: 1 });
+  Object.assign(own.containers[0], { state: "hibernated", rate: 0, asleepMin: 8990, billedSecs: own.runs[0].secs + 600 });
+  delete own.containers[0].day;
+  delete own.runs[0].day;
   own.envs[0].deployedMin = 9000;
   own.repo.commits[0].minutesAgo = 9000;
   VC_DERIVE(own);

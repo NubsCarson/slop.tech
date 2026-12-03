@@ -15,11 +15,10 @@
 .ship-dns { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.125rem 0.75rem; align-items: center; font: 400 0.8125rem/1.5 var(--mono); }
 .ship-dns > dd { min-width: 0; }
 .ship-chart .err { fill: var(--destructive); }
-.ship-line { position: relative; height: 2.75rem; margin-inline: 0.5rem; }
-.ship-line > .axis { position: absolute; left: 0; right: 0; bottom: 0.75rem; height: 2px; background: var(--border); }
-.ship-line > .mig { position: absolute; bottom: 0.5rem; display: flex; flex-direction: column; align-items: center; gap: 0.125rem; transform: translateX(-50%); }
-.ship-line > .mig > b { width: 0.375rem; height: 0.5rem; border-radius: 1px; background: var(--foreground); }
-.ship-line > .pick { position: absolute; top: 0; bottom: 0.25rem; width: 2px; margin-left: -1px; background: var(--brand); }
+.ship-line { position: relative; padding-top: 1.5rem; --thumb: 1rem; }
+.ship-line > input { display: block; margin: 0; }
+.ship-line > .mig { position: absolute; top: 0; left: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--at)); display: flex; flex-direction: column; align-items: center; gap: 0.125rem; transform: translateX(-50%); pointer-events: none; }
+.ship-line > .mig > b { width: 2px; height: 0.5rem; background: var(--foreground); }
 .ship-tables { display: grid; grid-template-columns: auto minmax(4rem, 1fr) auto; gap: 0.5rem 0.75rem; align-items: center; }
 .list > .ship-ver { flex-wrap: wrap; }
 .ship-ver > .grow { flex-basis: 9rem; }
@@ -56,6 +55,12 @@
   const NEEDS = {
     "Developer ID certificate": { verb: "Create certificate", done: "Developer ID certificate created and encrypted" },
     "Signing identity": { verb: "Upload identity", done: "Signing identity uploaded and encrypted" },
+    "Apple Developer membership": { verb: "Join", done: "Apple Developer membership confirmed" },
+    "App Store Connect API key": { verb: "Upload key", done: "App Store Connect API key uploaded and encrypted" },
+    "App record created": { verb: "Create record", done: "App record created" },
+    "Privacy answers": { verb: "Answer", done: "Privacy answers sent" },
+    "Play Console account": { verb: "Connect", done: "Play Console account connected" },
+    "Play API access": { verb: "Grant access", done: "Play API access granted" },
   };
   const STEP = { ok: "done", run: "running", wait: "waiting for you", fail: "failed", off: "not reached" };
   const FILE = { macos: "dmg", windows: "exe" };
@@ -79,7 +84,7 @@
   const production = (s) => s.envs.find((e) => e.id === "production");
   /* Where a target builds: its own runner, else the project's container of that kind, else its first. */
   const whereOf = (s, m) => m.where || (s.containers.find((c) => c.role === m.box) || s.containers[0] || { id: VC.boxId(s) }).id;
-  const rateOf = (s, where) => s.rates[/^win/.test(where) ? "Windows, 4 cores" : (s.containers.find((c) => c.id === where) || { size: "8 vCPU, 16 GB" }).size] / 3600;
+  const rateOf = (s, where) => s.rates[/^win/.test(where) ? "Windows, 4 cores" : /^mac/.test(where) ? "M4, 8 cores" : (s.containers.find((c) => c.id === where) || { size: "8 vCPU, 16 GB" }).size] / 3600;
   const steps = (label, list) => `<ol class="steps ship-steps" aria-label="${label}">${list.map(([name, state, note]) => `<li class="step ${state}"><strong class="small">${esc(name)}<span class="sr">, ${STEP[state]}</span></strong><span class="tiny quiet clip">${esc(note)}</span></li>`).join("")}</ol>`;
   const daysAgo = (s, back) => {
     const day = new Date(`${s.billing.month} ${s.billing.day}, 2026`);
@@ -159,12 +164,7 @@
   };
 
   const points = (s) => [...s.ship.db.taken, ...s.deploys.filter((d) => d.migration).map((d) => ({ label: `Before ${d.v}`, mark: d.v, minutesAgo: d.minutesAgo + 2 }))].sort((a, b) => a.minutesAgo - b.minutesAgo);
-  const xOf = (minutesAgo) => `${((1 - minutesAgo / SPAN) * 100).toFixed(2)}%`;
-  const timeline = (s, at) => `<div class="ship-line" role="img" aria-label="The last 30 days, with a restore point before each migration; picked ${when(at)}">
-      <i class="axis"></i>
-      ${points(s).map((p) => `<span class="mig" style="left:${xOf(p.minutesAgo)}"><span class="tiny mono quiet">${esc(p.mark || "")}</span><b></b></span>`).join("")}
-      <i class="pick" style="left:${xOf(at)}"></i>
-    </div>`;
+  const ticks = (s) => points(s).map((p) => `<span class="mig" style="--at:${(1 - p.minutesAgo / SPAN).toFixed(4)}" aria-hidden="true"><span class="tiny mono quiet">${esc(p.mark || "")}</span><b></b></span>`).join("");
   const rowsAt = (table, minutesAgo) => {
     const [, now, perDay, since] = table;
     return since && minutesAgo >= since ? null : Math.max(0, now - Math.round((perDay * minutesAgo) / 1440));
@@ -180,11 +180,11 @@
     const ready = copy && copy.state === "ok";
     return `<section class="card stack" aria-label="Restore the database">
       <div class="row between wrap"><div class="row">${ui.icon("db")}<h3>Restore</h3></div><span class="big num" data-tick="ship-db-at">${when(copy ? copy.at : at)}</span></div>
-      <div class="stack tight"><div data-tick="ship-db-line">${timeline(s, copy ? copy.at : at)}</div>
-        <label class="sr" for="ship-db-pick">Point to restore</label><input type="range" id="ship-db-pick" min="0" max="${SPAN}" step="5" data-model="ui.shipDbAt" data-model-live value="${s.ui.shipDbAt}"${copy ? " disabled" : ""}>
+      <div class="stack tight"><div class="ship-line">${ticks(s)}
+        <label class="sr" for="ship-db-pick">Point to restore, the last 30 days, with a restore point before each migration</label><input type="range" id="ship-db-pick" min="0" max="${SPAN}" step="5" data-model="ui.shipDbAt" data-model-live value="${copy ? SPAN - copy.at : s.ui.shipDbAt}"${copy ? " disabled" : ""}></div>
         <div class="row between tiny quiet num"><span>${when(SPAN).split(",")[0]}</span><span>now</span></div></div>
       ${copy ? "" : `<div class="row wrap">${points(s).map((p) => `<button type="button" class="btn sm" data-act="set" data-path="ui.shipDbAt" data-value="${SPAN - p.minutesAgo}" aria-pressed="${at === p.minutesAgo}">${ui.icon("undo", 14)}<span>${esc(p.label)}</span></button>`).join("")}</div>`}
-      ${steps("From copy to production", [["Copy", copy ? copy.state : "off", ""], ["Compare", ready ? "wait" : "off", ""], ["Swap in", "off", ""]])}
+      ${copy ? steps("From copy to production", [["Copy", copy.state, ""], ["Compare", ready ? "wait" : "off", ""], ["Swap in", "off", ""]]) : ""}
       ${ready ? compare(s, copy) : ""}
       <div class="row end">${!copy ? ui.btn("Restore into a copy", "ship-db-copy", { kind: "primary", icon: "db" }) : ready ? `${ui.btn("Discard", "ship-db-discard")}${ui.btn("Swap in", "ship-db-swap", { kind: "primary", icon: VC.needs("restores") ? "shield" : "" })}` : `<span class="row small">${ui.dot("run", "copying")}<span>Copying</span></span>`}</div>
     </section>`;
@@ -305,7 +305,7 @@
     const capped = builds.some((b) => b.state === "wait") && (ask ? ["approve", { kind: "primary", size: "sm", icon: VC.needs("spend", ask.cents) ? "shield" : "", data: { id: ask.id } }] : ["open-cap", { kind: "primary", size: "sm", data: { id: s.here } }]);
     return `<section class="card stack loose" aria-label="${esc(t.name)}">
       <div class="row between wrap"><div class="row">${ui.dot(t.state, t.status)}<h2>${esc(t.name)}</h2></div>
-        <div class="row wrap">${ui.btn(TESTS[m.test], "ship-test", { size: "sm", icon: ICONS[m.test], data: { id: m.test } })}
+        <div class="row wrap">${ui.btn(TESTS[m.test], "ship-test", { size: "sm", icon: ICONS[m.test], data: { id: m.test, build: newest ? newest.n : "" } })}
           ${m.store && !builds.some((b) => b.review) ? ui.btn("Submit for review", "ship-submit", { size: "sm", icon: VC.needs("stores") ? "shield" : "", disabled: !!blocker || !ready, data: { id: ready ? ready.id : "" } }) : ""}
           ${release ? ui.btn("Release", "ship-release", { kind: "primary", size: "sm", icon: VC.needs("desktop") ? "shield" : "", data: { id: release.id } }) : ""}
           ${capped ? ui.btn("Raise the cap", ...capped) : ui.btn("Build", "ship-build", { kind: blocker || release ? "" : "primary", size: "sm", icon: "play", disabled: !!blocker, data: { id: t.id } })}</div></div>
@@ -332,7 +332,7 @@
 
   VC.screen("ship", {
     shell: "project", title: "Ship",
-    live: (s) => ({ "ship-db-at": when(SPAN - s.ui.shipDbAt), "ship-db-line": timeline(s, SPAN - s.ui.shipDbAt) }),
+    live: (s) => ({ "ship-db-at": when(SPAN - s.ui.shipDbAt) }),
     render: (s) => `<div class="page">
       <div class="row">${ui.seg("ui.shipTab", [["hosting", "Hosting", "globe"], ["apps", "Apps", "phone"]], { label: "Ship" })}</div>
       ${s.ui.shipTab === "apps" ? apps(s) : hosting(s)}
@@ -340,7 +340,15 @@
   });
 
   VC.on("ship-run", (el) => { VC.state.ui.run = el.dataset.id; VC.state.ui.runsTab = "checks"; VC.go("runs"); });
-  VC.on("ship-test", (el) => { Object.assign(VC.state.ui, { device: el.dataset.id, deviceView: null, runsTab: "devices" }); VC.go("runs"); });
+  VC.on("ship-test", (el) => {
+    const d = VC.state.devices.find((x) => x.id === el.dataset.id);
+    Object.assign(VC.state.ui, { device: d.id, deviceView: null, runsTab: "devices" });
+    if (el.dataset.build && d.state !== "run") {
+      d.build = Number(el.dataset.build);
+      VC.act("runs-start", { id: d.id });
+    }
+    VC.go("runs");
+  });
 
   /* A version goes live in a project's records; its first deploy makes the production environment at the project's own address. */
   const goLive = (c, p, what, v = nextVersion(c)) => {
@@ -443,7 +451,7 @@
     const s = VC.state;
     const sv = s.ship.service;
     Object.assign(sv, { state: "awake", idleSecs: 0 });
-    s.billing.fixed.push({ what: `${sv.what}, ${VC.project().name}`, cents: sv.monthCents });
+    s.billing.fixed.push({ what: `${sv.what}, ${VC.project().name}`, project: VC.project().id, cents: sv.monthCents });
     s.ui.dialog = null;
     VC.toast(`${sv.what} started, about ${ui.usd(sv.monthCents)} a month`);
   });
@@ -451,7 +459,7 @@
     const s = VC.state;
     const cents = estimate(POSTGRES).total;
     s.resources.push({ kind: "Database", what: "Postgres", detail: "measured use", state: "ok", monthCents: cents, icon: "db" });
-    s.billing.fixed.push({ what: `Postgres, ${VC.project().name}`, cents });
+    s.billing.fixed.push({ what: `Postgres, ${VC.project().name}`, project: VC.project().id, cents });
     s.ui.dialog = null;
     VC.toast(`Postgres added, about ${ui.usd(cents)} a month`);
   });

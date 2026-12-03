@@ -13,10 +13,7 @@
 .containers-life .d-run { fill: var(--brand); }
 .containers-life .d-ok { fill: var(--ok); }
 .containers-life .d-off { fill: none; stroke: var(--input); stroke-width: 1.5; }
-.containers-b0 { background: var(--foreground); }
-.containers-b1 { background: color-mix(in oklch, var(--foreground) 58%, transparent); }
-.containers-b2 { background: color-mix(in oklch, var(--foreground) 34%, transparent); }
-.containers-b3 { background: color-mix(in oklch, var(--foreground) 18%, transparent); }
+.containers-kinds { display: grid; grid-template-columns: auto minmax(3rem, 1fr) auto; gap: 0.5rem 0.75rem; align-items: center; }
 .containers-top { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "hero life" "policy life"; }
 .containers-top > :nth-child(1) { grid-area: hero; }
 .containers-top > :nth-child(2) { grid-area: life; display: flex; align-items: center; }
@@ -106,8 +103,7 @@
         <div class="stack tight"><span class="huge">${up.length}</span><span class="small quiet">awake</span></div>
         <div class="stack tight"><span class="huge">${ui.money(burn)}</span><span class="small quiet">${ui.money(provider)} + ${ui.money(burn - provider)} markup an hour</span></div>
       </div>
-      ${up.length ? `<div class="stack">${ui.bar(roles.map(([role, value], i) => ({ value, label: role, tone: `containers-b${Math.min(i, 3)}` })), "Burn per hour by kind of container")}
-        <div class="stack tight">${roles.map(([role, value], i) => `<div class="row small"><span class="swatch containers-b${Math.min(i, 3)}"></span><span class="grow clip">${esc(role)}</span><span>${perHour(value)}</span></div>`).join("")}</div></div>` : `<div class="well row small">${ui.dot("off", "asleep")}<span>Nothing is billed</span></div>`}
+      ${up.length ? `<div class="containers-kinds small" role="group" aria-label="Burn per hour by kind of container">${roles.map(([role, value]) => `<span class="clip">${esc(role)}</span>${ui.meter(value, roles[0][1], "", `${role} burn per hour`)}<span class="num nowrap">${perHour(value)}</span>`).join("")}</div>` : `<div class="well row small">${ui.dot("off", "asleep")}<span>Nothing is billed</span></div>`}
     </div>`;
   };
 

@@ -88,7 +88,6 @@ button.runs-step:hover { background: var(--muted); }
 
   const STAGES = { restore: "Restore", gen: "Generate", model: "Model", simulate: "Simulate", replay: "Replay", types: "Types", proof: "Proofs", tests: "Tests", explore: "Explore", preview: "Preview" };
   const QUICK = { restore: 3, gen: 2, model: 3, simulate: 6, replay: 3, types: 4, proof: 8, tests: 6, explore: 5, preview: 4 };
-  const BOX_RATE = VC_SEED.rates["4 vCPU, 8 GB"] / 3600;
   const listed = (item) => VC_SEED.prices.find((p) => p.item === item).provider * 100;
   const DEVICE = { provider: listed("Simulator or emulator session"), unit: "min", secs: 60 };
   const RATES = { ios: DEVICE, android: DEVICE, browser: { provider: listed("Browser session"), unit: "hour", secs: 3600, precise: true }, desktop: { provider: listed("Mac runner"), unit: "min", secs: 60 } };
@@ -98,8 +97,7 @@ button.runs-step:hover { background: var(--muted); }
   VC_SEED.ui.deviceView = null;
 
   const runTone = (r) => (r.cancelled ? ["off", "cancelled"] : { run: ["run", "running"], ok: ["ok", "passed"], fail: ["fail", "failed"] }[r.state] || ["off", r.state]);
-  const stageCents = (r, [name, , secs]) => (r.cached.includes(name) ? 0 : secs * BOX_RATE);
-  const cost = (r) => Math.max(1, Math.round(r.stages.reduce((n, x) => n + stageCents(r, x), 0)));
+  const cost = (r) => VC_RUN_CENTS(r.secs);
   const scale = (r) => Math.max(1, ...r.stages.map((x) => x[2]), ...(r.plan || []).map((p) => p.secs));
 
   const strip = (r) => `<span class="runs-strip" role="img" aria-label="${r.stages.filter((x) => x[1] === "ok").length} of ${r.stages.length} stages passed">${r.stages.map((x) => `<i class="${x[1]}"></i>`).join("")}</span>`;
@@ -111,7 +109,7 @@ button.runs-step:hover { background: var(--muted); }
       <span class="row"><strong class="clip">${esc(r.title)}</strong><span class="mono small quiet nowrap">${r.id}</span></span>
       <span class="runs-meta">${strip(r)}<span class="num small" data-tick="run-secs-${r.id}">${ui.dur(r.secs)}</span>
         <span class="runs-cache" title="From cache">${ui.icon("cache", 14)}${ui.meter(r.cacheHit, 1, "", "From cache")}<span class="num small">${Math.round(r.cacheHit * 100)}%</span></span></span>
-      ${ui.money(r.costCents)}
+      ${ui.money(r.costCents, { precise: true })}
     </button>`;
   };
 
@@ -122,9 +120,9 @@ button.runs-step:hover { background: var(--muted); }
     const linked = name === "preview" && state === "ok" && r.env;
     const title = `<strong class="small">${STAGES[name]}</strong>`;
     return `<li class="step ${state}">
-      <span class="row tight">${ui.dot(state === "wait" ? "off" : state, STATES[state] || (secs ? "cancelled" : "not run"))}${linked ? `<a href="#ship" data-act="open-env" data-id="${r.env}" title="${esc(note)}" aria-label="Open ${esc(note)}">${title}</a>` : title}${cached ? `<span role="img" aria-label="from cache, free" title="From cache">${ui.icon("bolt", 12)}</span>` : ""}</span>
+      <span class="row tight">${ui.dot(state === "wait" ? "off" : state, STATES[state] || (secs ? "cancelled" : "not run"))}${linked ? `<a href="#ship" data-act="open-env" data-id="${r.env}" title="${esc(note)}" aria-label="Open ${esc(note)}">${title}</a>` : title}${cached ? `<span role="img" aria-label="from cache, free" title="From cache, free">${ui.icon("bolt", 12)}</span>` : ""}</span>
       <div class="runs-time" role="img" aria-label="${secs} seconds">${spent ? `<i class="${cached ? "cached" : ""}"${state === "run" ? ` data-bar="${r.id}"` : ""} style="width:${Math.min(100, (secs / max) * 100).toFixed(1)}%"></i>` : ""}</div>
-      <span class="runs-nums tiny"><span class="num"${state === "run" ? ` data-tick="stage-secs-${r.id}"` : ""}>${spent ? ui.dur(secs) : ""}</span><span>${cached ? ui.money(0) : ""}</span></span>
+      <span class="runs-nums tiny"><span class="num"${state === "run" ? ` data-tick="stage-secs-${r.id}"` : ""}>${spent ? ui.dur(secs) : ""}</span></span>
       ${note && state !== "fail" && !linked ? `<span class="runs-note tiny quiet">${esc(note)}</span>` : ""}
     </li>`;
   };
@@ -146,7 +144,7 @@ button.runs-step:hover { background: var(--muted); }
     const max = scale(r);
     return `<div class="runs-detail">
       <div class="row between wrap">
-        <div class="row loose wrap small"><a class="row tight mono" href="#containers" data-go="containers">${ui.icon("box", 14)}${esc(r.box)}</a><a class="row tight" href="#chat" data-act="open-thread" data-id="${r.thread}">${ui.icon("chat", 14)}Thread</a></div>
+        <div class="row loose wrap small">${s.containers.some((c) => c.id === r.box) ? `<a class="row tight mono" href="#containers" data-go="containers">${ui.icon("box", 14)}${esc(r.box)}</a>` : `<span class="row tight mono quiet">${ui.icon("box", 14)}${esc(r.box)}</span>`}<a class="row tight" href="#chat" data-act="open-thread" data-id="${r.thread}">${ui.icon("chat", 14)}Thread</a></div>
         <div class="row">${r.state === "run" ? ui.btn("Cancel", "runs-cancel", { size: "sm", icon: "stop", data: { id: r.id } }) : ""}${ui.btn("Re-run", "runs-rerun", { size: "sm", icon: "play", data: { id: r.id } })}</div>
       </div>
       <ol class="steps runs-steps" aria-label="Stages">${r.stages.map((x) => step(r, x, max)).join("")}</ol>
@@ -234,7 +232,7 @@ button.runs-step:hover { background: var(--muted); }
     return `<div class="split">
       <div class="canvas runs-stage">${frame(d, at, live)}</div>
       <div class="stack loose">
-        <div class="row between wrap"><div class="row">${ui.dot(tone, label)}<h2>${esc(d.name)}</h2></div>${d.by ? `<span class="row small">${ui.mark(VC.vendorOf(d.by))}<span>${esc(d.by)}</span></span>` : ""}</div>
+        <div class="row between wrap"><div class="row">${ui.dot(tone, label)}<h2>${d.build ? `Build ${d.build} on ` : ""}${esc(d.name)}</h2></div>${d.by ? `<span class="row small">${ui.mark(VC.vendorOf(d.by))}<span>${esc(d.by)}</span></span>` : ""}</div>
         <div class="row loose top">
           <span class="big grow" data-tick="dev-secs-${d.id}">${ui.dur(d.secs)}</span>
           <div class="stack tight grow"><span class="big" data-tick="dev-cost-${d.id}">${sessionCost(d)}</span><span class="small quiet">${ui.money(rate.provider, { precise: rate.precise })} + ${Math.round(VC_MARKUP * 100)}% / ${rate.unit}</span></div>
@@ -272,7 +270,9 @@ button.runs-step:hover { background: var(--muted); }
     const p = s.projects.find((x) => x.id === s.here);
     if (p) p.spine.runs = s.runs.some((r) => r.state === "run") ? ["run", "check running"] : last && last.state === "fail" ? ["fail", "last check failed"] : ["ok", "last check passed"];
   };
+  const free = (s, r) => { s.containers = s.containers.filter((c) => !(c.id === r.box && c.role === "Check")); };
   const cancel = (s, r) => {
+    free(s, r);
     r.state = "off";
     r.cancelled = true;
     r.stages.forEach((x) => { if (x[1] === "run" || x[1] === "wait") x[1] = "off"; });
@@ -287,25 +287,31 @@ button.runs-step:hover { background: var(--muted); }
     VC.toast(`Cancelled ${r.id}`);
   });
 
+  /* A check starts on a box of its own and runs its stages to the plan's ends; a new one takes each stage at its usual length and passes. */
+  VC.startRun = (s, { title, thread, trigger, env, note = "", cacheHit = 0.95, plan = Object.keys(STAGES).map((name) => ({ secs: QUICK[name], end: "ok", note: name === "preview" ? note : "" })) }) => {
+    const id = `r-${Math.max(0, ...s.runs.map((r) => Number(r.id.slice(2)))) + 1}`;
+    const r = { id, title, thread, trigger, state: "run", secs: 0, costCents: 0, cacheHit, box: VC.checkBox(s, id, thread), env, cached: [], plan, stages: Object.keys(STAGES).map((name, i) => [name, i ? "wait" : "run", 0, ""]) };
+    s.runs.unshift(r);
+    spine(s);
+    return r;
+  };
+
   VC.on("runs-rerun", (el) => {
     const s = VC.state;
     const src = s.runs.find((x) => x.id === el.dataset.id);
     const before = s.runs.filter((r) => r.thread === src.thread);
     before.filter((r) => r.state === "run").forEach((r) => cancel(s, r));
-    const id = `r-${Math.max(...s.runs.map((r) => Number(r.id.slice(2)))) + 1}`;
-    const command = s.activity.find((x) => before.some((r) => r.id === x.run));
-    if (command) Object.assign(command, { run: id, state: "run", secs: 0, detail: "" });
     const plan = src.stages.map(([name, state, secs, note]) => {
       if (state === "fail") return { secs: Math.min(secs, 6), end: "fail", note };
       if (state !== "ok") return { secs: QUICK[name], end: "ok", note: "" };
       const reused = name !== "restore" && name !== "preview";
       return { secs: reused ? 1 : secs, end: "ok", note, cached: reused };
     });
-    s.runs.unshift({ id, title: src.title, thread: src.thread, trigger: "manual", state: "run", secs: 0, costCents: 0, cacheHit: plan.filter((p) => p.cached).length > 4 ? 0.99 : src.cacheHit, box: src.box, env: src.env, cached: [], plan,
-      stages: src.stages.map(([name], i) => [name, i ? "wait" : "run", 0, ""]) });
+    const { id } = VC.startRun(s, { title: src.title, thread: src.thread, trigger: "manual", env: src.env, plan, cacheHit: plan.filter((p) => p.cached).length > 4 ? 0.99 : src.cacheHit });
+    const command = s.activity.find((x) => before.some((r) => r.id === x.run));
+    if (command) Object.assign(command, { run: id, state: "run", secs: 0, detail: "" });
     if (s.runTraces[src.id]) s.runTraces[id] = s.runTraces[src.id];
     s.ui.run = id;
-    spine(s);
     VC.toast(`Started ${id}`);
   });
 
@@ -359,7 +365,7 @@ button.runs-step:hover { background: var(--muted); }
       else if (r.stages[i + 1] && r.capStop === i) Object.assign(r, { held: true, heldAt: i + 1 });
       else if (r.stages[i + 1]) r.stages[i + 1][1] = "run";
       else r.state = "ok";
-      if (r.state !== "run") { r.costCents = cost(r); spine(s); }
+      if (r.state !== "run") { r.costCents = cost(r); free(s, r); spine(s); }
       redraw = true;
     });
     s.devices.forEach((d) => {

@@ -37,6 +37,7 @@
   const COMPUTERS = [["ThinkPad X1", "Linux"], ["Mac Studio", "macOS"], ["Surface Laptop", "Windows"]];
 
   const account = (s, id) => s.accounts.find((a) => a.id === id);
+  const sessionsOn = (s, b) => s.projects.flatMap((p) => VC.records(p.id).activity).filter((x) => x.kind === "agent" && x.where === b.name).length;
   const wayOf = (s, a) => s.ways.find((w) => w.id === a.where) || METERED;
   const subscription = (a) => a.where === "local" || a.where === "box";
   const unmeasured = (a) => !a.windows.length && a.capCents == null;
@@ -169,11 +170,12 @@
   };
 
   /* A move to a second account of one vendor waits here until it is answered. */
+  const sibling = (s, to) => s.failover.order.map((id) => account(s, id)).find((a) => subscription(a) && a.vendor === to.vendor);
   const asking = (s) => {
     const from = account(s, s.ui.agentsAsk.from);
     const to = account(s, s.ui.agentsAsk.to);
     return `<div class="card stack">
-      <div class="row">${ui.dot("wait", "waiting on you")}${ui.mark(from.vendor)}${ui.icon("arrow", 14)}${ui.mark(to.vendor)}<span class="grow clip">${esc(to.label)}</span></div>
+      <div class="row">${ui.dot("wait", "waiting on you")}${ui.mark(to.vendor)}<span class="clip">${esc(sibling(s, to).label)}</span>${ui.icon("arrow", 14)}<span class="grow clip">${esc(to.label)}</span></div>
       ${moving(working(s, from))}
       <div class="row">${ui.btn("Switch", "agents-ask-yes", { kind: "primary", size: "sm" })}${ui.btn("Skip it", "agents-ask-skip", { size: "sm" })}</div>
     </div>`;
@@ -187,9 +189,9 @@
   const computers = (s) => `<div class="split">
       <div class="card flush list">${s.bridges.map((b) => {
         const here = s.accounts.filter((a) => a.where === "local" && a.device === b.name);
-        return `<div class="agents-pc">${ui.icon("desktop", 20)}<div class="stack tight grow"><strong class="clip">${esc(b.name)}</strong><span class="row tight small quiet">${ui.dot(b.online ? "ok" : "off", b.online ? "online" : "offline")}<span>${esc(b.os)}${b.online ? "" : `, seen ${ui.ago(b.lastSeenMin)} ago`}</span></span></div>
+        return `<div class="agents-pc">${ui.icon("desktop", 20)}<div class="stack tight grow"><strong class="clip">${esc(b.name)}</strong><span class="row tight small quiet">${ui.dot(b.online ? "ok" : "off", b.online ? "online" : "offline")}<span>${esc(b.os)}${b.online ? "" : `, seen ${b.lastSeenMin < 1 ? "just now" : `${ui.ago(b.lastSeenMin)} ago`}`}</span></span></div>
           <span class="row tight">${here.map((a) => ui.mark(a.vendor)).join("")}</span>
-          <span class="small nowrap"><span class="num">${b.sessions}</span><span class="quiet"> ${b.sessions === 1 ? "session" : "sessions"}</span></span>
+          <span class="small nowrap"><span class="num">${sessionsOn(s, b)}</span><span class="quiet"> ${sessionsOn(s, b) === 1 ? "session" : "sessions"}</span></span>
           <span class="row tight right">${ui.btn(b.online ? "Sleep" : "Wake", "agents-sleep", { size: "sm", label: `${b.online ? "Sleep" : "Wake"} ${b.name}`, data: { id: b.id } })}
           ${ui.btn("Unpair", "open-dialog", { kind: "ghost", size: "sm", label: `Unpair ${b.name}`, data: { name: "agents-unpair", arg: b.id } })}</span></div>`;
       }).join("") || `<div class="quiet">No computer is paired</div>`}</div>
@@ -410,8 +412,9 @@
       const to = ask && account(s, ask.to);
       if (!from || !to) return "";
       const list = working(s, from);
+      const was = sibling(s, to);
       return `<div class="stack">
-        <div class="row">${ui.mark(from.vendor, "lg")}<div class="stack tight grow"><strong class="clip">${esc(from.label)}</strong>${ui.meter(1, 1, "fail", "Full")}</div>${ui.icon("arrow")}${ui.mark(to.vendor, "lg")}<div class="stack tight grow"><strong class="clip">${esc(to.label)}</strong>${ui.meter(level(to), 1, "", `${Math.round(level(to) * 100)}% used`)}</div></div>
+        <div class="row">${ui.mark(was.vendor, "lg")}<div class="stack tight grow"><strong class="clip">${esc(was.label)}</strong>${ui.meter(level(was), 1, full(was) ? "fail" : "", `${Math.round(level(was) * 100)}% used`)}</div>${ui.icon("arrow")}${ui.mark(to.vendor, "lg")}<div class="stack tight grow"><strong class="clip">${esc(to.label)}</strong>${ui.meter(level(to), 1, "", `${Math.round(level(to) * 100)}% used`)}</div></div>
         <p class="small">${list.length === 1 ? `“${esc(list[0].t.title)}” would take its next turn there.` : list.length ? `${list.length} threads would take their next turn there.` : "New threads would start there."}</p>
         <div class="row">${ui.btn("Switch", "agents-ask-yes", { kind: "primary" })}${ui.btn("Skip it", "agents-ask-skip")}</div>
       </div>`;
@@ -433,7 +436,7 @@
   VC.on("agents-pair", () => {
     const s = VC.state;
     const [name, os] = COMPUTERS.find(([n]) => !s.bridges.some((b) => b.name === n)) || [`Computer ${s.bridges.length + 1}`, "Linux"];
-    s.bridges.push({ id: `b${Math.max(0, ...s.bridges.map((b) => Number(b.id.slice(1)) || 0)) + 1}`, name, os, online: true, sessions: 0, lastSeenMin: 0 });
+    s.bridges.push({ id: `b${Math.max(0, ...s.bridges.map((b) => Number(b.id.slice(1)) || 0)) + 1}`, name, os, online: true, lastSeenMin: 0 });
     const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
     s.ui.pairCode = `${Array.from({ length: 4 }, () => letters[Math.floor(Math.random() * letters.length)]).join("")}-${String(Math.floor(1000 + Math.random() * 9000))}`;
     VC.toast(`Paired ${name}`);

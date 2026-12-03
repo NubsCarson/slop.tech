@@ -218,6 +218,14 @@ svg { display: block; flex: none; }
 .list > a, .list > button { color: inherit; background: none; border-left: 0; border-right: 0; border-bottom: 0; width: 100%; text-align: left; }
 .list > a:hover, .list > button:hover { background: var(--muted); text-decoration: none; }
 .list > [aria-current="true"] { background: var(--accent); }
+.wait-list > div { flex-wrap: wrap; align-items: flex-start; }
+.wait-list .dot { margin-top: 0.4375rem; }
+.wait-list .row.right { align-self: center; }
+.wait-list .what { flex: 1 1 14rem; }
+.wait-cap { position: relative; display: block; max-width: 16rem; margin-block: 0.25rem; }
+.wait-cap > b { position: absolute; top: -0.1875rem; bottom: -0.1875rem; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--foreground); }
+.deletion { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.deletion > i { flex: 1 1 1.5rem; height: 2px; background: var(--border); }
 
 /* controls */
 .btn {
@@ -262,7 +270,7 @@ kbd { font-size: 0.75rem; padding: 0.0625rem 0.3125rem; border: 1px solid var(--
 .dot.wait { background: var(--warn); }
 .dot.fail { background: var(--destructive); }
 .dot.off { background: none; box-shadow: inset 0 0 0 1.5px var(--input); }
-@keyframes pulse { 50% { opacity: 0.35; } }
+@keyframes pulse { 50% { opacity: 0.65; } }
 @media (prefers-reduced-motion: reduce) { .dot.run { animation: none; } * { transition: none !important; } }
 .avatar { width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--accent); display: inline-flex; align-items: center; justify-content: center; font-size: 0.6875rem; font-weight: 600; flex: none; }
 .avatar.lg { width: 2rem; height: 2rem; font-size: 0.8125rem; }
@@ -510,7 +518,7 @@ const VC = (() => {
 
   /* A project's records and an organization's: the open one's at the top level, the rest put away. */
   const PLACE = ["goal", "threads", "activity", "messages", "prd", "specs", "storyDrafts", "design", "runs", "runTraces", "devices", "envs", "resources", "traffic", "deploys", "secrets", "targets", "builds", "containers", "containersDeleted", "sweeps", "cache", "repo", "ship"];
-  const ORG = ["org", "projects", "deleted", "here", "records", "inbox", "billing", "team", "reviewers", "audit", ...PLACE];
+  const ORG = ["org", "projects", "deleted", "here", "records", "inbox", "billing", "team", "notices", "audit", ...PLACE];
   const take = (from, keys) => Object.fromEntries(keys.map((k) => [k, from[k]]));
   const records = (id) => (id === state.here ? state : state.records[id]);
   const focus = (id) => {
@@ -868,11 +876,17 @@ const VC = (() => {
     if (b.trial) return { balance: b.capCents - b.spentCents, rows: [] };
     const included = b.planIncludedCents * s.org.seats;
     const past = Math.max(0, b.spentCents - included);
-    const rows = [...(past ? [{ cents: -past, what: `${b.month} usage past the included ${ui.usd(included)}`, month: b.month, live: true, minutesAgo: 0 }] : []), ...b.ledger];
+    const rows = [...(past ? [{ cents: -past, what: `${b.month} past ${ui.usd(included)} included`, month: b.month, live: true, minutesAgo: 0 }] : []), ...b.ledger];
     return { balance: rows.reduce((n, r) => n + r.cents, 0), rows, included, past };
   };
   /* A new container's name: the project's prefix and the next number. */
   const boxId = (s) => `${project().short}-${Math.max(0, ...s.containers.map((c) => Number(c.id.split("-")[1]) || 0)) + 1}`;
+  /* A check runs on a box of its own, made for it and gone when it ends. */
+  const checkBox = (s, run, thread) => {
+    const id = `${project().short}-c${run.slice(2)}`;
+    s.containers.push({ id, role: "Check", size: "8 vCPU, 16 GB", state: "busy", thread, idleSecs: 0, billedSecs: 0, rate: s.rates["8 vCPU, 16 GB"], start: "snapshot", startSecs: 3 });
+    return id;
+  };
   /* Metered cents land on the open project and on the month, whole cents at a time. */
   const charge = (cents) => {
     const p = project();
@@ -888,7 +902,7 @@ const VC = (() => {
   return {
     get state() { return state; },
     applyKey, bill, needs, ask,
-    ui, esc, put, on, act, go, toast, render, project, account, vendorOf, boot, current, setText, SPINE, PLACE, ORG, records, focus, switchOrg, wallet, charge, boxId, stopsIn,
+    ui, esc, put, on, act, go, toast, render, project, account, vendorOf, boot, current, setText, SPINE, PLACE, ORG, records, focus, switchOrg, wallet, charge, boxId, checkBox, stopsIn,
     screen: (name, def) => { screens[name] = def; },
     drawer: (name, def) => { drawers[name] = def; },
     dialog: (name, def) => { dialogs[name] = def; },
@@ -931,6 +945,7 @@ const VC_PRICES = [
   { group: "Run", item: "Database reads", unit: "million rows", provider: 0.001, via: "Cloudflare Durable Objects" },
   { group: "Run", item: "Database writes", unit: "million rows", provider: 1.0, via: "Cloudflare Durable Objects" },
   { group: "Run", item: "Database storage", unit: "GB-month", provider: 0.2, via: "Cloudflare Durable Objects" },
+  { group: "Run", item: "Key-value reads", unit: "million", provider: 0.5, via: "Cloudflare KV" },
   { group: "Run", item: "Files", unit: "GB-month", provider: 0.015, via: "Cloudflare R2" },
   { group: "Run", item: "File writes", unit: "million", provider: 4.5, via: "Cloudflare R2" },
   { group: "Run", item: "File reads", unit: "million", provider: 0.36, via: "Cloudflare R2" },
@@ -948,6 +963,8 @@ const VC_PRICES = [
 /* What a container costs the user, in cents per hour: its price-list row plus the markup. */
 const VC_RATE = (item, perHour) => Math.round(VC_PRICES.find((p) => p.item === item).provider * perHour * (1 + VC_MARKUP) * 1e6) / 1e4;
 const VC_RATES = { "4 vCPU, 8 GB": VC_RATE("Container, 4 vCPU and 8 GB", 1), "8 vCPU, 16 GB": VC_RATE("Container, 8 vCPU and 16 GB", 1), "M4, 8 cores": VC_RATE("Mac runner", 60), "Windows, 4 cores": VC_RATE("Windows runner", 60) };
+/* What a check costs: its seconds on its own 8 vCPU box, as the bill meters it. */
+const VC_RUN_CENTS = (secs) => (secs * VC_RATES["8 vCPU, 16 GB"]) / 3600;
 
 const VC_SEED = {
   ui: {
@@ -971,15 +988,15 @@ const VC_SEED = {
   /* where: "local" = the vendor's own harness on a paired computer, signed in by its owner; "box" = the same harness in a cloud box only that person signs in to;
      "key" = an API key the user holds, used in cloud containers; "metered" = VibeCloud buys inference at list price plus markup. */
   accounts: [
-    { id: "a1", vendor: "claude", label: "Mara, Max", where: "local", device: "MacBook Pro",
+    { id: "a1", vendor: "claude", label: "Mara, Max", where: "local", device: "MacBook Pro", owner: "mara@tidewater.example",
       windows: [{ name: "5 hours", used: 0.78, resetsMin: 128 }, { name: "Week", used: 0.46, resetsMin: 4380 }] },
-    { id: "a2", vendor: "codex", label: "Mara, ChatGPT Pro", where: "local", device: "MacBook Pro",
+    { id: "a2", vendor: "codex", label: "Mara, ChatGPT Pro", where: "local", device: "MacBook Pro", owner: "mara@tidewater.example",
       windows: [{ name: "Week", used: 0.31, resetsMin: 6100 }] },
-    { id: "a3", vendor: "antigravity", label: "Mara, AI Ultra", where: "local", device: "Studio Mac mini",
+    { id: "a3", vendor: "antigravity", label: "Mara, AI Ultra", where: "local", device: "Studio Mac mini", owner: "mara@tidewater.example",
       windows: [{ name: "5 hours", used: 0.12, resetsMin: 210 }, { name: "Week", used: 0.08, resetsMin: 6100 }] },
     { id: "a4", vendor: "claude", label: "Studio API key", where: "key", device: "Cloud containers", spentCents: 1420, capCents: 5000, windows: [] },
     { id: "a5", vendor: "codex", label: "VibeCloud metered", where: "metered", device: "Cloud containers", spentCents: 0, capCents: 2500, windows: [] },
-    { id: "a6", vendor: "claude", label: "Mara, work seat", where: "box", device: "Cloud box",
+    { id: "a6", vendor: "claude", label: "Mara, work seat", where: "box", device: "Cloud box", owner: "mara@tidewater.example",
       windows: [{ name: "5 hours", used: 0.22, resetsMin: 204 }, { name: "Week", used: 0.35, resetsMin: 7300 }] },
   ],
   /* When a limit hits, new work goes to the first account in order that still has room. */
@@ -1013,8 +1030,8 @@ const VC_SEED = {
     pushed: { name: "ramp-permits", what: "Launch ramp permits by the day or the season", files: 88, tree: [["spec/", "1 area, 1 story, 3 rules"], ["apps/app/", "React, 58 files"], ["apps/api/", "Worker, 24 files"], ["alchemy.run.ts", "deploy"]], sizes: [0.01, 1.6, 0.6, 0.004] },
   },
   bridges: [
-    { id: "b1", name: "MacBook Pro", os: "macOS", online: true, sessions: 3, lastSeenMin: 0 },
-    { id: "b2", name: "Studio Mac mini", os: "macOS", online: true, sessions: 0, lastSeenMin: 2 },
+    { id: "b1", name: "MacBook Pro", os: "macOS", online: true, lastSeenMin: 0 },
+    { id: "b2", name: "Studio Mac mini", os: "macOS", online: true, lastSeenMin: 2 },
   ],
 
   /* here names the project whose records are the flat collections below (goal to ship); every other project's are under records, by id.
@@ -1039,7 +1056,7 @@ const VC_SEED = {
     { id: "t1", title: "Drag a stay to another berth", state: "working", account: "a1", container: "hb-2", branch: "berth-drag", costCents: 0, startedMin: 46, summary: "Drag a stay on the calendar to a berth that fits; no stay can overlap after a move.", diff: [184, 22] },
     { id: "t2", title: "Deposit and refund rules", state: "waiting", account: "a2", container: "hb-3", branch: "deposits", costCents: 0, startedMin: 190, summary: "Needs your call: refund the deposit in full up to 48 hours before arrival, or prorate?", diff: [96, 8] },
     { id: "t3", title: "iOS build for TestFlight", state: "working", account: "a4", container: "hb-6", branch: "main", costCents: 0, startedMin: 9, summary: "Archive running on a Mac runner; upload follows.", diff: [0, 0] },
-    { id: "t4", title: "Harbormaster daily report", state: "review", account: "a1", container: "hb-4", branch: "daily-report", costCents: 0, startedMin: 260, endedMin: 95, summary: "Arrivals, departures and unpaid deposits on one page, with a print view.", diff: [312, 40] },
+    { id: "t4", title: "Harbormaster daily report", state: "review", account: "a1", container: "hb-4", branch: "daily-report", costCents: 0, startedMin: 260, endedMin: 24, summary: "Arrivals, departures and unpaid deposits on one page, with a print view.", diff: [312, 40] },
     { id: "t7", title: "Android internal track", state: "working", account: "a4", container: "hb-5", branch: "main", costCents: 0, startedMin: 6, summary: "Building the app bundle; emulator smoke test queued.", diff: [0, 0] },
     { id: "t5", title: "Import NOAA tide tables", state: "done", account: "a3", container: null, branch: "tides", costCents: 0, startedMin: 1500, endedMin: 1440, summary: "Merged. Tide height shows on every arrival.", diff: [140, 3] },
     { id: "t6", title: "Fix double booking on back-to-back stays", state: "done", account: "a1", container: null, branch: "fix-overlap", costCents: 3, startedMin: 2900, endedMin: 2840, summary: "Merged. The model found it: checkout day could be booked twice.", diff: [28, 11] },
@@ -1049,7 +1066,7 @@ const VC_SEED = {
   activity: [
     { id: "x1", thread: "t1", kind: "agent", label: "Claude Code", where: "MacBook Pro", state: "run", secs: 2760 },
     { id: "x2", thread: "t1", kind: "subagent", label: "Explore: pointer and touch drag handlers", where: "MacBook Pro", state: "ok", secs: 94, parent: "x1" },
-    { id: "x3", thread: "t1", kind: "command", label: "pnpm check", where: "hb-2", state: "run", secs: 131, parent: "x1", detail: "proof 41 of 58", run: "r-482" },
+    { id: "x3", thread: "t1", kind: "command", label: "pnpm check", where: "hb-c482", state: "run", secs: 131, parent: "x1", detail: "proof 41 of 58", run: "r-482" },
     { id: "x4", thread: "t1", kind: "command", label: "pnpm exec playwright test berth-drag", where: "hb-2", state: "wait", secs: 0, parent: "x1", detail: "queued behind check", ends: 35 },
     { id: "x5", thread: "t3", kind: "agent", label: "Claude Code", where: "hb-6", state: "run", secs: 540 },
     { id: "x6", thread: "t3", kind: "command", label: "xcodebuild archive -scheme HarborBooking", where: "mac-1", state: "run", secs: 242, parent: "x5", detail: "Archive", build: "b-14" },
@@ -1077,7 +1094,7 @@ const VC_SEED = {
     t3: [{ from: "agent", text: "Signing with the Port of Astoria team certificate. Archive is compiling; upload to TestFlight follows." }],
     t4: [
         { from: "agent", text: "The report lists today's arrivals, departures and unpaid deposits. Preview is live." },
-        { from: "agent", text: "All checks passed. 2 new rules, all proved.", card: { kind: "review", thread: "t4" } },
+        { from: "agent", text: "All checks passed. 2 new rules: 1 proved, 1 simulated.", card: { kind: "review", thread: "t4" } },
     ],
     t7: [{ from: "agent", text: "Bundle is building. I'll run the smoke test on a Pixel 9 emulator, then upload to the internal track." }],
     t5: [{ from: "agent", text: "Merged. Tide height at arrival shows on each booking." }],
@@ -1086,7 +1103,7 @@ const VC_SEED = {
   /* What waits on the person. An approval names the kind it is (approve, a key of prefs.approve); a spend approval names the one cap it sets and how much more it lets be spent (cents). */
   inbox: [
     { id: "i1", project: "harbor", thread: "t2", kind: "question", title: "Deposit refund rule", detail: "Full refund up to 48 hours before arrival, or prorate?", done: false, minutesAgo: 14 },
-    { id: "i2", project: "harbor", thread: "t4", kind: "deploy", approve: "production", title: "Deploy the daily report to production", detail: "book.portofastoria.example, checks passed, 2 new rules proved", done: false, minutesAgo: 31 },
+    { id: "i2", project: "harbor", thread: "t4", kind: "deploy", approve: "production", title: "Deploy the daily report to production", detail: "book.portofastoria.example, checks passed, 2 new rules: 1 proved, 1 simulated", done: false, minutesAgo: 20 },
     { id: "i3", project: "fieldnotes", thread: null, kind: "spend", approve: "spend", capCents: 2000, title: "Raise the Fieldnotes cap to $20.00", detail: "", done: false, minutesAgo: 205 },
   ],
 
@@ -1167,7 +1184,7 @@ const VC_SEED = {
   ],
   /* The prototype a client reviews. Pins are placed in percent of the canvas. */
   design: {
-    versions: [{ n: 4, minutesAgo: 95, by: "Claude Code", note: "Report page, print view" }, { n: 3, minutesAgo: 1500, by: "Claude Code", note: "Tide at arrival" }, { n: 2, minutesAgo: 4300, by: "Codex CLI", note: "Checkout with deposit" }, { n: 1, minutesAgo: 8700, by: "Claude Code", note: "Berth calendar" }],
+    versions: [{ n: 4, minutesAgo: 95, by: "Claude Code", note: "Report page, print view" }, { n: 3, minutesAgo: 1500, by: "agy", note: "Tide at arrival" }, { n: 2, minutesAgo: 4300, by: "Codex CLI", note: "Checkout with deposit" }, { n: 1, minutesAgo: 8700, by: "Claude Code", note: "Berth calendar" }],
     share: { on: true, url: "review.vibecloud.example/r/astoria-7fk2", expires: "never", views: 14 },
     reviewers: [{ name: "Dale Whitcombe", org: "Port of Astoria", lastSeenMin: 38, verdict: "changes" }, { name: "Rin Takeda", org: "Port of Astoria", lastSeenMin: 52, verdict: "approved" }],
     comments: [
@@ -1179,20 +1196,20 @@ const VC_SEED = {
 
   /* Checks. A running one carries plan: how long each stage takes and how it ends, so it finishes by itself. */
   runs: [
-    { id: "r-482", title: "Drag a stay to another berth", thread: "t1", trigger: "push", state: "run", secs: 131, costCents: 1, cacheHit: 0.96, box: "hb-2",
+    { id: "r-482", title: "Drag a stay to another berth", thread: "t1", trigger: "push", state: "run", secs: 131, cacheHit: 0.96, box: "hb-c482",
       plan: [["ok", 3], ["ok", 2], ["ok", 4], ["ok", 22], ["ok", 6], ["ok", 9], ["ok", 121, "58 of 58"], ["ok", 24, "12 journeys"], ["ok", 20, "no broken state"], ["ok", 6, "berth-drag.harbor.preview"]].map(([end, secs, note = ""]) => ({ end, secs, note })),
       stages: [["restore", "ok", 3, "snapshot + 212 MB from cache"], ["gen", "ok", 2, ""], ["model", "ok", 4, "4 specs"], ["simulate", "ok", 22, "48,000 traces"], ["replay", "ok", 6, ""], ["types", "ok", 9, ""], ["proof", "run", 85, "41 of 58"], ["tests", "wait", 0, ""], ["explore", "wait", 0, ""], ["preview", "wait", 0, ""]] },
-    { id: "r-481", title: "Harbormaster daily report", thread: "t4", trigger: "push", state: "ok", secs: 214, costCents: 1, cacheHit: 0.91, box: "hb-4",
+    { id: "r-481", title: "Harbormaster daily report", thread: "t4", trigger: "push", state: "ok", secs: 214, cacheHit: 0.91, box: "hb-c481",
       stages: [["restore", "ok", 3, ""], ["gen", "ok", 2, ""], ["model", "ok", 4, ""], ["simulate", "ok", 31, ""], ["replay", "ok", 7, ""], ["types", "ok", 11, ""], ["proof", "ok", 96, "64 of 64"], ["tests", "ok", 28, "12 journeys"], ["explore", "ok", 26, "no broken state"], ["preview", "ok", 6, "daily-report.harbor.preview"]] },
-    { id: "r-480", title: "Deposit and refund rules", thread: "t2", trigger: "push", state: "fail", secs: 58, costCents: 1, cacheHit: 0.97, box: "hb-3",
+    { id: "r-480", title: "Deposit and refund rules", thread: "t2", trigger: "push", state: "fail", secs: 58, cacheHit: 0.97, box: "hb-c480",
       stages: [["restore", "ok", 2, ""], ["gen", "ok", 2, ""], ["model", "ok", 4, ""], ["simulate", "fail", 19, "a refund exceeded the amount paid after a lapsed hold"], ["replay", "off", 0, ""], ["types", "off", 0, ""], ["proof", "off", 0, ""], ["tests", "off", 0, ""], ["explore", "off", 0, ""], ["preview", "off", 0, ""]] },
-    { id: "r-479", title: "Import NOAA tide tables", thread: "t5", trigger: "merge", state: "ok", secs: 187, costCents: 1, cacheHit: 0.88, box: "hb-1",
+    { id: "r-479", title: "Import NOAA tide tables", thread: "t5", trigger: "merge", state: "ok", secs: 187, cacheHit: 0.88, box: "hb-c479",
       stages: [["restore", "ok", 4, ""], ["gen", "ok", 2, ""], ["model", "ok", 4, ""], ["simulate", "ok", 24, ""], ["replay", "ok", 6, ""], ["types", "ok", 10, ""], ["proof", "ok", 71, "52 of 52"], ["tests", "ok", 30, ""], ["explore", "ok", 26, ""], ["preview", "ok", 10, "production"]] },
   ],
   devices: [
     { id: "ios", name: "iPhone 17", kind: "iOS Simulator", thread: "t3", state: "ok", secs: 96, by: "Claude Code", steps: ["Open app", "Pick dates 12 to 14 Dec", "Choose slip C-14", "Pay deposit (test card)", "See confirmation"], costCents: 19 },
     { id: "android", name: "Pixel 9", kind: "Android Emulator", state: "wait", secs: 0, by: "Claude Code", steps: ["Open app", "Pick dates", "Choose slip", "Pay deposit", "See confirmation"], costCents: 0 },
-    { id: "browser", name: "Chromium", kind: "Browser use", thread: "t4", state: "ok", secs: 41, by: "Claude Code", steps: ["Open preview", "Sign in as harbormaster", "Open daily report", "Print view"], costCents: 1 },
+    { id: "browser", name: "Chromium", kind: "Browser use", thread: "t4", state: "ok", secs: 41, by: "Claude Code", steps: ["Open preview", "Sign in as harbormaster", "Open daily report", "Print view"], costCents: 0 },
     { id: "desktop", name: "macOS desktop", kind: "Computer use", state: "off", secs: 0, by: "", steps: [], costCents: 0 },
   ],
 
@@ -1205,8 +1222,8 @@ const VC_SEED = {
   resources: [
     { kind: "Frontend", what: "Static assets", detail: "412 files, 3.1 MB", state: "ok", monthCents: 0, icon: "globe" },
     { kind: "Backend", what: "Worker", detail: "", cpuMs: 5, state: "ok", monthCents: 0, icon: "bolt" },
-    { kind: "Database", what: "SQLite", detail: "212 MB, 1.4M rows written", state: "ok", monthCents: 173, icon: "db" },
-    { kind: "Cache", what: "Key-value", detail: "38,000 reads", state: "ok", monthCents: 2, icon: "cache" },
+    { kind: "Database", what: "SQLite", detail: "", gb: 0.212, state: "ok", monthCents: 0, icon: "db" },
+    { kind: "Cache", what: "Key-value", detail: "", reads: 38000, state: "ok", monthCents: 0, icon: "cache" },
     { kind: "Files", what: "Object storage", detail: "1.4 GB", state: "ok", monthCents: 3, icon: "box" },
     { kind: "Domain", what: "book.portofastoria.example", detail: "certificate renews itself", state: "ok", monthCents: 12, icon: "link" },
   ],
@@ -1223,7 +1240,7 @@ const VC_SEED = {
     { id: "web", name: "Web", icon: "globe", state: "ok", status: "Live", detail: "book.portofastoria.example", needs: [] },
     { id: "pwa", name: "Installable web app", icon: "phone", state: "ok", status: "Live", detail: "Add to Home Screen, offline shell", needs: [] },
     { id: "ios", name: "iOS", icon: "apple", state: "run", status: "Build 14 archiving", detail: "TestFlight, then App Store", needs: [["Apple Developer membership", true], ["App Store Connect API key", true], ["App record created", true], ["Privacy answers", true]] },
-    { id: "android", name: "Android", icon: "android", state: "run", status: "Bundle building", detail: "Internal track", needs: [["Play Console account", true], ["Play API access", true], ["App record created", true], ["12 testers for 14 days", true]] },
+    { id: "android", name: "Android", icon: "android", state: "run", status: "Bundle building", detail: "Internal track", needs: [["Play Console account", true], ["Play API access", true], ["App record created", true]] },
     { id: "macos", name: "macOS", icon: "desktop", state: "off", status: "Not set up", detail: ".app in a .dmg, notarized", needs: [["Developer ID certificate", false]] },
     { id: "windows", name: "Windows", icon: "desktop", state: "off", status: "Not set up", detail: ".exe installer", needs: [["Signing identity", false]] },
   ],
@@ -1241,7 +1258,8 @@ const VC_SEED = {
   containers: [
     { id: "hb-2", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "busy", thread: "t1", idleSecs: 0, billedSecs: 2760, rate: VC_RATES["4 vCPU, 8 GB"], start: "snapshot", startSecs: 4 },
     { id: "hb-3", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "ready", thread: "t2", idleSecs: 410, billedSecs: 11400, rate: VC_RATES["4 vCPU, 8 GB"], start: "snapshot", startSecs: 3 },
-    { id: "hb-4", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "hibernated", thread: "t4", idleSecs: 0, billedSecs: 6900, rate: 0, start: "snapshot", startSecs: 4, asleepMin: 61 },
+    { id: "hb-4", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "hibernated", thread: "t4", idleSecs: 0, billedSecs: 6900, rate: 0, start: "snapshot", startSecs: 4, asleepMin: 14 },
+    { id: "hb-c482", role: "Check", size: "8 vCPU, 16 GB", state: "busy", thread: "t1", idleSecs: 0, billedSecs: 131, rate: VC_RATES["8 vCPU, 16 GB"], start: "snapshot", startSecs: 3 },
     { id: "hb-5", role: "Android build", size: "8 vCPU, 16 GB", state: "busy", thread: "t7", idleSecs: 0, billedSecs: 360, rate: VC_RATES["8 vCPU, 16 GB"], start: "snapshot", startSecs: 5 },
     { id: "hb-6", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "busy", thread: "t3", idleSecs: 0, billedSecs: 540, rate: VC_RATES["4 vCPU, 8 GB"], start: "warm pool", startSecs: 1 },
     { id: "mac-1", role: "Mac runner", size: "M4, 8 cores", state: "busy", thread: "t3", idleSecs: 0, billedSecs: 242, rate: VC_RATES["M4, 8 cores"], start: "pool", startSecs: 12 },
@@ -1251,8 +1269,8 @@ const VC_SEED = {
   rates: VC_RATES,
   containerPolicy: { idleMin: 10, keepDays: 7, warmSpares: 1, maxParallel: 8 },
   sweeps: [
-    { minutesAgo: 61, what: "Put hb-4 to sleep after 10 idle minutes", savedCents: 4 },
-    { minutesAgo: 1440, what: "Put hb-1 to sleep after 10 idle minutes", savedCents: 104 },
+    { minutesAgo: 14, what: "Put hb-4 to sleep after 10 idle minutes" },
+    { minutesAgo: 1440, what: "Put hb-1 to sleep after 10 idle minutes" },
     { minutesAgo: 2880, what: "Deleted 3 previews older than 7 days", savedCents: 0 },
     { minutesAgo: 4320, what: "Deleted 2 containers asleep for 7 days", savedCents: 0 },
     { minutesAgo: 4320, what: "Expired 1.8 GB of build cache unused for 14 days", savedCents: 3 },
@@ -1278,7 +1296,7 @@ const VC_SEED = {
       { id: "8d1f2c4", what: "Add the harbormaster daily report with a print view", by: "Claude Code", thread: "t4", minutesAgo: 95 },
       { id: "c0a93be", what: "Show tide height at arrival on each booking", by: "agy", thread: "t5", minutesAgo: 1500 },
       { id: "71be0a2", what: "Free the checkout day for the next arrival", by: "Claude Code", thread: "t6", minutesAgo: 2900 },
-      { id: "3f6a7d9", what: "Hold a berth for 15 minutes while the deposit is paid", by: "Codex CLI", thread: "t2", minutesAgo: 4300 },
+      { id: "3f6a7d9", what: "Hold a berth for 15 minutes while the deposit is paid", by: "Codex CLI", thread: null, minutesAgo: 4300 },
     ],
     files: [["spec/", "4 areas, 5 stories, 12 rules"], ["apps/app/", "React, 62 files"], ["apps/api/", "Worker, 18 files"], ["packages/ui/", "24 components"], ["prototype/", "version 4"], ["alchemy.run.ts", "deploy"]],
     changeFiles: { t4: [["spec/reports/index.md", 96, 0], ["apps/app/src/report/DailyReport.tsx", 118, 0], ["apps/app/src/report/print.css", 41, 0], ["apps/api/src/report.vibe", 57, 12], ["apps/app/src/nav.tsx", 0, 28]] },
@@ -1313,7 +1331,7 @@ const VC_SEED = {
     invoices: [["November", 9612, "paid"], ["October", 3890, "paid"], ["September", 2204, "paid"]],
     /* The wallet's own history, newest first: top-ups in, and each closed month's usage past what the plan included out. November's bill was the plan on the card and this on the wallet. */
     ledger: [
-      { minutesAgo: 2021, cents: -5112, what: "November usage past the included $15.00", month: "November" },
+      { minutesAgo: 2021, cents: -5112, what: "November past $15.00 included", month: "November" },
       { minutesAgo: 20000, cents: 2500, what: "Card ending 4242" },
       { minutesAgo: 42000, cents: 5000, what: "Card ending 4242" },
     ],
@@ -1337,10 +1355,14 @@ const VC_SEED = {
     { icon: "key", what: "Set NOAA_TOKEN for All", by: "Jonas Lind", channel: "web", minutesAgo: 1600 },
     { icon: "shield", what: "Approved deleting 3 old previews", by: "Mara Okafor", channel: "phone", minutesAgo: 2880 },
     { icon: "team", what: "Ana Souza: Billing", by: "Mara Okafor", channel: "web", minutesAgo: 7100 },
+    { icon: "key", what: "Set PUSH_KEY for All", by: "Jonas Lind", channel: "web", minutesAgo: 3000 },
     { icon: "key", what: "Set STRIPE_WEBHOOK_SECRET for Production", by: "Mara Okafor", channel: "web", minutesAgo: 12000 },
+    { icon: "key", what: "Set STRIPE_SECRET_KEY for Production", by: "Mara Okafor", channel: "web", minutesAgo: 12000 },
+    { icon: "key", what: "Set STRIPE_SECRET_KEY for Production", by: "Mara Okafor", channel: "web", minutesAgo: 26000 },
     { icon: "eye", what: "Staff opened Usage for a billing question", by: "VibeCloud support", channel: "staff", minutesAgo: 30200 },
   ],
-  reviewers: [{ name: "Dale Whitcombe", org: "Port of Astoria", project: "Harbor Booking", lastMin: 38 }, { name: "Rin Takeda", org: "Port of Astoria", project: "Harbor Booking", lastMin: 52 }],
+  /* What reached the builder's channels without waiting on them: a reviewer's comment, reply or verdict. */
+  notices: [],
 
   prefs: {
     channels: [{ id: "push", name: "This phone", on: true }, { id: "telegram", name: "Telegram", on: true }, { id: "email", name: "Email", on: false }],
@@ -1359,9 +1381,9 @@ const VC_SEED = {
   ],
   /* Each organization's month: what its providers charged (costCents) and its deal key. Its revenue is its bill, worked out as #usage works out this one's; a trial pays nothing. */
   tenants: [
-    { name: "Tidewater Studio", plan: "Builder", builders: 3, costCents: 0, containers: 6, flag: "" },
+    { name: "Tidewater Studio", plan: "Builder", builders: 3, costCents: 0, flag: "" },
     { name: "Northlight Labs", plan: "Builder", builders: 7, costCents: 15350, containers: 14, flag: "" },
-    { name: "kite.dev", plan: "Trial", builders: 1, costCents: 1940, containers: 2, flag: "egress spike" },
+    { name: "kite.dev", plan: "Trial", builders: 1, costCents: 410, containers: 2, flag: "stopped at zero" },
     { name: "Brightwater Co-op", plan: "Key: Design partners", key: "VC-FRIENDS-9Q2M", builders: 2, costCents: 6120, containers: 3, flag: "" },
   ],
   platform: { tenants: 412, activeContainers: 287, monthRevenueCents: 2184000, monthCostCents: 1702000, sweptToday: 96 },
@@ -1505,9 +1527,9 @@ VC_SEED.records.fieldnotes = {
     ] },
   },
   runs: [
-    { id: "r-31", title: "Photos on a note", thread: "f2", trigger: "merge", state: "ok", secs: 196, costCents: 1, cacheHit: 0.93, box: "fn-1", cached: ["gen", "model"], env: "preview-f2", day: 1, stages: VC_STAGES("photos.fieldnotes.preview", [3, 2, 4, 21, 6, 9, 74, 33, 38, 6]) },
-    { id: "r-30", title: "Photos on a note", thread: "f2", trigger: "push", state: "ok", secs: 204, costCents: 1, cacheHit: 0.9, box: "fn-1", cached: ["gen"], env: "preview-f2", day: 1, stages: VC_STAGES("photos.fieldnotes.preview", [3, 2, 4, 23, 6, 10, 79, 33, 38, 6]) },
-    { id: "r-29", title: "Queue notes offline and sync", thread: "f1", trigger: "merge", state: "ok", secs: 188, costCents: 1, cacheHit: 0.87, box: "fn-1", cached: [], day: 1, stages: VC_STAGES("", [4, 2, 4, 20, 6, 9, 70, 31, 36, 6]) },
+    { id: "r-31", title: "Photos on a note", thread: "f2", trigger: "merge", state: "ok", secs: 196, cacheHit: 0.93, box: "fn-c31", cached: ["gen", "model"], env: "preview-f2", day: 1, stages: VC_STAGES("photos.fieldnotes.preview", [3, 2, 4, 21, 6, 9, 74, 33, 38, 6]) },
+    { id: "r-30", title: "Photos on a note", thread: "f2", trigger: "push", state: "ok", secs: 204, cacheHit: 0.9, box: "fn-c30", cached: ["gen"], env: "preview-f2", day: 1, stages: VC_STAGES("photos.fieldnotes.preview", [3, 2, 4, 23, 6, 10, 79, 33, 38, 6]) },
+    { id: "r-29", title: "Queue notes offline and sync", thread: "f1", trigger: "merge", state: "ok", secs: 188, cacheHit: 0.87, box: "fn-c29", cached: [], day: 1, stages: VC_STAGES("", [4, 2, 4, 20, 6, 9, 70, 31, 36, 6]) },
   ],
   runTraces: {},
   devices: VC_IDLE_DEVICES().map((d) => (d.id === "ios" || d.id === "android"
@@ -1526,7 +1548,7 @@ VC_SEED.records.fieldnotes = {
   secrets: [{ name: "PUSH_KEY", env: "All", setMin: 3000 }],
   targets: [
     { id: "ios", name: "iOS", icon: "apple", state: "wait", status: "Build 1 waits on the cap", detail: "TestFlight, then App Store", needs: [["Apple Developer membership", true], ["App Store Connect API key", true], ["App record created", true], ["Privacy answers", true]] },
-    { id: "android", name: "Android", icon: "android", state: "wait", status: "Build 1 waits on the cap", detail: "Internal track", needs: [["Play Console account", true], ["Play API access", true], ["App record created", true], ["12 testers for 14 days", true]] },
+    { id: "android", name: "Android", icon: "android", state: "wait", status: "Build 1 waits on the cap", detail: "Internal track", needs: [["Play Console account", true], ["Play API access", true], ["App record created", true]] },
   ],
   /* Builds that would pass the project's cap wait, each with what it is expected to cost (needsCents), and start together once the cap leaves room for all. */
   builds: [
@@ -1534,11 +1556,11 @@ VC_SEED.records.fieldnotes = {
     { id: "b-android-1", target: "android", owner: "android", n: 1, state: "wait", secs: 0, costCents: 0, needsCents: 40, where: "fn-2", step: "Waits on the cap", phases: [["Bundle", 4], ["Sign", 2], ["Upload", 3]], phase: 0, phaseSecs: 0, done: "Internal track, 4 testers" },
   ],
   containers: [
-    { id: "fn-1", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "hibernated", thread: "f2", idleSecs: 0, billedSecs: 50400, rate: 0, start: "snapshot", startSecs: 4, asleepMin: 1490, day: 1 },
+    { id: "fn-1", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "hibernated", thread: "f2", idleSecs: 0, billedSecs: 7800, rate: 0, start: "snapshot", startSecs: 4, asleepMin: 1490, day: 1 },
     { id: "fn-2", role: "Android build", size: "8 vCPU, 16 GB", state: "hibernated", thread: null, idleSecs: 0, billedSecs: 0, rate: 0, start: "snapshot", startSecs: 5, asleepMin: 1490 },
   ],
   containersDeleted: 1,
-  sweeps: [{ minutesAgo: 1490, what: "Put fn-1 to sleep after 10 idle minutes", savedCents: 3 }],
+  sweeps: [{ minutesAgo: 1490, what: "Put fn-1 to sleep after 10 idle minutes" }],
   cache: {
     hitRate: 0.89, savedMin: 96, sizeMb: 2950, capMb: 20000,
     kinds: [
@@ -1618,10 +1640,15 @@ VC_SEED.records.ledgerline = {
     reviewers: [{ name: "Ruth Calloway", org: "Moorage office", lastSeenMin: 4300, verdict: "approved" }],
     comments: [],
     canvas: "ledgerline",
+    screen: { phone: false, nav: ["Invoices", "Statements"], panels: [
+      { title: "Invoices", rows: [["Sea Otter, December", "$412.00"], ["Nordlys, December", "paid"], ["Kittiwake, December", "paid"]] },
+      { title: "Statement", rows: [["Sea Otter", "PDF"], ["Payments", "2"], ["Refunds", "1"]] },
+      { title: "Statement lines", rows: [["1 Dec, card", "$412.00"], ["3 Dec, refund", "$40.00"]] },
+    ] },
   },
   runs: [
-    { id: "r-58", title: "Moorage statements as PDF", thread: "l1", trigger: "merge", state: "ok", secs: 141, costCents: 1, cacheHit: 0.95, box: "ll-1", cached: ["gen", "model"], env: "production", stages: VC_STAGES("production", [3, 2, 3, 14, 5, 8, 52, 25, 23, 6]) },
-    { id: "r-57", title: "Moorage statements as PDF", thread: "l1", trigger: "push", state: "ok", secs: 150, costCents: 1, cacheHit: 0.92, box: "ll-1", cached: ["gen"], stages: VC_STAGES("statements.ledgerline.preview", [3, 2, 3, 15, 5, 8, 57, 26, 25, 6]) },
+    { id: "r-58", title: "Moorage statements as PDF", thread: "l1", trigger: "merge", state: "ok", secs: 141, cacheHit: 0.95, box: "ll-c58", cached: ["gen", "model"], env: "production", stages: VC_STAGES("production", [3, 2, 3, 14, 5, 8, 52, 25, 23, 6]) },
+    { id: "r-57", title: "Moorage statements as PDF", thread: "l1", trigger: "push", state: "ok", secs: 150, cacheHit: 0.92, box: "ll-c57", cached: ["gen"], stages: VC_STAGES("statements.ledgerline.preview", [3, 2, 3, 15, 5, 8, 57, 26, 25, 6]) },
   ],
   runTraces: {},
   devices: VC_IDLE_DEVICES().map((d) => (d.id === "browser"
@@ -1631,7 +1658,7 @@ VC_SEED.records.ledgerline = {
   resources: [
     { kind: "Frontend", what: "Static assets", detail: "96 files, 0.8 MB", state: "ok", monthCents: 0, icon: "globe" },
     { kind: "Backend", what: "Worker", detail: "", cpuMs: 6, state: "ok", monthCents: 0, icon: "bolt" },
-    { kind: "Database", what: "SQLite", detail: "18 MB, 41k rows written", state: "ok", monthCents: 6, icon: "db" },
+    { kind: "Database", what: "SQLite", detail: "", gb: 0.018, state: "ok", monthCents: 0, icon: "db" },
     { kind: "Files", what: "Object storage", detail: "220 MB of statements", state: "ok", monthCents: 1, icon: "box" },
     { kind: "Domain", what: "ledger.tidewater.example", detail: "certificate renews itself", state: "ok", monthCents: 12, icon: "link" },
   ],
@@ -1646,7 +1673,7 @@ VC_SEED.records.ledgerline = {
   builds: [{ id: "b-12", target: "web", n: 12, state: "ok", secs: 31, costCents: 1, where: "ll-1", step: "Deployed" }],
   containers: [{ id: "ll-1", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "hibernated", thread: "l1", idleSecs: 0, billedSecs: 7200, rate: 0, start: "snapshot", startSecs: 4, asleepMin: 4370 }],
   containersDeleted: 0,
-  sweeps: [{ minutesAgo: 4370, what: "Put ll-1 to sleep after 10 idle minutes", savedCents: 1 }],
+  sweeps: [{ minutesAgo: 4370, what: "Put ll-1 to sleep after 10 idle minutes" }],
   cache: {
     hitRate: 0.95, savedMin: 58, sizeMb: 1240, capMb: 20000,
     kinds: [
@@ -1702,7 +1729,7 @@ const VC_FRESH = (p, prompt, owner) => {
     storyDrafts: {},
     design: { versions: [], share: { on: false, url: `review.vibecloud.example/r/${slug}`, expires: "never", views: 0 }, reviewers: [], comments: [],
       screen: { phone: false, nav: [p.name, "Home"], panels: [{ title: p.name, rows: [[what.split(/[.,]/)[0].slice(0, 40), ""], ["Start", ""]] }] } },
-    runs: [{ id: "r-1", title: "First version", thread: "root", trigger: "push", state: "ok", secs: 96, costCents: 1, cacheHit: 0, box, cached: [], env: "preview-root", stages: VC_STAGES(`${slug}.preview`, [9, 2, 2, 8, 3, 6, 21, 18, 21, 6]) }],
+    runs: [{ id: "r-1", title: "First version", thread: "root", trigger: "push", state: "ok", secs: 96, costCents: VC_RUN_CENTS(96), cacheHit: 0, box: `${p.short}-c1`, cached: [], env: "preview-root", day: VC_SEED.billing.day, stages: VC_STAGES(`${slug}.preview`, [9, 2, 2, 8, 3, 6, 21, 18, 21, 6]) }],
     runTraces: {},
     devices: VC_IDLE_DEVICES(),
     envs: [{ id: "preview-root", name: "Preview", url: `${slug}.preview.vibecloud.example`, state: "ok", version: "v1-rc", deployedMin: 0, by: owner, expiresDays: 7 }],
@@ -1717,10 +1744,12 @@ const VC_FRESH = (p, prompt, owner) => {
     targets: [
       { id: "web", name: "Web", icon: "globe", state: "ok", status: "Preview live", detail: p.url, needs: [] },
       { id: "pwa", name: "Installable web app", icon: "phone", state: "off", status: "Not set up", detail: "Add to Home Screen", needs: [] },
+      { id: "ios", name: "iOS", icon: "apple", state: "off", status: "Not set up", detail: "TestFlight, then App Store", needs: [["Apple Developer membership", false], ["App Store Connect API key", false], ["App record created", false], ["Privacy answers", false]] },
+      { id: "android", name: "Android", icon: "android", state: "off", status: "Not set up", detail: "Internal track", needs: [["Play Console account", false], ["Play API access", false], ["App record created", false]] },
       { id: "macos", name: "macOS", icon: "desktop", state: "off", status: "Not set up", detail: ".app in a .dmg, notarized", needs: [["Developer ID certificate", false]] },
       { id: "windows", name: "Windows", icon: "desktop", state: "off", status: "Not set up", detail: ".exe installer", needs: [["Signing identity", false]] },
     ],
-    containers: [{ id: box, role: "Warm spare", size: "4 vCPU, 8 GB", state: "ready", thread: null, idleSecs: 0, billedSecs: 0, rate: VC_RATES["4 vCPU, 8 GB"], start: "warm pool", startSecs: 1 }],
+    containers: [{ id: box, role: "Warm spare", size: "4 vCPU, 8 GB", state: "ready", thread: null, idleSecs: 0, billedSecs: 0, rate: VC_RATES["4 vCPU, 8 GB"], start: "warm pool", startSecs: 1, day: VC_SEED.billing.day }],
     containersDeleted: 0, sweeps: [],
     cache: { hitRate: 0, savedMin: 0, sizeMb: 180, capMb: 20000, kinds: [{ name: "Installed packages", what: "node_modules image", sizeMb: 180, hits: 1, keepDays: 14, restoreSecs: 3 }],
       week: [0, 0, 0, 0, 0, 0, 0], readers: [["Containers", 1], ["Checks", 1], ["Your machine", 0]], start: { cached: [["Snapshot", 2], ["180 MB restored", 1]], cold: [["Install", 24], ["Browsers", 12], ["Toolchains", 0]] } },
@@ -1731,6 +1760,9 @@ const VC_FRESH = (p, prompt, owner) => {
     ship: { domains: [{ name: p.url, state: "ok" }], errors: Array(30).fill(0), db: { tables: [["Visits", 0, 0]], taken: [], copy: null }, service: null, logs: [] },
   };
 };
+
+/* What creating a project made, as its agent reports it. */
+const VC_MADE = (r) => [`PRD, ${VC.ui.plural(r.prd.length, "section")}`, `First spec, ${VC.ui.plural(r.specs[0].stories[0].rules.length, "rule")} proved`];
 
 /* An organization's month, worked out from the records of every one of its projects, so every screen that shows a number shows the same one:
    each project's hosting from its traffic, and each line, project and day of the bill from the meter readings. */
@@ -1755,14 +1787,27 @@ const VC_DERIVE = (o) => {
     if (backend && live) {
       backend.detail = `${Math.round(requests / 1000)}k requests, ${backend.cpuMs} ms median`;
       backend.monthCents = Math.round(((requests / 1e6) * price("Requests") + ((requests * backend.cpuMs) / 1e6) * price("Compute") + price("App")) * (1 + VC_MARKUP));
+      const db = r.resources.find((x) => x.kind === "Database" && x.gb != null);
+      if (db) {
+        db.detail = `${Math.round(db.gb * 1000)} MB, ${Math.round(requests / 1000)}k rows written`;
+        db.monthCents = Math.round(((requests / 1e6) * (price("Database writes") + price("Database requests") + 20 * price("Database reads")) + db.gb * price("Database storage")) * (1 + VC_MARKUP));
+      }
     }
+    r.resources.filter((x) => x.reads).forEach((x) => Object.assign(x, { detail: `${x.reads.toLocaleString("en-US")} reads`, monthCents: Math.round((x.reads / 1e6) * price("Key-value reads") * (1 + VC_MARKUP)) }));
     const hosting = sum(r.resources.filter((x) => x.kind !== "Domain").map((x) => x.monthCents)) / (1 + VC_MARKUP);
     const domain = r.resources.find((x) => x.kind === "Domain" && x.monthCents);
+    r.runs.forEach((x) => { x.costCents = VC_RUN_CENTS(x.secs); });
     const checks = r.runs.filter((x) => x.day);
+    const sessions = r.devices.filter((d) => d.secs).map((d) => [d, reading("Devices", id, `${d.name} ${d.kind === "Browser use" ? "browser" : d.kind.replace(/^iOS |^Android /, "").toLowerCase()}`, d.day, d.secs / 60, d.kind === "Browser use" ? "Browser session" : undefined)]);
+    sessions.forEach(([d, x]) => { d.costCents = x.costCents + x.markupCents; });
+    r.sweeps.forEach((w) => {
+      const box = r.containers.find((c) => w.what === `Put ${c.id} to sleep after 10 idle minutes`);
+      if (box) w.savedCents = Math.round((box.asleepMin / 60) * VC_RATES[box.size]);
+    });
     return [
-      ...r.containers.filter((c) => c.role !== "Mac runner" && c.day).map((c) => reading("Containers", id, c.id, c.day, c.billedSecs / 3600, sizeOf(c))),
+      ...r.containers.filter((c) => c.role !== "Mac runner" && c.role !== "Check" && c.day).map((c) => reading("Containers", id, c.id, c.day, c.billedSecs / 3600, sizeOf(c))),
       ...r.builds.filter((x) => /^mac/.test(x.where) && x.day).map((x) => reading("Mac runners", id, `iOS build ${x.n}`, x.day, x.secs / 60)),
-      ...r.devices.filter((d) => d.day).map((d) => reading("Devices", id, `${d.name} ${d.kind === "Browser use" ? "browser" : d.kind.replace(/^iOS |^Android /, "").toLowerCase()}`, d.day, d.secs / 60, d.kind === "Browser use" ? "Browser session" : undefined)),
+      ...sessions.filter(([d]) => d.day).map(([, x]) => x),
       ...(checks.length ? [reading("Checks", id, checks.map((x) => x.id).reverse().join(", "), Math.max(...checks.map((x) => x.day)), sum(checks.map((x) => x.secs)) / 3600)] : []),
       ...(live ? [reading("Hosting", id, `${live.url}, ${b.day} days`, 2, 1, null, (hosting * b.day) / 30)] : []),
       ...(r.cache.sizeMb ? [reading("Storage", id, `Build cache, ${b.day} days`, 2, r.cache.sizeMb / 1000)] : []),
@@ -1780,10 +1825,11 @@ const VC_DERIVE = (o) => {
   b.spentCents = spentOf(b.readings);
   o.projects.forEach((p) => { p.spentCents = spentOf(b.readings.filter((r) => r.project === p.id)); });
   b.daily[b.daily.length - 2] = spentOf(b.readings.filter((r) => r.day === 1));
-  const hostnames = b.readings.filter((r) => r.line === "Domains");
-  if (hostnames.length) b.fixed.unshift({ what: `Custom hostnames, ${hostnames.length}`, cents: spentOf(hostnames) });
-  const apps = all.filter(([, r]) => r.envs.some((e) => e.id === "production")).length;
-  if (apps) b.fixed.unshift({ what: `Apps, ${apps}`, cents: Math.round(apps * price("App") * (1 + VC_MARKUP)) });
+  all.filter(([, r]) => r.envs.some((e) => e.id === "production")).forEach(([id]) => {
+    const name = o.projects.find((p) => p.id === id).name;
+    b.fixed.push({ what: `App, ${name}`, project: id, cents: Math.round(price("App") * (1 + VC_MARKUP)) });
+    b.readings.filter((r) => r.line === "Domains" && r.project === id).forEach((r) => b.fixed.push({ what: `Hostname, ${r.what}`, project: id, cents: spentOf([r]) }));
+  });
   all.forEach(([, r]) => r.threads.forEach((t) => {
     const boxes = r.containers.filter((c) => c.thread === t.id).map((c) => (VC_RATES[c.size] * c.billedSecs) / 3600);
     const devices = r.devices.filter((d) => d.thread === t.id).map((d) => d.costCents);
@@ -1796,26 +1842,27 @@ const VC_DERIVE = (o) => {
   VC_DERIVE(s);
   const fieldnotes = s.projects.find((p) => p.id === "fieldnotes");
   const raise = s.inbox.find((i) => i.id === "i3");
-  Object.assign(raise, { cents: raise.capCents - fieldnotes.capCents, detail: `${VC.ui.usd(fieldnotes.spentCents)} of ${VC.ui.usd(fieldnotes.capCents)} spent. Store builds wait on the cap` });
+  const needs = s.records.fieldnotes.builds.filter((b) => b.state === "wait").reduce((n, b) => n + b.needsCents, 0);
+  Object.assign(raise, { cents: raise.capCents - fieldnotes.capCents, spentCents: fieldnotes.spentCents, atCents: fieldnotes.capCents, detail: `The store builds need ${VC.ui.usd(needs)} more` });
 
   /* Mara's own trial, the other organization she belongs to. */
   const tide = { id: "tideclock", short: "tc", name: "Tide clock", client: "Mara Okafor", org: "mara-okafor", running: 0, waiting: 0, spentCents: 0, url: "tide-clock.vibecloud.example", targets: ["web"],
     spine: { chat: ["ok", "idle"], prd: ["ok", "in step"], specs: ["ok", "2 rules proved"], design: ["off", "no prototype"], runs: ["ok", "last check passed"], ship: ["ok", "preview live"] } };
   const own = {
     org: { name: "Mara Okafor", plan: "Trial", seats: 1 },
-    projects: [tide], deleted: [], here: tide.id, records: {}, inbox: [], reviewers: [],
+    projects: [tide], deleted: [], here: tide.id, records: {}, inbox: [], notices: [],
     team: [{ name: s.me.name, email: "mara.okafor@example.com", role: "Owner", lastMin: 9000 }],
     audit: [{ icon: "shield", what: "Started the trial", by: s.me.name, channel: "web", minutesAgo: 12960 }],
     billing: { ...s.billing, spentCents: 0, capCents: 500, card: null, trial: { daysLeft: 21 }, autoTopUp: { ...s.billing.autoTopUp, on: false }, stop: null,
       planCents: 0, planIncludedCents: 0, key: null, keyOff: { provider: 0, markup: 0 }, redeemed: [],
       lines: s.billing.lines.map((l) => ({ ...l, costCents: 0, markupCents: 0, qty: l.own ? "" : `0 ${l.unit}` })),
-      earlier: [], daily: s.billing.daily.map(() => 0), invoices: [], ledger: [], fixed: [] },
+      earlier: [["Containers", tide.id, "tc-1", 1, 696 / 3600], ["Checks", tide.id, "r-1", 1, 96 / 3600]], daily: s.billing.daily.map(() => 0), invoices: [], ledger: [], fixed: [] },
     ...VC_FRESH(tide, "A tide clock for the Astoria waterfront that shows the next high and low water", s.me.name),
   };
   own.messages.root.push({ from: "me", text: "A tide clock for the Astoria waterfront that shows the next high and low water" }, { from: "agent", text: "Started from your prompt. The first check passed and the preview is live." });
-  own.runs[0].day = 1;
-  own.containers[0].state = "hibernated";
-  Object.assign(own.containers[0], { rate: 0, asleepMin: 8990, billedSecs: 5400, day: 1 });
+  Object.assign(own.containers[0], { state: "hibernated", rate: 0, asleepMin: 8990, billedSecs: own.runs[0].secs + 600 });
+  delete own.containers[0].day;
+  delete own.runs[0].day;
   own.envs[0].deployedMin = 9000;
   own.repo.commits[0].minutesAgo = 9000;
   VC_DERIVE(own);
@@ -1834,6 +1881,15 @@ const VC_DERIVE = (o) => {
 .admin-pair { display: grid; grid-template-columns: minmax(6rem, 1fr) auto; gap: 0.375rem 0.75rem; align-items: center; min-width: 12rem; }
 .admin-pair .meter.cost > i { background: var(--input); }
 .admin-swept { display: grid; grid-template-columns: minmax(0, auto) minmax(4rem, 1fr) auto; gap: 0.625rem 0.75rem; align-items: center; }
+@media (max-width: 40rem) {
+  .admin-keys, .admin-orgs { min-width: 0; }
+  .admin-keys thead, .admin-orgs thead { display: none; }
+  .admin-keys tr, .admin-orgs tr { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 0.5rem 0.75rem; padding: 0.75rem 1rem; border-top: 1px solid var(--border); }
+  .admin-keys td, .admin-orgs td, .admin-orgs td.r { display: block; padding: 0; border: 0; text-align: left; }
+  .admin-keys td[data-label]::before, .admin-orgs td[data-label]::before { content: attr(data-label); display: block; font-size: 0.75rem; color: var(--muted-foreground); }
+  .admin-keys .admin-wide, .admin-orgs .admin-wide { grid-column: 1 / -1; }
+  .admin-keys .row.end, .admin-orgs .admin-act { justify-content: flex-start; }
+}
 .admin-sample td, .admin-sample th { padding-inline: 0.5rem; }
 .admin-sample td:first-child, .admin-sample th:first-child { padding-left: 0; }
 .admin-sample td:last-child, .admin-sample th:last-child { padding-right: 0; }
@@ -1843,7 +1899,7 @@ const VC_DERIVE = (o) => {
   Object.assign(VC_SEED.platform, {
     swept: [["Containers put to sleep", 61], ["Sessions ended", 12], ["Previews deleted", 9], ["Cache entries expired", 14]],
     stale: [
-      { id: "boat-7f3a91", what: "Container", via: "boat.dev", hours: 31, cents: 134 },
+      { id: "boat-7f3a91", what: "Container", via: "boat.dev", hours: 31, cents: 112 },
       { id: "mac-pool-4", what: "Mac runner", via: "hosted macOS", hours: 2, cents: 960 },
       { id: "pr-218.kite.preview", what: "Preview", via: "Cloudflare Workers", hours: 212, cents: 0 },
     ],
@@ -1857,11 +1913,11 @@ const VC_DERIVE = (o) => {
   const keysTable = (s) => `<div class="scroll-x"><table class="table admin-keys">
       <thead><tr><th>Key</th><th>Gives</th><th>Uses</th><th>Ends</th><th aria-label="State"></th></tr></thead>
       <tbody>${s.keys.map((k) => `<tr class="${k.state === "revoked" ? "revoked" : ""}">
-        <td><div class="stack tight"><div class="row tight"><code>${esc(k.code)}</code>${ui.btn("", "copy", { kind: "ghost icon sm", icon: "copy", label: `Copy ${k.code}`, data: { text: k.code } })}</div><span class="small quiet">${esc(k.label)}</span></div></td>
-        <td>${gives(k)}</td>
-        <td><div class="row">${ui.meter(k.uses, k.limit, k.uses >= k.limit ? "warn" : "", `${k.label} uses`)}<span class="num small">${k.uses} / ${k.limit}</span></div></td>
-        <td class="num small">${esc(ends(k.expires))}</td>
-        <td><div class="row end">${ui.dot(k.state === "active" ? "ok" : "fail", k.state)}${k.state === "active" ? ui.btn("Revoke", "open-dialog", { size: "sm", kind: "danger", data: { name: "revoke-key", arg: k.code } }) : `<span class="small">Revoked</span>`}</div></td></tr>`).join("")}</tbody>
+        <td class="admin-wide"><div class="stack tight"><div class="row tight"><code>${esc(k.code)}</code>${ui.btn("", "copy", { kind: "ghost icon sm", icon: "copy", label: `Copy ${k.code}`, data: { text: k.code } })}</div><span class="small quiet">${esc(k.label)}</span></div></td>
+        <td data-label="Gives">${gives(k)}</td>
+        <td data-label="Uses"><div class="row">${ui.meter(k.uses, k.limit, k.uses >= k.limit ? "warn" : "", `${k.label} uses`)}<span class="num small">${k.uses} / ${k.limit}</span></div></td>
+        <td class="num small" data-label="Ends">${esc(ends(k.expires))}</td>
+        <td class="admin-wide"><div class="row end">${ui.dot(k.state === "active" ? "ok" : "fail", k.state)}${k.state === "active" ? ui.btn("Revoke", "open-dialog", { size: "sm", kind: "danger", data: { name: "revoke-key", arg: k.code } }) : `<span class="small">Revoked</span>`}</div></td></tr>`).join("")}</tbody>
     </table></div>`;
 
   const sample = (k) => {
@@ -1920,6 +1976,9 @@ const VC_DERIVE = (o) => {
     return { revenue: VC.applyKey(key, { plan: b.planCents * t.builders, provider: t.costCents, markup: Math.round(t.costCents * b.markup), included: b.planIncludedCents * t.builders }).total, cost: t.costCents };
   };
 
+  /* An organization's awake containers: this one's from its projects' records, any other's as reported; none while suspended. */
+  const awake = (s, t) => (t.suspended ? 0 : t.name === s.org.name ? s.projects.reduce((n, p) => n + VC.records(p.id).containers.filter((c) => c.state !== "hibernated").length, 0) : t.containers);
+
   const stat = (n, icon, label) => `<div class="card stack tight">${ui.icon(icon)}<span class="huge">${n.toLocaleString("en-US")}</span><span class="small quiet">${label}</span></div>`;
 
   const orgs = (s) => {
@@ -1936,12 +1995,12 @@ const VC_DERIVE = (o) => {
       <section class="card flush" aria-label="Organizations"><div class="scroll-x"><table class="table admin-orgs">
       <thead><tr><th>Organization</th><th class="r">Builders</th><th><span class="row"><span class="row tight"><i class="swatch s1"></i>Revenue</span><span class="row tight"><i class="swatch s5"></i>Provider cost</span></span></th><th class="r">Margin</th><th class="r">Containers</th><th></th></tr></thead>
       <tbody>${s.tenants.map((t) => `<tr>
-        <td><div class="stack tight"><span class="row">${t.suspended ? ui.dot("fail", "suspended") : t.flag ? ui.dot("wait", t.flag) : ui.dot("ok", "healthy")}<strong>${esc(t.name)}</strong></span><span class="small quiet">${esc(t.suspended ? "Suspended" : t.flag || t.plan)}</span></div></td>
-        <td class="r num">${t.builders}</td>
-        <td>${pair(months.get(t).revenue, months.get(t).cost, peak)}</td>
-        <td class="r">${margin(months.get(t).revenue, months.get(t).cost)}</td>
-        <td class="r num">${t.containers}</td>
-        <td class="r">${t.suspended ? ui.btn("Restore", "restore-org", { size: "sm", data: { name: t.name } }) : ui.btn("Suspend", "open-dialog", { size: "sm", kind: "danger", data: { name: "suspend-org", arg: t.name } })}</td></tr>`).join("")}</tbody>
+        <td class="admin-wide"><div class="stack tight"><span class="row">${t.suspended ? ui.dot("fail", "suspended") : t.flag ? ui.dot("wait", t.flag) : ui.dot("ok", "healthy")}<strong>${esc(t.name)}</strong></span><span class="small quiet">${esc(t.suspended ? "Suspended" : t.flag || t.plan)}</span></div></td>
+        <td class="r num" data-label="Builders">${t.builders}</td>
+        <td class="admin-wide">${pair(months.get(t).revenue, months.get(t).cost, peak)}</td>
+        <td class="r" data-label="Margin">${margin(months.get(t).revenue, months.get(t).cost)}</td>
+        <td class="r num" data-label="Containers">${awake(s, t)}</td>
+        <td class="r admin-wide admin-act">${t.suspended ? ui.btn("Restore", "restore-org", { size: "sm", data: { name: t.name } }) : ui.btn("Suspend", "open-dialog", { size: "sm", kind: "danger", data: { name: "suspend-org", arg: t.name } })}</td></tr>`).join("")}</tbody>
     </table></div></section>`;
   };
 
@@ -2008,7 +2067,7 @@ const VC_DERIVE = (o) => {
       const tile = (n, icon, label) => `<div class="well stack tight" style="align-items:center;flex:1">${ui.icon(icon)}<span class="big">${n}</span><span class="small quiet">${label}</span></div>`;
       return `<div class="stack">
         <div class="row">${ui.dot(t.flag ? "wait" : "ok", t.flag || "healthy")}<strong class="grow clip">${esc(t.name)}</strong><span class="small quiet">${esc(t.flag || t.plan)}</span></div>
-        <div class="row" role="group" aria-label="Stops at once">${tile(t.containers, "box", "containers stop")}${tile(t.builders, "team", "builders locked out")}</div>
+        <div class="row" role="group" aria-label="Stops at once">${tile(awake(s, t), "box", "containers stop")}${tile(t.builders, "team", "builders locked out")}</div>
         <div class="row end">${ui.btn("Cancel", "close-dialog")}${ui.btn("Suspend", "suspend-org", { kind: "danger", icon: "pause", data: { name: t.name } })}</div>
       </div>`;
     },
@@ -2016,16 +2075,14 @@ const VC_DERIVE = (o) => {
   VC.on("suspend-org", (el) => {
     const s = VC.state;
     const t = s.tenants.find((x) => x.name === el.dataset.name);
-    s.platform.activeContainers -= t.containers;
-    t.suspended = { containers: t.containers };
-    t.containers = 0;
+    t.suspended = { containers: awake(s, t) };
+    s.platform.activeContainers -= t.suspended.containers;
     s.ui.dialog = null;
     VC.toast(`Suspended ${t.name}. ${t.suspended.containers} containers stopped`);
   });
   VC.on("restore-org", (el) => {
     const t = VC.state.tenants.find((x) => x.name === el.dataset.name);
-    t.containers = t.suspended.containers;
-    VC.state.platform.activeContainers += t.containers;
+    VC.state.platform.activeContainers += t.suspended.containers;
     t.suspended = null;
     VC.toast(`Restored ${t.name}`);
   });
@@ -2086,6 +2143,7 @@ const VC_DERIVE = (o) => {
   const COMPUTERS = [["ThinkPad X1", "Linux"], ["Mac Studio", "macOS"], ["Surface Laptop", "Windows"]];
 
   const account = (s, id) => s.accounts.find((a) => a.id === id);
+  const sessionsOn = (s, b) => s.projects.flatMap((p) => VC.records(p.id).activity).filter((x) => x.kind === "agent" && x.where === b.name).length;
   const wayOf = (s, a) => s.ways.find((w) => w.id === a.where) || METERED;
   const subscription = (a) => a.where === "local" || a.where === "box";
   const unmeasured = (a) => !a.windows.length && a.capCents == null;
@@ -2218,11 +2276,12 @@ const VC_DERIVE = (o) => {
   };
 
   /* A move to a second account of one vendor waits here until it is answered. */
+  const sibling = (s, to) => s.failover.order.map((id) => account(s, id)).find((a) => subscription(a) && a.vendor === to.vendor);
   const asking = (s) => {
     const from = account(s, s.ui.agentsAsk.from);
     const to = account(s, s.ui.agentsAsk.to);
     return `<div class="card stack">
-      <div class="row">${ui.dot("wait", "waiting on you")}${ui.mark(from.vendor)}${ui.icon("arrow", 14)}${ui.mark(to.vendor)}<span class="grow clip">${esc(to.label)}</span></div>
+      <div class="row">${ui.dot("wait", "waiting on you")}${ui.mark(to.vendor)}<span class="clip">${esc(sibling(s, to).label)}</span>${ui.icon("arrow", 14)}<span class="grow clip">${esc(to.label)}</span></div>
       ${moving(working(s, from))}
       <div class="row">${ui.btn("Switch", "agents-ask-yes", { kind: "primary", size: "sm" })}${ui.btn("Skip it", "agents-ask-skip", { size: "sm" })}</div>
     </div>`;
@@ -2236,9 +2295,9 @@ const VC_DERIVE = (o) => {
   const computers = (s) => `<div class="split">
       <div class="card flush list">${s.bridges.map((b) => {
         const here = s.accounts.filter((a) => a.where === "local" && a.device === b.name);
-        return `<div class="agents-pc">${ui.icon("desktop", 20)}<div class="stack tight grow"><strong class="clip">${esc(b.name)}</strong><span class="row tight small quiet">${ui.dot(b.online ? "ok" : "off", b.online ? "online" : "offline")}<span>${esc(b.os)}${b.online ? "" : `, seen ${ui.ago(b.lastSeenMin)} ago`}</span></span></div>
+        return `<div class="agents-pc">${ui.icon("desktop", 20)}<div class="stack tight grow"><strong class="clip">${esc(b.name)}</strong><span class="row tight small quiet">${ui.dot(b.online ? "ok" : "off", b.online ? "online" : "offline")}<span>${esc(b.os)}${b.online ? "" : `, seen ${b.lastSeenMin < 1 ? "just now" : `${ui.ago(b.lastSeenMin)} ago`}`}</span></span></div>
           <span class="row tight">${here.map((a) => ui.mark(a.vendor)).join("")}</span>
-          <span class="small nowrap"><span class="num">${b.sessions}</span><span class="quiet"> ${b.sessions === 1 ? "session" : "sessions"}</span></span>
+          <span class="small nowrap"><span class="num">${sessionsOn(s, b)}</span><span class="quiet"> ${sessionsOn(s, b) === 1 ? "session" : "sessions"}</span></span>
           <span class="row tight right">${ui.btn(b.online ? "Sleep" : "Wake", "agents-sleep", { size: "sm", label: `${b.online ? "Sleep" : "Wake"} ${b.name}`, data: { id: b.id } })}
           ${ui.btn("Unpair", "open-dialog", { kind: "ghost", size: "sm", label: `Unpair ${b.name}`, data: { name: "agents-unpair", arg: b.id } })}</span></div>`;
       }).join("") || `<div class="quiet">No computer is paired</div>`}</div>
@@ -2459,8 +2518,9 @@ const VC_DERIVE = (o) => {
       const to = ask && account(s, ask.to);
       if (!from || !to) return "";
       const list = working(s, from);
+      const was = sibling(s, to);
       return `<div class="stack">
-        <div class="row">${ui.mark(from.vendor, "lg")}<div class="stack tight grow"><strong class="clip">${esc(from.label)}</strong>${ui.meter(1, 1, "fail", "Full")}</div>${ui.icon("arrow")}${ui.mark(to.vendor, "lg")}<div class="stack tight grow"><strong class="clip">${esc(to.label)}</strong>${ui.meter(level(to), 1, "", `${Math.round(level(to) * 100)}% used`)}</div></div>
+        <div class="row">${ui.mark(was.vendor, "lg")}<div class="stack tight grow"><strong class="clip">${esc(was.label)}</strong>${ui.meter(level(was), 1, full(was) ? "fail" : "", `${Math.round(level(was) * 100)}% used`)}</div>${ui.icon("arrow")}${ui.mark(to.vendor, "lg")}<div class="stack tight grow"><strong class="clip">${esc(to.label)}</strong>${ui.meter(level(to), 1, "", `${Math.round(level(to) * 100)}% used`)}</div></div>
         <p class="small">${list.length === 1 ? `“${esc(list[0].t.title)}” would take its next turn there.` : list.length ? `${list.length} threads would take their next turn there.` : "New threads would start there."}</p>
         <div class="row">${ui.btn("Switch", "agents-ask-yes", { kind: "primary" })}${ui.btn("Skip it", "agents-ask-skip")}</div>
       </div>`;
@@ -2482,7 +2542,7 @@ const VC_DERIVE = (o) => {
   VC.on("agents-pair", () => {
     const s = VC.state;
     const [name, os] = COMPUTERS.find(([n]) => !s.bridges.some((b) => b.name === n)) || [`Computer ${s.bridges.length + 1}`, "Linux"];
-    s.bridges.push({ id: `b${Math.max(0, ...s.bridges.map((b) => Number(b.id.slice(1)) || 0)) + 1}`, name, os, online: true, sessions: 0, lastSeenMin: 0 });
+    s.bridges.push({ id: `b${Math.max(0, ...s.bridges.map((b) => Number(b.id.slice(1)) || 0)) + 1}`, name, os, online: true, lastSeenMin: 0 });
     const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
     s.ui.pairCode = `${Array.from({ length: 4 }, () => letters[Math.floor(Math.random() * letters.length)]).join("")}-${String(Math.floor(1000 + Math.random() * 9000))}`;
     VC.toast(`Paired ${name}`);
@@ -2538,7 +2598,7 @@ const VC_DERIVE = (o) => {
 .cache-hero { display: grid; gap: 1.5rem 2rem; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); align-items: start; }
 .cache-r0 { background: var(--foreground); }
 .cache-r1 { background: color-mix(in oklch, var(--foreground) 55%, transparent); }
-.cache-r2 { background: color-mix(in oklch, var(--foreground) 26%, transparent); }
+.cache-r2 { background: color-mix(in oklch, var(--foreground) 40%, transparent); }
 .cache-lane { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr) 3.25rem; gap: 0.375rem 0.75rem; align-items: center; }
 .cache-lane > .cache-name { grid-area: 1 / 1; }
 .cache-lane > .cache-track { grid-area: 1 / 2; }
@@ -2743,10 +2803,9 @@ const VC_DERIVE = (o) => {
 `);
   const STATES = [["working", "Working", "run"], ["waiting", "Waiting on you", "wait"], ["review", "Ready for review", "ok"], ["done", "Done", "off"]];
   const LANE = { working: "s2", waiting: "s4", review: "s3", done: "s5" };
-  const WINDOW = 480;
   const GOAL_PIECES = ["Stories and rules", "Screens", "Checks and preview"];
+  const STARTED = "Just started.";
   const SPLIT_WORDS = 9;
-  const CHECK_SECS = 40;
   const FIRST_PIECES = ["PRD and first spec", "First screen"];
 
   /* A project's chat is part of its records: the open project's at the top level of the state, any other's in records. */
@@ -2768,7 +2827,13 @@ const VC_DERIVE = (o) => {
     const picks = (VC.project() || {}).accounts || {};
     return ids.map((id) => s.accounts.find((a) => a.id === id)).filter((a) => a && (!picks[a.vendor] || picks[a.vendor] === a.id || inCloud(a) || !s.accounts.some((x) => x.id === picks[a.vendor])));
   };
-  const roomy = (s, ids = s.failover.order) => chosen(s, ids).find((a) => !full(a));
+  const subscribed = (a) => a.where === "local" || a.where === "box";
+  const asleep = (s, a) => a.where === "local" && s.bridges.some((b) => b.name === a.device && !b.online);
+  const roomy = (s, ids = s.failover.order) => {
+    const all = chosen(s, s.failover.order);
+    const asks = (a) => subscribed(a) && (s.failover.lastSwitch || {}).to !== a.id && all.slice(0, all.indexOf(a)).some((x) => subscribed(x) && x.vendor === a.vendor);
+    return chosen(s, ids).find((a) => !full(a) && !asks(a) && !asleep(s, a));
+  };
   const driver = (s, t) => {
     const a = VC.account(t.account);
     return { thread: t.id, kind: "agent", label: s.vendors[a.vendor].harness, where: inCloud(a) && t.container ? t.container : a.device };
@@ -2833,13 +2898,27 @@ const VC_DERIVE = (o) => {
     t.container = null;
     const deploy = s.inbox.some((i) => !i.done && i.kind === "deploy" && i.project === p.id && i.thread === t.id);
     say(c, t.id, deploy ? `${how} Production deploy is waiting for your approval.` : how);
-    if (c.goal && planned(c, t)) c.goal.done = Math.min(c.goal.total, c.goal.done + 1);
+    progress(s, c, p, t);
   };
 
-  const startThread = (s, { title, branch, summary = "Just started.", messages, ...more }) => {
+  /* A planned thread that ends moves its goal on; the last one checks main and puts it on the project preview, and its card says when that has passed. */
+  const progress = (s, c, p, t) => {
+    const g = c.goal;
+    if (!g || g.done >= g.total || !planned(c, t)) return;
+    g.done += 1;
+    if (g.done < g.total) return;
+    let e = c.envs.find((x) => x.id === "preview-root");
+    if (!e) c.envs.push(e = { id: "preview-root", name: "Preview", url: `main.${p.id}.preview.vibecloud.example`, version: "v0-rc", by: s.me.name, expiresDays: 7 });
+    Object.assign(e, { state: "run", version: `v${(parseInt(e.version.slice(1), 10) || 0) + 1}-rc`, deployedMin: 0 });
+    const r = VC.startRun(c, { title: g.text, thread: "root", trigger: "merge", env: e.id, note: e.url.replace(".vibecloud.example", "") });
+    p.spine.ship = ["run", "preview after the check"];
+    say(c, "root", { from: "agent", text: "Goal done.", card: { kind: "run", run: r.id } });
+  };
+
+  const startThread = (s, { title, branch, summary = STARTED, messages, ...more }) => {
     const c = chat(s);
     const p = VC.project();
-    const a = roomy(s) || chosen(s, s.failover.order).find((x) => x.windows.length) || s.accounts[0];
+    const a = roomy(s) || chosen(s, s.failover.order).find((x) => x.windows.length && !asleep(s, x)) || s.accounts[0];
     const n = c.threads.length + 11;
     const t = { id: `t${n}`, title, state: "working", account: a.id, container: null, branch: branch || `thread-${n}`, costCents: 0, startedMin: 0, summary, diff: [96 + 23 * (n % 5), 4 + (n % 7)], ...more };
     const b = spare(s);
@@ -2847,8 +2926,11 @@ const VC_DERIVE = (o) => {
     t.container = b.id;
     c.threads.unshift(t);
     c.messages[t.id] = full(a) ? [{ from: "agent", text: "Every account is at its limit. This starts when one resets.", card: { kind: "limit", account: a.id } }] : messages;
+    const url = `${t.branch}.${p.id}.preview.vibecloud.example`;
+    const run = VC.startRun(c, { title, thread: t.id, trigger: "push", env: `preview-${t.id}`, note: url.replace(".vibecloud.example", "") });
+    c.envs.push({ id: `preview-${t.id}`, name: `Preview: ${title}`, url, state: "run", version: "rc", deployedMin: 0, by: s.vendors[a.vendor].harness, expiresDays: 7 });
     c.activity.push({ id: `x-${t.id}`, ...driver(s, t), state: full(a) ? "wait" : "run", secs: 0, detail: full(a) ? "waiting for a reset" : "" },
-      { id: `x-${t.id}-check`, thread: t.id, kind: "command", label: "pnpm check", where: t.container || "Project container", state: "wait", secs: 0, parent: `x-${t.id}`, detail: "queued", ends: CHECK_SECS });
+      { id: `x-${t.id}-check`, thread: t.id, kind: "command", label: "pnpm check", where: run.box, state: "wait", secs: 0, parent: `x-${t.id}`, detail: "queued", run: run.id });
     p.running += 1;
     sync(p);
     return t;
@@ -2869,26 +2951,42 @@ const VC_DERIVE = (o) => {
     const adding = c.goal && c.goal.done < c.goal.total;
     if (adding) c.goal.total += made.length;
     else c.goal = { text, done: 0, total: made.length };
-    const pieces = made.length > 1 ? `${made.length} pieces of work, all started` : !a ? "Every account is at its limit. That starts when one resets" : `Started on ${s.vendors[a.vendor].name}${a.id === first.id ? "" : `, because ${first.label} is full`}`;
+    const pieces = made.length > 1 ? `${made.length} pieces of work, all started` : !a ? "Every account is at its limit. That starts when one resets" : `Started on ${a.label}${a.id === first.id ? "" : `, because ${first.label} is full`}`;
     say(c, "root", { from: "agent", vendor: (a || first).vendor, text: `${adding ? "Added to the goal. " : ""}${pieces}.`, plan });
     VC.toast(!a ? "Waiting for an account to reset" : made.length > 1 ? `${made.length} threads started` : "Thread started");
   };
 
-  /* A plan drawn as lanes over the last eight hours: one bar per thread, from when it started to when its work ended. */
+  /* A plan drawn as lanes back to when its first thread started, in whole hours or days: one bar per thread, from when it started to when its work ended. */
   const lanes = (s, plan) => {
     const rows = plan.map((id) => thread(s, id)).filter(Boolean);
-    return `<div class="stack tight" role="img" aria-label="${ui.plural(rows.length, "thread")} of this plan over the last ${WINDOW / 60} hours">${rows.map((t) => {
-      const from = Math.min(t.startedMin, WINDOW);
-      const to = Math.min(t.endedMin ?? 0, WINDOW);
+    const most = Math.max(60, ...rows.map((t) => t.startedMin));
+    const unit = most > 1440 ? 1440 : 60;
+    const span = Math.ceil(most / unit) * unit;
+    const back = unit === 1440 ? ui.plural(span / unit, "day") : ui.plural(span / unit, "hour");
+    return `<div class="stack tight" role="img" aria-label="${ui.plural(rows.length, "thread")} of this plan over the last ${back}">${rows.map((t) => {
+      const to = t.endedMin ?? 0;
       return `<button type="button" class="plain chat-lane" data-act="open-thread" data-id="${t.id}" aria-label="${esc(t.title)}, ${t.state}">
         <span class="clip small">${esc(t.title)}</span>
-        <span><i class="${LANE[t.state]}" style="right:${((to / WINDOW) * 100).toFixed(1)}%;width:${(((from - to) / WINDOW) * 100).toFixed(1)}%"></i></span>
+        <span><i class="${LANE[t.state]}" style="right:${((to / span) * 100).toFixed(1)}%;width:${(((t.startedMin - to) / span) * 100).toFixed(1)}%"></i></span>
       </button>`;
-    }).join("")}<div class="chat-axis tiny quiet"><span></span><span class="row between num"><span>${WINDOW / 60}h</span><span>now</span></span></div></div>`;
+    }).join("")}<div class="chat-axis tiny quiet"><span></span><span class="row between num"><span>${span / unit}${unit === 1440 ? "d" : "h"}</span><span>now</span></span></div></div>`;
   };
 
-  const inboxRow = (i) => `<div>${ui.dot("wait", "waiting on you")}<div class="grow stack tight"><strong class="clip">${esc(i.title)}</strong><span class="small quiet">${esc(i.detail)}</span></div>
-      ${i.kind === "question" ? ui.btn("Answer", "open-thread", { size: "sm", data: { id: i.thread } }) : ui.btn("Approve", "approve", { size: "sm", kind: "primary", icon: VC.needs(i.approve, i.cents) ? "shield" : "", data: { id: i.id } })}</div>`;
+  /* One item waiting on the person, wherever it shows: what it is, where and when, and the actions that settle it. */
+  ui.waitMeta = (s, i) => `${esc((s.projects.find((x) => x.id === i.project) || s.org).name)} · ${ui.ago(i.minutesAgo)}`;
+  ui.waitActions = (s, i) => (i.kind === "wallet" ? ui.btn("Top up", "open-top-up", { kind: "primary", size: "sm", icon: "plus" })
+    : i.kind === "question" ? ui.btn("Answer", "inbox-answer", { kind: "primary", size: "sm", icon: "chat", data: { id: i.id } })
+    : `${ui.btn("Approve", "approve", { kind: "primary", size: "sm", icon: VC.needs(i.approve, i.cents) ? "shield" : "", data: { id: i.id } })}${ui.btn("Refuse", "refuse", { size: "sm", data: { id: i.id } })}`);
+  ui.waitDetail = (i) => `${i.spentCents != null ? `<span class="wait-cap">${ui.meter(i.spentCents, i.capCents, "", `${ui.usd(i.spentCents)} spent of the ${ui.usd(i.atCents)} cap, raised to ${ui.usd(i.capCents)}`)}<b style="left:${((i.atCents / i.capCents) * 100).toFixed(1)}%"></b></span>` : ""}<span class="small quiet">${esc(i.detail)}</span>`;
+  ui.waitRow = (s, i) => `<div>${ui.dot(i.kind === "wallet" ? "fail" : "wait", "waiting on you")}
+      <div class="what stack tight"><strong>${esc(i.title)}</strong>${ui.waitDetail(i)}<span class="tiny quiet">${ui.waitMeta(s, i)}</span></div>
+      <div class="row right">${ui.waitActions(s, i)}</div></div>`;
+
+  /* What a deletion stops at once, then the 30 days it can be restored in and the day it is gone, with what follows that day. */
+  ui.deletion = ({ stops, purge, then = [] }) => `<div class="row loose" role="group" aria-label="Stops at once">${stops.map(([n, label]) => `<div class="stack tight grow"><span class="big">${n}</span><span class="small quiet">${label}</span></div>`).join("")}</div>
+    <div class="deletion small" role="img" aria-label="Everything stops today, can be restored for 30 days, and is deleted on ${purge}${then.map(([, cents, words]) => `; ${ui.usd(cents)} ${words}`).join("")}">
+      <span>Stops today</span><i></i><span class="quiet">30 days to restore</span><i></i><span class="row tight nowrap">${ui.icon("trash", 14)}${purge}</span>${then.map(([icon, cents, words]) => `<span class="row tight nowrap">${ui.icon(icon, 14)}${ui.money(cents)}<span class="quiet">${esc(words)}</span></span>`).join("")}</div>`;
+  ui.purgeDay = (s) => new Date(2026, 11, s.billing.day + 30).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
   const party = (a, place) => `<span class="row">${ui.mark(a.vendor)}<span class="stack tight"><strong class="clip">${esc(a.label)}</strong><span class="small quiet">${esc(place)}</span></span></span>`;
 
@@ -2899,9 +2997,11 @@ const VC_DERIVE = (o) => {
       const here = t && t.id === of.id;
       if (merged(of)) return `<div class="well row small">${ui.dot("off", "merged")}<span>Merged</span></div>`;
       if (of.state !== "review") return here ? "" : `<button type="button" class="card pick row" data-act="open-thread" data-id="${of.id}">${ui.dot(tone(of), of.state)}<span class="grow clip">${esc(of.title)}</span>${ui.icon("arrow", 14)}</button>`;
+      const run = s.runs.find((r) => r.thread === of.id);
+      const checked = run ? { ok: "checks passed", run: "checks running", fail: "a check failed" }[run.state] || "checks stopped" : "not checked";
       return `<div class="card stack">${here ? "" : `<strong class="clip">${esc(of.title)}</strong>`}<p class="small">${esc(of.summary)}</p>
-        <div class="row wrap small">${diff(of)}${ui.dot("ok", "checks passed")}<a href="#runs" data-go="runs">Checks</a><a href="#ship" data-act="open-env" data-id="preview-${of.id}">Preview</a></div>
-        <div class="row">${ui.btn("Merge", "merge-thread", { kind: "primary", size: "sm", data: { id: of.id } })}${ui.btn("See the change", "open-change", { size: "sm", data: { id: of.id } })}</div></div>`;
+        <div class="row wrap small">${diff(of)}${ui.dot(run ? run.state : "off", checked)}${run ? `<a href="#runs" data-act="repo-run" data-id="${run.id}">Checks</a>` : ""}<a href="#ship" data-act="open-env" data-id="preview-${of.id}">Preview</a></div>
+        <div class="row">${ui.mergeOrPull(s, of)}${ui.btn("See the change", "open-change", { size: "sm", data: { id: of.id } })}</div></div>`;
     }
     if (c.kind === "limit") {
       const a = VC.account(c.account);
@@ -2913,8 +3013,9 @@ const VC_DERIVE = (o) => {
     if (c.kind === "inbox") {
       const waiting = s.inbox.filter((i) => !i.done && i.project === VC.project().id);
       if (!waiting.length) return `<div class="well row small">${ui.dot("ok", "nothing waiting")}<span>Nothing is waiting on you</span></div>`;
-      return `<div class="card flush list">${waiting.map((i) => inboxRow(i)).join("")}</div>`;
+      return `<section class="card flush list wait-list" aria-label="Waiting on you">${waiting.map((i) => ui.waitRow(s, i)).join("")}</section>`;
     }
+    if (c.kind === "export") return s.repo.export ? ui.download(s.repo.export) : "";
     if (c.kind === "run") {
       const r = s.runs.find((x) => x.id === c.run);
       if (!r) return "";
@@ -2923,6 +3024,10 @@ const VC_DERIVE = (o) => {
       return `<div class="card stack"><div class="row">${ui.dot(r.state, r.state)}<strong class="grow clip">${{ run: "Checks running", ok: "All checks passed", fail: "A check failed" }[r.state] || "Checks stopped"}</strong><span class="num small quiet" data-tick="run-secs-${r.id}">${ui.dur(r.secs)}</span></div>
         ${ui.meter(passed, r.stages.length, r.state === "fail" ? "fail" : "ok", `${passed} of ${r.stages.length} stages passed`)}
         <div class="row wrap small"><a href="#runs" data-act="repo-run" data-id="${r.id}">Checks</a>${e ? `<a href="#ship" data-act="open-env" data-id="${e.id}">Preview</a>` : ""}</div></div>`;
+    }
+    if (c.kind === "env") {
+      const e = s.envs.find((x) => x.id === c.env);
+      return e ? `<a class="card pick row" href="#ship" data-act="open-env" data-id="${e.id}">${ui.icon("globe")}<span class="mono small clip grow">${esc(e.url)}</span>${ui.icon("arrow", 14)}</a>` : "";
     }
     if (c.kind === "question") return t && t.state === "waiting" ? `<div class="row wrap">${c.options.map((o) => ui.btn(o, "answer", { size: "sm", data: { text: o } })).join("")}</div>` : "";
     if (c.kind === "handoff") {
@@ -2949,21 +3054,22 @@ const VC_DERIVE = (o) => {
   };
 
   const header = (s, t) => {
+    const phone = ui.btn("", "open-dialog", { kind: "ghost icon", icon: "phone", label: "On your phone", data: { name: "phone" } });
     const back = `<button type="button" class="btn ghost icon menu-btn" data-act="open-thread" data-id="" aria-label="All threads">${ui.icon("back")}</button>`;
     if (!t) {
       const p = VC.project();
       const goal = chat(s).goal;
       return `<div class="stack"><div class="row between wrap"><div class="row">${back}<h2>${esc(p.name)}</h2></div>
-          <div class="row wrap">${ui.btn("", "open-dialog", { kind: "ghost icon", icon: "phone", label: "On your phone", data: { name: "phone" } })}
+          <div class="row wrap">${phone}
             <label class="row small"><input type="checkbox" class="switch" data-act="auto-merge"${p.autoMerge ? " checked" : ""}>Auto-merge</label>
-            ${goal ? ui.btn("Stop goal", "open-dialog", { size: "sm", data: { name: "stop-goal" } }) : ""}</div></div>
+            ${!goal ? "" : goal.done >= goal.total ? `<span class="row tight small tone-ok">${ui.icon("check", 14)}<span>Goal done</span></span>` : ui.btn("Stop goal", "open-dialog", { size: "sm", data: { name: "stop-goal" } })}</div></div>
         ${goal ? `<div class="stack tight"><div class="row between small"><span class="clip">${esc(goal.text)}</span><span class="num nowrap">${goal.done} / ${goal.total}</span></div>${ui.meter(goal.done, goal.total, "ok", "Goal progress")}</div>` : ""}</div>`;
     }
     const a = VC.account(t.account);
     const machine = a.where === "local" && s.bridges.find((b) => b.name === a.device);
     const away = machine && !machine.online;
     return `<div class="stack"><div class="row between wrap"><div class="row">${back}${t.capPaused ? paused() : ui.dot(tone(t), t.state)}<h2 class="clip">${esc(t.title)}</h2></div>
-        <div class="row wrap">${t.costCents ? ui.money(t.costCents) : ""}
+        <div class="row wrap">${t.costCents ? ui.money(t.costCents) : ""}${phone}
           ${t.state === "working" && a.where === "local" ? ui.btn("Continue in the cloud", "handoff", { size: "sm", icon: "cloud", kind: away ? "primary" : "", data: { id: t.id } }) : ""}
           ${open(t) ? ui.btn("Stop", "stop-thread", { size: "sm", icon: "stop", data: { id: t.id } }) : ""}</div></div>
       <div class="row wrap small quiet">${ui.mark(a.vendor)}<span>${esc(s.vendors[a.vendor].harness)} on ${esc(a.device)}</span>${machine ? `<span class="row tight${away ? " tone-warn" : ""}">${ui.dot(away ? "wait" : "ok", away ? "asleep" : "online")}${away ? `asleep <span class="num" data-tick="asleep-${machine.id}">${ui.ago(machine.lastSeenMin)}</span>` : ""}</span>` : ""}${t.container ? `<a href="#containers" data-go="containers" class="mono">${esc(t.container)}</a>` : ""}<span class="mono">${esc(t.branch)}</span></div>
@@ -3041,7 +3147,7 @@ const VC_DERIVE = (o) => {
     if (!text) return;
     if (/^\/(goal|swarm)$/.test(text)) { VC.toast("Say what to build"); return; }
     if (VC.project().capPaused && s.ui.buildMode === "build") { VC.toast("Paused at the cap. Nothing new starts"); return; }
-    const id = s.ui.dialog === "phone" ? "root" : viewing(s) || "root";
+    const id = viewing(s) || "root";
     const plan = s.ui.buildMode === "plan";
     s.ui.thread = id;
     s.ui.dialog = null;
@@ -3066,13 +3172,15 @@ const VC_DERIVE = (o) => {
 
   VC.on("answer", (el) => {
     const s = VC.state;
-    const c = chat(s);
-    const t = thread(s, viewing(s));
+    const p = el.dataset.project ? s.projects.find((x) => x.id === el.dataset.project) : VC.project();
+    const c = chatOf(s, p.id);
+    const t = c.threads.find((x) => x.id === (el.dataset.thread || viewing(s)));
     if (!t || t.state !== "waiting") return;
-    if (VC.project().capPaused) { VC.toast("Paused at the cap. Nothing new starts"); return; }
+    if (p.capPaused) { VC.toast("Paused at the cap. Nothing new starts"); return; }
     say(c, t.id, { from: "me", text: el.dataset.text });
     say(c, t.id, "Thanks. Writing the rule and its proof now; the PRD section will follow.");
-    resume(s, c, VC.project(), t);
+    resume(s, c, p, t);
+    if (el.dataset.thread) VC.toast(`Sent to ${t.title}`);
   });
 
   VC.on("merge-thread", (el) => {
@@ -3087,15 +3195,16 @@ const VC_DERIVE = (o) => {
     VC.toast(p.autoMerge ? "Changes merge when their checks pass" : "Merging waits for you");
   });
   VC.tick((s) => {
-    const ready = s.projects.filter((p) => p.autoMerge).flatMap((p) => chatOf(s, p.id).threads.filter((t) => t.state === "review").map((t) => [p, t]));
+    const p = VC.project();
+    const ready = p.autoMerge ? s.threads.filter((t) => t.state === "review") : [];
     if (!ready.length) return;
-    ready.forEach(([p, t]) => merge(s, chatOf(s, p.id), p, t, "Merged: checks passed."));
+    ready.forEach((t) => merge(s, s, p, t, "Merged: checks passed."));
     VC.render();
-  });
+  }, { each: true });
 
   /* A thread's change passes its check and goes live at its own preview address. */
   const preview = (s, c, p, t) => {
-    if (!c.envs.some((e) => e.id === `preview-${t.id}`)) c.envs.push({ id: `preview-${t.id}`, name: `Preview: ${t.title.toLowerCase()}`, url: `${t.branch}.${p.id}.preview.vibecloud.example`, state: "ok", version: "rc", deployedMin: 0, by: s.vendors[VC.account(t.account).vendor].harness, expiresDays: 7 });
+    if (!c.envs.some((e) => e.id === `preview-${t.id}`)) c.envs.push({ id: `preview-${t.id}`, name: `Preview: ${t.title}`, url: `${t.branch}.${p.id}.preview.vibecloud.example`, state: "ok", version: "rc", deployedMin: 0, by: s.vendors[VC.account(t.account).vendor].harness, expiresDays: 7 });
     Object.assign(p.spine, { runs: ["ok", "last check passed"], ship: p.spine.ship[0] === "off" ? ["ok", "preview live"] : p.spine.ship });
   };
 
@@ -3109,15 +3218,17 @@ const VC_DERIVE = (o) => {
     const check = c.runs.find((r) => r.thread === t.id);
     if (check && check.state !== "ok") return;
     if (t.diff[0] + t.diff[1]) {
+      if (t.summary === STARTED) t.summary = `${t.title}: +${t.diff[0]} −${t.diff[1]}, checks passed.`;
       settle(s, c, p, t, "review");
       preview(s, c, p, t);
       say(c, t.id, { from: "agent", text: "All checks passed.", card: { kind: "review", thread: t.id } });
+      if (planned(c, t)) say(c, "root", { from: "agent", text: `${t.title} is ready for review.`, card: { kind: "review", thread: t.id } });
       return;
     }
     settle(s, c, p, t, "done");
     t.summary = el.dataset.text;
     say(c, t.id, t.summary);
-    if (c.goal && planned(c, t)) c.goal.done = Math.min(c.goal.total, c.goal.done + 1);
+    progress(s, c, p, t);
   });
 
   VC.on("stop-thread", (el) => {
@@ -3197,6 +3308,7 @@ const VC_DERIVE = (o) => {
     const item = s.inbox.find((i) => i.id === el.dataset.id);
     if (VC.ask(item.approve, "approve", { id: item.id, confirmed: el.dataset.confirmed }, item)) return;
     const p = close(s, item);
+    VC.focus(p.id);
     const c = chatOf(s, p.id);
     if (item.kind === "deploy") {
       const t = c.threads.find((x) => x.id === item.thread);
@@ -3260,12 +3372,16 @@ const VC_DERIVE = (o) => {
     render: (s) => {
       const waiting = s.inbox.filter((i) => !i.done);
       if (!waiting.length) return `<div class="well row">${ui.dot("ok", "clear")}<span>Nothing is waiting on you</span></div>`;
-      return waiting.map((i) => {
-        const p = s.projects.find((x) => x.id === i.project) || s.org;
-        return `<div class="card stack"><div class="row small quiet"><span>${esc(p.name)}</span><span class="right">${ui.ago(i.minutesAgo)}</span></div><strong${i.kind === "wallet" ? ' class="tone-fail"' : ""}>${esc(i.title)}</strong><p class="small">${esc(i.detail)}</p>
-          <div class="row">${i.kind === "wallet" ? ui.btn("Top up", "open-top-up", { kind: "primary", size: "sm", icon: "plus" }) : i.kind === "question" ? ui.btn("Answer", "inbox-answer", { kind: "primary", size: "sm", data: { id: i.id } }) : `${ui.btn("Approve", "approve", { kind: "primary", size: "sm", icon: VC.needs(i.approve, i.cents) ? "shield" : "", data: { id: i.id } })}${ui.btn("Refuse", "refuse", { size: "sm", data: { id: i.id } })}`}</div></div>`;
-      }).join("");
+      return waiting.map((i) => `<div class="card stack"><span class="small quiet">${ui.waitMeta(s, i)}</span><strong${i.kind === "wallet" ? ' class="tone-fail"' : ""}>${esc(i.title)}</strong>${ui.waitDetail(i)}
+          <div class="row">${ui.waitActions(s, i)}</div></div>`).join("");
     },
+  });
+  VC.on("open-pin", (el) => {
+    const s = VC.state;
+    s.ui.project = el.dataset.project;
+    s.ui.designVersion = VC.records(el.dataset.project).design.versions[0].n;
+    s.ui.pin = Number(el.dataset.pin);
+    VC.go("design");
   });
   VC.on("inbox-answer", (el) => {
     const item = VC.state.inbox.find((i) => i.id === el.dataset.id);
@@ -3274,19 +3390,30 @@ const VC_DERIVE = (o) => {
     VC.go("chat");
   });
 
-  /* The phone: each notification opens what it asks for, and a reply goes to the project chat. */
+  /* The phone: each notification opens what it asks for, and a message goes to the conversation in view. */
   VC.dialog("phone", {
     title: "On your phone", wide: true,
     render: (s) => {
       const waiting = s.inbox.filter((i) => !i.done);
       const p = VC.project();
+      const at = viewing(s);
+      const to = at && at !== "root" ? thread(s, at).title : p.name;
       const linked = { push: s.prefs.phones.map((x) => x.name).join(", ") || "No phone paired", telegram: s.prefs.telegram || "Not connected", email: s.me.email };
+      const telegram = s.prefs.telegram && s.prefs.channels.some((x) => x.id === "telegram" && x.on);
+      const options = (i) => ((chatOf(s, i.project).messages[i.thread] || []).find((m) => m.card && m.card.kind === "question") || { card: { options: [] } }).card.options;
+      const where = (i) => esc((s.projects.find((x) => x.id === i.project) || s.org).name);
+      const item = (i) => (i.kind === "question" && telegram
+        ? `<div class="card stack tight" style="padding:0.625rem"><span class="row tiny quiet">${ui.icon("send", 12)}<span>Telegram</span><span class="right clip">${esc(s.prefs.telegram)}</span></span><strong class="small">${esc(i.title)}</strong><span class="tiny quiet">${esc(i.detail)}</span>
+            <div class="row wrap">${options(i).map((o) => ui.btn(o, "answer", { size: "sm", data: { project: i.project, thread: i.thread, text: o } })).join("")}</div></div>`
+        : `<button type="button" class="card pick stack tight" style="padding:0.625rem" data-act="${{ question: "inbox-answer", wallet: "open-top-up" }[i.kind] || "approve"}" data-id="${i.id}"><span class="row tiny quiet">${ui.icon(VC.needs(i.approve, i.cents) ? "shield" : "cloud", 12)}<span>${where(i)}</span><span class="right">${ui.ago(i.minutesAgo)}</span></span><strong class="small">${esc(i.title)}</strong><span class="tiny quiet">${esc(i.detail)}</span></button>`);
+      const notice = (n) => `<button type="button" class="card pick stack tight" style="padding:0.625rem" data-act="open-pin" data-project="${n.project}" data-pin="${n.pin}"><span class="row tiny quiet">${ui.icon("comment", 12)}<span>${where(n)}</span><span class="right">${ui.ago(n.minutesAgo)}</span></span><span class="small">${esc(n.title)}</span></button>`;
       return `<div class="split even">
         <div class="phone chat-phone"><div class="phone-body" style="padding:0.75rem;gap:0.5rem">
           <div class="row between tiny quiet"><span class="num">9:41</span><span>VibeCloud</span></div>
-          ${waiting.map((i) => `<button type="button" class="card pick stack tight" style="padding:0.625rem" data-act="${{ question: "inbox-answer", wallet: "open-top-up" }[i.kind] || "approve"}" data-id="${i.id}"><span class="row tiny quiet">${ui.icon(VC.needs(i.approve, i.cents) ? "shield" : "cloud", 12)}<span>${esc((s.projects.find((x) => x.id === i.project) || s.org).name)}</span><span class="right">${ui.ago(i.minutesAgo)}</span></span><strong class="small">${esc(i.title)}</strong><span class="tiny quiet">${esc(i.detail)}</span></button>`).join("") || `<div class="well small row">${ui.dot("ok", "clear")}<span>All clear</span></div>`}
+          ${waiting.map(item).join("") || `<div class="well small row">${ui.dot("ok", "clear")}<span>All clear</span></div>`}
+          ${s.notices.slice(0, 3).map(notice).join("")}
           <div class="well small row push">${ui.dot(p.running ? "run" : "off", p.running ? "working" : "idle")}<span class="clip grow">${esc(p.name)}</span><span class="num">${p.running}</span></div>
-          <form class="composer" data-submit="send"><label class="sr" for="phone-input">Message ${esc(p.name)}</label><input id="phone-input" data-model="ui.draft" value="${esc(s.ui.draft)}" placeholder="Message your agent" autocomplete="off">
+          <form class="composer" data-submit="send"><label class="sr" for="phone-input">Message ${esc(to)}</label><input id="phone-input" data-model="ui.draft" value="${esc(s.ui.draft)}" placeholder="Message ${esc(to)}" autocomplete="off">
             <button type="submit" class="btn primary icon sm" aria-label="Send">${ui.icon("send", 12)}</button></form>
         </div></div>
         <div class="stack loose">
@@ -3361,12 +3488,13 @@ const VC_DERIVE = (o) => {
     s.records[id] = VC_FRESH(p, repo ? repo.what : prompt, s.me.name);
     if (repo) imported(s, s.records[id], p, repo, from);
     VC.focus(id);
+    if (!repo) VC.charge(s.runs[0].costCents);
     Object.assign(s.ui, { newProject: { name: "", prompt: "", start: "browser", from: "prompt", repo: null }, project: id, thread: "root", dialog: null });
     const c = chat(s);
     if (prompt) say(c, "root", { from: "me", text: prompt });
     if (prompt && agent) {
       sync(p);
-      say(c, "root", `PRD written, ${ui.plural(s.prd.length, "section")}. First spec, ${ui.plural(s.specs[0].stories[0].rules.length, "rule")} proved. Preview at ${s.envs[0].url}.`);
+      say(c, "root", `${VC_MADE(s).join(". ")}. Preview at ${s.envs[0].url}.`);
     } else if (prompt && s.ui.buildMode === "plan") say(c, "root", { from: "agent", text: `Two pieces: ${FIRST_PIECES.join(", ").toLowerCase()}.`, build: prompt });
     else if (prompt) build(s, prompt);
     VC.toast(repo ? `${name} created. Checks running` : `${name} created`);
@@ -3377,9 +3505,10 @@ const VC_DERIVE = (o) => {
     get title() { return `Delete ${VC.project().name}?`; },
     render: (s) => {
       const p = VC.project();
+      const awake = chat(s).containers.filter((b) => b.state !== "hibernated").length;
       return `<div class="stack loose">
-        <div class="row loose" role="group" aria-label="Stops at once"><div class="stack tight grow"><span class="big">${chat(s).threads.filter(open).length}</span><span class="small quiet">threads stop</span></div><div class="stack tight grow"><span class="big">30</span><span class="small quiet">days to restore it</span></div></div>
-        <div class="row small">${ui.dot("fail", "goes offline")}<code class="clip">${esc(p.url)}</code></div>
+        ${ui.deletion({ stops: [[chat(s).threads.filter(open).length, "threads stop"], [awake, "containers stop"]], purge: ui.purgeDay(s) })}
+        <div class="row small">${ui.icon("globe", 14)}<code class="clip">${esc(p.url)}</code><span class="quiet nowrap">goes offline</span></div>
         <div class="row between">${ui.btn("Keep it", "close-dialog")}${ui.confirm("Delete project", "delete-project", { key: "deletes", icon: "trash", what: `Delete ${p.name}` })}</div></div>`;
     },
   });
@@ -3468,10 +3597,10 @@ const VC_DERIVE = (o) => {
     const inst = s.connect.installs[id];
     const stage = s.ui.connectStage;
     const done = (html) => `${ui.dot("ok", "done")} ${html}`;
-    const lines = [`<span class="quiet">${inst.sign}</span> ${esc(inst.cmd)}`, `Open <span class="tone-brand">${s.connect.link}</span> and enter <strong>${s.connect.code}</strong>`];
+    const lines = [`<span class="quiet">${inst.sign}</span> ${esc(inst.cmd)}`, `Open <span class="tone-brand">${s.connect.link}</span> and enter <strong class="nowrap">${s.connect.code}</strong>`];
     if (stage === 1) lines.push(`${ui.dot("run", "waiting")} <span class="quiet">Waiting for the code</span>`);
     if (stage >= 2) lines.push(done(`Signed in as ${esc(s.me.email)}`), done(`${esc(v.harness)} can call VibeCloud`));
-    if (stage === 3) lines.push(`<span class="quiet">&gt;</span> ${esc(said(s))}`, done(`Project <strong>${esc(named(s))}</strong>`), done("PRD, 4 sections"), done("First spec, 9 rules proved"), done(`Preview <span class="tone-brand">${esc(slug(s))}.preview.vibecloud.example</span>`));
+    if (stage === 3) lines.push(`<span class="quiet">&gt;</span> ${esc(said(s))}`, done(`Project <strong>${esc(named(s))}</strong>`), ...VC_MADE(VC_FRESH({ name: named(s), url: `${slug(s)}.vibecloud.example`, short: "" }, said(s))).map(done), done(`Preview <span class="tone-brand">${esc(slug(s))}.preview.vibecloud.example</span>`));
     const [label, act, icon] = [["Enter the code", "connect-next", "key"], ["Say what to build", "connect-next", "chat"], ["Open the project", "connect-open", "arrow"]][stage - 1];
     return `<div class="log" role="img" aria-label="${esc(v.harness)} terminal">${lines.join("\n")}</div>
       <div class="row">${ui.btn(label, act, { kind: "primary", icon })}${stage > 1 ? ui.btn("", "set", { kind: "ghost icon", icon: "undo", label: "Start over", data: { path: "ui.connectStage", value: 1 } }) : ""}</div>`;
@@ -3575,10 +3704,7 @@ const VC_DERIVE = (o) => {
 .containers-life .d-run { fill: var(--brand); }
 .containers-life .d-ok { fill: var(--ok); }
 .containers-life .d-off { fill: none; stroke: var(--input); stroke-width: 1.5; }
-.containers-b0 { background: var(--foreground); }
-.containers-b1 { background: color-mix(in oklch, var(--foreground) 58%, transparent); }
-.containers-b2 { background: color-mix(in oklch, var(--foreground) 34%, transparent); }
-.containers-b3 { background: color-mix(in oklch, var(--foreground) 18%, transparent); }
+.containers-kinds { display: grid; grid-template-columns: auto minmax(3rem, 1fr) auto; gap: 0.5rem 0.75rem; align-items: center; }
 .containers-top { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "hero life" "policy life"; }
 .containers-top > :nth-child(1) { grid-area: hero; }
 .containers-top > :nth-child(2) { grid-area: life; display: flex; align-items: center; }
@@ -3668,8 +3794,7 @@ const VC_DERIVE = (o) => {
         <div class="stack tight"><span class="huge">${up.length}</span><span class="small quiet">awake</span></div>
         <div class="stack tight"><span class="huge">${ui.money(burn)}</span><span class="small quiet">${ui.money(provider)} + ${ui.money(burn - provider)} markup an hour</span></div>
       </div>
-      ${up.length ? `<div class="stack">${ui.bar(roles.map(([role, value], i) => ({ value, label: role, tone: `containers-b${Math.min(i, 3)}` })), "Burn per hour by kind of container")}
-        <div class="stack tight">${roles.map(([role, value], i) => `<div class="row small"><span class="swatch containers-b${Math.min(i, 3)}"></span><span class="grow clip">${esc(role)}</span><span>${perHour(value)}</span></div>`).join("")}</div></div>` : `<div class="well row small">${ui.dot("off", "asleep")}<span>Nothing is billed</span></div>`}
+      ${up.length ? `<div class="containers-kinds small" role="group" aria-label="Burn per hour by kind of container">${roles.map(([role, value]) => `<span class="clip">${esc(role)}</span>${ui.meter(value, roles[0][1], "", `${role} burn per hour`)}<span class="num nowrap">${perHour(value)}</span>`).join("")}</div>` : `<div class="well row small">${ui.dot("off", "asleep")}<span>Nothing is billed</span></div>`}
     </div>`;
   };
 
@@ -3838,8 +3963,10 @@ const VC_DERIVE = (o) => {
   VC.css(`
 .design-grid { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr) 21rem; align-items: start; }
 @media (max-width: 64rem) { .design-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 40rem) { .design-wide > .design-frame { width: 46rem; } }
 .design-frame { container-type: inline-size; aspect-ratio: 16 / 10; border: 1px solid var(--border); }
 .design-frame .pin { padding: 0; cursor: pointer; z-index: 1; }
+.design-changed { position: absolute; width: 24%; height: 18%; transform: translate(-50%, -50%); border: 2px dashed var(--ok); border-radius: 0.5rem; background: color-mix(in oklch, var(--ok) 10%, transparent); pointer-events: none; }
 .design-frame .pin[aria-current="true"] { outline: 2px solid var(--foreground); outline-offset: 2px; }
 .design-n { position: static; margin: 0; box-shadow: none; flex: none; display: inline-block; }
 .design-thumbs { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
@@ -3853,6 +3980,7 @@ const VC_DERIVE = (o) => {
 .design-mark.off { background: none; box-shadow: inset 0 0 0 1.5px var(--input); }
 .design-mark.lg { width: 2rem; height: 2rem; }
 .design-off { opacity: 0.5; }
+.design-link > code { font-size: 0.75rem; white-space: normal; overflow-wrap: anywhere; }
 
 .design-hm { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--background); font-size: 1.6cqw; line-height: 1.3; }
 .design-hm * { min-width: 0; }
@@ -4008,7 +4136,11 @@ const VC_DERIVE = (o) => {
       <div class="design-hm-bar">${em("receipt", 1.3)}<b>Ledgerline</b><b>Invoices</b><span class="q">Boaters</span><span class="q">Statements</span><span class="q" style="margin-left:auto">Tidewater</span></div>
       <div class="design-hm-body">${head}<div class="design-hm-cols" style="grid-template-columns:${cols}">${invoices}${refunds ? `<div class="design-hm-col">${paid}${back}</div>` : ""}${pdf ? statement : ""}</div></div></div>${overlay}</div>`;
   };
-  VC.mock = (s, version, overlay = "") => (s.design.canvas === "harbor" ? harbor(version, overlay) : s.design.canvas === "ledgerline" ? ledger(version, overlay) : sketch(s, version, overlay));
+  /* Each version marks where it changed what a comment asked for. */
+  VC.mock = (s, version, pinned = "") => {
+    const overlay = `${s.design.comments.filter((c) => c.fixedIn === version).map((c) => `<i class="design-changed" style="left:${c.x}%;top:${c.y}%" title="Changed for comment ${c.n}"></i>`).join("")}${pinned}`;
+    return s.design.canvas === "harbor" ? harbor(version, overlay) : s.design.canvas === "ledgerline" ? ledger(version, overlay) : sketch(s, version, overlay);
+  };
 
   const STATE = { approved: ["ok", "Approved", "check"], changes: ["wait", "Changes wanted", "undo"], open: ["wait", "Comments open", "comment"], none: ["off", "No verdict yet", ""] };
   const COMMENT = { open: ["wait", "Open"], resolved: ["ok", "Resolved"] };
@@ -4070,7 +4202,7 @@ const VC_DERIVE = (o) => {
     const link = `https://${sh.url}`;
     return `<section class="card stack" aria-label="Share">
       <div class="row"><label class="row grow" for="design-share">${ui.icon("link")}<strong>Share link</strong></label><input type="checkbox" class="switch" id="design-share" data-model="design.share.on"${sh.on ? " checked" : ""}></div>
-      <div class="cmd${sh.on ? "" : " design-off"}"><code>${esc(link)}</code><button type="button" class="btn ghost icon sm" data-act="copy" data-text="${esc(link)}" aria-label="Copy link"${sh.on ? "" : " disabled"}>${ui.icon("copy", 14)}</button></div>
+      <div class="cmd design-link${sh.on ? "" : " design-off"}"><code>${esc(sh.url)}</code><button type="button" class="btn ghost icon sm" data-act="copy" data-text="${esc(link)}" aria-label="Copy link"${sh.on ? "" : " disabled"}>${ui.icon("copy", 14)}</button></div>
       <div class="row between wrap"><div class="row small"><span class="quiet">Expires</span>${ui.seg("design.share.expires", [["never", "Never"], ["7", "7 days"], ["30", "30 days"]], { label: "Link expires" })}</div>
         <span class="row tight quiet" title="Views">${ui.icon("eye", 14)}<span class="num">${sh.views}</span><span class="sr">views</span></span></div>
       ${ui.btn("Open as a client", null, { go: "review", icon: "arrow" })}
@@ -4092,7 +4224,7 @@ const VC_DERIVE = (o) => {
         <button type="button" class="design-cover" data-act="design-version" data-n="${x.n}" aria-pressed="${x === v}" aria-label="Version ${x.n}, ${esc(x.note)}, by ${esc(x.by)}"></button></div>`;
       return `<div class="page"><div class="design-grid">
         <div class="stack">
-          ${VC.mock(s, v.n, pins(s, v.n))}
+          <div class="scroll-x design-wide">${VC.mock(s, v.n, pins(s, v.n))}</div>
           <div class="design-thumbs" role="group" aria-label="Versions">${d.versions.map(thumb).join("")}</div>
         </div>
         <div class="stack">
@@ -4131,7 +4263,7 @@ const VC_DERIVE = (o) => {
   VC.on("design-send", (el) => {
     const s = VC.state;
     const c = s.design.comments.find((x) => x.n === Number(el.dataset.n));
-    const t = VC.startThread(s, { title: gist(c.text), branch: `review-${c.n}`, summary: `From ${c.by}'s comment on version ${c.v}.`, comment: c.n,
+    const t = VC.startThread(s, { title: gist(c.text), branch: `review-${c.n}`, diff: [18, 6], comment: c.n,
       messages: [{ from: "me", text: `${c.by} on version ${c.v} of the prototype: "${c.text}"` }, { from: "agent", text: "On it. Changing the prototype and the rule behind it." }] });
     c.state = "sent";
     c.thread = t.id;
@@ -4146,17 +4278,6 @@ const VC_DERIVE = (o) => {
     VC.toast(`Comment ${c.n} resolved`);
   });
 
-  /* The agent's change, its preview and its passed check, handed in for review. */
-  const handIn = (s, t) => {
-    t.diff = [18, 6];
-    t.summary = "Prototype changed. Checks passed.";
-    s.envs.push({ id: `preview-${t.id}`, name: `Preview: comment ${t.comment}`, url: `${t.branch}.${s.here}.preview.vibecloud.example`, state: "ok", version: "rc", deployedMin: 0, by: vendor(s, t).harness, expiresDays: 7 });
-    s.runs.unshift({ id: `r-${Math.max(0, ...s.runs.map((r) => Number(r.id.slice(2)))) + 1}`, title: t.title, thread: t.id, trigger: "push", state: "ok", secs: 171, costCents: 1, cacheHit: 0.95, box: t.container,
-      stages: [["restore", "ok", 3, ""], ["gen", "ok", 2, ""], ["model", "ok", 4, ""], ["simulate", "ok", 24, ""], ["replay", "ok", 6, ""], ["types", "ok", 10, ""], ["proof", "ok", 62, "64 of 64"], ["tests", "ok", 29, ""], ["explore", "ok", 25, ""], ["preview", "ok", 6, `${t.branch}.${s.here}.preview`]] });
-    VC.act("hand-in", { project: s.here, id: t.id });
-    VC.toast(`Ready for review: ${t.title}`);
-  };
-
   const publish = (s, t, fixed) => {
     const d = s.design;
     const prev = d.versions[0];
@@ -4169,20 +4290,13 @@ const VC_DERIVE = (o) => {
     if (s.ui.designVersion === prev.n) s.ui.designVersion = n;
     const folder = s.repo.files.find((f) => f[0] === "prototype/");
     if (folder) folder[1] = `version ${n}`;
-    VC.toast(`Version ${n} published, reviewers told`);
+    (s.messages.root ||= []).push({ from: "agent", text: `Version ${n} of the prototype published, reviewers told.` });
   };
 
-  /* The agent's side of the review loop: a thread started from a comment hands in after a few seconds, and a merged one publishes the next version. */
+  /* A merged thread publishes the next version of the prototype: its first screen, or the fix for the comments sent to it. */
   VC.tick((s) => {
     let changed = false;
     s.threads.forEach((t) => {
-      if (t.comment != null && t.state === "working" && s.activity.some((x) => x.thread === t.id && x.state === "run")) {
-        t.left = (t.left ?? 8) - 1;
-        if (t.left > 0) return;
-        delete t.left;
-        handIn(s, t);
-        changed = true;
-      }
       if (!merged(t)) return;
       if (t.screen && !s.design.versions.length) {
         s.design.versions.unshift({ n: 1, minutesAgo: 0, by: vendor(s, t).harness, note: "First screen", fixes: [] });
@@ -4305,7 +4419,7 @@ const VC_DERIVE = (o) => {
 .prd-inline .prd-panel { border: 0; padding: 0; background: none; }
 .prd-side { position: sticky; top: 0; }
 .dot.behind { background: none; box-shadow: inset 0 0 0 1.5px var(--warn); }
-.prd-map { display: grid; grid-template-columns: minmax(0, 1fr) 4.5rem minmax(0, 1fr); }
+.prd-map { display: grid; grid-template-columns: minmax(0, 1fr) 3rem minmax(0, 1fr); }
 .prd-map svg { width: 100%; }
 .prd-map button { display: flex; align-items: center; gap: 0.375rem; width: 100%; height: 1.75rem; min-width: 0; padding: 0 0.375rem; border: 0; border-radius: 4px; background: none; font-size: 0.8125rem; text-align: left; }
 .prd-map button:hover { background: var(--muted); }
@@ -4390,12 +4504,12 @@ const VC_DERIVE = (o) => {
     const to = (j) => { const l = links.find((x) => x.j === j); return l ? { ok: "ok", prd: "behind", spec: "wait" }[l.p.sync] : "off"; };
     const stroke = (p, rest) => `stroke="${working(s, p) ? "var(--brand)" : rest}" stroke-width="${p === sec ? 3 : 1.5}" vector-effect="non-scaling-stroke"`;
     return `<div class="prd-map">
-      <div class="from">${s.prd.map((p) => `<button type="button" data-act="prd-pick" data-id="${p.id}" aria-current="${p === sec}"><span class="clip grow">${esc(p.title)}</span><i class="dot ${from(p)}"></i>${settled(p) ? "" : `<span class="sr">${SYNC[p.sync][1]}</span>`}</button>`).join("")}</div>
+      <div class="from">${s.prd.map((p) => `<button type="button" data-act="prd-pick" data-id="${p.id}" aria-current="${p === sec}" title="${esc(p.title)}"><span class="clip grow">${esc(p.title)}</span><i class="dot ${from(p)}"></i>${settled(p) ? "" : `<span class="sr">${SYNC[p.sync][1]}</span>`}</button>`).join("")}</div>
       <svg height="${Math.max(s.prd.length, stories.length) * H}" viewBox="0 0 100 ${Math.max(s.prd.length, stories.length) * H}" preserveAspectRatio="none" fill="none" stroke-linecap="round" role="img" aria-label="${label}">
         ${links.map((l) => `<path d="M0 ${y(l.i)}C50 ${y(l.i)} 50 ${y(l.j)} 100 ${y(l.j)}" ${stroke(l.p, l.p.sync === "ok" ? "var(--ok)" : "var(--warn)")}/>`).join("")}
         ${s.prd.map((p, i) => (p.sync === "none" ? `<path d="M0 ${y(i)}h40" ${stroke(p, "var(--input)")} stroke-dasharray="3 4"/>` : "")).join("")}
       </svg>
-      <div>${stories.map((x, j) => `<button type="button" data-act="prd-open-story" data-spec="${x.spec.id}"><i class="dot ${to(j)}"></i><span class="clip grow">${esc(x.title)}</span></button>`).join("")}</div>
+      <div>${stories.map((x, j) => `<button type="button" data-act="prd-open-story" data-spec="${x.spec.id}" title="${esc(x.title)}"><i class="dot ${to(j)}"></i><span class="clip grow">${esc(x.title)}</span></button>`).join("")}</div>
     </div>`;
   };
 
@@ -4456,6 +4570,7 @@ const VC_DERIVE = (o) => {
     const title = d.title.trim() || sec.title;
     const body = d.body.trim();
     const ahead = sec.stories.length > 0 && (title !== sec.title || body !== sec.body);
+    if (ahead) sec.was ??= sec.body;
     sec.title = title;
     sec.body = body;
     if (ahead) sec.sync = "prd";
@@ -4474,8 +4589,9 @@ const VC_DERIVE = (o) => {
     VC.startThread(s, { title, branch: `prd-${sec.id}`, summary: opening, messages: [{ from: "agent", text: opening }], prd: sec.id });
     VC.toast(`Thread started: ${title}`);
   });
+  const sentences = (text) => (text.match(/[^.?!]+[.?!]?/g) || []).map((x) => x.trim().replace(/[.?!]$/, "")).filter(Boolean);
   const write = (s, sec) => {
-    const first = (sec.body.match(/^.*?[.?!](?=\s|$)/) || [sec.title])[0].replace(/[.?!]$/, "");
+    const first = sentences(sec.body)[0] || sec.title;
     const { diagram, ...story } = structuredClone(s.storyDrafts[sec.id] || { title: sec.title, as: "", rules: [{ title: first, kind: "always", state: "ok", quint: "" }] });
     let spec = s.specs.find((f) => f.id === sec.id);
     if (!spec) { spec = { id: sec.id, path: `spec/${sec.id}/index.md`, title: sec.title, prd: [sec.id], stories: [], diagram }; s.specs.push(spec); }
@@ -4484,12 +4600,21 @@ const VC_DERIVE = (o) => {
     sec.sync = "prd";
     return `Story written: ${story.title}, ${ui.plural(story.rules.length, "rule")}.`;
   };
+  /* A section ahead of its spec gives its first story a rule for the sentence the edit added, checked by the thread's run. */
+  const rewrite = (s, sec) => {
+    const said = sentences(sec.was || "");
+    const title = sentences(sec.body).find((x) => !said.includes(x)) || sentences(sec.body).pop() || sec.title;
+    const { story } = linked(s, sec)[0] || {};
+    delete sec.was;
+    if (!story) return "Rules rewritten to match the PRD.";
+    if (!story.rules.some((r) => r.title === title)) story.rules.push({ title, kind: "always", state: "run", quint: "" });
+    return `Rule added to ${story.title}: ${title}.`;
+  };
   const handIn = (s, t) => {
     const sec = s.prd.find((x) => x.id === t.prd);
-    t.summary = sec && !sec.stories.length ? write(s, sec) : "Rules rewritten to match the PRD.";
+    if (sec) t.summary = sec.stories.length ? rewrite(s, sec) : write(s, sec);
     t.diff = [24, 6];
     VC.act("hand-in", { project: s.here, id: t.id });
-    VC.toast(`Ready for review: ${t.title}`);
   };
   const reconcile = (s) => {
     const done = s.threads.filter((t) => t.prd && merged(t));
@@ -4580,7 +4705,7 @@ const VC_DERIVE = (o) => {
     sessions: [
       { id: "s1", device: "MacBook Pro", app: "Chrome", icon: "desktop", lastMin: 0, here: true },
       { id: "s2", device: "iPhone", app: "VibeCloud", icon: "phone", lastMin: 38 },
-      { id: "s3", device: "Studio Mac mini", app: "Claude Code", icon: "desktop", lastMin: 2 },
+      { id: "s3", device: "Studio Mac mini", app: "agy", icon: "desktop", lastMin: 2 },
       { id: "s4", device: "iPad", app: "Safari", icon: "phone", lastMin: 5200 },
     ],
   });
@@ -4598,8 +4723,8 @@ const VC_DERIVE = (o) => {
   ];
   const SAMPLES = [
     { kind: "approval", via: ["push", "telegram", "email"], project: "Harbor Booking", title: "Deploy the daily report to production?" },
-    { kind: "question", via: ["telegram", "push", "email"], project: "Harbor Booking", title: "Refund the deposit in full up to 48 hours, or prorate?", reply: "Full, up to 48 hours" },
-    { kind: "done", via: ["push", "telegram", "email"], project: "Fieldnotes", title: "Offline sync is ready for review" },
+    { kind: "question", via: ["telegram", "push", "email"], project: "Harbor Booking", title: "Refund the deposit in full up to 48 hours, or prorate?" },
+    { kind: "done", via: ["push", "telegram", "email"], project: "Harbor Booking", title: "Harbormaster daily report is ready for review" },
   ];
   const NEXT_PHONES = ["Pixel 9", "iPad", "Galaxy S25"];
 
@@ -4643,7 +4768,7 @@ const VC_DERIVE = (o) => {
         <div class="row tiny quiet">${ui.icon(n.via === "push" ? "cloud" : CHANNEL_ICON[n.via], 12)}<span>${n.via === "push" ? "VibeCloud" : n.via === "telegram" ? "Telegram" : "Email"}</span><span class="right clip">${esc(n.project)}</span></div>
         <strong class="small">${esc(n.title)}</strong>
         ${n.kind === "approval" ? `<div class="row tight tiny">${ui.icon("shield", 12)}<span>Open, then Face ID</span></div>` : ""}
-        ${n.reply ? (n.via === "push" ? `<div class="row tight tiny quiet">${ui.icon("chat", 12)}<span>Reply</span></div>` : `<div class="msg me small"><div class="body">${esc(n.reply)}</div></div>`) : ""}
+        ${n.kind === "question" ? `<div class="row tight tiny quiet">${ui.icon("chat", 12)}<span>Reply</span></div>` : ""}
       </div>`).join("");
     return `<div class="stack">
       <div class="row" style="justify-content:center">${ui.seg("ui.prefsPhone", [["day", "Day", "sun"], ["quiet", "Quiet hours", "pause"]], { label: "Preview the phone" })}</div>
@@ -4721,7 +4846,7 @@ const VC_DERIVE = (o) => {
         <div class="row between wrap">${s.prefs.exporting ? `<span class="row small">${ui.dot("run", "preparing")}<span class="clip">${esc(s.me.email)}</span></span>` : "<span></span>"}${ui.btn("Export everything", "export-all", { icon: "send", disabled: s.prefs.exporting })}</div>
       </section>
       <section class="card stack" aria-label="Delete my account">
-        <div class="prefs-tiles">${tile(s.prefs.passkeys.length, "key", "passkeys")}${tile(s.prefs.sessions.length, "desktop", "sessions")}${tile(s.accounts.filter((a) => a.where === "local").length, "agents", "agent logins")}</div>
+        <div class="prefs-tiles">${tile(s.prefs.passkeys.length, "key", "passkeys")}${tile(s.prefs.sessions.length, "desktop", "sessions")}${tile(s.accounts.filter((a) => a.where === "local" || a.where === "box").length, "agents", "agent logins")}</div>
         <div class="row between"><span></span>${ui.btn("Delete my account", "open-delete", { kind: "danger", icon: "trash" })}</div>
       </section>
     </div>`;
@@ -4886,11 +5011,11 @@ const VC_DERIVE = (o) => {
   ];
   const ZERO = Object.fromEntries(UNITS.map((u) => [u.key, u.max ? 0 : false]));
   const PRESETS = [
-    ["First version", "to build", { containerHours: 60, ciRuns: 40, macMinutes: 20, cacheGb: 5 }],
-    ["Small app", "a month", { requestsM: 1, dbGb: 1, storageGb: 10, domains: 1 }],
-    ["Busy app", "a month", { requestsM: 50, dbGb: 8, storageGb: 200, domains: 1 }],
+    ["First version", "usage to build", { containerHours: 60, ciRuns: 40, macMinutes: 20, cacheGb: 5 }],
+    ["Small app", "usage a month", { requestsM: 1, dbGb: 1, storageGb: 10, domains: 1 }],
+    ["Busy app", "usage a month", { requestsM: 50, dbGb: 8, storageGb: 200, domains: 1 }],
   ];
-  VC_SEED.ui.calc = { ...ZERO, ...PRESETS[0][2], ...PRESETS[1][2] };
+  VC_SEED.ui.calc = { ...ZERO, ...PRESETS[1][2] };
 
   VC.css(`
 .pricing-say { display: grid; gap: 1.5rem 2rem; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }
@@ -4900,6 +5025,8 @@ const VC_DERIVE = (o) => {
 .pricing-sliders { display: grid; gap: 1rem 1.5rem; grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); }
 .pricing-receipt .line { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
 .pricing-receipt .line > :last-child { margin-left: auto; white-space: nowrap; }
+.pricing-receipt .line > .pricing-provider { margin-left: auto; white-space: nowrap; }
+.pricing-receipt .line > .pricing-provider + * { margin-left: 0; min-width: 3.75rem; text-align: right; }
 .pricing-receipt .rule { border-top: 1px dashed var(--input); padding-top: 0.75rem; }
 .bar > .pricing-free { background: none; }
 .swatch.pricing-free { box-shadow: inset 0 0 0 1.5px var(--input); }
@@ -4917,8 +5044,10 @@ const VC_DERIVE = (o) => {
 }
 `);
 
-  const fine = (cents) => Math.abs(cents - Math.round(cents)) > 1e-9;
-  const price = (cents) => ui.money(cents, { precise: fine(cents) });
+  const price = (cents) => {
+    const [whole, part] = (cents / 100).toFixed(4).replace(/0+$/, "").split(".");
+    return `<span class="money">$${whole}.${part.padEnd(2, "0")}</span>`;
+  };
   const pct = (rate) => `${+(rate * 100).toFixed(1)}%`;
   const listed = (s, item) => s.prices.find((p) => p.item === item).provider * 100;
 
@@ -4992,11 +5121,12 @@ const VC_DERIVE = (o) => {
     const q = quote(s, s.ui.calc);
     const t = terms(s);
     const paid = q.usage ? (q.usage - q.free) / q.usage : 0;
-    const line = (l) => `<div class="line small"><span class="clip">${esc(l.name)}</span><span class="quiet nowrap">${l.qty.toLocaleString("en-US", { maximumSignificantDigits: 3 })} × ${price(l.cents)}</span>${ui.money(l.total)}</div>`;
+    const line = (l) => `<div class="line small"><span class="clip">${esc(l.name)}</span><span class="quiet nowrap">${l.qty.toLocaleString("en-US", { maximumSignificantDigits: 3 })} × ${price(l.cents)}</span><span class="quiet pricing-provider">${ui.money(l.total)}</span>${ui.money(l.total * (1 + t.rate))}</div>`;
     const usage = q.lines.filter((l) => !l.fixed);
     const fixed = q.lines.filter((l) => l.fixed);
     return `<div class="row between base"><span class="quiet">This month</span><span class="huge">${ui.money(q.total)}</span></div>
       ${ui.bar([{ value: q.provider * paid, tone: "s1", label: "Provider price" }, { value: q.markup * paid, tone: "s2", label: "Markup" }, { value: q.planCents, tone: "s5", label: "Plan" }, { value: q.free, tone: "pricing-free", label: "Included usage" }], "What you pay: provider price, markup and plan fee, with the included usage left empty")}
+      ${q.lines.length ? `<div class="line tiny quiet"><span class="pricing-provider">Provider</span><span>You pay</span></div>` : ""}
       ${usage.length ? `<div class="stack tight">${usage.map(line).join("")}</div>` : ""}
       ${fixed.length ? `<div class="stack tight"><span class="tiny quiet">Every month, used or not</span>${fixed.map(line).join("")}</div>` : ""}
       <div class="stack tight rule">
@@ -5016,7 +5146,7 @@ const VC_DERIVE = (o) => {
       const priced = cents !== null && !p.own;
       const cells = p.own ? [`<span class="quiet">yours</span>`, ui.money(0), `<strong>${ui.money(0)}</strong>`]
         : !priced ? [`<span class="quiet">list price</span>`, `+${pct(t.rate)}`, `<strong>list + ${pct(t.rate)}</strong>`]
-        : [[cents, "span"], [cents * t.rate, "span class=\"quiet\""], [cents * (1 + t.rate), "strong"]].map(([c, tag], i, all) => `<${tag}>${ui.money(c, { precise: all.some(([x]) => fine(x)) })}</${tag.split(" ")[0]}>`);
+        : [price(cents), `<span class="quiet">${price(cents * t.rate)}</span>`, `<strong>${price(cents * (1 + t.rate))}</strong>`];
       return `<tr><td><span>${esc(p.item)}</span> ${priced ? `<span class="small quiet unit nowrap">per ${esc(p.unit)}</span>` : ""}<span class="small quiet via nowrap">${priced ? ", " : ""}${esc(p.via)}</span></td>${cells.map((c) => `<td class="r nowrap">${c}</td>`).join("")}</tr>`;
     };
     return `<div class="card flush scroll-x"><table class="table pricing-table"><thead><tr><th><span class="sr">Item</span></th><th class="r">Provider</th><th class="r">Markup ${was(pct(s.billing.markup), pct(t.rate))}</th><th class="r">You pay</th></tr></thead>
@@ -5057,14 +5187,9 @@ const VC_DERIVE = (o) => {
 .projects-pipe > .off { color: var(--input); }
 .card.projects-new { border-style: dashed; background: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; min-height: 9.5rem; color: var(--muted-foreground); }
 .card.projects-new:hover { color: var(--foreground); }
-.projects-wait > div { flex-wrap: wrap; align-items: flex-start; }
-.projects-wait .dot { margin-top: 0.4375rem; }
-.projects-wait .row.right { align-self: center; }
-.projects-wait .what { flex: 1 1 14rem; }
 .projects-deleted { color: var(--muted-foreground); }
 @media (prefers-reduced-motion: reduce) { .projects-pipe > .run::before { animation: none; } }
 `);
-
 
   const TARGET = { web: ["Web", "globe"], pwa: ["Installable web app", "phone"], ios: ["iOS", "apple"], android: ["Android", "android"], macos: ["macOS", "desktop"], windows: ["Windows", "desktop"] };
   /* The six places of a project, in order, each colored by its state. */
@@ -5085,15 +5210,7 @@ const VC_DERIVE = (o) => {
   const waiting = (s) => {
     const open = s.inbox.filter((i) => !i.done);
     if (!open.length) return "";
-    return `<section class="card flush list projects-wait" aria-label="Waiting on you">${open.map((i) => {
-      const p = s.projects.find((x) => x.id === i.project) || s.org;
-      return `<div>${ui.dot(i.kind === "wallet" ? "fail" : "wait", "waiting on you")}
-        <div class="what stack tight"><div class="row wrap"><strong>${esc(i.title)}</strong><span class="small quiet">${esc(p.name)}</span></div><span class="small quiet">${esc(i.detail)}</span></div>
-        <div class="row right">${i.kind === "wallet" ? ui.btn("Top up", "open-top-up", { kind: "primary", size: "sm", icon: "plus" }) : i.kind === "question"
-          ? ui.btn("Answer", "inbox-answer", { kind: "primary", size: "sm", icon: "chat", data: { id: i.id } })
-          : `${i.thread ? ui.btn("", "inbox-answer", { kind: "ghost icon sm", icon: "chat", label: `Open the thread for ${i.title}`, data: { id: i.id } }) : ""}${ui.btn("Approve", "approve", { kind: "primary", size: "sm", icon: VC.needs(i.approve, i.cents) ? "shield" : "check", data: { id: i.id } })}`}</div>
-      </div>`;
-    }).join("")}</section>`;
+    return `<section class="card flush list wait-list" aria-label="Waiting on you">${open.map((i) => ui.waitRow(s, i)).join("")}</section>`;
   };
 
   /* A deleted project waits here until its days run out. */
@@ -5115,7 +5232,7 @@ const VC_DERIVE = (o) => {
 (() => {
   const { ui, esc } = VC;
 
-  /* repo.exported is unset, then the seconds left while an export is packed, then "ready". */
+  /* repo.exported is unset, then the seconds left while an export is packed, then "ready", when repo.export names its file and size. */
 
   VC.css(`
 .repo-grid { display: grid; gap: 1rem; grid-template-columns: 21rem minmax(0, 1fr); align-items: start; }
@@ -5144,8 +5261,7 @@ const VC_DERIVE = (o) => {
 .repo-flow { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 0.5rem; }
 .repo-flow > .well { display: flex; flex-direction: column; gap: 0.375rem; }
 .repo-wide { max-width: 52rem; }
-.repo-keep { display: flex; align-items: center; gap: 0.5rem; }
-.repo-keep > i { flex: 1; height: 2px; background: var(--border); }
+.repo-file { overflow-wrap: anywhere; }
 `);
 
   const TABS = [["changes", "Changes"], ["files", "Files"], ["history", "History"], ["yours", "Yours"]];
@@ -5153,6 +5269,18 @@ const VC_DERIVE = (o) => {
   const stateOf = (t) => STATE[t.state === "done" && !/^Merged/.test(t.summary) ? "stopped" : t.state];
   const ORDER = ["review", "waiting", "working", "done"];
   const STAGES = { restore: "Restore", gen: "Generate", model: "Model", simulate: "Simulate", replay: "Replay", types: "Types", proof: "Proofs", tests: "Tests", explore: "Explore", preview: "Preview" };
+
+  /* With the mirror on, pull requests on GitHub are where a change is reviewed and merged; VibeCloud's checks report to them. */
+  const pull = (s, t) => {
+    const n = 30 + Number(t.id.slice(1));
+    return { n, url: `https://github.com/${s.repo.mirror.target.replace("github.com/", "")}/pull/${n}` };
+  };
+  ui.mergeOrPull = (s, t, icon = "") => {
+    if (!s.repo.mirror.on) return ui.btn("Merge", "merge-thread", { kind: "primary", size: "sm", icon, data: { id: t.id } });
+    const pr = pull(s, t);
+    return `<a class="btn primary sm" href="${pr.url}" target="_blank" rel="noopener">${ui.icon("branch")}<span>Open pull request #${pr.n}</span></a>`;
+  };
+  ui.download = (x) => `<div class="well row">${ui.icon("download")}<span class="stack tight grow"><code class="repo-file small">${esc(x.file)}</code><span class="small quiet num">${ui.bytes(x.mb)}</span></span>${ui.btn("Download", "repo-download", { kind: "primary", size: "sm", icon: "download", data: { file: x.file } })}</div>`;
 
   const changes = (s) => s.threads.filter((t) => t.branch && t.branch !== "main" && t.diff[0] + t.diff[1] > 0).sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
   const counts = (add, del) => `<span class="num small nowrap"><span class="tone-ok">+${add}</span> <span class="tone-fail">−${del}</span></span>`;
@@ -5209,7 +5337,7 @@ const VC_DERIVE = (o) => {
     return `<div class="card stack">
       ${run ? `<div class="steps repo-steps" role="img" aria-label="Checks: ${run.stages.map((st) => `${STAGES[st[0]]} ${st[1]}`).join(", ")}">${run.stages.map(([name, tone, secs, detail]) => `<div class="step ${tone}" title="${esc(detail)}"><span class="small clip">${STAGES[name]}</span><span class="tiny quiet num">${secs ? ui.dur(secs) : "&nbsp;"}</span></div>`).join("")}</div>` : ""}
       ${at ? `<p class="small ${at[1] === "fail" ? "tone-fail" : "tone-brand"}"><strong>${STAGES[at[0]]}</strong> ${esc(at[3])}</p>` : ""}
-      <div class="row wrap small">${run ? `<a href="#runs" data-act="repo-run" data-id="${run.id}" class="mono">${run.id}</a>` : ""}
+      <div class="row wrap small">${run ? `<a href="#runs" data-act="repo-run" data-id="${run.id}" class="mono">${run.id}</a>${s.repo.mirror.on ? `<span class="quiet">reported to pull request #${pull(s, t).n}</span>` : ""}` : ""}
         ${env ? `<a href="#ship" data-act="open-env" data-id="${env.id}" class="row tight right clip">${ui.icon("globe", 14)}<span class="clip">${esc(env.url)}</span></a>` : ""}</div>
     </div>`;
   };
@@ -5218,11 +5346,10 @@ const VC_DERIVE = (o) => {
     const files = filesOf(s, t);
     const max = Math.max(...files.map((f) => f[1] + f[2]), 1);
     const a = VC.account(t.account);
-    const mirror = s.repo.mirror;
     return `<section class="stack" aria-label="Change">
       <div class="row between wrap"><div class="row">${ui.dot(...stateOf(t))}<h2 class="clip">${esc(t.title)}</h2></div>
-        <div class="row">${ui.btn("Thread", "open-thread", { size: "sm", icon: "chat", data: { id: t.id } })}${t.state === "review" ? ui.btn("Merge", "merge-thread", { kind: "primary", size: "sm", icon: "branch", data: { id: t.id } }) : ""}</div></div>
-      <div class="row wrap small quiet">${ui.mark(a.vendor)}<span>${esc(s.vendors[a.vendor].harness)}</span><span class="mono row tight">${esc(t.branch)}${ui.icon("arrow", 12)}main</span>${mirror.on ? `<code class="clip">${esc(mirror.target.replace("github.com/", ""))}#${30 + Number(t.id.slice(1))}</code>` : ""}<span class="right">${counts(t.diff[0], t.diff[1])}</span></div>
+        <div class="row">${ui.btn("Thread", "open-thread", { size: "sm", icon: "chat", data: { id: t.id } })}${t.state === "review" ? ui.mergeOrPull(s, t, "branch") : ""}</div></div>
+      <div class="row wrap small quiet">${ui.mark(a.vendor)}<span>${esc(s.vendors[a.vendor].harness)}</span><span class="mono row tight">${esc(t.branch)}${ui.icon("arrow", 12)}main</span><span class="right">${counts(t.diff[0], t.diff[1])}</span></div>
       ${checks(s, t)}
       <div class="card flush list" aria-label="Files changed">${files.map(([path, add, del]) => {
         const cut = path.lastIndexOf("/") + 1;
@@ -5292,18 +5419,12 @@ const VC_DERIVE = (o) => {
             <div class="well"><span class="row">${ui.icon("branch", 14)}Repository</span><span class="row">${ui.icon("db", 14)}Data</span><span class="row">${ui.icon("doc", 14)}<code class="clip">alchemy.run.ts</code></span></div>
             ${ui.icon("arrow", 14)}<div class="well"><span class="row">${ui.icon("cloud", 14)}Your Cloudflare</span></div></div>
           ${ui.cmd("pnpm cli deploy")}
-          <div class="row wrap small">${ui.btn("Export", "repo-export", { size: "sm", icon: "download", disabled: packing })}
-            ${s.repo.exported ? `${packing ? ui.dot("run", "being packed") : ui.dot("ok", "ready")}<a href="#chat" data-act="open-thread" data-id="root">${packing ? "Arrives" : "Ready"} in the project chat</a>` : ""}</div>
+          <div class="row wrap small">${ui.btn("Export", "repo-export", { size: "sm", icon: "download", disabled: packing })}${packing ? `${ui.dot("run", "being packed")}<span>Packing</span>` : ""}</div>
+          ${r.exported === "ready" ? ui.download(r.export) : ""}
         </section>
       </div>
-      <section class="card row wrap" aria-label="Delete project"><div class="grow">${keep(s)}</div>${ui.btn("Delete project", "open-dialog", { kind: "danger", size: "sm", icon: "trash", data: { name: "delete-project" } })}</section>
+      <section class="row end" aria-label="Delete project">${ui.btn("Delete project", "open-dialog", { kind: "danger", size: "sm", icon: "trash", data: { name: "delete-project" } })}</section>
     </div>`;
-  };
-
-  const keep = (s) => {
-    const end = new Date(2026, 11, s.billing.day + 30).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-    return `<div class="repo-keep small" role="img" aria-label="Everything stops today. The project can be restored for 30 days, then it is deleted on ${end}">
-      ${ui.dot("fail", "stops")}<span>Stops today</span><i></i><span class="quiet">30 days to restore</span><i></i><span>${end}</span>${ui.dot("off", "deleted")}</div>`;
   };
 
   VC.screen("repo", {
@@ -5315,6 +5436,7 @@ const VC_DERIVE = (o) => {
   VC.on("repo-run", (el) => { VC.state.ui.run = el.dataset.id; VC.state.ui.runsTab = "checks"; VC.go("runs"); });
   VC.on("repo-spec", (el) => { VC.state.ui.specFile = el.dataset.id; VC.go("specs"); });
 
+  VC.on("repo-download", (el) => VC.toast(`Downloading ${el.dataset.file}`));
   VC.on("repo-mirror", () => { VC.state.repo.mirror.on = false; VC.toast("Mirror stopped"); });
   VC.on("repo-connect", () => {
     const mirror = VC.state.repo.mirror;
@@ -5328,14 +5450,15 @@ const VC_DERIVE = (o) => {
     const s = VC.state;
     s.repo.exported = 5;
     s.messages.root.push({ from: "agent", text: `Packing an export of ${VC.project().name}.` });
-    VC.toast("Export will arrive in the project chat");
+    VC.toast("Packing the export");
   });
   VC.tick((s) => {
     if (typeof s.repo.exported !== "number") return;
     s.repo.exported -= 1;
     if (s.repo.exported > 0) return;
-    const data = parseInt(s.resources.find((x) => x.kind === "Database").detail, 10);
-    s.messages.root.push({ from: "agent", text: `Export ready: ${s.repo.clone.replace(/^.*\/|\.git$/g, "")}-export.tar.gz, ${ui.bytes(s.repo.sizeMb + data)}. Unpack it and run pnpm cli deploy to put it on your own Cloudflare account.` });
+    const data = parseInt(s.resources.find((x) => x.kind === "Database").detail, 10) || 0;
+    s.repo.export = { file: `${s.repo.clone.replace(/^.*\/|\.git$/g, "")}-export.tar.gz`, mb: s.repo.sizeMb + data };
+    s.messages.root.push({ from: "agent", text: "Export ready. Unpack it and run pnpm cli deploy to put it on your own Cloudflare account.", card: { kind: "export" } });
     s.repo.exported = "ready";
     VC.toast("Export ready");
     VC.render();
@@ -5357,6 +5480,7 @@ const VC_DERIVE = (o) => {
 `);
 
   const me = (s) => s.design.reviewers.find((r) => r.name === s.ui.reviewName);
+  const notify = (s, title, pin = 0) => s.notices.unshift({ project: s.here, title, pin, minutesAgo: 0 });
   const back = `<a class="quiet tiny review-back" href="#design" data-go="design">Builder's view</a>`;
 
   const gate = (s, p, v) => `<div class="review-page"><form class="review-gate card stack" data-submit="review-enter">
@@ -5401,9 +5525,9 @@ const VC_DERIVE = (o) => {
           <div class="row">${ui.seg("ui.reviewMode", [["comment", "Comment", "comment"], ["look", "Look", "eye"]], { label: "Mode" })}
             <button type="button" class="btn ghost icon" data-act="review-leave" aria-label="${esc(s.ui.reviewName)}. Change name">${ui.avatar(s.ui.reviewName)}</button></div></header>
         <div class="design-grid">
-          <div class="stack">${VC.mock(s, v.n, overlay)}${verdict(s, v)}</div>
+          <div class="stack"><div class="scroll-x design-wide">${VC.mock(s, v.n, overlay)}</div>${verdict(s, v)}</div>
           <div class="stack">
-            ${drop ? composer(s, next) : commenting ? `<div class="well row small quiet">${ui.icon("comment")}<span>Click the screen to pin a comment</span></div>` : ""}
+            ${drop ? composer(s, next) : commenting ? `<div class="well row small quiet">${ui.icon("comment")}<span>Pick a spot on the screen to pin a comment</span></div>` : ""}
             <ul class="stack" aria-label="Comments">${list.map((c) => R.comment(s, c, reply(s))).join("")}</ul>
           </div></div>
         ${back}</div>`;
@@ -5419,10 +5543,7 @@ const VC_DERIVE = (o) => {
     const email = s.ui.reviewEmailDraft.trim();
     const who = known || { name: typed, org: p.client, lastSeenMin: 0, verdict: null };
     if (email) who.email = email;
-    if (!known) {
-      s.design.reviewers.push(who);
-      s.reviewers.push({ name: who.name, org: who.org, project: p.name, lastMin: 0 });
-    }
+    if (!known) s.design.reviewers.push(who);
     who.lastSeenMin = 0;
     s.design.share.views += 1;
     s.ui.reviewName = who.name;
@@ -5452,6 +5573,7 @@ const VC_DERIVE = (o) => {
     s.ui.reviewDraft = "";
     s.ui.pin = n;
     R.spine(s);
+    notify(s, `${s.ui.reviewName} commented on version ${s.design.versions[0].n}`, n);
     VC.toast(`Comment ${n} posted`);
   });
 
@@ -5461,6 +5583,7 @@ const VC_DERIVE = (o) => {
     const c = s.design.comments.find((x) => x.n === s.ui.pin);
     if (!text || !c) return;
     c.replies.push({ by: s.ui.reviewName, text });
+    notify(s, `${s.ui.reviewName} replied to comment ${c.n}`, c.n);
     s.ui.reviewReply = "";
     VC.toast("Reply posted");
   });
@@ -5471,6 +5594,7 @@ const VC_DERIVE = (o) => {
     who.verdict = el.dataset.value;
     who.lastSeenMin = 0;
     R.spine(s);
+    notify(s, `${who.name} ${who.verdict === "approved" ? "approved" : "asked for changes to"} version ${s.design.versions[0].n}`);
     VC.toast(who.verdict === "approved" ? `Approved version ${s.design.versions[0].n}` : `Asked for changes to version ${s.design.versions[0].n}`);
   });
 })();
@@ -5565,7 +5689,6 @@ button.runs-step:hover { background: var(--muted); }
 
   const STAGES = { restore: "Restore", gen: "Generate", model: "Model", simulate: "Simulate", replay: "Replay", types: "Types", proof: "Proofs", tests: "Tests", explore: "Explore", preview: "Preview" };
   const QUICK = { restore: 3, gen: 2, model: 3, simulate: 6, replay: 3, types: 4, proof: 8, tests: 6, explore: 5, preview: 4 };
-  const BOX_RATE = VC_SEED.rates["4 vCPU, 8 GB"] / 3600;
   const listed = (item) => VC_SEED.prices.find((p) => p.item === item).provider * 100;
   const DEVICE = { provider: listed("Simulator or emulator session"), unit: "min", secs: 60 };
   const RATES = { ios: DEVICE, android: DEVICE, browser: { provider: listed("Browser session"), unit: "hour", secs: 3600, precise: true }, desktop: { provider: listed("Mac runner"), unit: "min", secs: 60 } };
@@ -5575,8 +5698,7 @@ button.runs-step:hover { background: var(--muted); }
   VC_SEED.ui.deviceView = null;
 
   const runTone = (r) => (r.cancelled ? ["off", "cancelled"] : { run: ["run", "running"], ok: ["ok", "passed"], fail: ["fail", "failed"] }[r.state] || ["off", r.state]);
-  const stageCents = (r, [name, , secs]) => (r.cached.includes(name) ? 0 : secs * BOX_RATE);
-  const cost = (r) => Math.max(1, Math.round(r.stages.reduce((n, x) => n + stageCents(r, x), 0)));
+  const cost = (r) => VC_RUN_CENTS(r.secs);
   const scale = (r) => Math.max(1, ...r.stages.map((x) => x[2]), ...(r.plan || []).map((p) => p.secs));
 
   const strip = (r) => `<span class="runs-strip" role="img" aria-label="${r.stages.filter((x) => x[1] === "ok").length} of ${r.stages.length} stages passed">${r.stages.map((x) => `<i class="${x[1]}"></i>`).join("")}</span>`;
@@ -5588,7 +5710,7 @@ button.runs-step:hover { background: var(--muted); }
       <span class="row"><strong class="clip">${esc(r.title)}</strong><span class="mono small quiet nowrap">${r.id}</span></span>
       <span class="runs-meta">${strip(r)}<span class="num small" data-tick="run-secs-${r.id}">${ui.dur(r.secs)}</span>
         <span class="runs-cache" title="From cache">${ui.icon("cache", 14)}${ui.meter(r.cacheHit, 1, "", "From cache")}<span class="num small">${Math.round(r.cacheHit * 100)}%</span></span></span>
-      ${ui.money(r.costCents)}
+      ${ui.money(r.costCents, { precise: true })}
     </button>`;
   };
 
@@ -5599,9 +5721,9 @@ button.runs-step:hover { background: var(--muted); }
     const linked = name === "preview" && state === "ok" && r.env;
     const title = `<strong class="small">${STAGES[name]}</strong>`;
     return `<li class="step ${state}">
-      <span class="row tight">${ui.dot(state === "wait" ? "off" : state, STATES[state] || (secs ? "cancelled" : "not run"))}${linked ? `<a href="#ship" data-act="open-env" data-id="${r.env}" title="${esc(note)}" aria-label="Open ${esc(note)}">${title}</a>` : title}${cached ? `<span role="img" aria-label="from cache, free" title="From cache">${ui.icon("bolt", 12)}</span>` : ""}</span>
+      <span class="row tight">${ui.dot(state === "wait" ? "off" : state, STATES[state] || (secs ? "cancelled" : "not run"))}${linked ? `<a href="#ship" data-act="open-env" data-id="${r.env}" title="${esc(note)}" aria-label="Open ${esc(note)}">${title}</a>` : title}${cached ? `<span role="img" aria-label="from cache, free" title="From cache, free">${ui.icon("bolt", 12)}</span>` : ""}</span>
       <div class="runs-time" role="img" aria-label="${secs} seconds">${spent ? `<i class="${cached ? "cached" : ""}"${state === "run" ? ` data-bar="${r.id}"` : ""} style="width:${Math.min(100, (secs / max) * 100).toFixed(1)}%"></i>` : ""}</div>
-      <span class="runs-nums tiny"><span class="num"${state === "run" ? ` data-tick="stage-secs-${r.id}"` : ""}>${spent ? ui.dur(secs) : ""}</span><span>${cached ? ui.money(0) : ""}</span></span>
+      <span class="runs-nums tiny"><span class="num"${state === "run" ? ` data-tick="stage-secs-${r.id}"` : ""}>${spent ? ui.dur(secs) : ""}</span></span>
       ${note && state !== "fail" && !linked ? `<span class="runs-note tiny quiet">${esc(note)}</span>` : ""}
     </li>`;
   };
@@ -5623,7 +5745,7 @@ button.runs-step:hover { background: var(--muted); }
     const max = scale(r);
     return `<div class="runs-detail">
       <div class="row between wrap">
-        <div class="row loose wrap small"><a class="row tight mono" href="#containers" data-go="containers">${ui.icon("box", 14)}${esc(r.box)}</a><a class="row tight" href="#chat" data-act="open-thread" data-id="${r.thread}">${ui.icon("chat", 14)}Thread</a></div>
+        <div class="row loose wrap small">${s.containers.some((c) => c.id === r.box) ? `<a class="row tight mono" href="#containers" data-go="containers">${ui.icon("box", 14)}${esc(r.box)}</a>` : `<span class="row tight mono quiet">${ui.icon("box", 14)}${esc(r.box)}</span>`}<a class="row tight" href="#chat" data-act="open-thread" data-id="${r.thread}">${ui.icon("chat", 14)}Thread</a></div>
         <div class="row">${r.state === "run" ? ui.btn("Cancel", "runs-cancel", { size: "sm", icon: "stop", data: { id: r.id } }) : ""}${ui.btn("Re-run", "runs-rerun", { size: "sm", icon: "play", data: { id: r.id } })}</div>
       </div>
       <ol class="steps runs-steps" aria-label="Stages">${r.stages.map((x) => step(r, x, max)).join("")}</ol>
@@ -5711,7 +5833,7 @@ button.runs-step:hover { background: var(--muted); }
     return `<div class="split">
       <div class="canvas runs-stage">${frame(d, at, live)}</div>
       <div class="stack loose">
-        <div class="row between wrap"><div class="row">${ui.dot(tone, label)}<h2>${esc(d.name)}</h2></div>${d.by ? `<span class="row small">${ui.mark(VC.vendorOf(d.by))}<span>${esc(d.by)}</span></span>` : ""}</div>
+        <div class="row between wrap"><div class="row">${ui.dot(tone, label)}<h2>${d.build ? `Build ${d.build} on ` : ""}${esc(d.name)}</h2></div>${d.by ? `<span class="row small">${ui.mark(VC.vendorOf(d.by))}<span>${esc(d.by)}</span></span>` : ""}</div>
         <div class="row loose top">
           <span class="big grow" data-tick="dev-secs-${d.id}">${ui.dur(d.secs)}</span>
           <div class="stack tight grow"><span class="big" data-tick="dev-cost-${d.id}">${sessionCost(d)}</span><span class="small quiet">${ui.money(rate.provider, { precise: rate.precise })} + ${Math.round(VC_MARKUP * 100)}% / ${rate.unit}</span></div>
@@ -5749,7 +5871,9 @@ button.runs-step:hover { background: var(--muted); }
     const p = s.projects.find((x) => x.id === s.here);
     if (p) p.spine.runs = s.runs.some((r) => r.state === "run") ? ["run", "check running"] : last && last.state === "fail" ? ["fail", "last check failed"] : ["ok", "last check passed"];
   };
+  const free = (s, r) => { s.containers = s.containers.filter((c) => !(c.id === r.box && c.role === "Check")); };
   const cancel = (s, r) => {
+    free(s, r);
     r.state = "off";
     r.cancelled = true;
     r.stages.forEach((x) => { if (x[1] === "run" || x[1] === "wait") x[1] = "off"; });
@@ -5764,25 +5888,31 @@ button.runs-step:hover { background: var(--muted); }
     VC.toast(`Cancelled ${r.id}`);
   });
 
+  /* A check starts on a box of its own and runs its stages to the plan's ends; a new one takes each stage at its usual length and passes. */
+  VC.startRun = (s, { title, thread, trigger, env, note = "", cacheHit = 0.95, plan = Object.keys(STAGES).map((name) => ({ secs: QUICK[name], end: "ok", note: name === "preview" ? note : "" })) }) => {
+    const id = `r-${Math.max(0, ...s.runs.map((r) => Number(r.id.slice(2)))) + 1}`;
+    const r = { id, title, thread, trigger, state: "run", secs: 0, costCents: 0, cacheHit, box: VC.checkBox(s, id, thread), env, cached: [], plan, stages: Object.keys(STAGES).map((name, i) => [name, i ? "wait" : "run", 0, ""]) };
+    s.runs.unshift(r);
+    spine(s);
+    return r;
+  };
+
   VC.on("runs-rerun", (el) => {
     const s = VC.state;
     const src = s.runs.find((x) => x.id === el.dataset.id);
     const before = s.runs.filter((r) => r.thread === src.thread);
     before.filter((r) => r.state === "run").forEach((r) => cancel(s, r));
-    const id = `r-${Math.max(...s.runs.map((r) => Number(r.id.slice(2)))) + 1}`;
-    const command = s.activity.find((x) => before.some((r) => r.id === x.run));
-    if (command) Object.assign(command, { run: id, state: "run", secs: 0, detail: "" });
     const plan = src.stages.map(([name, state, secs, note]) => {
       if (state === "fail") return { secs: Math.min(secs, 6), end: "fail", note };
       if (state !== "ok") return { secs: QUICK[name], end: "ok", note: "" };
       const reused = name !== "restore" && name !== "preview";
       return { secs: reused ? 1 : secs, end: "ok", note, cached: reused };
     });
-    s.runs.unshift({ id, title: src.title, thread: src.thread, trigger: "manual", state: "run", secs: 0, costCents: 0, cacheHit: plan.filter((p) => p.cached).length > 4 ? 0.99 : src.cacheHit, box: src.box, env: src.env, cached: [], plan,
-      stages: src.stages.map(([name], i) => [name, i ? "wait" : "run", 0, ""]) });
+    const { id } = VC.startRun(s, { title: src.title, thread: src.thread, trigger: "manual", env: src.env, plan, cacheHit: plan.filter((p) => p.cached).length > 4 ? 0.99 : src.cacheHit });
+    const command = s.activity.find((x) => before.some((r) => r.id === x.run));
+    if (command) Object.assign(command, { run: id, state: "run", secs: 0, detail: "" });
     if (s.runTraces[src.id]) s.runTraces[id] = s.runTraces[src.id];
     s.ui.run = id;
-    spine(s);
     VC.toast(`Started ${id}`);
   });
 
@@ -5836,7 +5966,7 @@ button.runs-step:hover { background: var(--muted); }
       else if (r.stages[i + 1] && r.capStop === i) Object.assign(r, { held: true, heldAt: i + 1 });
       else if (r.stages[i + 1]) r.stages[i + 1][1] = "run";
       else r.state = "ok";
-      if (r.state !== "run") { r.costCents = cost(r); spine(s); }
+      if (r.state !== "run") { r.costCents = cost(r); free(s, r); spine(s); }
       redraw = true;
     });
     s.devices.forEach((d) => {
@@ -5876,11 +6006,10 @@ button.runs-step:hover { background: var(--muted); }
 .ship-dns { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.125rem 0.75rem; align-items: center; font: 400 0.8125rem/1.5 var(--mono); }
 .ship-dns > dd { min-width: 0; }
 .ship-chart .err { fill: var(--destructive); }
-.ship-line { position: relative; height: 2.75rem; margin-inline: 0.5rem; }
-.ship-line > .axis { position: absolute; left: 0; right: 0; bottom: 0.75rem; height: 2px; background: var(--border); }
-.ship-line > .mig { position: absolute; bottom: 0.5rem; display: flex; flex-direction: column; align-items: center; gap: 0.125rem; transform: translateX(-50%); }
-.ship-line > .mig > b { width: 0.375rem; height: 0.5rem; border-radius: 1px; background: var(--foreground); }
-.ship-line > .pick { position: absolute; top: 0; bottom: 0.25rem; width: 2px; margin-left: -1px; background: var(--brand); }
+.ship-line { position: relative; padding-top: 1.5rem; --thumb: 1rem; }
+.ship-line > input { display: block; margin: 0; }
+.ship-line > .mig { position: absolute; top: 0; left: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--at)); display: flex; flex-direction: column; align-items: center; gap: 0.125rem; transform: translateX(-50%); pointer-events: none; }
+.ship-line > .mig > b { width: 2px; height: 0.5rem; background: var(--foreground); }
 .ship-tables { display: grid; grid-template-columns: auto minmax(4rem, 1fr) auto; gap: 0.5rem 0.75rem; align-items: center; }
 .list > .ship-ver { flex-wrap: wrap; }
 .ship-ver > .grow { flex-basis: 9rem; }
@@ -5917,6 +6046,12 @@ button.runs-step:hover { background: var(--muted); }
   const NEEDS = {
     "Developer ID certificate": { verb: "Create certificate", done: "Developer ID certificate created and encrypted" },
     "Signing identity": { verb: "Upload identity", done: "Signing identity uploaded and encrypted" },
+    "Apple Developer membership": { verb: "Join", done: "Apple Developer membership confirmed" },
+    "App Store Connect API key": { verb: "Upload key", done: "App Store Connect API key uploaded and encrypted" },
+    "App record created": { verb: "Create record", done: "App record created" },
+    "Privacy answers": { verb: "Answer", done: "Privacy answers sent" },
+    "Play Console account": { verb: "Connect", done: "Play Console account connected" },
+    "Play API access": { verb: "Grant access", done: "Play API access granted" },
   };
   const STEP = { ok: "done", run: "running", wait: "waiting for you", fail: "failed", off: "not reached" };
   const FILE = { macos: "dmg", windows: "exe" };
@@ -5940,7 +6075,7 @@ button.runs-step:hover { background: var(--muted); }
   const production = (s) => s.envs.find((e) => e.id === "production");
   /* Where a target builds: its own runner, else the project's container of that kind, else its first. */
   const whereOf = (s, m) => m.where || (s.containers.find((c) => c.role === m.box) || s.containers[0] || { id: VC.boxId(s) }).id;
-  const rateOf = (s, where) => s.rates[/^win/.test(where) ? "Windows, 4 cores" : (s.containers.find((c) => c.id === where) || { size: "8 vCPU, 16 GB" }).size] / 3600;
+  const rateOf = (s, where) => s.rates[/^win/.test(where) ? "Windows, 4 cores" : /^mac/.test(where) ? "M4, 8 cores" : (s.containers.find((c) => c.id === where) || { size: "8 vCPU, 16 GB" }).size] / 3600;
   const steps = (label, list) => `<ol class="steps ship-steps" aria-label="${label}">${list.map(([name, state, note]) => `<li class="step ${state}"><strong class="small">${esc(name)}<span class="sr">, ${STEP[state]}</span></strong><span class="tiny quiet clip">${esc(note)}</span></li>`).join("")}</ol>`;
   const daysAgo = (s, back) => {
     const day = new Date(`${s.billing.month} ${s.billing.day}, 2026`);
@@ -6020,12 +6155,7 @@ button.runs-step:hover { background: var(--muted); }
   };
 
   const points = (s) => [...s.ship.db.taken, ...s.deploys.filter((d) => d.migration).map((d) => ({ label: `Before ${d.v}`, mark: d.v, minutesAgo: d.minutesAgo + 2 }))].sort((a, b) => a.minutesAgo - b.minutesAgo);
-  const xOf = (minutesAgo) => `${((1 - minutesAgo / SPAN) * 100).toFixed(2)}%`;
-  const timeline = (s, at) => `<div class="ship-line" role="img" aria-label="The last 30 days, with a restore point before each migration; picked ${when(at)}">
-      <i class="axis"></i>
-      ${points(s).map((p) => `<span class="mig" style="left:${xOf(p.minutesAgo)}"><span class="tiny mono quiet">${esc(p.mark || "")}</span><b></b></span>`).join("")}
-      <i class="pick" style="left:${xOf(at)}"></i>
-    </div>`;
+  const ticks = (s) => points(s).map((p) => `<span class="mig" style="--at:${(1 - p.minutesAgo / SPAN).toFixed(4)}" aria-hidden="true"><span class="tiny mono quiet">${esc(p.mark || "")}</span><b></b></span>`).join("");
   const rowsAt = (table, minutesAgo) => {
     const [, now, perDay, since] = table;
     return since && minutesAgo >= since ? null : Math.max(0, now - Math.round((perDay * minutesAgo) / 1440));
@@ -6041,11 +6171,11 @@ button.runs-step:hover { background: var(--muted); }
     const ready = copy && copy.state === "ok";
     return `<section class="card stack" aria-label="Restore the database">
       <div class="row between wrap"><div class="row">${ui.icon("db")}<h3>Restore</h3></div><span class="big num" data-tick="ship-db-at">${when(copy ? copy.at : at)}</span></div>
-      <div class="stack tight"><div data-tick="ship-db-line">${timeline(s, copy ? copy.at : at)}</div>
-        <label class="sr" for="ship-db-pick">Point to restore</label><input type="range" id="ship-db-pick" min="0" max="${SPAN}" step="5" data-model="ui.shipDbAt" data-model-live value="${s.ui.shipDbAt}"${copy ? " disabled" : ""}>
+      <div class="stack tight"><div class="ship-line">${ticks(s)}
+        <label class="sr" for="ship-db-pick">Point to restore, the last 30 days, with a restore point before each migration</label><input type="range" id="ship-db-pick" min="0" max="${SPAN}" step="5" data-model="ui.shipDbAt" data-model-live value="${copy ? SPAN - copy.at : s.ui.shipDbAt}"${copy ? " disabled" : ""}></div>
         <div class="row between tiny quiet num"><span>${when(SPAN).split(",")[0]}</span><span>now</span></div></div>
       ${copy ? "" : `<div class="row wrap">${points(s).map((p) => `<button type="button" class="btn sm" data-act="set" data-path="ui.shipDbAt" data-value="${SPAN - p.minutesAgo}" aria-pressed="${at === p.minutesAgo}">${ui.icon("undo", 14)}<span>${esc(p.label)}</span></button>`).join("")}</div>`}
-      ${steps("From copy to production", [["Copy", copy ? copy.state : "off", ""], ["Compare", ready ? "wait" : "off", ""], ["Swap in", "off", ""]])}
+      ${copy ? steps("From copy to production", [["Copy", copy.state, ""], ["Compare", ready ? "wait" : "off", ""], ["Swap in", "off", ""]]) : ""}
       ${ready ? compare(s, copy) : ""}
       <div class="row end">${!copy ? ui.btn("Restore into a copy", "ship-db-copy", { kind: "primary", icon: "db" }) : ready ? `${ui.btn("Discard", "ship-db-discard")}${ui.btn("Swap in", "ship-db-swap", { kind: "primary", icon: VC.needs("restores") ? "shield" : "" })}` : `<span class="row small">${ui.dot("run", "copying")}<span>Copying</span></span>`}</div>
     </section>`;
@@ -6166,7 +6296,7 @@ button.runs-step:hover { background: var(--muted); }
     const capped = builds.some((b) => b.state === "wait") && (ask ? ["approve", { kind: "primary", size: "sm", icon: VC.needs("spend", ask.cents) ? "shield" : "", data: { id: ask.id } }] : ["open-cap", { kind: "primary", size: "sm", data: { id: s.here } }]);
     return `<section class="card stack loose" aria-label="${esc(t.name)}">
       <div class="row between wrap"><div class="row">${ui.dot(t.state, t.status)}<h2>${esc(t.name)}</h2></div>
-        <div class="row wrap">${ui.btn(TESTS[m.test], "ship-test", { size: "sm", icon: ICONS[m.test], data: { id: m.test } })}
+        <div class="row wrap">${ui.btn(TESTS[m.test], "ship-test", { size: "sm", icon: ICONS[m.test], data: { id: m.test, build: newest ? newest.n : "" } })}
           ${m.store && !builds.some((b) => b.review) ? ui.btn("Submit for review", "ship-submit", { size: "sm", icon: VC.needs("stores") ? "shield" : "", disabled: !!blocker || !ready, data: { id: ready ? ready.id : "" } }) : ""}
           ${release ? ui.btn("Release", "ship-release", { kind: "primary", size: "sm", icon: VC.needs("desktop") ? "shield" : "", data: { id: release.id } }) : ""}
           ${capped ? ui.btn("Raise the cap", ...capped) : ui.btn("Build", "ship-build", { kind: blocker || release ? "" : "primary", size: "sm", icon: "play", disabled: !!blocker, data: { id: t.id } })}</div></div>
@@ -6193,7 +6323,7 @@ button.runs-step:hover { background: var(--muted); }
 
   VC.screen("ship", {
     shell: "project", title: "Ship",
-    live: (s) => ({ "ship-db-at": when(SPAN - s.ui.shipDbAt), "ship-db-line": timeline(s, SPAN - s.ui.shipDbAt) }),
+    live: (s) => ({ "ship-db-at": when(SPAN - s.ui.shipDbAt) }),
     render: (s) => `<div class="page">
       <div class="row">${ui.seg("ui.shipTab", [["hosting", "Hosting", "globe"], ["apps", "Apps", "phone"]], { label: "Ship" })}</div>
       ${s.ui.shipTab === "apps" ? apps(s) : hosting(s)}
@@ -6201,7 +6331,15 @@ button.runs-step:hover { background: var(--muted); }
   });
 
   VC.on("ship-run", (el) => { VC.state.ui.run = el.dataset.id; VC.state.ui.runsTab = "checks"; VC.go("runs"); });
-  VC.on("ship-test", (el) => { Object.assign(VC.state.ui, { device: el.dataset.id, deviceView: null, runsTab: "devices" }); VC.go("runs"); });
+  VC.on("ship-test", (el) => {
+    const d = VC.state.devices.find((x) => x.id === el.dataset.id);
+    Object.assign(VC.state.ui, { device: d.id, deviceView: null, runsTab: "devices" });
+    if (el.dataset.build && d.state !== "run") {
+      d.build = Number(el.dataset.build);
+      VC.act("runs-start", { id: d.id });
+    }
+    VC.go("runs");
+  });
 
   /* A version goes live in a project's records; its first deploy makes the production environment at the project's own address. */
   const goLive = (c, p, what, v = nextVersion(c)) => {
@@ -6304,7 +6442,7 @@ button.runs-step:hover { background: var(--muted); }
     const s = VC.state;
     const sv = s.ship.service;
     Object.assign(sv, { state: "awake", idleSecs: 0 });
-    s.billing.fixed.push({ what: `${sv.what}, ${VC.project().name}`, cents: sv.monthCents });
+    s.billing.fixed.push({ what: `${sv.what}, ${VC.project().name}`, project: VC.project().id, cents: sv.monthCents });
     s.ui.dialog = null;
     VC.toast(`${sv.what} started, about ${ui.usd(sv.monthCents)} a month`);
   });
@@ -6312,7 +6450,7 @@ button.runs-step:hover { background: var(--muted); }
     const s = VC.state;
     const cents = estimate(POSTGRES).total;
     s.resources.push({ kind: "Database", what: "Postgres", detail: "measured use", state: "ok", monthCents: cents, icon: "db" });
-    s.billing.fixed.push({ what: `Postgres, ${VC.project().name}`, cents });
+    s.billing.fixed.push({ what: `Postgres, ${VC.project().name}`, project: VC.project().id, cents });
     s.ui.dialog = null;
     VC.toast(`Postgres added, about ${ui.usd(cents)} a month`);
   });
@@ -6498,7 +6636,7 @@ button.runs-step:hover { background: var(--muted); }
     const b = s.billing;
     const k = b.key;
     return {
-      org: { name, plan: "Trial", seats: 1 }, projects: [], deleted: [], here: null, records: {}, inbox: [], reviewers: [],
+      org: { name, plan: "Trial", seats: 1 }, projects: [], deleted: [], here: null, records: {}, inbox: [], notices: [],
       team: [{ name: me.name, email: me.email, role: "Owner", lastMin: 0 }],
       audit: [{ icon: "shield", what: "Started the trial", by: me.name, channel: "web", minutesAgo: 0 }],
       billing: { ...b, spentCents: 0, capCents: TRIAL.cents, card: null, trial: { daysLeft: TRIAL.days }, autoTopUp: { ...b.autoTopUp, on: false }, stop: null, ledger: [],
@@ -6668,8 +6806,6 @@ button.runs-step:hover { background: var(--muted); }
 .specs-bars > .ok { background: var(--ok); }
 .specs-bars > .run { background: var(--brand); animation: pulse 1.4s ease-in-out infinite; }
 .specs-bars > .fail { background: var(--destructive); }
-.specs-going { min-width: 9rem; background: linear-gradient(90deg, var(--muted) var(--done), var(--card) var(--done)); }
-.specs-now::first-letter { text-transform: uppercase; }
 .dot.sim { background: linear-gradient(90deg, var(--ok) 50%, transparent 50%); box-shadow: inset 0 0 0 1.5px var(--ok); }
 .specs-remove { color: var(--muted-foreground); }
 .specs-grid { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: 1.25rem; align-items: start; }
@@ -6717,11 +6853,9 @@ button.runs-step:hover { background: var(--muted); }
     const label = `Check ${r.id}: ${passed} of ${r.stages.length} stages passed${at ? `, ${at[0]} ${at[1] === "fail" ? "failed" : at[3]}` : ""}`;
     return `<div class="card specs-check">
       <a href="#runs" data-act="specs-open-run" data-id="${r.id}" aria-label="${esc(label)}" title="${esc(label)}">
-        ${at ? `<span class="row tight small" aria-hidden="true">${ui.dot(at[1], at[1] === "run" ? "running" : "failed")}<span class="specs-now">${esc(at[0])}</span><span class="num quiet clip">${esc(at[3])}</span></span>` : ""}
+        ${at ? `<span class="row tight small" aria-hidden="true">${ui.dot(at[1], at[1] === "run" ? "running" : "failed")}<span class="clip">${esc(r.title)}</span><span class="quiet nowrap">· ${esc(at[0])} ${esc(at[1] === "fail" ? "failed" : at[3])}</span></span>` : ""}
         <span class="specs-bars">${r.stages.map((x) => `<i class="${x[1]}"></i>`).join("")}</span></a>
-      ${r.state === "run"
-        ? `<button type="button" class="btn specs-going" data-act="specs-open-run" data-id="${r.id}" style="--done:${((passed / r.stages.length) * 100).toFixed(0)}%" aria-label="Checking, ${passed} of ${r.stages.length} stages done">${ui.dot("run", "running")}<span>Checking</span><span class="num quiet">${passed}/${r.stages.length}</span></button>`
-        : ui.btn("Run checks", "specs-run", { kind: "primary", icon: "play", data: { id: r.id } })}
+      ${r.state === "run" ? "" : ui.btn("Run checks", "specs-run", { kind: "primary", icon: "play", data: { id: r.id } })}
     </div>`;
   };
 
@@ -6916,20 +7050,19 @@ button.runs-step:hover { background: var(--muted); }
 .team-grid th:first-child, .team-grid td:first-child { text-align: left; padding-left: 1rem; }
 .team-grid td svg { margin-inline: auto; }
 .team-grid .team-mine { background: var(--accent); }
+.team-short { display: none; }
+@media (max-width: 40rem) {
+  .team-grid th, .team-grid td { padding-inline: 0.375rem; }
+  .team-grid th:first-child, .team-grid td:first-child { padding-left: 0.75rem; }
+  .team-long { display: none; }
+  .team-short { display: inline; }
+}
 .team-ends { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
 .team-record > div { flex-wrap: wrap; }
 .team-record .what { flex: 1 1 14rem; min-width: 0; }
-.team-keep { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-.team-keep > i { flex: 1 1 1.5rem; height: 2px; background: var(--border); }
 `);
 
   Object.assign(VC_SEED.ui, { invite: { email: "", role: "Developer" }, auditKind: "all", auditShown: 6 });
-  VC_SEED.memberEnds = {
-    "mara@tidewater.example": { sessions: 3, containers: 5, boxes: 1 },
-    "jonas@tidewater.example": { sessions: 2, containers: 1, boxes: 1 },
-    "priya@tidewater.example": { sessions: 1, containers: 0, boxes: 0 },
-    "ana@tidewater.example": { sessions: 1, containers: 0, boxes: 0 },
-  };
   VC_SEED.permissions = [
     ["Comment on prototypes", ["Owner", "Admin", "Developer", "Billing", "Reviewer"]],
     ["Build and preview", ["Owner", "Admin", "Developer"]],
@@ -6959,14 +7092,20 @@ button.runs-step:hover { background: var(--muted); }
   const lastOwner = (s, m) => m.role === "Owner" && !m.pending && s.team.filter((x) => x.role === "Owner" && !x.pending).length === 1;
   const countSeats = (s) => { s.org.seats = s.team.filter((m) => !m.pending && BUILDERS.includes(m.role)).length; };
   const needsOwner = (s) => `${s.org.name} needs an owner. Make someone else an owner first.`;
-  const ends = (s, m) => s.memberEnds[m.email] || { sessions: 0, containers: 0, boxes: 0 };
+  /* What removing a member ends: their signed-in sessions, the awake containers of threads on their own agent logins, and their cloud boxes. */
+  const ends = (s, m) => {
+    const theirs = (id) => VC.account(id).owner === m.email;
+    const containers = s.projects.flatMap((p) => {
+      const r = VC.records(p.id);
+      return r.containers.filter((c) => c.state !== "hibernated" && r.threads.some((t) => t.id === c.thread && theirs(t.account)));
+    }).length;
+    return { sessions: m.email === s.me.email ? s.prefs.sessions.length : 0, containers, boxes: s.accounts.filter((a) => a.where === "box" && a.owner === m.email).length };
+  };
   const isOwner = (s) => (member(s, s.me.email) || {}).role === "Owner";
-  const purgeDay = (s) => new Date(2026, 11, s.billing.day + 30).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
   /* Deleting the organization: everything stops today, the data waits 30 days as a deleted project's does, then goes, with the final invoice. */
   const back = (s) => (s.billing.trial ? 0 : Math.max(0, VC.wallet(s).balance));
   const card = (s) => (s.billing.card || "card").toLowerCase();
-  const keep = (s) => `<div class="team-keep small" role="img" aria-label="Everything stops today. The organization can be restored for 30 days, then it is deleted on ${purgeDay(s)}, the final invoice of ${ui.usd(VC.bill(s).total)} is sent${back(s) ? ` and the wallet's ${ui.usd(back(s))} goes back to ${card(s)}` : ""}">
-      ${ui.dot("fail", "stops")}<span>Stops today</span><i></i><span class="quiet">30 days to restore</span><i></i><span class="row tight nowrap">${purgeDay(s)}${ui.icon("receipt", 14)}${ui.money(VC.bill(s).total)}</span>${back(s) ? `<span class="row tight nowrap">${ui.icon("undo", 14)}${ui.money(back(s))}<span class="quiet">back to ${esc(card(s))}</span></span>` : ""}</div>`;
+  const clients = (s) => s.projects.flatMap((p) => VC.records(p.id).design.reviewers.map((r) => ({ r, p })));
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : word.endsWith("x") ? "es" : "s"}`;
 
   const memberRow = (s, m) => `<div class="row wrap">
@@ -6979,9 +7118,9 @@ button.runs-step:hover { background: var(--muted); }
 
   const grid = (s) => {
     const mine = (member(s, s.me.email) || {}).role;
-    const count = (role) => (role === "Reviewer" ? s.reviewers.filter((r) => !r.off).length : s.team.filter((m) => m.role === role).length);
+    const count = (role) => (role === "Reviewer" ? clients(s).filter(({ r }) => !r.off).length : s.team.filter((m) => m.role === role).length);
     return `<div class="scroll-x"><table class="table team-grid">
-      <thead><tr><th aria-label="May"></th>${s.roles.map(([role, what]) => `<th class="${role === mine ? "team-mine" : ""}" title="${esc(what)}"><strong>${role}</strong> <span class="num">${count(role)}</span></th>`).join("")}</tr></thead>
+      <thead><tr><th aria-label="May"></th>${s.roles.map(([role, what]) => `<th class="${role === mine ? "team-mine" : ""}" title="${role}: ${esc(what)}" aria-label="${role}, ${count(role)}"><strong><span class="team-long">${role}</span><span class="team-short">${role[0]}</span></strong> <span class="num">${count(role)}</span></th>`).join("")}</tr></thead>
       <tbody>${s.permissions.map(([what, roles]) => `<tr><td>${esc(what)}</td>${s.roles.map(([role]) => `<td class="${role === mine ? "team-mine" : ""}" aria-label="${roles.includes(role) ? "yes" : "no"}">${roles.includes(role) ? ui.icon("check") : ""}</td>`).join("")}</tr>`).join("")}</tbody>
     </table></div>`;
   };
@@ -6998,20 +7137,17 @@ button.runs-step:hover { background: var(--muted); }
     ${all.length > shown.length ? `<div class="row between"><span class="small quiet num">${shown.length} of ${all.length}</span>${ui.btn("Older", "team-older", { size: "sm", icon: "down" })}</div>` : ""}</div>`;
   };
 
-  const reviewers = (s) => `<div class="list"><div class="small quiet">Client reviewers</div>${s.reviewers.map((r, i) => {
-    const p = s.projects.find((x) => x.name === r.project);
-    return `<div class="row wrap">${ui.avatar(r.name, "lg")}
+  const reviewers = (s) => `<div class="list"><div class="small quiet">Client reviewers</div>${clients(s).map(({ r, p }) => `<div class="row wrap">${ui.avatar(r.name, "lg")}
       <div class="stack tight team-who"><strong class="clip">${esc(r.name)}</strong><span class="small quiet clip">${esc(r.org)}</span></div>
-      ${p ? `<button type="button" class="btn ghost sm" data-act="open-project" data-id="${p.id}">${ui.icon("eye", 14)}<span>${esc(r.project)}</span></button>` : `<span class="small">${esc(r.project)}</span>`}
-      <span class="num small quiet">${ui.ago(r.lastMin)}</span>
-      <input type="checkbox" class="switch" data-act="toggle-reviewer" data-i="${i}" aria-label="${esc(r.name)} can open ${esc(r.project)}"${r.off ? "" : " checked"}>
-    </div>`;
-  }).join("")}</div>`;
+      <span class="row"><button type="button" class="btn ghost sm" data-act="open-project" data-id="${p.id}">${ui.icon("eye", 14)}<span>${esc(p.name)}</span></button>
+        <span class="num small quiet">${ui.ago(r.lastSeenMin)}</span>
+        <input type="checkbox" class="switch" data-act="toggle-reviewer" data-project="${p.id}" data-name="${esc(r.name)}" aria-label="${esc(r.name)} can open ${esc(p.name)}"${r.off ? "" : " checked"}></span>
+    </div>`).join("")}</div>`;
 
   VC.screen("team", {
     shell: "app", title: "Team",
     render: (s) => {
-      const open = s.reviewers.filter((r) => !r.off).length;
+      const open = clients(s).filter(({ r }) => !r.off).length;
       return `<div class="page">
         <div class="row between wrap">
           <div class="row loose wrap">
@@ -7025,7 +7161,7 @@ button.runs-step:hover { background: var(--muted); }
         <section class="card flush" aria-label="What each role may do">${grid(s)}</section>
         <section class="card flush" aria-label="Client reviewers">${reviewers(s)}</section>
         ${RECORDERS.includes((member(s, s.me.email) || {}).role) ? `<section class="card flush" aria-label="Record">${audit(s)}</section>` : ""}
-        ${isOwner(s) ? `<section class="card row wrap" aria-label="Delete the organization"><div class="grow">${keep(s)}</div>${ui.btn("Delete organization", "open-delete-org", { kind: "danger", size: "sm", icon: "trash" })}</section>` : ""}
+        ${isOwner(s) ? `<section class="row end" aria-label="Delete the organization">${ui.btn("Delete organization", "open-delete-org", { kind: "danger", size: "sm", icon: "trash" })}</section>` : ""}
       </div>`;
     },
   });
@@ -7063,7 +7199,7 @@ button.runs-step:hover { background: var(--muted); }
       const tile = (n, icon, label) => `<div class="well stack tight" style="align-items:center">${ui.icon(icon)}<span class="big">${n}</span><span class="small quiet">${label}</span></div>`;
       return `<div class="stack">
         <div class="row">${ui.avatar(m.name, "lg")}<div class="stack tight grow"><strong class="clip">${esc(m.name)}</strong><span class="small quiet clip">${esc(m.email)}</span></div><span class="small">${esc(m.role)}</span></div>
-        <div class="team-ends" role="group" aria-label="Ends at once">${tile(e.sessions, "desktop", e.sessions === 1 ? "session" : "sessions")}${tile(e.containers, "box", e.containers === 1 ? "container" : "containers")}${tile(e.boxes, "cloud", e.boxes === 1 ? "cloud box" : "cloud boxes")}</div>
+        ${e.sessions + e.containers + e.boxes ? `<div class="team-ends" role="group" aria-label="Ends at once">${tile(e.sessions, "desktop", e.sessions === 1 ? "session" : "sessions")}${tile(e.containers, "box", e.containers === 1 ? "container" : "containers")}${tile(e.boxes, "cloud", e.boxes === 1 ? "cloud box" : "cloud boxes")}</div>` : ""}
         <div class="row between wrap"><span class="num small quiet">${BUILDERS.includes(m.role) ? `−${ui.usd(seatCents(s))} a month` : ""}</span>
           <div class="row">${ui.btn("Cancel", "close-dialog")}${ui.confirm("Remove", "remove-member", { key: "deletes", icon: "trash", data: { email: m.email }, what: `Remove ${m.name}` })}</div></div>
       </div>`;
@@ -7078,7 +7214,8 @@ button.runs-step:hover { background: var(--muted); }
     countSeats(s);
     note(s, "trash", `Removed ${m.name}`);
     s.ui.dialog = null;
-    VC.toast(`Removed ${m.name}. Ended ${plural(e.sessions, "session")}, ${plural(e.containers, "container")}, ${plural(e.boxes, "cloud box")}`);
+    const ended = [[e.sessions, "session"], [e.containers, "container"], [e.boxes, "cloud box"]].filter(([n]) => n).map(([n, word]) => plural(n, word));
+    VC.toast(`Removed ${m.name}${ended.length ? `. Ended ${ended.join(", ")}` : ""}`);
   });
 
   VC.on("open-invite", () => { VC.state.ui.invite = { email: "", role: "Developer" }; VC.state.ui.dialog = "invite"; });
@@ -7105,12 +7242,10 @@ button.runs-step:hover { background: var(--muted); }
   VC.dialog("delete-org", {
     get title() { return `Delete ${VC.state.org.name}?`; },
     render: (s) => {
-      const awake = s.containers.filter((c) => c.state === "busy" || c.state === "ready").length;
+      const awake = s.projects.flatMap((p) => VC.records(p.id).containers).filter((c) => c.state === "busy" || c.state === "ready").length;
       const live = s.projects.filter((p) => p.spine.ship[0] === "ok").length;
-      const tile = (n, icon, label) => `<div class="well stack tight" style="align-items:center">${ui.icon(icon)}<span class="big">${n}</span><span class="small quiet">${label}</span></div>`;
-      return `<form class="stack" data-submit="delete-org">
-        <div class="team-ends" role="group" aria-label="Stops at once">${tile(s.projects.length, "branch", "projects stop")}${tile(awake, "box", "containers stop")}${tile(live, "globe", "apps go offline")}</div>
-        ${keep(s)}
+      return `<form class="stack loose" data-submit="delete-org">
+        ${ui.deletion({ stops: [[s.projects.length, "projects stop"], [awake, "containers stop"], [live, "apps go offline"]], purge: ui.purgeDay(s), then: [["receipt", VC.bill(s).total, "final invoice"], ...(back(s) ? [["undo", back(s), `back to ${card(s)}`]] : [])] })}
         <label class="field"><span>Type ${esc(s.org.name)}</span><input class="input" id="team-delete-org" data-model="ui.orgDraft" value="${esc(s.ui.orgDraft)}" autocomplete="off" spellcheck="false"></label>
         <div class="row end">${ui.btn("Cancel", "close-dialog")}<button type="submit" class="btn danger">${ui.icon("key")}<span>Delete with passkey</span></button></div>
       </form>`;
@@ -7129,7 +7264,7 @@ button.runs-step:hover { background: var(--muted); }
     s.audit.unshift({ icon: "trash", what: `Deleted ${s.org.name}`, by: s.me.name, channel: "web", minutesAgo: 0 });
     s.ui.dialog = null;
     s.me.signedIn = false;
-    VC.toast(`${s.org.name} deleted. Restore it within 30 days; the final invoice of ${ui.usd(invoice)}${refund ? ` and ${ui.usd(refund)} back to ${card(s)} follow` : " follows"} on ${purgeDay(s)}`);
+    VC.toast(`${s.org.name} deleted. Restore it within 30 days; the final invoice of ${ui.usd(invoice)}${refund ? ` and ${ui.usd(refund)} back to ${card(s)} follow` : " follows"} on ${ui.purgeDay(s)}`);
     VC.go("signin");
   });
 
@@ -7142,9 +7277,10 @@ button.runs-step:hover { background: var(--muted); }
   VC.on("team-older", () => { VC.state.ui.auditShown += PAGE; });
 
   VC.on("toggle-reviewer", (el) => {
-    const r = VC.state.reviewers[Number(el.dataset.i)];
+    const p = VC.state.projects.find((x) => x.id === el.dataset.project);
+    const r = VC.records(p.id).design.reviewers.find((x) => x.name === el.dataset.name);
     r.off = !r.off;
-    VC.toast(r.off ? `${r.name} can no longer open ${r.project}` : `${r.name} can open ${r.project} again`);
+    VC.toast(r.off ? `${r.name} can no longer open ${p.name}` : `${r.name} can open ${p.name} again`);
   });
 })();
 
@@ -7175,7 +7311,7 @@ button.runs-step:hover { background: var(--muted); }
   .usage-receipt td, .usage-receipt th { padding-inline: 0.5rem; }
   .usage-receipt td:nth-child(2), .usage-receipt th:nth-child(2) { display: none; }
   .usage-receipt td:first-child { white-space: normal; }
-  .usage-rate, .usage-receipt th s, .usage-qty { display: block; }
+  .usage-rate, .usage-qty { display: block; }
 }
 .usage-picks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; }
 .usage-picks .card.pick { text-align: center; padding: 0.75rem 0.25rem; font: 500 1.125rem/1.2 var(--mono); }
@@ -7338,7 +7474,7 @@ button.runs-step:hover { background: var(--muted); }
     return `<div class="usage-days" role="img" aria-label="Spend per day for the last ${values.length} days. Today ${usd(values[last])}, highest ${usd(peak)}">
       <div class="usage-axis num tiny quiet"><span>${usd(top)}</span><span>${usd(top / 2)}</span><span>$0</span></div>
       <div class="usage-plot">${values.map((v, i) => `<i class="${i === last ? "today" : last - i < b.day ? "month" : ""}" style="height:${((v / top) * 100).toFixed(1)}%" title="${at(last - i)} ${usd(v)}"></i>`).join("")}</div>
-      <span></span><div class="row between tiny quiet"><span class="num">${at(last)}</span><span class="num tone-brand">Today ${usd(values[last])}</span></div>
+      <span></span><div class="row between wrap tiny quiet"><span class="num">${at(last)}</span><span class="row loose">${b.day > 1 ? `<span class="row tight num"><i class="swatch s1"></i>${esc(b.month)} ${usd(b.spentCents)}</span>` : ""}<span class="row tight num tone-brand"><i class="swatch s2"></i>Today ${usd(values[last])}</span></span></div>
     </div>`;
   };
 
@@ -7355,11 +7491,10 @@ button.runs-step:hover { background: var(--muted); }
     const k = bl.key;
     const off = bl.keyOff;
     const rate = (f) => `${Math.round(bl.markup * f * 100)}%`;
-    const keyRate = k ? 1 - VC.applyKey(k, { plan: 0, provider: 0, markup: 0 }).off : 1;
     const seats = (each) => `${s.org.seats} × ${usd(each)}`;
     const line = (name, qty, provider, markup, sum, cls = "") => `<tr class="${cls}"><td>${name}${qty ? `<div class="small quiet num usage-qty">${qty}</div>` : ""}</td><td class="num small">${qty}</td><td class="r">${provider}</td><td class="r">${markup}</td><td class="r">${sum}</td></tr>`;
     return `<div class="scroll-x"><table class="table usage-receipt">
-      <thead><tr><th aria-label="Category"></th><th>Quantity</th><th class="r">Provider</th><th class="r">Markup <span class="usage-rate">${keyRate < 1 ? `<s>${rate(1)}</s> ` : ""}${rate(keyRate)}</span></th><th class="r">Total</th></tr></thead>
+      <thead><tr><th aria-label="Category"></th><th>Quantity</th><th class="r">Provider</th><th class="r">Markup <span class="usage-rate">${rate(1)}</span></th><th class="r">Total</th></tr></thead>
       <tbody>${b.rows.filter((r) => r.provider + r.markup || (r.own && r.qty)).map((r) => line(`<button type="button" class="plain row" data-act="usage-line" data-cat="${esc(r.cat)}" aria-label="${esc(r.cat)}: the readings behind it">${ui.icon(r.icon)}<strong>${esc(r.cat)}</strong></button>`, esc(r.qty), r.own ? `<span class="quiet small">yours</span>` : ui.money(r.provider), ui.money(r.markup), ui.money(r.provider + r.markup))).join("")}
         ${line("Usage", "", ui.money(b.provider), ui.money(b.markup), ui.money(b.provider + b.markup), "sum")}
         ${k || off.provider + off.markup ? line(`<div class="row">${ui.icon("key")}<span>${k ? esc(k.label) : "Deal key"}</span></div>`, k && k.kind === "unlimited" ? `<div class="row">${ui.meter(k.off.provider, k.capCents, "ok", "Allowance used this month")}<span>of ${usd(k.capCents)}</span></div>` : "", ui.money(-off.provider), ui.money(-off.markup), ui.money(-off.provider - off.markup)) : ""}
@@ -7379,9 +7514,11 @@ button.runs-step:hover { background: var(--muted); }
         <button type="submit" class="btn">Redeem</button></div>
         ${s.ui.keyNote ? `<span class="small tone-fail" role="alert">${esc(s.ui.keyNote)}</span>` : ""}</form>`;
     }
-    const plan = b.planCents * s.org.seats;
+    const each = b.planCents || s.plans.find((x) => x.id === "builder").price * 100;
+    const after = VC.applyKey(k, { plan: each, provider: 0, markup: 0 });
+    const pct = (f) => `${Math.round(b.markup * f * 100)}%`;
     return `<div class="row wrap">${ui.icon("key")}<span class="grow">${esc(k.label)}</span>
-      <span class="small nowrap">${MONTHS[(MONTHS.indexOf(b.month) + 1) % 12]} plan <s class="quiet">${ui.money(plan)}</s> ${ui.money(VC.applyKey(k, { plan, provider: 0, markup: 0 }).plan)}</span>
+      <span class="small usage-deal">${MONTHS[(MONTHS.indexOf(b.month) + 1) % 12]}: plan <s class="quiet">${ui.money(each)}</s> ${ui.money(after.plan)} a builder, markup <s class="quiet">${pct(1)}</s> ${pct(1 - after.off)}</span>
       ${ui.btn("Remove", "remove-key", { size: "sm" })}</div>`;
   };
 
@@ -7393,7 +7530,7 @@ button.runs-step:hover { background: var(--muted); }
 
   /* Fixed fees run whether or not anyone uses the app; one a spec asks for is listed with its estimate before it starts. */
   const fixed = (s) => {
-    const rows = s.billing.fixed.filter((f) => f.cents > 0);
+    const rows = s.billing.fixed.filter((f) => f.cents > 0 && s.projects.some((p) => p.id === f.project));
     const sv = s.projects.map((p) => [p, VC.records(p.id).ship.service]).find(([, x]) => x && x.state === "off");
     if (!rows.length && !sv) return "";
     return `<section class="card stack" aria-label="Fixed fees"><div class="row between"><span class="small quiet">Fixed each month</span>${rows.length > 1 ? ui.money(total(rows.map((f) => f.cents))) : ""}</div>

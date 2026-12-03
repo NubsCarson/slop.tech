@@ -165,7 +165,7 @@ const VC = (() => {
 
   /* A project's records and an organization's: the open one's at the top level, the rest put away. */
   const PLACE = ["goal", "threads", "activity", "messages", "prd", "specs", "storyDrafts", "design", "runs", "runTraces", "devices", "envs", "resources", "traffic", "deploys", "secrets", "targets", "builds", "containers", "containersDeleted", "sweeps", "cache", "repo", "ship"];
-  const ORG = ["org", "projects", "deleted", "here", "records", "inbox", "billing", "team", "reviewers", "audit", ...PLACE];
+  const ORG = ["org", "projects", "deleted", "here", "records", "inbox", "billing", "team", "notices", "audit", ...PLACE];
   const take = (from, keys) => Object.fromEntries(keys.map((k) => [k, from[k]]));
   const records = (id) => (id === state.here ? state : state.records[id]);
   const focus = (id) => {
@@ -523,11 +523,17 @@ const VC = (() => {
     if (b.trial) return { balance: b.capCents - b.spentCents, rows: [] };
     const included = b.planIncludedCents * s.org.seats;
     const past = Math.max(0, b.spentCents - included);
-    const rows = [...(past ? [{ cents: -past, what: `${b.month} usage past the included ${ui.usd(included)}`, month: b.month, live: true, minutesAgo: 0 }] : []), ...b.ledger];
+    const rows = [...(past ? [{ cents: -past, what: `${b.month} past ${ui.usd(included)} included`, month: b.month, live: true, minutesAgo: 0 }] : []), ...b.ledger];
     return { balance: rows.reduce((n, r) => n + r.cents, 0), rows, included, past };
   };
   /* A new container's name: the project's prefix and the next number. */
   const boxId = (s) => `${project().short}-${Math.max(0, ...s.containers.map((c) => Number(c.id.split("-")[1]) || 0)) + 1}`;
+  /* A check runs on a box of its own, made for it and gone when it ends. */
+  const checkBox = (s, run, thread) => {
+    const id = `${project().short}-c${run.slice(2)}`;
+    s.containers.push({ id, role: "Check", size: "8 vCPU, 16 GB", state: "busy", thread, idleSecs: 0, billedSecs: 0, rate: s.rates["8 vCPU, 16 GB"], start: "snapshot", startSecs: 3 });
+    return id;
+  };
   /* Metered cents land on the open project and on the month, whole cents at a time. */
   const charge = (cents) => {
     const p = project();
@@ -543,7 +549,7 @@ const VC = (() => {
   return {
     get state() { return state; },
     applyKey, bill, needs, ask,
-    ui, esc, put, on, act, go, toast, render, project, account, vendorOf, boot, current, setText, SPINE, PLACE, ORG, records, focus, switchOrg, wallet, charge, boxId, stopsIn,
+    ui, esc, put, on, act, go, toast, render, project, account, vendorOf, boot, current, setText, SPINE, PLACE, ORG, records, focus, switchOrg, wallet, charge, boxId, checkBox, stopsIn,
     screen: (name, def) => { screens[name] = def; },
     drawer: (name, def) => { drawers[name] = def; },
     dialog: (name, def) => { dialogs[name] = def; },

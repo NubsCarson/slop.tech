@@ -21,7 +21,7 @@
     sessions: [
       { id: "s1", device: "MacBook Pro", app: "Chrome", icon: "desktop", lastMin: 0, here: true },
       { id: "s2", device: "iPhone", app: "VibeCloud", icon: "phone", lastMin: 38 },
-      { id: "s3", device: "Studio Mac mini", app: "Claude Code", icon: "desktop", lastMin: 2 },
+      { id: "s3", device: "Studio Mac mini", app: "agy", icon: "desktop", lastMin: 2 },
       { id: "s4", device: "iPad", app: "Safari", icon: "phone", lastMin: 5200 },
     ],
   });
@@ -39,8 +39,8 @@
   ];
   const SAMPLES = [
     { kind: "approval", via: ["push", "telegram", "email"], project: "Harbor Booking", title: "Deploy the daily report to production?" },
-    { kind: "question", via: ["telegram", "push", "email"], project: "Harbor Booking", title: "Refund the deposit in full up to 48 hours, or prorate?", reply: "Full, up to 48 hours" },
-    { kind: "done", via: ["push", "telegram", "email"], project: "Fieldnotes", title: "Offline sync is ready for review" },
+    { kind: "question", via: ["telegram", "push", "email"], project: "Harbor Booking", title: "Refund the deposit in full up to 48 hours, or prorate?" },
+    { kind: "done", via: ["push", "telegram", "email"], project: "Harbor Booking", title: "Harbormaster daily report is ready for review" },
   ];
   const NEXT_PHONES = ["Pixel 9", "iPad", "Galaxy S25"];
 
@@ -84,7 +84,7 @@
         <div class="row tiny quiet">${ui.icon(n.via === "push" ? "cloud" : CHANNEL_ICON[n.via], 12)}<span>${n.via === "push" ? "VibeCloud" : n.via === "telegram" ? "Telegram" : "Email"}</span><span class="right clip">${esc(n.project)}</span></div>
         <strong class="small">${esc(n.title)}</strong>
         ${n.kind === "approval" ? `<div class="row tight tiny">${ui.icon("shield", 12)}<span>Open, then Face ID</span></div>` : ""}
-        ${n.reply ? (n.via === "push" ? `<div class="row tight tiny quiet">${ui.icon("chat", 12)}<span>Reply</span></div>` : `<div class="msg me small"><div class="body">${esc(n.reply)}</div></div>`) : ""}
+        ${n.kind === "question" ? `<div class="row tight tiny quiet">${ui.icon("chat", 12)}<span>Reply</span></div>` : ""}
       </div>`).join("");
     return `<div class="stack">
       <div class="row" style="justify-content:center">${ui.seg("ui.prefsPhone", [["day", "Day", "sun"], ["quiet", "Quiet hours", "pause"]], { label: "Preview the phone" })}</div>
@@ -162,7 +162,7 @@
         <div class="row between wrap">${s.prefs.exporting ? `<span class="row small">${ui.dot("run", "preparing")}<span class="clip">${esc(s.me.email)}</span></span>` : "<span></span>"}${ui.btn("Export everything", "export-all", { icon: "send", disabled: s.prefs.exporting })}</div>
       </section>
       <section class="card stack" aria-label="Delete my account">
-        <div class="prefs-tiles">${tile(s.prefs.passkeys.length, "key", "passkeys")}${tile(s.prefs.sessions.length, "desktop", "sessions")}${tile(s.accounts.filter((a) => a.where === "local").length, "agents", "agent logins")}</div>
+        <div class="prefs-tiles">${tile(s.prefs.passkeys.length, "key", "passkeys")}${tile(s.prefs.sessions.length, "desktop", "sessions")}${tile(s.accounts.filter((a) => a.where === "local" || a.where === "box").length, "agents", "agent logins")}</div>
         <div class="row between"><span></span>${ui.btn("Delete my account", "open-delete", { kind: "danger", icon: "trash" })}</div>
       </section>
     </div>`;
