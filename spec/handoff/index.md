@@ -21,9 +21,10 @@ a key for work in the cloud, whether that vendor has its own handoff to its
 own cloud, whether the cloud that drives is the vendor's and whether the
 computer that drives has gone quiet. It counts its commits, its uncommitted
 changes and how many of those the driver was handed, its history's entries,
-its handoffs, and the heavy commands run in the project's container, with how
-many my computer asked for. The person, the two harnesses and VibeCloud act on
-it.
+its handoffs, the heavy commands run in the project's container, with how
+many my computer asked for, and what the person's agent asked VibeCloud for,
+with how many of those asks opened the browser instead. The person, the two
+harnesses and VibeCloud act on it.
 
 ```quint
 type Access = SignedOut | CodeShown | SignedIn
@@ -33,14 +34,16 @@ type Work = {
   access: Access, driver: Driver, localLogin: bool, cloudLogin: bool, boxOffered: bool,
   cloudKey: bool, vendorHandsOff: bool, vendorCloud: bool, machineAway: bool,
   commits: int, uncommitted: int, carried: int,
-  entries: int, handoffs: int, containerRuns: int, machineRuns: int
+  entries: int, handoffs: int, containerRuns: int, machineRuns: int,
+  agentAsks: int, browserOpens: int
 }
 
 pure val initial: Work = {
   access: SignedOut, driver: Nobody, localLogin: false, cloudLogin: false, boxOffered: false,
   cloudKey: false, vendorHandsOff: false, vendorCloud: false, machineAway: false,
   commits: 0, uncommitted: 0, carried: 0,
-  entries: 0, handoffs: 0, containerRuns: 0, machineRuns: 0
+  entries: 0, handoffs: 0, containerRuns: 0, machineRuns: 0,
+  agentAsks: 0, browserOpens: 0
 }
 ```
 
@@ -59,7 +62,7 @@ pure def confirmCode(w: Work, by: Actor): Work = { ...w, access: SignedIn }
 
 ### A code that is not confirmed expires and signs nobody in
 
-A device code expires 10 minutes after it is shown, unless the person has
+A device code expires 15 minutes after it is shown, unless the person has
 confirmed it by then.
 
 ```quint
@@ -129,7 +132,10 @@ pure def startDriving(w: Work, place: Driver, by: Actor): Work =
 ### A login goes when the person signs out or VibeCloud deletes the cloud box, and a thread it was driving waits for a driver unless the person's key carries it in the cloud
 
 The person removes either login. VibeCloud removes only the cloud box's, with
-the box or when the member leaves, and neither harness removes one. What the
+the box or when the member leaves, is removed or deletes their account, and
+never during a turn; neither harness removes one. A login on the person's
+computer is theirs: when their account goes, VibeCloud only forgets the
+computer's pairing. What the
 harness on my computer said of its vendor goes with its login. A thread in the
 vendor's own cloud runs on neither login and stays there, and a thread in the
 cloud whose box login goes falls back to the person's key when they have one.
@@ -181,6 +187,57 @@ pure def sometimesHeavyFromMyMachine(w: Work): bool = w.machineRuns > 0
 pure val eval_witness_sometimesHeavyFromMyMachine =
   (("requestCode", Person), ("confirmCode", Person), ("signInVendor", Local, Person),
    ("startDriving", Local, Person), ("runHeavyCommand", LocalHarness))
+```
+
+### From the agent the person may create a project, edit the PRD, start and stop threads, read checks, open a preview, ask for production and read usage, and nothing else
+
+The agent asks through the VibeCloud connector, once its harness is signed
+in; each ask it may make is done there and then. What the asks do is owned by
+the projects, PRD, chat, checks, preview, deploy and billing specs.
+
+```quint
+type Ask = CreateProject | EditPrd | StartThread | StopThread | ReadChecks | OpenPreview
+         | AskForProduction | ReadUsage | Approve | Pay | ChangeKey | ChangeMember | ChangeSetting
+
+pure def fromTheAgent(ask: Ask): bool =
+  ask == CreateProject or ask == EditPrd or ask == StartThread or ask == StopThread or
+  ask == ReadChecks or ask == OpenPreview or ask == AskForProduction or ask == ReadUsage
+
+pure def isHarness(by: Actor): bool = by == LocalHarness or by == CloudHarness
+
+pure def canAskFromAgent(w: Work, by: Actor): bool = w.access == SignedIn and isHarness(by)
+pure def askFromAgent(w: Work, ask: Ask, by: Actor): Work =
+  if (fromTheAgent(ask)) { ...w, agentAsks: w.agentAsks + 1 }
+  else { ...w, browserOpens: w.browserOpens + 1 }
+
+pure def sometimesTheAgentAsks(w: Work): bool = w.agentAsks > 0
+
+pure val eval_witness_sometimesTheAgentAsks =
+  (("requestCode", Person), ("confirmCode", Person), ("askFromAgent", CreateProject, LocalHarness))
+```
+
+### An approval, a payment, a key, a member change or a setting asked for from the agent opens the browser, and the agent changes none of them
+
+The person makes it there, signed in, as the approvals, billing, keys and
+identity specs say. The ask itself signs no harness in or out, adds no key and
+changes no driver.
+
+```quint
+pure def inTheBrowser(ask: Ask): bool =
+  ask == Approve or ask == Pay or ask == ChangeKey or ask == ChangeMember or ask == ChangeSetting
+
+pure def lawAnAskIsTheAgentsOrTheBrowsers(ask: Ask): bool = fromTheAgent(ask) iff not(inTheBrowser(ask))
+
+pure def stepTheAgentChangesNoLoginKeyOrDriver(before: Work, after: Work): bool =
+  (after.agentAsks != before.agentAsks or after.browserOpens != before.browserOpens) implies
+    (after.access == before.access and after.localLogin == before.localLogin and
+     after.cloudLogin == before.cloudLogin and after.cloudKey == before.cloudKey and
+     after.driver == before.driver)
+
+pure def sometimesTheBrowserOpens(w: Work): bool = w.browserOpens > 0
+
+pure val eval_witness_sometimesTheBrowserOpens =
+  (("requestCode", Person), ("confirmCode", Person), ("askFromAgent", Approve, LocalHarness))
 ```
 
 ## Story: Start on my computer, continue in the browser

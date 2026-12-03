@@ -347,7 +347,7 @@ pure def lawNotYetCheckedShowsCheckingInItsPlace(shown: Shown): bool =
 
 The count reads 1 of 2 proved; when a rule fails it leads with them, as in
 1 failing · 1 of 2 proved; while a check of any of the rules runs it reads
-Checking 1 of 2 proved, after the failing lead when there is one. No rule is
+Checking · 1 of 2 proved, after the failing lead when there is one. No rule is
 counted both failing and proved.
 
 ```quint

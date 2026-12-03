@@ -48,7 +48,7 @@ pure def itemsFor(target: Platform): int =
 
 `tracked` is the number of the build on the test track, `sent` the number
 of the build last sent for store review, `released` the number of the build
-the store has put on sale, and `download` the number of the build that is
+the store has put live, and `download` the number of the build that is
 the public download, 0 for none. `submission` is where the latest request
 stands: waiting on a person, sent and waiting for the store, in the store's
 review, or the store's answer. On screen the steps are the test track,
@@ -230,11 +230,11 @@ pure def stepASubmissionStaysWithTheStoreUntilItAnswers(before: StoreTarget, aft
       (withTheStore(after.submission) or after.submission == Released or after.submission == Rejected))
 ```
 
-### The store's approval puts the build on sale with no second approval
+### The store's approval puts the build live with no second approval
 
-The person approved it when it was sent, so nothing more is asked of them.
-Only the store's approval changes the build on sale, and it is always the
-build that was sent.
+The person approved it when it was sent, so nothing more is asked of them:
+the build goes live on the track chosen when it was sent. Only the store's
+approval changes the live build, and it is always the build that was sent.
 
 ```quint
 pure def canReleaseInStore(t: StoreTarget): bool = t.submission == InReview
@@ -251,12 +251,13 @@ pure def stepOnlyTheStoresApprovalReleases(before: StoreTarget, after: StoreTarg
 pure def sometimesReleased(t: StoreTarget): bool = t.released > 0 and t.submission == Released
 ```
 
-### The store's rejection reaches the person in a thread with the store's reason, and waits on them
+### The store's rejection shows on the target and in the thread that submitted it, and waits on the person
 
-The rejection opens a thread that carries the store's reason and stands in
-Waiting on you, as a request for approval does, until a build is asked for
-again: the same build, once the store's request is met outside the app, or
-a newer one. Nothing is sent again without a new approval.
+The target shows "Rejected" with the store's reason, and the thread that
+submitted the build gets a message carrying that reason. The rejection
+stands in Waiting on you, as a request for approval does, until a build is
+asked for again: the same build, once the store's request is met outside the
+app, or a newer one. Nothing is sent again without a new approval.
 
 ```quint
 pure def waitsOnYou(t: StoreTarget): bool = t.submission == AwaitingApproval or t.submission == Rejected
