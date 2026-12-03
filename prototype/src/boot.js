@@ -37,7 +37,11 @@ VC.tick((s) => {
 
   s.envs.filter((e) => e.state === "run").forEach((e) => {
     const run = s.runs.find((r) => `preview-${r.thread}` === e.id);
-    if (run && run.state === "ok") { Object.assign(e, { state: "ok", deployedMin: 0 }); changed = true; }
+    if (!run || run.state !== "ok") return;
+    Object.assign(e, { state: "ok", deployedMin: 0 });
+    const p = s.projects.find((x) => x.id === s.here);
+    if (p && p.spine.ship[1] === "preview after the check") p.spine.ship = ["ok", "preview live"];
+    changed = true;
   });
 
   s.containers.forEach((c) => {

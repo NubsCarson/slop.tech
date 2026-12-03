@@ -61,7 +61,7 @@ const VC_SEED = {
     repoTab: "changes", change: "t4",
     agentsTab: "accounts", connectAgent: "claude", connectWhere: "local",
     keyDraft: "", prefsTab: "notify", adminTab: "keys", newKey: { kind: "percent", percent: 50, capCents: 5000, uses: 25, label: "" },
-    signinStep: "choose", onboardStep: 1, newProject: { name: "", prompt: "", start: "browser" },
+    signinStep: "choose", onboardStep: 1, newProject: { name: "", prompt: "", start: "browser", from: "prompt", repo: null },
   },
 
   me: { name: "Mara Okafor", email: "mara@tidewater.example", signedIn: true, staff: true },
@@ -103,6 +103,15 @@ const VC_SEED = {
       muse: { cmd: "vibecloud connect muse", sign: "$" },
     },
     heavy: [["pnpm install", "ok", 3], ["pnpm check", "run", 131], ["pnpm build", "off", 0]],
+  },
+  github: {
+    account: "tidewater", installed: false,
+    repos: [
+      { name: "slip-waitlist", what: "A waitlist for open slips, first come first served", files: 142, updatedMin: 2880, tree: [["spec/", "1 area, 2 stories, 4 rules"], ["apps/app/", "React, 96 files"], ["apps/api/", "Worker, 38 files"], ["alchemy.run.ts", "deploy"]], sizes: [0.02, 2.4, 0.9, 0.004] },
+      { name: "fuel-dock-log", what: "Fuel sold at the dock, by boat and by day", files: 64, updatedMin: 12900, tree: [["apps/app/", "React, 41 files"], ["apps/api/", "Worker, 19 files"], ["alchemy.run.ts", "deploy"]], sizes: [1.1, 0.5, 0.004] },
+      { name: "pier-cams", what: "Live pier cameras with the tide beside each", files: 37, updatedMin: 43000, tree: [["apps/app/", "React, 29 files"], ["apps/api/", "Worker, 6 files"], ["alchemy.run.ts", "deploy"]], sizes: [0.7, 0.2, 0.004] },
+    ],
+    pushed: { name: "ramp-permits", what: "Launch ramp permits by the day or the season", files: 88, tree: [["spec/", "1 area, 1 story, 3 rules"], ["apps/app/", "React, 58 files"], ["apps/api/", "Worker, 24 files"], ["alchemy.run.ts", "deploy"]], sizes: [0.01, 1.6, 0.6, 0.004] },
   },
   bridges: [
     { id: "b1", name: "MacBook Pro", os: "macOS", online: true, sessions: 3, lastSeenMin: 0 },
@@ -709,11 +718,7 @@ VC_SEED.records.ledgerline = {
     share: { on: false, url: "review.vibecloud.example/r/ledgerline-9qd1", expires: "never", views: 3 },
     reviewers: [{ name: "Ruth Calloway", org: "Moorage office", lastSeenMin: 4300, verdict: "approved" }],
     comments: [],
-    screen: { phone: false, nav: ["Invoices", "Boaters", "Statements"], panels: [
-      { title: "December invoices", rows: [["Sea Otter, A-03", "$412.00"], ["Kittiwake, C-14", "$380.00"], ["Wren, B-07", "$295.00"]] },
-      { title: "Paid", rows: [["61 of 74", ""], ["Refunded", "$38.00"]], badge: 13 },
-      { title: "Statement", rows: [["Payments", "3"], ["Refunds", "1"], ["PDF", ""]] },
-    ] },
+    canvas: "ledgerline",
   },
   runs: [
     { id: "r-58", title: "Moorage statements as PDF", thread: "l1", trigger: "merge", state: "ok", secs: 141, costCents: 1, cacheHit: 0.95, box: "ll-1", cached: ["gen", "model"], env: "production", stages: VC_STAGES("production", [3, 2, 3, 14, 5, 8, 52, 25, 23, 6]) },
@@ -850,7 +855,7 @@ const VC_DERIVE = (o) => {
     const live = r.envs.find((e) => e.id === "production");
     if (backend && live) {
       backend.detail = `${Math.round(requests / 1000)}k requests, ${backend.cpuMs} ms median`;
-      backend.monthCents = Math.round(((requests / 1e6) * price("Requests") + ((requests * backend.cpuMs) / 1e6) * price("Compute")) * (1 + VC_MARKUP));
+      backend.monthCents = Math.round(((requests / 1e6) * price("Requests") + ((requests * backend.cpuMs) / 1e6) * price("Compute") + price("App")) * (1 + VC_MARKUP));
     }
     const hosting = sum(r.resources.filter((x) => x.kind !== "Domain").map((x) => x.monthCents)) / (1 + VC_MARKUP);
     const domain = r.resources.find((x) => x.kind === "Domain" && x.monthCents);
@@ -878,6 +883,8 @@ const VC_DERIVE = (o) => {
   b.daily[b.daily.length - 2] = spentOf(b.readings.filter((r) => r.day === 1));
   const hostnames = b.readings.filter((r) => r.line === "Domains");
   if (hostnames.length) b.fixed.unshift({ what: `Custom hostnames, ${hostnames.length}`, cents: spentOf(hostnames) });
+  const apps = all.filter(([, r]) => r.envs.some((e) => e.id === "production")).length;
+  if (apps) b.fixed.unshift({ what: `Apps, ${apps}`, cents: Math.round(apps * price("App") * (1 + VC_MARKUP)) });
   all.forEach(([, r]) => r.threads.forEach((t) => {
     const boxes = r.containers.filter((c) => c.thread === t.id).map((c) => (VC_RATES[c.size] * c.billedSecs) / 3600);
     const devices = r.devices.filter((d) => d.thread === t.id).map((d) => d.costCents);

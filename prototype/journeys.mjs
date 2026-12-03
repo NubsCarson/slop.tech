@@ -66,13 +66,16 @@ const walker = (page) => {
 };
 
 const JOURNEYS = [
-  ["First app from my agent", "connect", async ({ at, press, toast, see, route, nav }) => {
+  ["First app from my agent", "connect", async ({ at, press, toast, see, route, nav, reach, dialog, wait }) => {
     at("enter the device code"); await press("Enter the code"); await toast("Signed in by device code");
     at("say what to build"); await press("Say what to build"); await see("yoga-studio.preview.vibecloud.example");
     at("open the project"); await press("Open the project"); await route("chat"); await see("Yoga Studio", "Preview at yoga-studio.preview.vibecloud.example");
     at("its PRD was written"); await nav("prd"); await see("What this is", "The first screen");
     at("its first spec was written"); await nav("specs"); await see("Open the app", "Anyone can reach the first screen");
     at("its preview is live"); await nav("ship"); await see("yoga-studio.preview.vibecloud.example", "First version");
+    at("import a repository from GitHub"); await reach('[data-act="new-project"]'); await press("GitHub", dialog()); await press("Install the GitHub App", dialog()); await toast("GitHub App installed on tidewater"); await press("slip-waitlist", dialog()); await press("Import", dialog()); await route("chat"); await see("Slip waitlist", "Imported github.com/tidewater/slip-waitlist, 142 files", "Checks running");
+    at("its checks run as on any push"); await wait(100); await see("All checks passed"); await press("Preview"); await route("ship"); await see("slip-waitlist.preview.vibecloud.example");
+    at("push a folder from the terminal"); await reach('[data-act="new-project"]'); await press("Push", dialog()); await see("vibecloud push"); await press("Simulate the push", dialog()); await route("chat"); await see("Ramp permits", "Pushed from MacBook Pro, 88 files", "Checks running");
   }],
   ["First app in the browser", "signin", async ({ at, press, toast, see, route, nav, fill, tap, wait, visible, reach, open, dialog }) => {
     at("sign out"); await press("Sign out"); await toast("Signed out");

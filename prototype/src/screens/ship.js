@@ -190,12 +190,16 @@
     </section>`;
   };
 
+  const suggest = (s) => {
+    const own = s.ship.domains.find((d) => !d.name.endsWith(".vibecloud.example"));
+    return own ? `www.${own.name.split(".").slice(-2).join(".")}` : "www.example.com";
+  };
   const domains = (s) => `<section class="card stack" aria-label="Domains">
       <h3>Domains</h3>
       ${s.ship.domains.map((d, i) => `<div class="stack tight"><div class="row">${ui.dot(d.state, d.state === "ok" ? "live" : "waiting for DNS")}<span class="mono grow clip">${esc(d.name)}</span>${d.state === "ok" ? `<span class="quiet" role="img" aria-label="Certificate renews itself" title="Certificate renews itself">${ui.icon("shield", 14)}</span>` : ""}
           ${d.state === "wait" ? ui.btn("Check", "ship-domain-check", { size: "sm", kind: "primary", data: { name: d.name } }) : ""}${i ? ui.btn("", "open-dialog", { kind: "ghost icon sm", icon: "trash", label: `Remove ${d.name}`, data: { name: "ship-remove", arg: `domain|${d.name}|` } }) : ""}</div>
         ${d.state === "wait" ? `<dl class="well ship-dns" aria-label="DNS record to add"><dt class="quiet">Type</dt><dd>CNAME</dd><dt class="quiet">Name</dt><dd class="clip">${esc(d.name)}</dd><dt class="quiet">Value</dt><dd class="row"><span class="clip grow">${ORIGIN}</span><button type="button" class="btn ghost icon sm" data-act="copy" data-text="${ORIGIN}" aria-label="Copy value">${ui.icon("copy", 14)}</button></dd></dl>` : ""}</div>`).join("")}
-      <form class="ship-form" data-submit="ship-domain-add"><label class="sr" for="ship-domain">Domain name</label><input class="input mono" id="ship-domain" data-model="ui.shipDomain" value="${esc(s.ui.shipDomain)}" placeholder="www.portofastoria.example" autocomplete="off" spellcheck="false">
+      <form class="ship-form" data-submit="ship-domain-add"><label class="sr" for="ship-domain">Domain name</label><input class="input mono" id="ship-domain" data-model="ui.shipDomain" value="${esc(s.ui.shipDomain)}" placeholder="${esc(suggest(s))}" autocomplete="off" spellcheck="false">
         <button type="submit" class="btn">${ui.icon("plus")}<span>Add</span></button></form>
       <span class="small quiet">${ui.money(10)} + ${Math.round(VC_MARKUP * 100)}% a month each</span>
     </section>`;

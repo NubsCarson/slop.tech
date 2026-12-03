@@ -139,7 +139,7 @@
   VC.on("connect-try", (el) => { Object.assign(VC.state.ui, { project: VC.state.here, thread: el.dataset.id }); VC.go("chat"); });
   VC.on("connect-open", () => {
     const s = VC.state;
-    s.ui.newProject = { name: named(s), prompt: said(s), start: "agent" };
+    s.ui.newProject = { name: named(s), prompt: said(s), start: "agent", from: "prompt", repo: null };
     Object.assign(s.ui, { connectStage: 1, prompt: "" });
     VC.act("create-project");
   });

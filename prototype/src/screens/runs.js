@@ -378,6 +378,6 @@ button.runs-step:hover { background: var(--muted); }
       end(d);
       redraw = true;
     });
-    if (redraw && VC.current() === "runs") VC.render();
+    if (redraw && (VC.current() === "runs" || VC.current() === "chat")) VC.render();
   }, { each: true });
 })();

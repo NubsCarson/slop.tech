@@ -80,7 +80,7 @@
   VC.on("home-start", () => {
     const s = VC.state;
     if (!s.me.signedIn) { VC.act("signin-mode", { mode: "join" }); return; }
-    Object.assign(s.ui, { newProject: { name: "", prompt: s.ui.prompt, start: "browser" }, prompt: "" });
+    Object.assign(s.ui, { newProject: { name: "", prompt: s.ui.prompt, start: "browser", from: "prompt", repo: null }, prompt: "" });
     VC.act("create-project");
   });
 })();

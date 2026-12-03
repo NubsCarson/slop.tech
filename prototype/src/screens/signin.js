@@ -90,7 +90,7 @@
     const name = email.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
     const me = { name, email, signedIn: true, staff: false };
     Object.assign(s, {
-      me, orgs: [], accounts: [], bridges: [], failover: { order: [], lastSwitch: null },
+      me, orgs: [], accounts: [], bridges: [], failover: { order: [], lastSwitch: null }, github: { ...s.github, account: email.split("@")[0].replace(/[._]+/g, "-"), installed: false },
       prefs: { ...s.prefs, phones: [], telegram: "", passkeys: [{ name: "This browser", addedDays: 0 }], sessions: [{ id: "s1", device: "This computer", app: "Chrome", icon: "desktop", lastMin: 0, here: true }] },
       ...newOrg(s, name, me),
     });
@@ -189,10 +189,10 @@
 
   const project = (s) => {
     const a = VC.account(s.failover.order[0]);
-    return `<form class="composer" data-submit="create-project"><label class="sr" for="start-prompt">What are you building?</label>
+    return ui.projectFrom(s, `<form class="composer" data-submit="create-project"><label class="sr" for="start-prompt">What are you building?</label>
       <textarea id="start-prompt" data-model="ui.newProject.prompt" placeholder="A booking page for my yoga studio with class passes">${esc(s.ui.newProject.prompt)}</textarea>
       <div class="row between wrap"><div class="row wrap">${ui.seg("ui.buildMode", [["plan", "Plan"], ["build", "Build"]], { label: "Mode" })}<span class="row tight small">${ui.mark(a.vendor)}<span class="clip">${esc(a.label)}</span></span></div><button type="submit" class="btn primary right">${ui.icon("arrow")}<span>Create</span></button></div>
-    </form>`;
+    </form>`);
   };
 
   VC.screen("start", {

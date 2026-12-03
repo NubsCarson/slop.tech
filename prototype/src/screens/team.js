@@ -53,8 +53,10 @@
   const isOwner = (s) => (member(s, s.me.email) || {}).role === "Owner";
   const purgeDay = (s) => new Date(2026, 11, s.billing.day + 30).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
   /* Deleting the organization: everything stops today, the data waits 30 days as a deleted project's does, then goes, with the final invoice. */
-  const keep = (s) => `<div class="team-keep small" role="img" aria-label="Everything stops today. The organization can be restored for 30 days, then it is deleted on ${purgeDay(s)} and the final invoice of ${ui.usd(VC.bill(s).total)} is sent">
-      ${ui.dot("fail", "stops")}<span>Stops today</span><i></i><span class="quiet">30 days to restore</span><i></i><span class="row tight nowrap">${purgeDay(s)}${ui.icon("receipt", 14)}${ui.money(VC.bill(s).total)}</span></div>`;
+  const back = (s) => (s.billing.trial ? 0 : Math.max(0, VC.wallet(s).balance));
+  const card = (s) => (s.billing.card || "card").toLowerCase();
+  const keep = (s) => `<div class="team-keep small" role="img" aria-label="Everything stops today. The organization can be restored for 30 days, then it is deleted on ${purgeDay(s)}, the final invoice of ${ui.usd(VC.bill(s).total)} is sent${back(s) ? ` and the wallet's ${ui.usd(back(s))} goes back to ${card(s)}` : ""}">
+      ${ui.dot("fail", "stops")}<span>Stops today</span><i></i><span class="quiet">30 days to restore</span><i></i><span class="row tight nowrap">${purgeDay(s)}${ui.icon("receipt", 14)}${ui.money(VC.bill(s).total)}</span>${back(s) ? `<span class="row tight nowrap">${ui.icon("undo", 14)}${ui.money(back(s))}<span class="quiet">back to ${esc(card(s))}</span></span>` : ""}</div>`;
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : word.endsWith("x") ? "es" : "s"}`;
 
   const memberRow = (s, m) => `<div class="row wrap">
@@ -208,6 +210,7 @@
     const s = VC.state;
     if (s.ui.orgDraft.trim() !== s.org.name) { VC.toast(`Type ${s.org.name} to delete it`); return; }
     const invoice = VC.bill(s).total;
+    const refund = back(s);
     s.containers.forEach((c) => { if (c.state !== "hibernated") Object.assign(c, { state: "hibernated", rate: 0, asleepMin: 0 }); });
     s.inbox.forEach((i) => { i.done = true; });
     s.deleted.push(...s.projects.map((p) => ({ ...p, running: 0, waiting: 0, daysLeft: 30 })));
@@ -216,7 +219,7 @@
     s.audit.unshift({ icon: "trash", what: `Deleted ${s.org.name}`, by: s.me.name, channel: "web", minutesAgo: 0 });
     s.ui.dialog = null;
     s.me.signedIn = false;
-    VC.toast(`${s.org.name} deleted. Restore it within 30 days; the final invoice of ${ui.usd(invoice)} follows on ${purgeDay(s)}`);
+    VC.toast(`${s.org.name} deleted. Restore it within 30 days; the final invoice of ${ui.usd(invoice)}${refund ? ` and ${ui.usd(refund)} back to ${card(s)} follow` : " follows"} on ${purgeDay(s)}`);
     VC.go("signin");
   });
 

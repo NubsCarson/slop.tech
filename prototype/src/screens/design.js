@@ -54,6 +54,8 @@
 .design-hm-tide { color: var(--brand); width: 100%; flex: 1; min-height: 0; }
 .design-hm-paper { flex: 1; min-height: 0; margin-inline: auto; fill: var(--background); stroke: var(--input); }
 .design-hm-list .g { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.design-hm-meter { flex: none; height: 0.7em; border-radius: 1em; background: var(--muted); overflow: hidden; }
+.design-hm-meter > i { display: block; height: 100%; background: var(--ok); }
 .design-sk-phones { flex: 1; min-height: 0; display: flex; justify-content: center; gap: 3em; padding: 2.4em 2em; }
 .design-sk-phone { flex: 0 1 16em; display: flex; flex-direction: column; gap: 0.8em; padding: 1.4em 1.1em; background: var(--card); border: 1px solid var(--border); border-radius: 2.2em; overflow: hidden; }
 .design-sk-badge { margin-left: auto; padding: 0 0.6em; border-radius: 1em; background: var(--warn); color: var(--card); font: 500 0.9em/1.5 var(--mono); }
@@ -155,7 +157,27 @@
         <div class="design-hm-body"><div class="design-hm-cols" style="grid-template-columns:repeat(${shown.length},1fr)">${shown.map(panel).join("")}</div></div>`;
     return `<div class="canvas design-frame"><div class="design-hm" role="img" aria-label="${esc(p.name)} prototype, version ${version}">${body}</div>${overlay}</div>`;
   };
-  VC.mock = (s, version, overlay = "") => (s.design.canvas === "harbor" ? harbor(version, overlay) : sketch(s, version, overlay));
+  const INVOICES = [["Sea Otter", "A-03", 41200, false], ["Kittiwake", "C-14", 38000, true], ["Wren", "B-07", 29500, true], ["Nordlys", "A-06", 40400, false], ["Halcyon", "C-02", 33800, true], ["Tern", "A-01", 27600, true], ["Gannet", "B-02", 31200, true], ["Petrel", "D-04", 30100, true]];
+  const PAID = [61, 74];
+  const REFUNDS = [["Tern", 3800], ["Plover", 2400]];
+  const ledger = (version, overlay = "") => {
+    const refunds = version >= 2;
+    const pdf = version >= 3;
+    const invoices = `<div class="design-hm-panel g"><b>December invoices</b><div class="design-hm-list">${INVOICES.map(([boat, slip, cents, paid]) => {
+      const back = refunds && REFUNDS.find(([b]) => b === boat);
+      return `<div><i class="design-hm-dep${paid ? "" : " due"}"></i><b class="g">${boat}</b><span class="n q">${slip}</span>${back ? `<span class="n q">−${ui.usd(back[1])}</span>` : ""}<span class="n">${ui.usd(cents)}</span></div>`;
+    }).join("")}</div></div>`;
+    const paid = `<div class="design-hm-panel"><span style="display:flex;justify-content:space-between"><b>Paid</b><span class="n">${PAID[0]} of ${PAID[1]}</span></span><span class="design-hm-meter"><i style="width:${((PAID[0] / PAID[1]) * 100).toFixed(1)}%"></i></span></div>`;
+    const back = `<div class="design-hm-panel g"><b>Refunds</b><div class="design-hm-list">${REFUNDS.map(([boat, cents]) => `<div><span class="g">${boat}</span><span class="n">${ui.usd(cents)}</span></div>`).join("")}</div></div>`;
+    const statement = `<div class="design-hm-panel g"><span style="display:flex;justify-content:space-between"><b>Statement</b><span class="q n">Sea Otter</span></span>
+      <svg class="design-hm-paper" viewBox="0 0 80 100" style="width:100%"><rect x="0.5" y="0.5" width="79" height="99" rx="2"/><path d="M8 12h30M8 26h64M8 33h64M8 40h40M8 54h64M8 61h52M8 75h64M50 88h22"/></svg></div>`;
+    const head = `<div class="design-hm-head"><b class="h">Invoices</b><span class="design-hm-stat"><b>${PAID[1]}</b><span class="q">invoices</span></span><span class="design-hm-stat"><b>${PAID[1] - PAID[0]}</b><span class="q">unpaid</span></span>${pdf ? `<span class="design-hm-btn">${em("download", 1.1)}PDF</span>` : ""}</div>`;
+    const cols = pdf ? "1.6fr 1fr 1fr" : refunds ? "1.6fr 1fr" : "1fr";
+    return `<div class="canvas design-frame"><div class="design-hm" role="img" aria-label="Ledgerline prototype, version ${version}">
+      <div class="design-hm-bar">${em("receipt", 1.3)}<b>Ledgerline</b><b>Invoices</b><span class="q">Boaters</span><span class="q">Statements</span><span class="q" style="margin-left:auto">Tidewater</span></div>
+      <div class="design-hm-body">${head}<div class="design-hm-cols" style="grid-template-columns:${cols}">${invoices}${refunds ? `<div class="design-hm-col">${paid}${back}</div>` : ""}${pdf ? statement : ""}</div></div></div>${overlay}</div>`;
+  };
+  VC.mock = (s, version, overlay = "") => (s.design.canvas === "harbor" ? harbor(version, overlay) : s.design.canvas === "ledgerline" ? ledger(version, overlay) : sketch(s, version, overlay));
 
   const STATE = { approved: ["ok", "Approved", "check"], changes: ["wait", "Changes wanted", "undo"], open: ["wait", "Comments open", "comment"], none: ["off", "No verdict yet", ""] };
   const COMMENT = { open: ["wait", "Open"], resolved: ["ok", "Resolved"] };

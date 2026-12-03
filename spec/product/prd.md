@@ -259,7 +259,9 @@ Spec: [containers](../containers/). Prototype: `#containers`.
 
 Stories: [Start working in seconds](../containers/index.md#story-start-working-in-seconds),
 [Pay only for seconds that work](../containers/index.md#story-pay-only-for-seconds-that-work),
-[Clean up after me](../containers/index.md#story-clean-up-after-me).
+[Clean up after me](../containers/index.md#story-clean-up-after-me),
+[Start the next thread on a warm spare](../containers/pool.md#story-start-the-next-thread-on-a-warm-spare),
+[Let an unused spare sleep](../containers/pool.md#story-let-an-unused-spare-sleep).
 
 ### Cache
 
@@ -330,6 +332,7 @@ Spec: [hosting](../hosting/). Prototype: `#ship`.
 Stories: [Preview every change](../hosting/index.md#story-preview-every-change),
 [Ship to production safely](../hosting/index.md#story-ship-to-production-safely),
 [Take it back](../hosting/index.md#story-take-it-back),
+[Run a long-lived backend](../hosting/index.md#story-run-a-long-lived-backend),
 [Keep secrets in their environment](../hosting/index.md#story-keep-secrets-in-their-environment),
 [Use my own domain](../hosting/index.md#story-use-my-own-domain).
 
@@ -504,7 +507,8 @@ Spec: [billing](../billing/). Prototype: `#usage`, `#pricing`.
 - **Plan**: Builder is $15 per builder per month and includes $5 of usage. A
   builder is a member who is an Owner, Admin or Developer; Billing members
   and reviewers are free.
-- **Wallet**: prepaid dollars. Top up from $10; automatic top-up of $25 when
+- **Wallet**: prepaid dollars that pay for usage past what the plan includes;
+  the plan fee is charged to the card. Top up from $10; automatic top-up of $25 when
   the balance falls under $5, if the user turns it on. A paid balance buys
   only VibeCloud services, cannot be transferred and does not expire; it is
   refunded within the refund window, or when a dormant account is closed.

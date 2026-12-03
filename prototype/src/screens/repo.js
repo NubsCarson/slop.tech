@@ -205,6 +205,7 @@
   VC.on("repo-connect", () => {
     const mirror = VC.state.repo.mirror;
     mirror.on = true;
+    VC.state.github.installed = true;
     VC.toast(`Mirroring to ${mirror.target}`);
   });
 

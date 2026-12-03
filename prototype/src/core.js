@@ -33,7 +33,7 @@
   Helpers: ui.usd(cents) is the text of ui.money; ui.until(minutes) a countdown ("2h 08m", "3d 1h"); ui.plural(n, "day"); ui.stepper(act, valueHtml, label, { downDisabled, upDisabled, data })
     sends data-dir -1 or 1; VC.account(id); VC.vendorOf(harness); VC.SPINE.
   VC.applyKey(key, { plan, provider, markup, included? }) prices a bill under a deal key: { off, plan, markup, allowance, included, spend, total }.
-  VC.bill(state) is this month's bill as #usage shows it: { rows, provider, markup, plan, included, total }; staff revenue and the final invoice read it too.
+  VC.bill(state) is this month's bill as #usage shows it: { rows, provider, markup, plan, included, credit, total }, where credit is what a trial pays; staff revenue and the final invoice read it too.
   VC.wallet(state) is the wallet: { balance, rows }. It pays only usage past what the plan includes (the plan fee goes on the card), so its balance is its top-ups
     less the months it paid and this month's usage past the included amount. VC.charge(cents) meters cents to the open project and the month.
   State is one mutable object, VC.state, seeded in data.js. Money is integer cents; VC.ui.money formats it.
@@ -512,7 +512,8 @@ const VC = (() => {
     rows[0].markup += live - liveProvider;
     const plan = b.planCents * s.org.seats;
     const included = Math.min(b.planIncludedCents * s.org.seats, b.spentCents);
-    return { rows, provider: sum(rows.map((r) => r.provider)), markup: sum(rows.map((r) => r.markup)), plan, included, total: plan + b.spentCents - included };
+    const credit = b.trial ? Math.min(b.capCents, b.spentCents) : 0;
+    return { rows, provider: sum(rows.map((r) => r.provider)), markup: sum(rows.map((r) => r.markup)), plan, included, credit, total: plan + b.spentCents - included - credit };
   };
 
   /* The wallet pays usage past what the plan includes: its top-ups, less what it paid for earlier months, less this month's usage past the included amount.

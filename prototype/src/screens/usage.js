@@ -210,11 +210,12 @@
     const line = (name, qty, provider, markup, sum, cls = "") => `<tr class="${cls}"><td>${name}${qty ? `<div class="small quiet num usage-qty">${qty}</div>` : ""}</td><td class="num small">${qty}</td><td class="r">${provider}</td><td class="r">${markup}</td><td class="r">${sum}</td></tr>`;
     return `<div class="scroll-x"><table class="table usage-receipt">
       <thead><tr><th aria-label="Category"></th><th>Quantity</th><th class="r">Provider</th><th class="r">Markup <span class="usage-rate">${keyRate < 1 ? `<s>${rate(1)}</s> ` : ""}${rate(keyRate)}</span></th><th class="r">Total</th></tr></thead>
-      <tbody>${b.rows.map((r) => line(`<button type="button" class="plain row" data-act="usage-line" data-cat="${esc(r.cat)}" aria-label="${esc(r.cat)}: the readings behind it">${ui.icon(r.icon)}<strong>${esc(r.cat)}</strong></button>`, esc(r.qty), r.own ? `<span class="quiet small">yours</span>` : ui.money(r.provider), ui.money(r.markup), ui.money(r.provider + r.markup))).join("")}
+      <tbody>${b.rows.filter((r) => r.provider + r.markup || (r.own && r.qty)).map((r) => line(`<button type="button" class="plain row" data-act="usage-line" data-cat="${esc(r.cat)}" aria-label="${esc(r.cat)}: the readings behind it">${ui.icon(r.icon)}<strong>${esc(r.cat)}</strong></button>`, esc(r.qty), r.own ? `<span class="quiet small">yours</span>` : ui.money(r.provider), ui.money(r.markup), ui.money(r.provider + r.markup))).join("")}
         ${line("Usage", "", ui.money(b.provider), ui.money(b.markup), ui.money(b.provider + b.markup), "sum")}
         ${k || off.provider + off.markup ? line(`<div class="row">${ui.icon("key")}<span>${k ? esc(k.label) : "Deal key"}</span></div>`, k && k.kind === "unlimited" ? `<div class="row">${ui.meter(k.off.provider, k.capCents, "ok", "Allowance used this month")}<span>of ${usd(k.capCents)}</span></div>` : "", ui.money(-off.provider), ui.money(-off.markup), ui.money(-off.provider - off.markup)) : ""}
         ${bl.trial ? "" : line(`${esc(s.org.plan)} plan`, seats(bl.planCents), "", "", ui.money(b.plan))}
         ${b.included ? line("Included usage", seats(bl.planIncludedCents), "", "", ui.money(-b.included)) : ""}
+        ${b.credit ? line("Trial credit", "", "", "", ui.money(-b.credit)) : ""}
         ${line("Total", "", "", "", ui.money(b.total), "sum grand")}
       </tbody></table></div>`;
   };
@@ -234,10 +235,11 @@
       ${ui.btn("Remove", "remove-key", { size: "sm" })}</div>`;
   };
 
-  const projectLive = (p) => `${ui.meter(p.spentCents, capOf(p), tone(p.spentCents / capOf(p)), `${p.name} spend against its cap`)}${ui.money(p.spentCents)}`;
+  const capIn = (s, p) => (s.billing.trial ? s.billing.capCents : capOf(p));
+  const projectLive = (s, p) => `${ui.meter(p.spentCents, capIn(s, p), tone(p.spentCents / capIn(s, p)), `${p.name} spend against ${s.billing.trial ? "the trial" : "its cap"}`)}${ui.money(p.spentCents)}`;
   const projects = (s) => `<div class="usage-bars">${s.projects.map((p) => `<span class="row tight">${p.capPaused ? ui.dot("wait", "builds paused") : ""}<button type="button" class="plain link clip" data-act="open-project" data-id="${p.id}">${esc(p.name)}</button></span>
-      <span data-tick="usage-project-${p.id}">${projectLive(p)}</span>
-      ${ui.btn(`Cap ${usd(capOf(p))}`, "open-cap", { size: "sm", label: `Change the ${p.name} cap, now ${usd(capOf(p))}`, data: { id: p.id } })}`).join("")}</div>`;
+      <span data-tick="usage-project-${p.id}">${projectLive(s, p)}</span>
+      ${s.billing.trial ? "<span></span>" : ui.btn(`Cap ${usd(capOf(p))}`, "open-cap", { size: "sm", label: `Change the ${p.name} cap, now ${usd(capOf(p))}`, data: { id: p.id } })}`).join("")}</div>`;
 
   /* Fixed fees run whether or not anyone uses the app; one a spec asks for is listed with its estimate before it starts. */
   const fixed = (s) => {
@@ -308,7 +310,7 @@
       "usage-days": days(s),
       "usage-mix": mix(s, b),
       "usage-receipt": receipt(s, b),
-      ...Object.fromEntries(s.projects.map((p) => [`usage-project-${p.id}`, projectLive(p)])),
+      ...Object.fromEntries(s.projects.map((p) => [`usage-project-${p.id}`, projectLive(s, p)])),
     };
   };
 
@@ -537,17 +539,51 @@
   });
   VC.on("usage-service", (el) => { Object.assign(VC.state.ui, { project: el.dataset.id, env: "production", shipTab: "hosting" }); VC.go("ship"); });
 
+  const REFUND_DAYS = 30;
+  const cardOf = (s, r) => (r.what === "Automatic" ? `Automatic, ${s.billing.card || "card"}` : r.what);
+  const refundable = (s, r) => (r && r.cents > 0 && !r.refunded && r.minutesAgo < REFUND_DAYS * 1440 ? Math.max(0, Math.min(r.cents, VC.wallet(s).balance)) : 0);
+  VC.on("wallet-refund", (el) => {
+    const s = VC.state;
+    const b = s.billing;
+    const r = b.ledger[Number(el.dataset.at)];
+    const cents = refundable(s, r);
+    if (!cents) return;
+    const card = (b.card || r.what).toLowerCase();
+    if (VC.ask("spend", "wallet-refund", { at: el.dataset.at, confirmed: el.dataset.confirmed }, { title: `Refund ${usd(cents)} to ${card}`, detail: `${usd(VC.wallet(s).balance)} in the wallet`, cents })) return;
+    r.refunded = cents;
+    b.ledger.unshift({ minutesAgo: 0, cents: -cents, what: `Refund to ${card}`, refund: true });
+    if (VC.wallet(s).balance < b.autoTopUp.belowCents) b.autoTopUp.on = false;
+    s.audit.unshift({ icon: "receipt", what: `Refunded ${usd(cents)} from the wallet to ${card}`, by: s.me.name, channel: "web", minutesAgo: 0 });
+    s.ui.dialog = null;
+    walletCheck(s);
+    reckon(s);
+    VC.toast(`Refunded ${usd(cents)} to ${card}`);
+  });
+
   /* A wallet row opens what it paid for: a top-up its card payment, a month its bill. */
   VC.on("usage-wallet-row", (el) => { VC.state.ui.dialogArg = el.dataset.i; VC.state.ui.dialog = "wallet-row"; });
   VC.dialog("wallet-row", {
     title: "Wallet",
     render: (s) => {
-      const r = VC.wallet(s).rows[Number(s.ui.dialogArg)];
+      const w = VC.wallet(s);
+      const r = w.rows[Number(s.ui.dialogArg)];
       if (!r) return "";
+      if (r.refund) {
+        return `<div class="stack"><div class="row between base"><span class="huge">−${usd(-r.cents)}</span><span class="small quiet">${ui.ago(r.minutesAgo)} ago</span></div>
+          <div class="row">${ui.icon("undo")}<span class="grow">${esc(r.what)}</span></div></div>`;
+      }
       if (r.cents > 0) {
-        return `<div class="stack"><div class="row between base"><span class="huge tone-ok">+${usd(r.cents)}</span><span class="small quiet">${ui.ago(r.minutesAgo)} ago</span></div>
-          <div class="row">${ui.icon("receipt")}<span class="grow">${esc(r.what === "Automatic" ? `Automatic, ${s.billing.card || "card"}` : r.what)}</span></div>
-          <div class="row small">${ui.icon("shield", 14)}<span>Stripe holds the card</span></div></div>`;
+        const back = refundable(s, r);
+        const left = w.balance - back;
+        return `<div class="stack loose"><div class="stack"><div class="row between base"><span class="huge tone-ok">+${usd(r.cents)}</span><span class="small quiet">${ui.ago(r.minutesAgo)} ago</span></div>
+          <div class="row">${ui.icon("receipt")}<span class="grow">${esc(cardOf(s, r))}</span>${r.refunded ? `<span class="row tight small quiet">${ui.icon("undo", 14)}−${usd(r.refunded)}</span>` : ""}</div>
+          <div class="row small">${ui.icon("shield", 14)}<span>Stripe holds the card</span></div></div>
+          ${back ? `<div class="stack">
+            <div class="row between"><span class="row">${ui.icon("undo")}<strong class="clip">Refund to ${esc((s.billing.card || r.what).toLowerCase())}</strong></span>${ui.money(back)}</div>
+            <div class="row between small"><span class="quiet">Wallet</span><span class="row tight nowrap">${ui.money(w.balance)}${ui.icon("arrow", 12)}${ui.money(left)}</span></div>
+            ${s.billing.autoTopUp.on && left < s.billing.autoTopUp.belowCents ? `<div class="row small">${ui.dot("off", "turns off")}<s class="quiet">Automatic</s></div>` : ""}
+            ${left <= 0 ? capSteps(s.billing.capCents, true) : ""}
+            <div class="row between"><span class="small quiet">${ui.until(REFUND_DAYS * 1440 - r.minutesAgo)} left to refund</span>${ui.confirm(`Refund ${usd(back)}`, "wallet-refund", { key: "spend", cents: back, kind: "", icon: "undo", data: { at: s.billing.ledger.indexOf(r) }, what: `Refund ${usd(back)} to ${cardOf(s, r).toLowerCase()}` })}</div></div>` : ""}</div>`;
       }
       const invoice = s.billing.invoices.find(([m]) => m === r.month);
       const plan = invoice ? invoice[1] + r.cents : s.billing.planCents * s.org.seats;

@@ -155,9 +155,10 @@
 
   const data = (s) => {
     const tile = (n, icon, label) => `<div class="well stack tight">${ui.icon(icon)}<span class="big">${n}</span><span class="small quiet">${label}</span></div>`;
+    const sum = (count) => s.projects.reduce((n, p) => n + count(VC.records(p.id)), 0);
     return `<div class="grid two">
       <section class="card stack" aria-label="Export">
-        <div class="prefs-tiles">${tile(s.projects.length, "branch", "repositories")}${tile(s.specs.length, "spec", "specs")}${tile(s.design.versions.length, "design", "prototypes")}${tile(s.billing.invoices.length, "receipt", "invoices")}</div>
+        <div class="prefs-tiles">${tile(s.projects.length, "branch", "repositories")}${tile(sum((r) => r.specs.length), "spec", "specs")}${tile(sum((r) => r.design.versions.length), "design", "prototypes")}${tile(s.billing.invoices.length, "receipt", "invoices")}</div>
         <div class="row between wrap">${s.prefs.exporting ? `<span class="row small">${ui.dot("run", "preparing")}<span class="clip">${esc(s.me.email)}</span></span>` : "<span></span>"}${ui.btn("Export everything", "export-all", { icon: "send", disabled: s.prefs.exporting })}</div>
       </section>
       <section class="card stack" aria-label="Delete my account">
@@ -292,13 +293,15 @@
       }
       return `<form class="stack" data-submit="delete-account">
         <label class="field"><span>Type ${esc(s.me.email)}</span><input class="input" id="prefs-delete" data-model="ui.deleteDraft" value="${esc(s.ui.deleteDraft)}" autocomplete="off" spellcheck="false"></label>
-        <div class="row end">${ui.btn("Cancel", "close-dialog")}${ui.btn("Delete account", "delete-account", { kind: "danger", icon: "trash" })}</div>
+        <div class="row end">${ui.btn("Cancel", "close-dialog")}${ui.confirm("Delete account", "delete-account", { key: "deletes", icon: "trash", what: "Delete your account" })}</div>
       </form>`;
     },
   });
-  VC.on("delete-account", () => {
+  VC.on("delete-account", (el) => {
     const s = VC.state;
     if (s.ui.deleteDraft.trim().toLowerCase() !== s.me.email) { VC.toast(`Type ${s.me.email} to delete the account`); return; }
+    if (VC.ask("deletes", "delete-account", { confirmed: el.dataset.confirmed }, { title: "Delete your account", detail: s.me.email })) return;
+    s.audit.unshift({ icon: "trash", what: `Deleted the account ${s.me.email}`, by: s.me.name, channel: "web", minutesAgo: 0 });
     s.team = s.team.filter((m) => m.email !== s.me.email);
     s.ui.dialog = null;
     VC.toast("Account deleted. Your passkeys, sessions and agent logins are gone");

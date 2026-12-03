@@ -196,6 +196,15 @@
       if (!waiting.length) return `<div class="well row small">${ui.dot("ok", "nothing waiting")}<span>Nothing is waiting on you</span></div>`;
       return `<div class="card flush list">${waiting.map((i) => inboxRow(i)).join("")}</div>`;
     }
+    if (c.kind === "run") {
+      const r = s.runs.find((x) => x.id === c.run);
+      if (!r) return "";
+      const e = r.state === "ok" && s.envs.find((x) => x.id === r.env && x.state === "ok");
+      const passed = r.stages.filter((x) => x[1] === "ok").length;
+      return `<div class="card stack"><div class="row">${ui.dot(r.state, r.state)}<strong class="grow clip">${{ run: "Checks running", ok: "All checks passed", fail: "A check failed" }[r.state] || "Checks stopped"}</strong><span class="num small quiet" data-tick="run-secs-${r.id}">${ui.dur(r.secs)}</span></div>
+        ${ui.meter(passed, r.stages.length, r.state === "fail" ? "fail" : "ok", `${passed} of ${r.stages.length} stages passed`)}
+        <div class="row wrap small"><a href="#runs" data-act="repo-run" data-id="${r.id}">Checks</a>${e ? `<a href="#ship" data-act="open-env" data-id="${e.id}">Preview</a>` : ""}</div></div>`;
+    }
     if (c.kind === "question") return t && t.state === "waiting" ? `<div class="row wrap">${c.options.map((o) => ui.btn(o, "answer", { size: "sm", data: { text: o } })).join("")}</div>` : "";
     if (c.kind === "handoff") {
       const to = VC.account(c.to);
@@ -501,23 +510,28 @@
       const p = VC.project();
       const c = chat(s);
       const tops = c.activity.filter((x) => !x.parent);
-      if (!tops.length) return `<div class="well row">${ui.dot("off", "idle")}<span>Nothing is running in ${esc(p.name)}</span></div>`;
+      const working = tops.filter((x) => thread(s, x.thread).state === "working");
+      const rest = tops.filter((x) => !working.includes(x));
+      const idle = `<div class="well row">${ui.dot("off", "idle")}<span>Nothing is running in ${esc(p.name)}</span></div>`;
+      if (!tops.length) return idle;
       const burn = s.containers.filter((b) => b.state === "busy" || b.state === "ready").reduce((n, b) => n + b.rate, 0);
       const cost = (k) => {
         const b = s.containers.find((x) => x.id === k.where);
         const cents = b ? (b.rate * k.secs) / 3600 : 0;
         return cents >= 0.5 ? ui.money(cents) : "";
       };
+      const card = (x) => {
+        const t = thread(s, x.thread);
+        const kids = c.activity.filter((k) => k.parent === x.id);
+        return `<div class="card stack tight">
+          <div class="row"><button type="button" class="btn ghost sm grow" style="justify-content:flex-start" data-act="open-thread" data-id="${t.id}">${ui.dot(x.state, x.state)}<strong class="clip">${esc(t.title)}</strong></button>${ui.btn("", "stop-activity", { kind: "ghost icon sm", icon: "stop", label: `Stop ${t.title}`, data: { id: x.id } })}</div>
+          <div class="row small quiet">${ui.icon("agents", 14)}<span class="grow clip">${esc(x.label)} on ${esc(x.where)}</span><span class="num nowrap" data-tick="secs-${x.id}">${ui.dur(x.secs)}</span>${t.costCents ? ui.money(t.costCents) : ""}</div>
+          ${kids.length ? `<div class="tree"><div class="kids">${kids.map((k) => `<div class="row small">${ui.dot(k.state, k.state)}${ui.icon(k.kind === "subagent" ? "swarm" : "runs", 14)}<span class="stack tight grow"><code class="clip">${esc(k.label)}</code><span class="quiet tiny">${esc([k.where, k.detail].filter(Boolean).join(", "))}</span></span><span class="num quiet nowrap" data-tick="secs-${k.id}">${k.state === "run" ? ui.dur(k.secs) : ""}</span>${cost(k)}${k.state === "run" ? ui.btn("", "stop-activity", { kind: "ghost icon sm", icon: "stop", label: `Stop ${k.label}`, data: { id: k.id } }) : ""}</div>`).join("")}</div></div>` : ""}
+        </div>`;
+      };
       return `<div class="row between"><span class="quiet">Burning</span><span class="big">${ui.money(burn)}<span class="small quiet"> / hour</span></span></div>
-        ${tops.map((x) => {
-          const t = thread(s, x.thread);
-          const kids = c.activity.filter((k) => k.parent === x.id);
-          return `<div class="card stack tight">
-            <div class="row"><button type="button" class="btn ghost sm grow" style="justify-content:flex-start" data-act="open-thread" data-id="${t.id}">${ui.dot(x.state, x.state)}<strong class="clip">${esc(t.title)}</strong></button>${ui.btn("", "stop-activity", { kind: "ghost icon sm", icon: "stop", label: `Stop ${t.title}`, data: { id: x.id } })}</div>
-            <div class="row small quiet">${ui.icon("agents", 14)}<span class="grow clip">${esc(x.label)} on ${esc(x.where)}</span><span class="num nowrap" data-tick="secs-${x.id}">${ui.dur(x.secs)}</span>${t.costCents ? ui.money(t.costCents) : ""}</div>
-            ${kids.length ? `<div class="tree"><div class="kids">${kids.map((k) => `<div class="row small">${ui.dot(k.state, k.state)}${ui.icon(k.kind === "subagent" ? "swarm" : "runs", 14)}<span class="stack tight grow"><code class="clip">${esc(k.label)}</code><span class="quiet tiny">${esc([k.where, k.detail].filter(Boolean).join(", "))}</span></span><span class="num quiet nowrap" data-tick="secs-${k.id}">${k.state === "run" ? ui.dur(k.secs) : ""}</span>${cost(k)}${k.state === "run" ? ui.btn("", "stop-activity", { kind: "ghost icon sm", icon: "stop", label: `Stop ${k.label}`, data: { id: k.id } }) : ""}</div>`).join("")}</div></div>` : ""}
-          </div>`;
-        }).join("")}
+        ${working.length ? working.map(card).join("") : idle}
+        ${rest.length ? `<span class="small quiet">${STATES[1][1]}</span>${rest.map(card).join("")}` : ""}
         ${ui.btn("All containers", null, { go: "containers", icon: "box" })}`;
     },
   });
@@ -563,24 +577,61 @@
     },
   });
 
+  const FROM = [["prompt", "Prompt", "chat"], ["github", "GitHub", "branch"], ["push", "Push", "send"]];
+  const named = (s) => `<label class="field"><span>Name</span><input class="input" id="np-name" data-model="ui.newProject.name" value="${esc(s.ui.newProject.name)}" placeholder="Optional"></label>`;
+  ui.projectFrom = (s, prompted) => {
+    const np = s.ui.newProject;
+    const gh = s.github;
+    const github = gh.installed
+      ? `<form class="stack" data-submit="create-project">
+          <div class="card flush list" role="group" aria-label="Repositories on github.com/${esc(gh.account)}">${gh.repos.map((r) => `<button type="button" data-act="set" data-path="ui.newProject.repo" data-value="${esc(r.name)}" aria-current="${np.repo === r.name}" aria-label="${esc(r.name)}">${ui.icon("branch")}<span class="stack tight grow"><strong class="mono clip">${esc(r.name)}</strong><span class="small quiet clip">${esc(r.what)}</span></span><span class="num small quiet">${ui.ago(r.updatedMin)}</span></button>`).join("")}</div>
+          ${named(s)}
+          <div class="row end"><button type="submit" class="btn primary">${ui.icon("download")}<span>Import</span></button></div></form>`
+      : `<div class="card row wrap">${ui.icon("key")}<code class="grow clip">github.com/${esc(gh.account)}</code>${ui.btn("Install the GitHub App", "np-github", { kind: "primary" })}</div>`;
+    const push = `<div class="stack">${ui.cmd("vibecloud push")}
+        <div class="row between wrap"><span class="row">${ui.dot("run", "waiting")}<span>Waiting for the push</span></span>${ui.btn("Simulate the push", "create-project", { kind: "primary", icon: "send" })}</div></div>`;
+    return `<div class="stack">${ui.seg("ui.newProject.from", FROM, { label: "Start from" })}${{ github, push }[np.from] || prompted}</div>`;
+  };
+
   VC.dialog("new-project", {
     title: "New project",
-    render: (s) => `<form class="stack" data-submit="create-project">
+    render: (s) => ui.projectFrom(s, `<form class="stack" data-submit="create-project">
         <label class="field"><span>What are you building?</span><textarea class="textarea" id="np-prompt" data-model="ui.newProject.prompt" placeholder="A booking page for my yoga studio with class passes">${esc(s.ui.newProject.prompt)}</textarea></label>
-        <label class="field"><span>Name</span><input class="input" id="np-name" data-model="ui.newProject.name" value="${esc(s.ui.newProject.name)}" placeholder="Optional"></label>
+        ${named(s)}
         <div class="row end"><button type="submit" class="btn primary">${ui.icon("arrow")}<span>Create</span></button></div>
-      </form>`,
+      </form>`),
   });
-  VC.on("new-project", () => { VC.state.ui.dialog = "new-project"; });
+  VC.on("new-project", () => { Object.assign(VC.state.ui, { rail: false, dialog: "new-project" }); });
+  VC.on("np-github", () => {
+    const gh = VC.state.github;
+    gh.installed = true;
+    VC.state.ui.newProject.repo = gh.repos[0].name;
+    VC.toast(`GitHub App installed on ${gh.account}`);
+  });
+
+  const imported = (s, rec, p, repo, from) => {
+    const r = rec.runs[0];
+    const source = from === "github" ? `github.com/${s.github.account}/${repo.name}` : (s.bridges[0] || { name: "your machine" }).name;
+    Object.assign(r, { title: from === "github" ? "Imported from GitHub" : "Pushed", trigger: "push", state: "run", secs: 0, costCents: 0,
+      plan: r.stages.map(([, , secs, note]) => ({ secs, end: "ok", note })), stages: r.stages.map(([name], i) => [name, i ? "wait" : "run", 0, ""]) });
+    rec.envs[0].state = "run";
+    Object.assign(rec.repo, { files: repo.tree, sizes: repo.sizes, commits: [{ id: "4e1b9c2", what: from === "github" ? `Imported from ${source}` : `Pushed from ${source}`, by: s.me.name, thread: null, minutesAgo: 0 }] });
+    if (from === "github") rec.repo.mirror = { on: true, target: source };
+    say(rec, "root", { from: "agent", text: `${from === "github" ? `Imported ${source}` : `Pushed from ${source}`}, ${repo.files} files.`, card: { kind: "run", run: r.id } });
+    Object.assign(p.spine, { runs: ["run", "check running"], ship: ["run", "preview after the check"] });
+  };
 
   /* A project needs a name or a prompt. A prompt becomes its first message; an agent that already built it from its terminal reports what it made. */
   VC.on("create-project", () => {
     const s = VC.state;
-    const prompt = s.ui.newProject.prompt.trim();
+    const from = s.ui.newProject.from || "prompt";
+    const repo = from === "github" ? s.github.repos.find((r) => r.name === s.ui.newProject.repo) : from === "push" ? s.github.pushed : null;
+    if (from === "github" && !repo) { VC.toast("Pick a repository first"); return; }
+    const prompt = repo ? "" : s.ui.newProject.prompt.trim();
     const typed = s.ui.newProject.name.trim();
-    if (!prompt && !typed) { VC.toast("Say what to build first"); return; }
+    if (!repo && !prompt && !typed) { VC.toast("Say what to build first"); return; }
     const agent = s.ui.newProject.start === "agent";
-    const name = typed || prompt.split(/\s+/).slice(0, 3).join(" ");
+    const name = typed || (repo ? repo.name.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : prompt.split(/\s+/).slice(0, 3).join(" "));
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
     const taken = (x) => [...s.projects, ...s.deleted].some((p) => p.id === x);
     const id = taken(slug) ? `${slug}-${s.projects.length + s.deleted.length + 1}` : slug;
@@ -588,9 +639,10 @@
       running: 0, waiting: 0, spentCents: 0, url: `${id}.vibecloud.example`, targets: ["web"],
       spine: { chat: ["off", "nothing yet"], prd: ["ok", "in step"], specs: ["ok", "2 rules proved"], design: ["off", "no prototype"], runs: ["ok", "last check passed"], ship: ["ok", "preview live"] } };
     s.projects.unshift(p);
-    s.records[id] = VC_FRESH(p, prompt, s.me.name);
+    s.records[id] = VC_FRESH(p, repo ? repo.what : prompt, s.me.name);
+    if (repo) imported(s, s.records[id], p, repo, from);
     VC.focus(id);
-    Object.assign(s.ui, { newProject: { name: "", prompt: "", start: "browser" }, project: id, thread: "root", dialog: null });
+    Object.assign(s.ui, { newProject: { name: "", prompt: "", start: "browser", from: "prompt", repo: null }, project: id, thread: "root", dialog: null });
     const c = chat(s);
     if (prompt) say(c, "root", { from: "me", text: prompt });
     if (prompt && agent) {
@@ -598,7 +650,7 @@
       say(c, "root", `PRD written, ${ui.plural(s.prd.length, "section")}. First spec, ${ui.plural(s.specs[0].stories[0].rules.length, "rule")} proved. Preview at ${s.envs[0].url}.`);
     } else if (prompt && s.ui.buildMode === "plan") say(c, "root", { from: "agent", text: `Two pieces: ${FIRST_PIECES.join(", ").toLowerCase()}.`, build: prompt });
     else if (prompt) build(s, prompt);
-    VC.toast(`${name} created`);
+    VC.toast(repo ? `${name} created. Checks running` : `${name} created`);
     VC.go("chat");
   });
 
