@@ -603,6 +603,7 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
   const opened = atomically(store, inStore(effect {
     try migrate()
     try wakesOf(cell)
+    store.setAlarm((try wakeAt({ cell, now: 0, touched: [] })) as Instant | undefined)
   }))
   if (Exit.isFailure(opened)) try orDie(Effect.failCause(opened.cause))
 

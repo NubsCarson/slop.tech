@@ -14,9 +14,10 @@ interface RemoteArgs<S, Ev extends { readonly type: string }, By, Proof, Machine
   readonly toolFor: (event: Ev) => string
 }
 
-function inputOf(event: { readonly type: string }) {
+function inputOf(cell: CellRef, key: InstanceKey, event: { readonly type: string }) {
+  const { kind: _kind, ...within } = cell
   const { type: _type, ...fields } = event
-  return fields
+  return { ...within, key, ...fields }
 }
 
 export function remoteMachine<S, Ev extends { readonly type: string }, By, Proof, MachineId, MachineShape>(args: RemoteArgs<S, Ev, By, Proof, MachineId, MachineShape>) {
@@ -42,7 +43,7 @@ export function remoteMachine<S, Ev extends { readonly type: string }, By, Proof
     effect function send(event: Ev, by?: By | ((state: S) => boolean)) {
       const who = typeof by === "function" ? undefined as By : by as By
       const before = try get()
-      const reply: Reply = transport.tool(args.toolFor(event), inputOf(event), ids.make("Idem") as unknown as IdemKey) catch (why) => ({ kind: "refused", why })
+      const reply: Reply = transport.tool(args.toolFor(event), inputOf(args.cell, args.key, event), ids.make("Idem") as unknown as IdemKey) catch (why) => ({ kind: "refused", why })
       if (reply.kind === "done") {
         const decodedBefore = reply.before === undefined ? before : try decode(reply.before)
         const proof = try orDie(args.apply(decodedBefore, event, who))

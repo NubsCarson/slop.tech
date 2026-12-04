@@ -1,0 +1,196 @@
+// spec/delivery/index.md, "Story: A message between cells is applied once"
+import { CellStore, Clock, Courier, cellName, cellsOf, serveCell } from "@vc/kit"
+import type { Acting, AreaModule, BoundTool, CellRef, CellRuntime, IdemKey, Instant, Policies, Reply, Signal, ToolError, TransportShape } from "@vc/kit"
+import { Twins } from "@vc/twins"
+import { openDatabase, scratchDir } from "./sqlite.ts"
+import type { Database } from "./sqlite.ts"
+
+export interface InFlight {
+  readonly signal: Signal
+  readonly reply: Deferred.Deferred<Reply> | undefined
+}
+
+interface Waiting {
+  readonly reply: Deferred.Deferred<Reply>
+  readonly fiber: Fiber.Fiber<unknown, unknown>
+  readonly from: string
+}
+
+interface Live {
+  readonly ref: CellRef
+  readonly db: Database
+  readonly runtime: CellRuntime
+  readonly pumps: Set<Fiber.Fiber<void>>
+}
+
+export interface CellsOptions {
+  readonly schedule?: "eager" | "manual"
+  readonly dir?: string
+  readonly policy?: Policies
+}
+
+export const defaultPolicy: Policies = {
+  lease: { quantumMs: 15 * 60_000, renewAtFraction: 0.25, mayWork: () => succeed(true) },
+  permits: { buckets: { boatStart: { capacity: 10, refillPerMs: 10 / 60_000 }, cloudflare: { capacity: 1_200, refillPerMs: 1_200 / 300_000 } } },
+}
+
+schema Now { now: number }
+
+effect function asked(url: string, body?: unknown) {
+  const request = body === undefined ? HttpClientRequest.get(url) : HttpClientRequest.bodyText(HttpClientRequest.post(url), JSON.stringify(body), "application/json")
+  const response = try HttpClient.execute(request)
+  return try Schema.decodeUnknownEffect(Now)(try response.json)
+}
+
+function fileOf(dir: string, ref: CellRef) {
+  return `${dir}/${cellName(ref).replace(/[^A-Za-z0-9]/g, "_")}.db`
+}
+
+export effect function inCells(areas: ReadonlyArray<AreaModule<string>>, options: CellsOptions = {}) {
+  const { endpoints } = try Twins
+  const manual = options.schedule === "manual"
+  const dir = options.dir ?? scratchDir()
+  const policy = options.policy ?? defaultPolicy
+  const defs = try orDie(Effect.try(() => cellsOf(areas)))
+  const tools = new Map<string, BoundTool>(areas.flatMap((area) => area.tools.map((tool) => [tool.instance.fullName, tool] as const)))
+  const live = new Map<string, Live>()
+  const net: InFlight[] = []
+  const waiting = new Map<string, Waiting>()
+  const arrivals = new Map<string, Deferred.Deferred<void>>()
+
+  const now = asked(`${endpoints.clock}/now`) |> Effect.map(%, (answer) => answer.now as Instant) |> Effect.provide(%, FetchHttpClient.layer) |> Effect.orDie(%)
+  const clock = { now }
+
+  const courier = {
+    deliver: (signal: Signal) => effect {
+      if (!manual) {
+        const target = try cell(signal.to)
+        return try target.runtime.command({ kind: "signal", signal })
+      }
+      const reply = try Deferred.make<Reply>()
+      const fiber = try Effect.withFiber((current) => succeed(current))
+      waiting.set(signal.id, { reply, fiber, from: cellName(signal.from) })
+      net.push({ signal, reply })
+      const arrived = arrivals.get(signal.id)
+      if (arrived !== undefined) try Deferred.succeed(arrived, undefined)
+      return try Deferred.await(reply)
+    },
+  }
+
+  effect function open(ref: CellRef): Live!! {
+    const db = openDatabase(fileOf(dir, ref))
+    const runtime = try (serveCell(defs[ref.kind], ref as never, policy)
+      |> Effect.provideService(%, CellStore, db)
+      |> Effect.provideService(%, Courier, courier)
+      |> Effect.provideService(%, Clock, clock))
+    const opened: Live = { ref, db, runtime, pumps: new Set() }
+    live.set(cellName(ref), opened)
+    return opened
+  }
+
+  effect function cell(ref: CellRef): Live!! {
+    return live.get(cellName(ref)) ?? (try open(ref))
+  }
+
+  effect function dueIn(served: Live) {
+    const at = try now
+    return served.db.rows<{ readonly id: string; readonly kind: string }>("select id, kind from outbox where due <= ?", at)
+  }
+
+  effect function pumpOnce(served: Live) {
+    const expected = (try dueIn(served)).filter((row) => row.kind === "signal" && !waiting.has(row.id)).map((row) => row.id)
+    const arrived = expected.map((id) => {
+      const signal = Deferred.makeUnsafe<void>()
+      arrivals.set(id, signal)
+      return signal
+    })
+    const fiber = fork.detached served.runtime.pump
+    served.pumps.add(fiber)
+    if (arrived.length === 0) try Fiber.join(fiber)
+    else try.race [Fiber.join(fiber), Effect.forEach(arrived, (signal) => Deferred.await(signal), { discard: true })]
+    for (const id of expected) arrivals.delete(id)
+  }
+
+  effect function settle() {
+    if (manual) {
+      for (const served of [...live.values()]) try pumpOnce(served)
+      return
+    }
+    for (let round = 0; round < 50; round++) {
+      const busy: Live[] = []
+      for (const served of live.values()) if ((try dueIn(served)).length > 0) busy.push(served)
+      if (busy.length === 0) return
+      for (const served of busy) try served.runtime.pump
+    }
+  }
+
+  effect function deliver(index: number) {
+    const [entry] = net.splice(index, 1)
+    if (entry === undefined) return try die(new Error(`nothing is in flight at ${index}`))
+    const target = try cell(entry.signal.to)
+    const reply = try target.runtime.command({ kind: "signal", signal: entry.signal })
+    const held = waiting.get(entry.signal.id)
+    if (held !== undefined && held.reply === entry.reply) {
+      waiting.delete(entry.signal.id)
+      try Deferred.succeed(held.reply, reply)
+      try Fiber.await(held.fiber)
+    }
+    try settle()
+  }
+
+  effect function repeat(index: number) {
+    const entry = net[index]
+    if (entry === undefined) return try die(new Error(`nothing is in flight at ${index}`))
+    net.push({ signal: entry.signal, reply: undefined })
+  }
+
+  effect function crash(ref: CellRef) {
+    const name = cellName(ref)
+    const served = live.get(name)
+    if (served === undefined) return
+    for (const fiber of served.pumps) try Fiber.interrupt(fiber)
+    for (const [id, held] of waiting) if (held.from === name) waiting.delete(id)
+    served.db.close()
+    live.delete(name)
+    try open(ref)
+  }
+
+  effect function advance(ms: number) {
+    const controls = endpoints.clock.replace(/\/clock$/, "/__twin")
+    const moved = try (asked(`${controls}/clock`, { advance: ms }) |> Effect.provide(%, FetchHttpClient.layer) |> Effect.orDie(%))
+    for (const served of [...live.values()]) {
+      const alarm = served.db.alarm()
+      if (alarm !== undefined && alarm <= moved.now) try served.runtime.command({ kind: "alarm", now: moved.now as Instant })
+    }
+    try settle()
+  }
+
+  function transport(acting: Acting): TransportShape {
+    return {
+      tool: (fullName: string, input: unknown, idem: IdemKey) => effect {
+        const bound = tools.get(fullName)
+        if (bound === undefined) throw { kind: "NotAnInput", issues: `no tool ${fullName}` } satisfies ToolError
+        const decoded = Schema.decodeUnknownEffect(bound.input as Schema.Codec<unknown, unknown>)(input) catch effect (error) => {
+          throw { kind: "NotAnInput", issues: String(error) } satisfies ToolError
+        }
+        const target = try cell(bound.handler.at(decoded).cell)
+        const reply = try target.runtime.command({ kind: "tool", tool: fullName, acting, input, idem })
+        try settle()
+        if (reply.kind === "refused") throw reply.why
+        return reply
+      },
+      watch: (ref, area, key) => Stream.unwrap(cell(ref) |> Effect.map(%, (served) => served.runtime.watch(area, key, acting))),
+    }
+  }
+
+  return {
+    at: (ref: CellRef) => cell(ref) |> Effect.map(%, (served) => served.runtime),
+    inFlight: (): ReadonlyArray<Signal> => net.map((entry) => entry.signal),
+    deliver,
+    repeat,
+    crash,
+    advance,
+    settle,
+    transport,
+  }
+}

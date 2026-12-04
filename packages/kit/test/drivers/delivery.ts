@@ -113,10 +113,10 @@ async function deliver(run: Run, j: number) {
   if (run.crashed || receiver === undefined || j < 0 || j >= run.net.length) return "refused" as const
   const [signal] = run.net.splice(j, 1)
   const before = appliedOf(receiver.db)
-  const reply = await Effect.runPromise(receiver.runtime.command({ kind: "signal", signal: signal! }))
+  const reply = await Effect.runPromise(receiver.runtime.command({ kind: "signal", signal: signal }))
   if (reply.kind !== "ack") throw new Error(`the receiver answered ${reply.kind}`)
   if (appliedOf(receiver.db) === before) run.repeats += 1
-  run.acks.push(idOf(signal!))
+  run.acks.push(idOf(signal))
   return "accepted" as const
 }
 
@@ -124,15 +124,15 @@ async function takeAck(run: Run, j: number) {
   const sender = run.sender
   if (run.crashed || sender === undefined || j < 0 || j >= run.acks.length) return "refused" as const
   const [id] = run.acks.splice(j, 1)
-  const waiting = run.waiting.get(id!)
+  const waiting = run.waiting.get(id)
   if (waiting !== undefined) {
-    run.waiting.delete(id!)
+    run.waiting.delete(id)
     await Effect.runPromise(Deferred.succeed(waiting.reply, { kind: "ack" }))
     await Effect.runPromise(Fiber.join(waiting.fiber))
     run.fibers.delete(waiting.fiber)
     return "accepted" as const
   }
-  if (!outboxOf(sender.db).includes(id!)) return "accepted" as const
+  if (!outboxOf(sender.db).includes(id)) return "accepted" as const
   run.world.time.now += day
   run.acking = id
   await Effect.runPromise(sender.runtime.pump)
@@ -177,7 +177,7 @@ export const driver: Driver = {
       case "takeAck": return takeAck(run, event.j)
       case "repeat": {
         if (event.j < 0 || event.j >= run.net.length) return "refused"
-        run.net.push(run.net[event.j]!)
+        run.net.push(run.net[event.j])
         return "accepted"
       }
       case "crash": {
