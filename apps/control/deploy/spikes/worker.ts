@@ -7,6 +7,7 @@ import { systemClock, twinClock } from "../../src/clock.vibe";
 import { may, seated, type Permission, type Role } from "../../gen/identity.ts";
 import { confirmPushed, gitRouteOf, isPush, proxyGit, RepoMissing, repoToken, type Pushed, type RepoHost, type RepoRef } from "./git.ts";
 import { previewScriptOf, uploadPreview } from "./preview.ts";
+import { deferred, RestDeferred, type PermitWindow } from "./rest.ts";
 import { tenant } from "./tenant.ts";
 import type { SpikeEnv } from "./stack.ts";
 
@@ -22,6 +23,25 @@ export class PushLedger extends DurableObject {
   list() {
     this.ctx.storage.sql.exec(pushedTable);
     return this.ctx.storage.sql.exec<Pushed>("SELECT id, org, project, thread, sha, via FROM pushed ORDER BY rowid").toArray();
+  }
+}
+
+const permitsTable = "CREATE TABLE IF NOT EXISTS permits (window_ms INTEGER, start INTEGER, used INTEGER, PRIMARY KEY (window_ms, start))";
+
+export class CloudflarePermits extends DurableObject {
+  take(windows: ReadonlyArray<PermitWindow>) {
+    const sql = this.ctx.storage.sql;
+    sql.exec(permitsTable);
+    const now = Date.now();
+    const current = windows.map(({ limit, windowMs }) => ({ limit, windowMs, start: now - (now % windowMs) }));
+    const usedIn = ({ windowMs, start }: (typeof current)[number]) => sql.exec<{ used: number }>("SELECT used FROM permits WHERE window_ms = ? AND start = ?", windowMs, start).toArray()[0]?.used ?? 0;
+    const full = current.filter((window) => usedIn(window) >= window.limit);
+    if (full.length > 0) return { until: Math.max(...full.map(({ start, windowMs }) => start + windowMs)) };
+    for (const { windowMs, start } of current) {
+      sql.exec("DELETE FROM permits WHERE window_ms = ? AND start < ?", windowMs, start);
+      sql.exec("INSERT INTO permits (window_ms, start, used) VALUES (?, ?, 1) ON CONFLICT (window_ms, start) DO UPDATE SET used = used + 1", windowMs, start);
+    }
+    return { until: undefined };
   }
 }
 
@@ -61,7 +81,12 @@ const authFor = (env: SpikeEnv, origin: string) =>
     throw error;
   }));
 
-const repoHost = (env: SpikeEnv): RepoHost => ({ apiUrl: env.ARTIFACTS_URL, accountId: env.CF_ACCOUNT_ID, namespace: env.ARTIFACTS_NAMESPACE, token: env.ARTIFACTS_TOKEN });
+const cloudflarePermit = (env: SpikeEnv) => async () => {
+  const { until } = await env.PERMITS.get(env.PERMITS.idFromName("cloudflare")).take(JSON.parse(env.CF_REST_WINDOWS) as ReadonlyArray<PermitWindow>);
+  if (until !== undefined) throw new RestDeferred(until);
+};
+
+const repoHost = (env: SpikeEnv): RepoHost => ({ apiUrl: env.ARTIFACTS_URL, accountId: env.CF_ACCOUNT_ID, namespace: env.ARTIFACTS_NAMESPACE, token: env.ARTIFACTS_TOKEN, permit: cloudflarePermit(env) });
 const ledger = (env: SpikeEnv) => env.PUSHES.get(env.PUSHES.idFromName("project"));
 
 const digest = async (text: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))].join(",");
@@ -113,6 +138,7 @@ const forMember = async (env: SpikeEnv, subject: string, repo: RepoRef, needs: N
   if (needs !== "Clone" && !roles.some((role) => may(role, needs))) return notPermitted(repo, needs);
   return handler().catch((error: unknown) => {
     if (error instanceof RepoMissing) return noSuchProject(repo);
+    if (error instanceof RestDeferred) return deferred(error);
     throw error;
   });
 };
@@ -190,10 +216,13 @@ export default {
         const script = previewScriptOf(org, project, thread);
         if (!script) return Response.json({ error: "the org, project and thread names together are too long for a preview" }, { status: 400 });
         return forMember(env, subject, body, "Preview", async () => {
-          const target = { apiUrl: env.CF_API_URL, accountId: env.CF_ACCOUNT_ID, token: env.CF_DEPLOYER_TOKEN, namespace: env.PREVIEWS_NAMESPACE };
+          const target = { apiUrl: env.CF_API_URL, accountId: env.CF_ACCOUNT_ID, token: env.CF_DEPLOYER_TOKEN, namespace: env.PREVIEWS_NAMESPACE, permit: cloudflarePermit(env) };
           const uploaded = await uploadPreview(target, script, tenant, [`org:${org}`, `project:${project}`, `thread:${thread}`]).then(
             (result) => ({ ok: true, result }),
-            (error: unknown) => ({ ok: false, error: String(error) }),
+            (error: unknown) => {
+              if (error instanceof RestDeferred) throw error;
+              return { ok: false, error: String(error) };
+            },
           );
           return Response.json(uploaded, { status: uploaded.ok ? 200 : 502 });
         });

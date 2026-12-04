@@ -1,8 +1,11 @@
+import { type Permit, restFetch } from "./rest.ts";
+
 export type RepoHost = {
   readonly apiUrl: string;
   readonly accountId: string;
   readonly namespace: string;
   readonly token: string;
+  readonly permit: Permit;
 };
 
 export type RepoRef = { readonly org: string; readonly project: string };
@@ -86,22 +89,59 @@ export class RepoMissing extends Error {
 const reposUrl = (host: RepoHost, repo: RepoRef) => `${host.apiUrl}/client/v4/accounts/${encodeURIComponent(host.accountId)}/artifacts/namespaces/${encodeURIComponent(host.namespace)}/repos/${encodeURIComponent(repoName(repo))}`;
 
 async function artifacts<T>(host: RepoHost, repo: RepoRef, path: string, init: RequestInit = {}) {
-  const response = await fetch(`${reposUrl(host, repo)}${path}`, { ...init, headers: { authorization: `Bearer ${host.token}`, "content-type": "application/json" } });
+  const response = await restFetch(host.permit, `${reposUrl(host, repo)}${path}`, { ...init, headers: { authorization: `Bearer ${host.token}`, "content-type": "application/json" } });
   if (response.status === 404) throw new RepoMissing(repo);
   const envelope = (await response.json()) as { readonly success: boolean; readonly result: T };
   if (!envelope.success) throw new Error(`artifacts refused ${init.method ?? "GET"} ${path || "/"} for ${repoName(repo)}: ${response.status}`);
   return envelope.result;
 }
 
-async function upstreamOf(host: RepoHost, repo: RepoRef, scope: "read" | "write", ttl: number) {
-  const [{ remote }, token] = await Promise.all([
-    artifacts<{ readonly remote: string }>(host, repo, ""),
-    artifacts<{ readonly plaintext: string; readonly expiresAt: string }>(host, repo, "/tokens", { method: "POST", body: JSON.stringify({ scope, ttl }) }),
-  ]);
+type Scope = "read" | "write";
+type RepoToken = { readonly plaintext: string; readonly expiresAt: string };
+
+const edgeTokenTtl = 300;
+const edgeTokenMargin = 60_000;
+const remotes = new Map<string, string>();
+const edgeTokens = new Map<string, RepoToken>();
+
+const forget = (host: RepoHost, repo: RepoRef) => {
+  remotes.delete(reposUrl(host, repo));
+  for (const scope of ["read", "write"] as const) edgeTokens.delete(`${reposUrl(host, repo)} ${scope}`);
+};
+
+async function remoteOf(host: RepoHost, repo: RepoRef) {
+  const known = remotes.get(reposUrl(host, repo));
+  if (known !== undefined) return known;
+  const { remote } = await artifacts<{ readonly remote: string }>(host, repo, "");
+  remotes.set(reposUrl(host, repo), remote);
+  return remote;
+}
+
+async function minted(host: RepoHost, repo: RepoRef, scope: Scope, ttl: number) {
+  try {
+    return await artifacts<RepoToken>(host, repo, "/tokens", { method: "POST", body: JSON.stringify({ scope, ttl }) });
+  } catch (error) {
+    if (error instanceof RepoMissing) forget(host, repo);
+    throw error;
+  }
+}
+
+async function edgeUpstreamOf(host: RepoHost, repo: RepoRef, scope: Scope) {
+  const remote = await remoteOf(host, repo);
+  const key = `${reposUrl(host, repo)} ${scope}`;
+  const held = edgeTokens.get(key);
+  if (held !== undefined && Date.parse(held.expiresAt) - Date.now() > edgeTokenMargin) return { remote, token: held };
+  const token = await minted(host, repo, scope, edgeTokenTtl);
+  edgeTokens.set(key, token);
   return { remote, token };
 }
 
 const basic = (token: string) => `Basic ${btoa(`x:${token}`)}`;
+
+const refusedUpstream = (host: RepoHost, repo: RepoRef, response: Response) => {
+  if (response.status === 401 || response.status === 403 || response.status === 404) forget(host, repo);
+  return response;
+};
 
 type Metered = "complete" | "cut" | "tooLarge";
 
@@ -212,14 +252,14 @@ export async function proxyGit({ request, host, repo, route, limit, deliver, wai
     await head.reader.cancel().catch(() => undefined);
     return badPush(refused);
   }
-  const { remote, token } = await upstreamOf(host, repo, pushing ? "write" : "read", 60);
+  const { remote, token } = await edgeUpstreamOf(host, repo, pushing ? "write" : "read");
   const headers = new Headers({ authorization: basic(token.plaintext) });
   for (const name of ["content-type", "accept", "git-protocol", "content-encoding", "user-agent"]) {
     const value = request.headers.get(name);
     if (value !== null) headers.set(name, value);
   }
   const target = `${remote}${upstreamPathOf(route)}`;
-  if (!head) return fetch(target, { method: request.method, headers, body: route.advertise ? undefined : request.body });
+  if (!head) return refusedUpstream(host, repo, await fetch(target, { method: request.method, headers, body: route.advertise ? undefined : request.body }));
   const metered = meter(head, limit);
   const sent = fetch(target, { method: "POST", headers, body: metered.stream, signal: metered.signal }).catch((error: unknown) => {
     if (metered.signal.aborted) return "tooLarge" as const;
@@ -228,7 +268,7 @@ export async function proxyGit({ request, host, repo, route, limit, deliver, wai
   const overflowed = metered.verdict.then((verdict) => (verdict === "tooLarge" ? ("tooLarge" as const) : new Promise<never>(() => undefined)));
   const exchange = Promise.race([sent, overflowed]).then(async (upstream) => {
     if (upstream === "tooLarge") return { response: tooLarge(limit), delivered: Promise.resolve() };
-    if (!upstream.ok || !upstream.body) return { response: upstream, delivered: Promise.resolve() };
+    if (!upstream.ok || !upstream.body) return { response: refusedUpstream(host, repo, upstream), delivered: Promise.resolve() };
     if ((await metered.verdict) === "tooLarge") {
       await upstream.body.cancel().catch(() => undefined);
       return { response: tooLarge(limit), delivered: Promise.resolve() };
@@ -248,13 +288,14 @@ async function deliverReported(report: ReadableStream<Uint8Array>, commands: Rea
 }
 
 export async function repoToken(host: RepoHost, repo: RepoRef) {
-  const { remote, token } = await upstreamOf(host, repo, "write", 600);
+  const remote = await remoteOf(host, repo);
+  const token = await minted(host, repo, "write", 600);
   return { remote, token: token.plaintext, expiresAt: token.expiresAt };
 }
 
 export async function confirmPushed(host: RepoHost, repo: RepoRef, ref: string, sha: string): Promise<Pushed | undefined> {
-  const { remote, token } = await upstreamOf(host, repo, "read", 60);
-  const response = await fetch(`${remote}/info/refs?service=git-upload-pack`, { headers: { authorization: basic(token.plaintext) } });
+  const { remote, token } = await edgeUpstreamOf(host, repo, "read");
+  const response = refusedUpstream(host, repo, await fetch(`${remote}/info/refs?service=git-upload-pack`, { headers: { authorization: basic(token.plaintext) } }));
   const advertisement = new Uint8Array(await response.arrayBuffer());
   const service = pktLines(advertisement);
   const serviceBytes = service.lines.reduce((sum, line) => sum + line.byteLength + 4, 0) + 4;

@@ -1,8 +1,11 @@
+import { type Permit, restFetch } from "./rest.ts";
+
 export type PreviewTarget = {
   readonly apiUrl: string;
   readonly accountId: string;
   readonly token: string;
   readonly namespace: string;
+  readonly permit: Permit;
 };
 
 export type TenantBundle = {
@@ -58,13 +61,13 @@ export async function uploadPreview(target: PreviewTarget, script: string, bundl
   if (!scriptName.test(script)) throw new CloudflareRefused("script-name", 400, [{ code: 0, message: `${JSON.stringify(script)} is not a Worker script name` }]);
   const scriptUrl = `${target.apiUrl}/client/v4/accounts/${encodeURIComponent(target.accountId)}/workers/dispatch/namespaces/${encodeURIComponent(target.namespace)}/scripts/${script}`;
   const deployer = { authorization: `Bearer ${target.token}` };
-  const existing = await fetch(scriptUrl, { headers: deployer });
+  const existing = await restFetch(target.permit, scriptUrl, { headers: deployer });
   const current = existing.status === 404 ? undefined : (await call<{ readonly script: { readonly migration_tag?: string } }>("script-get", existing)).script.migration_tag;
   const migrations = migrationsAfter(bundle, current);
   const files = await Promise.all(Object.entries(bundle.assets).map(async ([file, body]) => ({ file, body, hash: await hashOf(file, body), size: new TextEncoder().encode(body).byteLength })));
   const session = await call<{ readonly jwt: string; readonly buckets?: ReadonlyArray<ReadonlyArray<string>> }>(
     "assets-upload-session",
-    await fetch(`${scriptUrl}/assets-upload-session`, {
+    await restFetch(target.permit, `${scriptUrl}/assets-upload-session`, {
       method: "POST",
       headers: { ...deployer, "content-type": "application/json" },
       body: JSON.stringify({ manifest: Object.fromEntries(files.map(({ file, hash, size }) => [file, { hash, size }])) }),
@@ -80,7 +83,7 @@ export async function uploadPreview(target: PreviewTarget, script: string, bundl
     }
     const uploaded = await call<{ readonly jwt?: string }>(
       "assets-upload",
-      await fetch(`${target.apiUrl}/client/v4/accounts/${encodeURIComponent(target.accountId)}/workers/assets/upload?base64=true`, { method: "POST", headers: { authorization: `Bearer ${session.jwt}` }, body: form }),
+      await restFetch(target.permit, `${target.apiUrl}/client/v4/accounts/${encodeURIComponent(target.accountId)}/workers/assets/upload?base64=true`, { method: "POST", headers: { authorization: `Bearer ${session.jwt}` }, body: form }),
     );
     completion = uploaded.jwt ?? completion;
   }
@@ -98,5 +101,5 @@ export async function uploadPreview(target: PreviewTarget, script: string, bundl
   const form = new FormData();
   form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
   form.append(bundle.mainModule, new File([bundle.code], bundle.mainModule, { type: "application/javascript+module" }));
-  return call<{ readonly id: string; readonly etag: string; readonly has_assets: boolean }>("script-upload", await fetch(scriptUrl, { method: "PUT", headers: deployer, body: form }));
+  return call<{ readonly id: string; readonly etag: string; readonly has_assets: boolean }>("script-upload", await restFetch(target.permit, scriptUrl, { method: "PUT", headers: deployer, body: form }));
 }

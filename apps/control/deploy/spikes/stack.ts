@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import ts from "typescript";
 import { emitModule } from "vibelang/emit";
+import type { PermitWindow } from "./rest.ts";
 import type * as Spike from "./worker.ts";
 
 export type SpikeTargets = {
@@ -20,7 +21,10 @@ export type SpikeTargets = {
   readonly previewsNamespace: string;
   readonly pushBodyLimit: number;
   readonly clockUrl: string;
+  readonly cloudflareWindows: readonly [PermitWindow, ...ReadonlyArray<PermitWindow>];
 };
+
+export const cloudflareWindows: SpikeTargets["cloudflareWindows"] = [{ limit: 1_200, windowMs: 5 * 60_000 }];
 
 export type SpikeSecrets = { readonly authSecret: Redacted.Redacted<string>; readonly operatorToken: Redacted.Redacted<string> };
 
@@ -42,6 +46,7 @@ export const liveTargets = (env: Readonly<Record<string, string | undefined>>, s
     previewsNamespace: `previews-${stage}`,
     pushBodyLimit: 1024 * 1024,
     clockUrl: "",
+    cloudflareWindows,
   };
 };
 
@@ -70,6 +75,7 @@ const spikeWorker = (db: D1.Database, targets: SpikeTargets, secrets: SpikeSecre
     env: {
       DB: db,
       PUSHES: Workers.DurableObject<Spike.PushLedger>("PushLedger", { className: "PushLedger" }),
+      PERMITS: Workers.DurableObject<Spike.CloudflarePermits>("CloudflarePermits", { className: "CloudflarePermits" }),
       AUTH_SECRET: secrets.authSecret,
       SPIKE_OPERATOR_TOKEN: secrets.operatorToken,
       ARTIFACTS_URL: targets.artifactsUrl,
@@ -81,6 +87,7 @@ const spikeWorker = (db: D1.Database, targets: SpikeTargets, secrets: SpikeSecre
       PREVIEWS_NAMESPACE: targets.previewsNamespace,
       PUSH_BODY_LIMIT: String(targets.pushBodyLimit),
       CLOCK_URL: targets.clockUrl,
+      CF_REST_WINDOWS: JSON.stringify(targets.cloudflareWindows),
     },
   });
 

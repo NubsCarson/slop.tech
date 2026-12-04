@@ -201,9 +201,28 @@ link that signs anyone in.
   no command check, no meter on a chunked body and no `repo.pushed`. The
   journey sends a Developer's push to each of those, and four look-alike
   `info/refs` requests, and gets 404 with nothing upstream.
-- **Upstream.** Upstream it uses a 60-second Artifacts token minted for that
+- **Upstream.** Upstream it uses an Artifacts token minted for that
   repository and scope (read for fetches, write for `git-receive-pack`), and
-  the `remote` the repository record names, not a URL built by hand.
+  the `remote` the repository record names, not a URL built by hand. The
+  edge keeps both in isolate memory: the remote until Artifacts answers 401,
+  403 or 404 for the repository, and the token, minted for 5 minutes, until
+  it has a minute left. The token never leaves the edge, which checks the
+  member before every use. Before this, each git request cost two REST calls
+  (read the repository, mint a token) and left a token behind, so 600 clones
+  by any seated member spent the account's whole Cloudflare allowance. The
+  journey has three members clone in a row with no REST call. The direct
+  path's token, which the pusher holds, is minted fresh each time.
+- **Cloudflare calls.** Cloudflare allows an account 1,200 REST calls per 5
+  minutes and blocks every call for 5 minutes past that, so every call the
+  spike makes (Artifacts repositories and tokens, the WfP upload) first takes
+  a permit from a SQLite DO that counts them in fixed windows aligned to the
+  clock, as the PlatformCell's `cloudflare` bucket does. While the window is
+  full, or Cloudflare answers 429, the request gets 503 with `Retry-After`
+  and nothing reaches Cloudflare. The journey runs with 150 calls per window,
+  spends them on repository tokens, and checks that a token, a preview and a
+  pushed report that needs a fresh token all get 503 with no call upstream,
+  while a pushed report the edge's held token covers still answers.
+  W2-PROJECTS takes these permits from the PlatformCell itself.
 - **Push detection.**
   - The edge reads the receive-pack commands from the first pkt-lines of the
     request before anything goes upstream. A push whose commands name the

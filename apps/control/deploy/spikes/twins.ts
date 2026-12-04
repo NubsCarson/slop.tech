@@ -49,6 +49,7 @@ export function artifactsTwin() {
   const repos = new Map<string, Repo>();
   const tokens = new Map<string, Token>();
   const calls: Array<{ readonly method: string; readonly path: string; readonly bytes: number; readonly status: number }> = [];
+  const restCalls: Array<{ readonly method: string; readonly path: string }> = [];
   let held: PromiseWithResolvers<void> | undefined;
   let answering: PromiseWithResolvers<void> | undefined;
   let baseUrl = "";
@@ -165,6 +166,7 @@ export function artifactsTwin() {
     const url = new URL(request.url ?? "/", "http://twin");
     if (url.pathname.startsWith("/git/")) return git(request, response, url);
     if (url.pathname === "/__twin/calls") return send(response, { status: 200, body: calls });
+    restCalls.push({ method: request.method ?? "GET", path: url.pathname });
     rest(request, url).then((envelope) => send(response, envelope), (error: unknown) => send(response, refused(500, 1011, String(error))));
   });
 
@@ -174,6 +176,7 @@ export function artifactsTwin() {
       return baseUrl;
     },
     calls: () => [...calls],
+    restCalls: () => [...restCalls],
     answeredNextReceivePack: () => {
       answering = Promise.withResolvers<void>();
       return answering.promise;
