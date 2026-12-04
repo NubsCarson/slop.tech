@@ -1,86 +1,158 @@
-// spec/system/index.md, "Story: Work runs only while the organization may pay for it"
+// spec/identity/index.md, "Story: Work as a team"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"
 import { assert, it } from "@effect/vitest"
+import { cellName } from "@vc/kit"
+import type { CellRef } from "@vc/kit"
+import { inCells } from "@vc/harness"
 import { Twins, startTwins } from "@vc/twins"
 import { twinClock } from "../src/clock.vibe"
 import { serveLocal } from "../src/local.vibe"
-import { memoryStore, sendTo } from "./platform.ts"
-import { org, outsider, owner, project, stubAreas, stubCredentials } from "./stub.vibe"
+import { policies } from "../src/policies.vibe"
+import { sendTo } from "./http.ts"
+import { capped, cappedContainer, container, everyCell, org, outsider, owner, project, stubAreas, stubCredentials } from "./stub.vibe"
 
 type Handler = (request: Request) => Promise<Response>
 
-interface Answered { readonly status: number; readonly body: unknown; readonly challenge: string | null; readonly session: string | null }
+interface Asked { readonly method?: string; readonly as?: string; readonly body?: unknown; readonly headers?: Record<string, string> }
 
 const base = "http://control.test"
 
-effect function ask(handler: Handler, path: string, init: { readonly method?: string; readonly as?: string; readonly body?: unknown; readonly headers?: Record<string, string> } = {}) {
+effect function ask(handler: Handler, path: string, init: Asked = {}) {
   const headers: Record<string, string> = { "content-type": "application/json", ...init.headers }
-  if (init.as !== undefined) headers.authorization = `Bearer person:${init.as}`
+  if (init.as !== undefined) headers.authorization = `Bearer ${init.as}`
   const received = try promise(() => sendTo(handler, `${base}${path}`, {
     method: init.method ?? (init.body === undefined ? "GET" : "POST"),
     headers,
     ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
   }))
   const body = Effect.try(() => JSON.parse(received.text) as unknown) catch () => received.text
-  return { status: received.status, body, challenge: received.challenge, session: received.session } satisfies Answered
+  return { status: received.status, body, headers: received.headers }
+}
+
+effect function served() {
+  const { endpoints } = try Twins
+  const cells = try inCells(stubAreas, { policy: policies })
+  const clock = twinClock(endpoints.clock)
+  const handler = serveLocal(stubAreas, { at: cells.at, settle: cells.settle(), clock, credentials: stubCredentials })
+  return { handler, now: try clock.now }
 }
 
 const rpc = (id: number, method: string, params: unknown = {}) => ({ jsonrpc: "2.0", id, method, params })
 
 const note = (text: string) => ({ org, project, text })
 
-it.live(`An agent works through the API and MCP only as a member (spec/system/index.md, "Story: Work runs only while the organization may pay for it")`, () => effect {
+const watchOf = (cell: CellRef) => `/api/v1/watch?cell=${encodeURIComponent(cellName(cell))}&area=notes&key=notes`
+
+const kindOf = (answered: { readonly body: unknown }) => (answered.body as { readonly why?: { readonly kind: string } }).why?.kind
+
+const namesOf = (answered: { readonly body: unknown }) =>
+  ((answered.body as { readonly result?: { readonly tools?: ReadonlyArray<{ readonly name: string }> } }).result?.tools ?? []).map((t) => t.name)
+
+const resultOf = (answered: { readonly body: unknown }) => (answered.body as { readonly result: { readonly structuredContent: unknown; readonly isError: boolean } }).result
+
+it.live(`Work as a team: each credential reaches only its own tenant and the tools offered to it, through the API, MCP and watches (spec/identity/index.md, "Story: Work as a team")`, () => effect {
   provide startTwins(["clock"]) {
-    const { endpoints } = try Twins
-    const handler = try serveLocal(stubAreas, { store: memoryStore, clock: twinClock(endpoints.clock), credentials: stubCredentials })
+    const { handler, now } = try served()
+    const session = `session:${owner}`
+    const claude = `agent:claude-code:mcp:${owner}`
+    const cli = `agent:vibecloud-cli:mcp:${owner}`
 
     const manifest = try ask(handler, "/api/v1/tools")
-    const listed = (manifest.body as { readonly tools: ReadonlyArray<{ readonly name: string; readonly needs: string; readonly inputSchema: { readonly type?: string } }> }).tools
-    const add = listed.find((t) => t.name === "notes.add")
-
-    const anonymous = try ask(handler, "/api/v1/tools/notes.add", { body: note("hello") })
-    const added = try ask(handler, "/api/v1/tools/notes.add", { as: owner, body: note("hello"), headers: { "idempotency-key": "k1" } })
-    const repeated = try ask(handler, "/api/v1/tools/notes.add", { as: owner, body: note("hello"), headers: { "idempotency-key": "k1" } })
-    const stranger = try ask(handler, "/api/v1/tools/notes.add", { as: outsider, body: note("intrude") })
-    const malformed = try ask(handler, "/api/v1/tools/notes.add", { as: owner, body: { org } })
-    const rejected = try ask(handler, "/api/v1/tools/notes.add", { as: owner, body: note("") })
-    const stepUp = try ask(handler, "/api/v1/tools/notes.publish", { as: owner, body: note("ship") })
-    const hidden = try ask(handler, "/api/v1/tools/identity.roleOf", { as: owner, body: { person: owner } })
+    const anonymous = try ask(handler, "/api/v1/tools/notes_add", { body: note("hello") })
+    const added = try ask(handler, "/api/v1/tools/notes_add", { as: session, body: note("hello"), headers: { "idempotency-key": "k1" } })
+    const repeated = try ask(handler, "/api/v1/tools/notes_add", { as: session, body: note("hello"), headers: { "idempotency-key": "k1" } })
+    const stranger = try ask(handler, "/api/v1/tools/notes_add", { as: `session:${outsider}`, body: note("intrude") })
+    const malformed = try ask(handler, "/api/v1/tools/notes_add", { as: session, body: { org } })
+    const rejected = try ask(handler, "/api/v1/tools/notes_add", { as: session, body: note("") })
+    const internal = try ask(handler, "/api/v1/tools/notes_sweep", { as: session, body: { org, project } })
+    const unproved = try ask(handler, "/api/v1/tools/notes_publish", { as: session, body: note("ship") })
+    const stale = try ask(handler, "/api/v1/tools/notes_publish", { as: `passkey:${now - 6 * 60_000}:${owner}`, body: note("ship") })
+    const published = try ask(handler, "/api/v1/tools/notes_publish", { as: `passkey:${now - 60_000}:${owner}`, body: note("ship") })
+    const paidInBrowser = try ask(handler, "/api/v1/tools/billing_checkout", { as: session, body: { org } })
+    const paidByAgent = try ask(handler, "/api/v1/tools/billing_checkout", { as: claude, body: { org } })
+    const paidByCli = try ask(handler, "/api/v1/tools/billing_checkout", { as: cli, body: { org } })
+    const fromCli = try ask(handler, "/api/v1/tools/notes_add", { as: cli, body: note("from the cli") })
 
     const unsigned = try ask(handler, "/mcp", { body: rpc(1, "initialize") })
     const resource = try ask(handler, "/.well-known/oauth-protected-resource")
-    const initialized = try ask(handler, "/mcp", { as: owner, body: rpc(1, "initialize", { protocolVersion: "2025-06-18" }) })
-    const tools = try ask(handler, "/mcp", { as: owner, body: rpc(2, "tools/list") })
-    const called = try ask(handler, "/mcp", { as: owner, body: rpc(3, "tools/call", { name: "notes.add", arguments: note("from mcp") }), headers: { "mcp-session-id": "s1" } })
-    const absent = try ask(handler, "/mcp", { as: owner, body: rpc(4, "tools/call", { name: "identity.roleOf", arguments: { person: owner } }) })
+    const initialized = try ask(handler, "/mcp", { as: claude, body: rpc(1, "initialize", { protocolVersion: "2025-06-18" }) })
+    const negotiated = try ask(handler, "/mcp", { as: claude, body: rpc(1, "initialize", { protocolVersion: "1999-01-01" }) })
+    const mcpSession = { "mcp-session-id": initialized.headers["mcp-session-id"] ?? "" }
+    const sessionless = try ask(handler, "/mcp", { as: claude, body: rpc(2, "tools/list") })
+    const forged = try ask(handler, "/mcp", { as: claude, body: rpc(2, "tools/list"), headers: { "mcp-session-id": "mcpsession_01JDW000000000000000000001.0000" } })
+    const borrowed = try ask(handler, "/mcp", { as: `agent:codex:mcp:${owner}`, body: rpc(2, "tools/list"), headers: mcpSession })
+    const tools = try ask(handler, "/mcp", { as: claude, body: rpc(2, "tools/list"), headers: mcpSession })
+    const called = try ask(handler, "/mcp", { as: claude, body: rpc(3, "tools/call", { name: "notes_add", arguments: note("from mcp") }), headers: mcpSession })
+    const paidOverMcp = try ask(handler, "/mcp", { as: claude, body: rpc(4, "tools/call", { name: "billing_checkout", arguments: { org } }), headers: mcpSession })
+    const unscopedSession = try ask(handler, "/mcp", { as: `agent:claude-code:openid:${owner}`, body: rpc(1, "initialize") })
+    const unscoped = try ask(handler, "/mcp", { as: `agent:claude-code:openid:${owner}`, body: rpc(2, "tools/list"), headers: { "mcp-session-id": unscopedSession.headers["mcp-session-id"] ?? "" } })
+    const streamed = try ask(handler, "/mcp", { as: claude })
+
+    const reviewed = try ask(handler, "/api/v1/tools/notes_add", { as: "review:link-1", body: note("looks good") })
+    const reviewerWatch = try ask(handler, watchOf({ kind: "org", org }), { as: "review:link-1" })
+    const ownRun = try ask(handler, "/api/v1/tools/notes_jot", { as: `run:${org}:${project}:${container}`, body: { cell: cellName({ kind: "project", org, project }), text: "from the box" } })
+    const otherRun = try ask(handler, "/api/v1/tools/notes_jot", { as: `run:${org}:${capped}:${cappedContainer}`, body: { cell: cellName({ kind: "project", org, project }), text: "from another project" } })
+
+    const jotted: Array<readonly [string, number]> = []
+    for (const cell of everyCell) {
+      const jotter = cell.kind === "platform" ? `staff:${owner}` : session
+      jotted.push([cell.kind, (try ask(handler, "/api/v1/tools/notes_jot", { as: jotter, body: { cell: cellName(cell), text: "here" } })).status])
+    }
+    const staffInOrg = try ask(handler, "/api/v1/tools/notes_jot", { as: `staff:${owner}`, body: { cell: cellName({ kind: "org", org }), text: "support" } })
+    const watches: Array<number> = []
+    for (const [who, cell] of [
+      [session, { kind: "person", person: owner }],
+      [`session:${outsider}`, { kind: "person", person: owner }],
+      [`session:${outsider}`, { kind: "cache", scope: org }],
+      [session, { kind: "cache", scope: org }],
+      [session, { kind: "platform" }],
+    ] as const) watches.push((try ask(handler, watchOf(cell), { as: who })).status)
 
     try Effect.try(() => {
-      assert.deepStrictEqual(add, { ...add!, name: "notes.add", needs: "Build", inputSchema: { ...add!.inputSchema, type: "object" } })
       assert.deepStrictEqual(
-        [anonymous.status, anonymous.challenge?.includes("/.well-known/oauth-protected-resource")],
-        [401, true],
+        (manifest.body as { readonly tools: ReadonlyArray<{ readonly name: string }> }).tools.map((t) => t.name),
+        ["billing_checkout", "notes_add", "notes_jot", "notes_publish", "containers_start"],
       )
-      assert.deepStrictEqual([added.status, added.body], [200, { kind: "done", value: { notes: ["hello"] }, seq: 1 }])
+      assert.deepStrictEqual([anonymous.status, anonymous.headers["www-authenticate"]?.includes("/.well-known/oauth-protected-resource")], [401, true])
+      assert.deepStrictEqual([added.status, added.body], [200, { kind: "done", value: { notes: ["hello"] }, before: { notes: [] }, after: { notes: ["hello"] }, seq: 1 }])
       assert.deepStrictEqual(repeated, added)
       assert.deepStrictEqual([stranger.status, stranger.body], [403, { kind: "refused", why: { kind: "NotPermitted", needs: "Build" } }])
-      assert.deepStrictEqual([malformed.status, (malformed.body as { readonly why: { readonly kind: string } }).why.kind], [400, "NotAnInput"])
+      assert.deepStrictEqual([malformed.status, kindOf(malformed)], [400, "NotAnInput"])
       assert.deepStrictEqual([rejected.status, rejected.body], [409, { kind: "refused", why: { kind: "Rejected", event: "add" } }])
-      assert.deepStrictEqual([stepUp.status, (stepUp.body as { readonly why: { readonly kind: string } }).why.kind], [403, "NeedsBrowser"])
-      assert.strictEqual(hidden.status, 404)
+      assert.deepStrictEqual([internal.status, unproved.status, kindOf(unproved), stale.status, kindOf(stale), published.status], [404, 403, "NeedsBrowser", 403, "NeedsBrowser", 200])
+      assert.deepStrictEqual([paidInBrowser.status, paidByAgent.status, paidByCli.status, fromCli.status], [200, 404, 404, 200])
       assert.strictEqual(unsigned.status, 401)
       assert.deepStrictEqual(resource.body, { resource: `${base}/mcp`, authorization_servers: [`${base}/auth`], bearer_methods_supported: ["header"] })
       assert.deepStrictEqual(
-        [(initialized.body as { readonly result: { readonly protocolVersion: string } }).result.protocolVersion, initialized.session?.startsWith("mcpsession_")],
-        ["2025-06-18", true],
+        [initialized, negotiated].map((answered) => (answered.body as { readonly result: { readonly protocolVersion: string } }).result.protocolVersion),
+        ["2025-06-18", "2025-06-18"],
       )
-      assert.deepStrictEqual(
-        (tools.body as { readonly result: { readonly tools: ReadonlyArray<{ readonly name: string }> } }).result.tools.map((t) => t.name),
-        ["notes.add", "notes.publish"],
-      )
-      assert.deepStrictEqual(
-        (called.body as { readonly result: { readonly structuredContent: unknown; readonly isError: boolean } }).result,
-        { ...(called.body as { readonly result: object }).result, structuredContent: { kind: "done", value: { notes: ["hello", "from mcp"] }, seq: 2 }, isError: false },
-      )
-      assert.deepStrictEqual((absent.body as { readonly result: { readonly isError: boolean } }).result.isError, true)
+      assert.match(mcpSession["mcp-session-id"], /^mcpsession_[0-9A-Z]{26}\.[0-9a-f]{24}$/)
+      assert.deepStrictEqual([sessionless.status, forged.status, borrowed.status], [400, 404, 404])
+      assert.deepStrictEqual(namesOf(tools), ["notes_add", "containers_start"])
+      assert.deepStrictEqual(resultOf(called), { ...resultOf(called), isError: false, structuredContent: { ...(resultOf(called).structuredContent as object), value: { notes: ["hello", "ship", "from the cli", "from mcp"] } } })
+      assert.deepStrictEqual(resultOf(paidOverMcp).isError, true)
+      assert.deepStrictEqual(namesOf(unscoped), [])
+      assert.deepStrictEqual([streamed.status, streamed.headers["allow"]], [405, "POST"])
+      assert.deepStrictEqual([reviewed.status, reviewerWatch.status, ownRun.status, otherRun.status], [403, 403, 200, 403])
+      assert.deepStrictEqual(jotted, everyCell.map((cell) => [cell.kind, 200]))
+      assert.deepStrictEqual([staffInOrg.status, watches], [403, [200, 403, 403, 200, 403]])
+    })
+  }
+})
+
+it.live(`Work runs only while the organization may pay for it: a project at its own cap gets no lease while another project works (spec/system/index.md, "Story: Work runs only while the organization may pay for it")`, () => effect {
+  provide startTwins(["clock"]) {
+    const { handler } = try served()
+    const start = (inProject: string, box: string) =>
+      ask(handler, "/api/v1/tools/containers_start", { as: `session:${owner}`, body: { org, project: inProject, container: box } })
+    const asked = try start(project, container)
+    const working = try start(project, container)
+    const capAsked = try start(capped, cappedContainer)
+    const capRefused = try start(capped, cappedContainer)
+    try Effect.try(() => {
+      assert.deepStrictEqual([asked.status, kindOf(asked)], [409, "NoLease"])
+      assert.deepStrictEqual([working.status, (working.body as { readonly value: unknown }).value], [200, { running: true }])
+      assert.deepStrictEqual([capAsked.status, kindOf(capAsked), capRefused.status, kindOf(capRefused)], [409, "NoLease", 409, "NoLease"])
     })
   }
 })

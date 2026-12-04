@@ -2,15 +2,12 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 import type { HashedAssetDirectory } from "vibestack/alchemy";
 import { areas } from "../src/areas.vibe";
-import { cellClasses } from "../src/cells.vibe";
 import { controlWorker } from "../src/durable.vibe";
 import { nobody } from "../src/edge.auth.vibe";
 import { prebuild } from "./build.ts";
 
-export const cellClassNames = Object.values(cellClasses);
-
-export const control = (assets?: HashedAssetDirectory, options: { readonly standIn: boolean } = { standIn: false }) =>
-  Effect.flatMap(Effect.promise(() => prebuild("worker.ts", options)), (main) =>
+export const control = (assets?: HashedAssetDirectory) =>
+  Effect.flatMap(Effect.promise(() => prebuild("worker.ts")), (main) =>
     Cloudflare.Worker(
       "Control",
       {

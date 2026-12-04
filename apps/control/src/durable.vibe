@@ -1,18 +1,19 @@
-// spec/system/index.md, "Story: Work runs only while the organization may pay for it"
+// spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/identity/index.md, "Story: Work as a team"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import type { RawWebSocket } from "@alchemy.run/cloudflare"
 import type { AreaModule, CellDef, CellKind, CellRef, CellRuntime, Command, CourierShape, Frame, InstanceKey, Acting, Reply } from "@vc/kit"
 import { CellStore, Clock, Courier, cellName, cellsOf, parseCellName, serveCell } from "@vc/kit"
-import { Cells, sure } from "./cells.vibe"
+import { Cells, firstFrame, sure } from "./cells.vibe"
 import { systemClock } from "./clock.vibe"
 import type { Watching } from "./durable.platform.ts"
 import { messages, remember, say, sqlDriver, watchRequest, watching } from "./durable.platform.ts"
-import { Credentials } from "./edge.auth.vibe"
+import { Credentials, viewerFromJson, viewerJson } from "./edge.auth.vibe"
 import { policies } from "./policies.vibe"
 import { edge } from "./worker.vibe"
 
 export interface CellShape {
   readonly command: (name: string, command: Command) => Reply!!
+  readonly read: (name: string, area: string, key: InstanceKey, viewer: Acting) => (Frame | undefined)!!
 }
 
 export class OrgCell extends Cloudflare.DurableObject<OrgCell, CellShape>()("OrgCell") {}
@@ -32,7 +33,9 @@ effect function forward(runtime: CellRuntime, socket: RawWebSocket, watch: Watch
 
 effect function readWatch(header: string | undefined) {
   if (header === undefined) return undefined
-  return Effect.try(() => JSON.parse(header) as Watching) catch () => undefined
+  const raw = Effect.try(() => JSON.parse(header) as { readonly area: string; readonly key: InstanceKey; readonly viewer: Parameters<typeof viewerFromJson>[0] }) catch () => undefined
+  if (raw === undefined) return undefined
+  return { area: raw.area, key: raw.key, viewer: viewerFromJson(raw.viewer) } satisfies Watching
 }
 
 export function lower(def: CellDef<CellKind>) {
@@ -63,6 +66,10 @@ export function lower(def: CellDef<CellKind>) {
         command: (name: string, command: Command) => effect {
           const runtime = try runtimeFor(name)
           return try runtime.command(command)
+        },
+        read: (name: string, area: string, key: InstanceKey, viewer: Acting) => effect {
+          const runtime = try runtimeFor(name)
+          return try firstFrame(runtime.watch(area, key, viewer))
         },
         fetch: effect {
           const request = try HttpServerRequest.HttpServerRequest
@@ -101,7 +108,7 @@ export function lower(def: CellDef<CellKind>) {
 
 function cellLayers(areas: ReadonlyArray<AreaModule<string>>) {
   return Layer.unwrap(effect {
-    const defs = try sure(() => cellsOf(areas))
+    const defs = try Effect.orDie(Effect.try(() => cellsOf(areas)))
     return Layer.mergeAll(
       OrgCell.make(lower(defs.org)),
       ProjectCell.make(lower(defs.project)),
@@ -129,9 +136,14 @@ export function controlWorker(areas: ReadonlyArray<AreaModule<string>>, credenti
         const { name, stub } = try stubOf(ref)
         return try stub.command(name, command)
       },
+      read: (ref: CellRef, area: string, key: InstanceKey, viewer: Acting) => effect {
+        const { name, stub } = try stubOf(ref)
+        return try stub.read(name, area, key, viewer)
+      },
       watch: (ref: CellRef, area: string, key: InstanceKey, viewer: Acting) => Stream.unwrap(effect {
         const { name, stub } = try stubOf(ref)
-        const response = stub.fetch(watchRequest(name, { area, key, viewer })) catch () => undefined
+        const header = try sure(() => JSON.stringify({ area, key, viewer: viewerJson(viewer) }))
+        const response = stub.fetch(watchRequest(name, header)) catch () => undefined
         if (response === undefined) return Stream.fail({ kind: "Forbidden" as const })
         return Stream.fromReadableStream({ evaluate: () => messages(response), onError: () => ({ kind: "Forbidden" as const }) }).pipe(
           Stream.filter((text) => text.startsWith("{")),
@@ -140,6 +152,6 @@ export function controlWorker(areas: ReadonlyArray<AreaModule<string>>, credenti
       }),
     }
     const app = edge(areas)
-    return { fetch: Effect.provideService(Effect.provideService(app, Cells, cells), Credentials, credentials) }
+    return { fetch: Effect.provideService(Effect.provideService(Effect.provideService(app, Cells, cells), Credentials, credentials), Clock, systemClock) }
   }, cellLayers(areas))
 }

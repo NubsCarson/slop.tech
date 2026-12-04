@@ -1,12 +1,12 @@
-// spec/system/index.md, "Story: Work runs only while the organization may pay for it"
-import type { AreaModule, BoundTool, CellRef, Evidence, IdemKey, InstanceKey, Reply, Surface, ToolError } from "@vc/kit"
+// spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else"
+import type { AreaModule, BoundTool, Clock, Evidence, IdemKey, InstanceKey, Reply, Surface, ToolError } from "@vc/kit"
 import { ids, parseCellName } from "@vc/kit"
-import { Cells, cellClasses, sure } from "./cells.vibe"
-import { Credentials, acting, permits } from "./edge.auth.vibe"
-import { absoluteUrl, digest, webHeaders } from "./edge.web.ts"
+import { Cells, sure } from "./cells.vibe"
+import { Credentials, acting, freshPasskey, offers, permits } from "./edge.auth.vibe"
+import { absoluteUrl, digest, sessionTag, webHeaders } from "./edge.web.ts"
 
 type Request = HttpServerRequest.HttpServerRequest
-type Answer = HttpServerResponse.HttpServerResponse!!(Cells | Credentials)
+type Answer = HttpServerResponse.HttpServerResponse!!(Cells | Credentials | Clock)
 
 interface Edge {
   readonly tools: ReadonlyArray<BoundTool>
@@ -27,9 +27,8 @@ interface Rpc {
   readonly params?: { readonly name?: string; readonly arguments?: unknown; readonly protocolVersion?: string }
 }
 
-const apiSurfaces: ReadonlyArray<Surface> = ["Web", "Cli"]
-const agentSurfaces: ReadonlyArray<Surface> = ["Agent"]
-const mcpVersion = "2025-06-18"
+const listedSurfaces: ReadonlyArray<Surface> = ["Web", "Cli", "Agent"]
+const mcpVersions = ["2025-06-18", "2025-03-26"]
 
 const statusOf = (why: ToolError): number => match (why) {
   when { kind: "NotAnInput" }: 400;
@@ -52,17 +51,19 @@ const unauthorized = (url: URL) =>
 
 const subjectOf = (evidence: Evidence): string => match (evidence) {
   when { kind: "session", let person }: person;
-  when { kind: "oauth", let person }: person;
+  when { kind: "oauth", let person, let client }: `${person}/${client}`;
   when { kind: "access", let person }: person;
   when { kind: "review", let link }: link;
   when { kind: "runToken", let lease }: lease;
   when { kind: "delivered", let service }: service;
 }
 
-const orgOf = (cell: CellRef) => "org" in cell ? cell.org : undefined
+const listed = (tools: ReadonlyArray<BoundTool>) =>
+  tools.filter((tool) => tool.instance.surfaces.some((surface) => listedSurfaces.includes(surface)))
 
-const offered = (tools: ReadonlyArray<BoundTool>, surfaces: ReadonlyArray<Surface>) =>
-  tools.filter((tool) => tool.instance.surfaces.some((surface) => surfaces.includes(surface)))
+const offeredTo = (tools: ReadonlyArray<BoundTool>, evidence: Evidence) => tools.filter((tool) => offers(evidence, tool))
+
+const onAgentSurface = (tools: ReadonlyArray<BoundTool>) => tools.filter((tool) => tool.instance.surfaces.includes("Agent"))
 
 effect function inputSchema(tool: BoundTool) {
   const document = try sure(() => Schema.toJsonSchemaDocument(tool.input))
@@ -90,11 +91,10 @@ effect function call(tools: ReadonlyArray<BoundTool>, name: string, raw: unknown
   const input = try Effect.option(Schema.decodeUnknownEffect(tool.input as Schema.Codec<unknown>)(raw))
   if (Option.isNone(input)) return { status: 400, reply: refused({ kind: "NotAnInput", issues: `not an input of ${name}` }) }
   const at = try sure(() => tool.handler.at(input.value))
-  const who = try Effect.option(acting(evidence, orgOf(at.cell)))
+  const who = try Effect.option(acting(evidence, at.cell))
   const needs = tool.instance.needs
   if (Option.isNone(who) || !permits(who.value, needs)) return { status: 403, reply: refused({ kind: "NotPermitted", needs }) }
-  const principal = who.value.principal
-  if (tool.instance.stepUp === "Passkey" && !(principal.kind === "person" && principal.passkeyAt !== undefined)) {
+  if (tool.instance.stepUp === "Passkey" && !(try freshPasskey(who.value))) {
     return { status: 403, reply: refused({ kind: "NeedsBrowser", url: `/approve?tool=${encodeURIComponent(name)}` }) }
   }
   const reply = try (try Cells).command(at.cell, { kind: "tool", tool: name, acting: who.value, input: raw, idem })
@@ -110,11 +110,11 @@ effect function body(edge: Edge) {
 }
 
 effect function health() {
-  return json({ ok: true, cells: Object.values(cellClasses).sort() })
+  return json({ ok: true })
 }
 
 effect function listTools(edge: Edge) {
-  return json({ tools: try manifest(edge.tools) })
+  return json({ tools: try manifest(listed(edge.tools)) })
 }
 
 effect function runTool(edge: Edge, matched: ReadonlyArray<string>) {
@@ -122,46 +122,56 @@ effect function runTool(edge: Edge, matched: ReadonlyArray<string>) {
   if (evidence === undefined) return unauthorized(edge.url)
   const header = edge.request.headers["idempotency-key"] ?? try sure(() => ids.make("IdemKey"))
   const name = Effect.try(() => decodeURIComponent(matched[1] ?? "")) catch () => ""
-  const called = try call(offered(edge.tools, apiSurfaces), name, try body(edge), evidence, `api/${subjectOf(evidence)}/${header}` as IdemKey)
+  const called = try call(offeredTo(edge.tools, evidence), name, try body(edge), evidence, `api/${subjectOf(evidence)}/${header}` as IdemKey)
   return json(called.reply, called.status)
 }
 
 const isRpc = (value: unknown): value is Rpc =>
   typeof value === "object" && value !== null && "method" in value && typeof value.method === "string"
 
+const rpcError = (id: Rpc["id"], code: number, message: string, status = 200) =>
+  json({ jsonrpc: "2.0", id: id ?? null, error: { code, message } }, status)
+
 effect function mcp(edge: Edge) {
   const evidence = try signedIn(edge)
   if (evidence === undefined) return unauthorized(edge.url)
   const rpc = try body(edge)
-  if (!isRpc(rpc)) return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "not a JSON-RPC request" } }, 400)
-  const answer = (result: unknown) => json({ jsonrpc: "2.0", id: rpc.id ?? null, result })
-  const tools = offered(edge.tools, agentSurfaces)
+  if (!isRpc(rpc)) return rpcError(null, -32700, "not a JSON-RPC request", 400)
+  const subject = subjectOf(evidence)
   if (rpc.method === "initialize") {
     const session = try sure(() => ids.make("McpSession"))
+    const asked = rpc.params?.protocolVersion
     return json({
       jsonrpc: "2.0",
       id: rpc.id ?? null,
       result: {
-        protocolVersion: rpc.params?.protocolVersion ?? mcpVersion,
+        protocolVersion: asked !== undefined && mcpVersions.includes(asked) ? asked : mcpVersions[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "vibecloud", version: "0.0.0" },
       },
-    }, 200, { "mcp-session-id": session })
+    }, 200, { "mcp-session-id": `${session}.${try promise(() => sessionTag(subject, session))}` })
+  }
+  const session = edge.request.headers["mcp-session-id"]
+  if (session === undefined) return rpcError(rpc.id, -32600, "no mcp-session-id: initialize first", 400)
+  const [id = "", tag = ""] = session.split(".")
+  if (ids.parse("McpSession", id) === undefined || tag !== (try promise(() => sessionTag(subject, id)))) {
+    return rpcError(rpc.id, -32001, "no such session", 404)
   }
   if (rpc.method.startsWith("notifications/")) return HttpServerResponse.empty({ status: 202 })
+  const answer = (result: unknown) => json({ jsonrpc: "2.0", id: rpc.id ?? null, result })
+  const tools = onAgentSurface(offeredTo(edge.tools, evidence))
   if (rpc.method === "ping") return answer({})
   if (rpc.method === "tools/list") {
-    const listed = try manifest(tools)
-    return answer({ tools: listed.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) })
+    const entries = try manifest(tools)
+    return answer({ tools: entries.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) })
   }
   if (rpc.method === "tools/call") {
-    const session = edge.request.headers["mcp-session-id"]
-    const idem = session === undefined ? try sure(() => ids.make("IdemKey")) : `mcp/${subjectOf(evidence)}/${session}/${String(rpc.id)}` as IdemKey
+    const idem = `mcp/${subject}/${id}/${String(rpc.id)}` as IdemKey
     const called = try call(tools, rpc.params?.name ?? "", rpc.params?.arguments ?? {}, evidence, idem)
     const text = try sure(() => JSON.stringify(called.reply))
     return answer({ content: [{ type: "text", text }], structuredContent: called.reply, isError: called.reply.kind === "refused" })
   }
-  return json({ jsonrpc: "2.0", id: rpc.id ?? null, error: { code: -32601, message: `no method ${rpc.method}` } })
+  return rpcError(rpc.id, -32601, `no method ${rpc.method}`)
 }
 
 effect function protectedResource(edge: Edge) {
@@ -177,7 +187,7 @@ effect function watch(edge: Edge) {
   const area = query.get("area")
   const key = query.get("key")
   if (cell === undefined || area === null || key === null) return json({ error: "watch needs cell, area and key" }, 400)
-  const who = try Effect.option(acting(evidence, orgOf(cell)))
+  const who = try Effect.option(acting(evidence, cell))
   if (Option.isNone(who)) return json({ error: "forbidden" }, 403)
   const frames = (try Cells).watch(cell, area, key as InstanceKey, who.value)
   const events = frames.pipe(
@@ -224,10 +234,14 @@ export function edge(areas: ReadonlyArray<AreaModule<string>>) {
     const request = try HttpServerRequest.HttpServerRequest
     const url = absoluteUrl(request.originalUrl) ?? Option.getOrUndefined(HttpServerRequest.toURL(request))
     if (url === undefined) return json({ error: "not a URL" }, 400)
+    const allowed: Array<string> = []
     for (const route of routes) {
       const matched = route.path.exec(url.pathname)
-      if (matched !== null && route.method === request.method) return try route.answer({ tools, hooks, request, url }, matched)
+      if (matched === null) continue
+      if (route.method === request.method) return try route.answer({ tools, hooks, request, url }, matched)
+      allowed.push(route.method)
     }
+    if (allowed.length > 0) return json({ error: "method not allowed" }, 405, { allow: allowed.join(", ") })
     return json({ error: "not found" }, 404)
   }
 }

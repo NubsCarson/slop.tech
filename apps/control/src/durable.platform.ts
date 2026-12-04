@@ -39,10 +39,10 @@ export function say(socket: WebSocket, text: string): void {
 }
 
 /** @throws {never} */
-export function watchRequest(name: string, watch: Watching): HttpServerRequest.HttpServerRequest {
+export function watchRequest(name: string, watch: string): HttpServerRequest.HttpServerRequest {
   const url = new URL("https://cell/watch")
   url.searchParams.set("cell", name)
-  return HttpServerRequest.fromWeb(new Request(url, { headers: { upgrade: "websocket", "x-watch": JSON.stringify(watch) } }))
+  return HttpServerRequest.fromWeb(new Request(url, { headers: { upgrade: "websocket", "x-watch": watch } }))
 }
 
 /** @throws {never} */

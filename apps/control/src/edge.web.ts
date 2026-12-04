@@ -16,3 +16,9 @@ export function digest(vendor: string, body: Uint8Array): string {
   for (const byte of [...new TextEncoder().encode(`${vendor}\n`), ...body]) hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n)
   return `${vendor}:${body.length}:${hash.toString(16)}`
 }
+
+/** @throws {never} */
+export async function sessionTag(subject: string, session: string): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${subject}\n${session}`));
+  return [...new Uint8Array(hash).slice(0, 12)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}

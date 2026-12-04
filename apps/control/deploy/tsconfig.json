@@ -13,7 +13,9 @@
     "allowArbitraryExtensions": true,
     "rootDirs": [
       "..",
-      "../.vibe/declarations"
+      "../.vibe/declarations",
+      "../../../packages/kit",
+      "../../../packages/kit/.vibe/declarations"
     ]
   },
   "include": [

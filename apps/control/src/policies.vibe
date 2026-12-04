@@ -4,7 +4,7 @@ import { parseState as walletOf } from "../gen/billing.effect.vibe"
 import { parseState as orgOf } from "../gen/identity.effect.vibe"
 import { mayWork, minute, quantum } from "../gen/system.effect.vibe"
 
-export const orgKey = "org" as InstanceKey
+export const wholeOrg = "" as InstanceKey
 
 const secondMs = 1000
 
@@ -12,9 +12,9 @@ export const policies: Policies = {
   lease: {
     quantumMs: quantum * minute * secondMs,
     renewAtFraction: 0.5,
-    mayWork: (read) => effect {
-      const wallet = walletOf(try read("billing", orgKey))
-      const org = orgOf(try read("identity", orgKey))
+    mayWork: (read, project) => effect {
+      const wallet = walletOf(try read("billing", project as unknown as InstanceKey))
+      const org = orgOf(try read("identity", wholeOrg))
       return wallet !== undefined && org !== undefined && mayWork(wallet, org)
     },
   },
