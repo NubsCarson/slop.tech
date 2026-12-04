@@ -1,0 +1,184 @@
+import { DurableObject } from "cloudflare:workers";
+import { requireMcpAuth } from "@better-auth/mcp";
+import { getMigrations } from "better-auth/db/migration";
+import { runPromise } from "effect/Effect";
+import { isSlug, makeAuth, mcpResource, type Auth } from "../../src/auth.vibe";
+import { confirmPushed, proxyGit, RepoMissing, repoToken, type Pushed, type RepoHost, type RepoRef } from "./git.ts";
+import { previewScriptOf, uploadPreview, type TenantBundle } from "./preview.ts";
+import type { SpikeEnv } from "./stack.ts";
+
+const pushedTable = "CREATE TABLE IF NOT EXISTS pushed (id TEXT PRIMARY KEY, org TEXT, project TEXT, thread TEXT, sha TEXT, via TEXT)";
+
+export class PushLedger extends DurableObject {
+  record(pushed: Pushed) {
+    this.ctx.storage.sql.exec(pushedTable);
+    const inserted = this.ctx.storage.sql.exec("INSERT OR IGNORE INTO pushed (id, org, project, thread, sha, via) VALUES (?, ?, ?, ?, ?, ?)", pushed.id, pushed.org, pushed.project, pushed.thread, pushed.sha, pushed.via).rowsWritten;
+    return { delivered: inserted > 0 };
+  }
+
+  list() {
+    this.ctx.storage.sql.exec(pushedTable);
+    return this.ctx.storage.sql.exec<Pushed>("SELECT id, org, project, thread, sha, via FROM pushed ORDER BY rowid").toArray();
+  }
+}
+
+const tenant: TenantBundle = {
+  mainModule: "worker.js",
+  code: [
+    'import { DurableObject } from "cloudflare:workers";',
+    "export class TenantState extends DurableObject { async hit() { const n = ((await this.ctx.storage.get(\"n\")) ?? 0) + 1; await this.ctx.storage.put(\"n\", n); return n; } }",
+    "export default { async fetch(request, env) { if (new URL(request.url).pathname === \"/api/hits\") return Response.json({ hits: await env.STATE.get(env.STATE.idFromName(\"app\")).hit() }); return env.ASSETS.fetch(request); } };",
+  ].join("\n"),
+  durableObjects: [{ binding: "STATE", className: "TenantState" }],
+  migrations: [{ tag: "v1", new_sqlite_classes: ["TenantState"] }],
+  assets: { "/index.html": "<!doctype html><title>preview</title><script src=\"/app.js\"></script>", "/app.js": "fetch('/api/hits')", "/vendor.js": `globalThis.vendor = "${"v".repeat(200_000)}";` },
+};
+
+let ready: Promise<Auth> | undefined;
+
+const authFor = (env: SpikeEnv, origin: string) =>
+  (ready ??= runPromise(
+    makeAuth({
+      database: env.DB,
+      origin,
+      secret: env.AUTH_SECRET,
+      sendMagicLink: async ({ email, url }) => {
+        await env.DB.prepare("INSERT INTO spike_mail (email, url) VALUES (?, ?)").bind(email, url).run();
+      },
+    }),
+  ).then(async (auth) => {
+    await env.DB.exec("CREATE TABLE IF NOT EXISTS spike_mail (email TEXT, url TEXT)");
+    await (await getMigrations(auth.options)).runMigrations();
+    return auth;
+  }).catch((error: unknown) => {
+    ready = undefined;
+    throw error;
+  }));
+
+const repoHost = (env: SpikeEnv): RepoHost => ({ apiUrl: env.ARTIFACTS_URL, accountId: env.CF_ACCOUNT_ID, namespace: env.ARTIFACTS_NAMESPACE, token: env.ARTIFACTS_TOKEN });
+const ledger = (env: SpikeEnv) => env.PUSHES.get(env.PUSHES.idFromName("project"));
+
+const digest = async (text: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))].join(",");
+const sameSecret = async (given: string, expected: string) => (await digest(given)) === (await digest(expected));
+const isOperator = (env: SpikeEnv, request: Request) => sameSecret(request.headers.get("authorization") ?? "", `Bearer ${env.SPIKE_OPERATOR_TOKEN}`);
+
+const decodeBase64 = (text: string) => {
+  try {
+    return atob(text);
+  } catch {
+    return undefined;
+  }
+};
+
+const credentialOf = (request: Request) => {
+  const header = request.headers.get("authorization") ?? "";
+  if (header.startsWith("Bearer ")) return header.slice(7) || undefined;
+  if (!header.startsWith("Basic ")) return undefined;
+  const decoded = decodeBase64(header.slice(6));
+  return decoded?.split(":").slice(1).join(":") || undefined;
+};
+
+const signIn = () => new Response("sign in with a VibeCloud token\n", { status: 401, headers: { "www-authenticate": 'Basic realm="VibeCloud"' } });
+
+const asAgent = (auth: Auth, origin: string, request: Request, handler: (subject: string) => Promise<Response>) => {
+  const token = credentialOf(request);
+  if (!token) return Promise.resolve(signIn());
+  const bearer = new Request(request.url, { method: "GET", headers: { authorization: `Bearer ${token}` } });
+  return requireMcpAuth(auth, (_verified, claims) => (typeof claims.sub === "string" && claims.sub !== "" ? handler(claims.sub) : Promise.resolve(signIn())), { resource: mcpResource(origin) })(bearer);
+};
+
+const roleIn = async (env: SpikeEnv, subject: string, org: string) =>
+  (await env.DB.prepare("SELECT m.role AS role FROM member m JOIN organization o ON o.id = m.organizationId WHERE o.slug = ? AND m.userId = ?").bind(org, subject).first<{ role: string }>())?.role;
+
+const noSuchProject = (repo: RepoRef) => Response.json({ error: `there is no project ${repo.org}/${repo.project} you can use` }, { status: 404 });
+
+const forMember = async (env: SpikeEnv, subject: string, repo: RepoRef, handler: () => Promise<Response>) => {
+  if ((await roleIn(env, subject, repo.org)) === undefined) return noSuchProject(repo);
+  return handler().catch((error: unknown) => {
+    if (error instanceof RepoMissing) return noSuchProject(repo);
+    throw error;
+  });
+};
+
+const gitRoute = /^\/git\/([^/]+)\/([^/]+)\.git(\/.*)$/;
+
+const repoRequestOf = async (request: Request) => {
+  const body: unknown = await request.clone().json().catch(() => undefined);
+  if (typeof body !== "object" || body === null) return undefined;
+  const { org, project, ref, sha, thread } = body as Record<string, unknown>;
+  if (typeof org !== "string" || typeof project !== "string" || !isSlug(org) || !isSlug(project)) return undefined;
+  return { org, project, ref: typeof ref === "string" ? ref : "", sha: typeof sha === "string" ? sha : "", thread: typeof thread === "string" && isSlug(thread) ? thread : undefined };
+};
+
+const rpcRefusal = (code: number, message: string) => Response.json({ jsonrpc: "2.0", id: null, error: { code, message } }, { status: 400 });
+
+const answerMcp = async (request: Request, subject: unknown, scope: unknown) => {
+  const message: unknown = await request.json().catch(() => undefined);
+  if (message === undefined) return rpcRefusal(-32700, "the body is not JSON");
+  const fields: Record<string, unknown> = typeof message === "object" && message !== null && !Array.isArray(message) ? (message as Record<string, unknown>) : {};
+  const { jsonrpc, id, method } = fields;
+  const identified = typeof id === "number" || typeof id === "string";
+  const notification = typeof method === "string" && !("id" in fields);
+  const reply = typeof method !== "string" && identified && ("result" in fields || "error" in fields);
+  if (jsonrpc === "2.0" && (notification || reply)) return new Response(null, { status: 202 });
+  if (jsonrpc !== "2.0" || typeof method !== "string" || !identified) return rpcRefusal(-32600, "send a JSON-RPC 2.0 request, notification or response");
+  return Response.json({ jsonrpc: "2.0", id, result: method === "tools/list" ? { tools: [] } : { subject, scope } });
+};
+
+const badRequest = () => Response.json({ error: "name an org and a project" }, { status: 400 });
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const auth = await authFor(env, url.origin);
+    if (url.pathname.startsWith("/auth/") || url.pathname.startsWith("/.well-known/")) return auth.handler(request);
+    if (url.pathname === "/mcp") {
+      return requireMcpAuth(auth, (_request, claims) => answerMcp(request, claims.sub, claims.scope), { resource: mcpResource(url.origin) })(request);
+    }
+    if (url.pathname === "/spike/mail" || url.pathname === "/spike/pushes") {
+      if (!(await isOperator(env, request))) return Response.json({ error: "operator only" }, { status: 401 });
+      if (url.pathname === "/spike/pushes") return Response.json(await ledger(env).list());
+      const mail = await env.DB.prepare("SELECT url FROM spike_mail WHERE email = ? ORDER BY rowid DESC LIMIT 1").bind(url.searchParams.get("email")).first<{ url: string }>();
+      return Response.json(mail);
+    }
+    const git = url.pathname.match(gitRoute);
+    if (git && isSlug(git[1]!) && isSlug(git[2]!)) {
+      const repo: RepoRef = { org: git[1]!, project: git[2]! };
+      return asAgent(auth, url.origin, request, (subject) => forMember(env, subject, repo, () => proxyGit({ request, host: repoHost(env), repo, rest: git[3]!, limit: Number(env.PUSH_BODY_LIMIT), deliver: (pushed) => ledger(env).record(pushed), waitUntil: (work) => ctx.waitUntil(work) })));
+    }
+    if (url.pathname === "/spike/repo-token" && request.method === "POST") {
+      return asAgent(auth, url.origin, request, async (subject) => {
+        const repo = await repoRequestOf(request);
+        return repo ? forMember(env, subject, repo, async () => Response.json(await repoToken(repoHost(env), repo))) : badRequest();
+      });
+    }
+    if (url.pathname === "/spike/pushed" && request.method === "POST") {
+      return asAgent(auth, url.origin, request, async (subject) => {
+        const body = await repoRequestOf(request);
+        if (!body) return badRequest();
+        return forMember(env, subject, body, async () => {
+          const pushed = await confirmPushed(repoHost(env), body, body.ref, body.sha);
+          return pushed ? Response.json(await ledger(env).record(pushed)) : Response.json({ error: "that ref does not point at that commit" }, { status: 409 });
+        });
+      });
+    }
+    if (url.pathname === "/spike/preview" && request.method === "POST") {
+      return asAgent(auth, url.origin, request, async (subject) => {
+        const body = await repoRequestOf(request);
+        if (!body?.thread) return Response.json({ error: "name an org, a project and a thread" }, { status: 400 });
+        const { org, project, thread } = body;
+        const script = previewScriptOf(org, project, thread);
+        if (!script) return Response.json({ error: "the org, project and thread names together are too long for a preview" }, { status: 400 });
+        return forMember(env, subject, body, async () => {
+          const target = { apiUrl: env.CF_API_URL, accountId: env.CF_ACCOUNT_ID, token: env.CF_DEPLOYER_TOKEN, namespace: env.PREVIEWS_NAMESPACE };
+          const uploaded = await uploadPreview(target, script, tenant, [`org:${org}`, `project:${project}`, `thread:${thread}`]).then(
+            (result) => ({ ok: true, result }),
+            (error: unknown) => ({ ok: false, error: String(error) }),
+          );
+          return Response.json(uploaded, { status: uploaded.ok ? 200 : 502 });
+        });
+      });
+    }
+    return Response.json({ error: "not found" }, { status: 404 });
+  },
+} satisfies ExportedHandler<SpikeEnv>;

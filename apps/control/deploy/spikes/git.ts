@@ -1,0 +1,207 @@
+export type RepoHost = {
+  readonly apiUrl: string;
+  readonly accountId: string;
+  readonly namespace: string;
+  readonly token: string;
+};
+
+export type RepoRef = { readonly org: string; readonly project: string };
+
+export type Pushed = { readonly id: string; readonly org: string; readonly project: string; readonly thread: string; readonly sha: string; readonly via: "edge" | "direct" };
+
+type Command = { readonly old: string; readonly sha: string; readonly ref: string };
+
+const zero = "0".repeat(40);
+const decoder = new TextDecoder();
+
+const concat = (chunks: ReadonlyArray<Uint8Array>) => {
+  const out = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0));
+  chunks.reduce((at, chunk) => (out.set(chunk, at), at + chunk.byteLength), 0);
+  return out;
+};
+
+const pktLines = (bytes: Uint8Array) => {
+  const lines: Uint8Array[] = [];
+  let at = 0;
+  while (at + 4 <= bytes.byteLength) {
+    const size = Number.parseInt(decoder.decode(bytes.subarray(at, at + 4)), 16);
+    if (Number.isNaN(size)) return { lines, flushed: false };
+    if (size === 0) return { lines, flushed: true };
+    if (size < 4 || at + size > bytes.byteLength) return { lines, flushed: false };
+    lines.push(bytes.subarray(at + 4, at + size));
+    at += size;
+  }
+  return { lines, flushed: false };
+};
+
+const commandsOf = (head: Uint8Array): ReadonlyArray<Command> | undefined => {
+  const { lines, flushed } = pktLines(head);
+  if (!flushed) return undefined;
+  return lines.flatMap((line) => {
+    const [old, sha, ref] = decoder.decode(line).split("\0")[0]!.trim().split(" ");
+    return old && sha && ref ? [{ old, sha, ref }] : [];
+  });
+};
+
+const reportOf = (body: Uint8Array) => {
+  const { lines } = pktLines(body);
+  const sideband = lines.length > 0 && lines[0]![0]! <= 3;
+  const report = sideband ? pktLines(concat(lines.filter((line) => line[0] === 1).map((line) => line.subarray(1)))).lines : lines;
+  const text = report.map((line) => decoder.decode(line).trim());
+  return { unpacked: text.includes("unpack ok"), accepted: new Set(text.filter((line) => line.startsWith("ok ")).map((line) => line.slice(3))) };
+};
+
+export const repoName = ({ org, project }: RepoRef) => `${org}--${project}`;
+export const pushId = ({ org, project }: RepoRef, sha: string) => `repo:${org}/${project}:${sha}`;
+const pushedOf = (repo: RepoRef, ref: string, sha: string, via: Pushed["via"]): Pushed => ({ id: pushId(repo, sha), org: repo.org, project: repo.project, thread: threadOf(ref), sha, via });
+const threadOf = (ref: string) => ref.replace(/^refs\/heads\//, "");
+
+export class PushTooLarge extends Error {
+  constructor(readonly limit: number) {
+    super(`this push is larger than the ${limit} bytes the git edge accepts; push with a repository token from the repoToken tool instead`);
+  }
+}
+
+export class RepoMissing extends Error {
+  constructor(readonly repo: RepoRef) {
+    super(`there is no repository for ${repo.org}/${repo.project}`);
+  }
+}
+
+const reposUrl = (host: RepoHost, repo: RepoRef) => `${host.apiUrl}/client/v4/accounts/${encodeURIComponent(host.accountId)}/artifacts/namespaces/${encodeURIComponent(host.namespace)}/repos/${encodeURIComponent(repoName(repo))}`;
+
+async function artifacts<T>(host: RepoHost, repo: RepoRef, path: string, init: RequestInit = {}) {
+  const response = await fetch(`${reposUrl(host, repo)}${path}`, { ...init, headers: { authorization: `Bearer ${host.token}`, "content-type": "application/json" } });
+  if (response.status === 404) throw new RepoMissing(repo);
+  const envelope = (await response.json()) as { readonly success: boolean; readonly result: T };
+  if (!envelope.success) throw new Error(`artifacts refused ${init.method ?? "GET"} ${path || "/"} for ${repoName(repo)}: ${response.status}`);
+  return envelope.result;
+}
+
+async function upstreamOf(host: RepoHost, repo: RepoRef, scope: "read" | "write", ttl: number) {
+  const [{ remote }, token] = await Promise.all([
+    artifacts<{ readonly remote: string }>(host, repo, ""),
+    artifacts<{ readonly plaintext: string; readonly expiresAt: string }>(host, repo, "/tokens", { method: "POST", body: JSON.stringify({ scope, ttl }) }),
+  ]);
+  return { remote, token };
+}
+
+const basic = (token: string) => `Basic ${btoa(`x:${token}`)}`;
+
+type Metered = "complete" | "cut" | "tooLarge";
+
+function meter(source: ReadableStream<Uint8Array>, limit: number) {
+  const reader = source.getReader();
+  const head: Uint8Array[] = [];
+  const verdict = Promise.withResolvers<Metered>();
+  const upstream = new AbortController();
+  let seen = 0;
+  let commands: ReadonlyArray<Command> | undefined;
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      let next: ReadableStreamReadResult<Uint8Array>;
+      try {
+        next = await reader.read();
+      } catch (error) {
+        verdict.resolve("cut");
+        return controller.error(error);
+      }
+      if (next.done) {
+        verdict.resolve("complete");
+        return controller.close();
+      }
+      const chunk = next.value;
+      seen += chunk.byteLength;
+      if (seen > limit) {
+        const refused = new PushTooLarge(limit);
+        verdict.resolve("tooLarge");
+        upstream.abort(refused);
+        reader.cancel(refused).catch(() => undefined);
+        return controller.error(refused);
+      }
+      if (commands === undefined && seen - chunk.byteLength < 65_536) {
+        head.push(chunk);
+        commands = commandsOf(concat(head));
+      }
+      controller.enqueue(chunk);
+    },
+    cancel(reason) {
+      verdict.resolve("cut");
+      return reader.cancel(reason);
+    },
+  });
+  return { stream, signal: upstream.signal, verdict: verdict.promise, commands: () => commands ?? [] };
+}
+
+const tooLarge = (limit: number) => new Response(`${new PushTooLarge(limit).message}\n`, { status: 413, headers: { "content-type": "text/plain" } });
+
+export type GitProxy = {
+  readonly request: Request;
+  readonly host: RepoHost;
+  readonly repo: RepoRef;
+  readonly rest: string;
+  readonly limit: number;
+  readonly deliver: (pushed: Pushed) => Promise<unknown>;
+  readonly waitUntil: (work: Promise<unknown>) => void;
+};
+
+export async function proxyGit({ request, host, repo, rest, limit, deliver, waitUntil }: GitProxy) {
+  const url = new URL(request.url);
+  const pushing = rest === "/git-receive-pack" || url.searchParams.get("service") === "git-receive-pack";
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (pushing && declared > limit) return tooLarge(limit);
+  const { remote, token } = await upstreamOf(host, repo, pushing ? "write" : "read", 60);
+  const headers = new Headers({ authorization: basic(token.plaintext) });
+  for (const name of ["content-type", "accept", "git-protocol", "content-encoding", "user-agent"]) {
+    const value = request.headers.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+  const target = `${remote}${rest}${url.search}`;
+  if (rest !== "/git-receive-pack" || request.method !== "POST" || !request.body) return fetch(target, { method: request.method, headers, body: request.method === "POST" ? request.body : undefined });
+  const metered = meter(request.body, limit);
+  const sent = fetch(target, { method: "POST", headers, body: metered.stream, signal: metered.signal }).catch((error: unknown) => {
+    if (metered.signal.aborted) return "tooLarge" as const;
+    throw error;
+  });
+  const overflowed = metered.verdict.then((verdict) => (verdict === "tooLarge" ? ("tooLarge" as const) : new Promise<never>(() => undefined)));
+  const exchange = Promise.race([sent, overflowed]).then(async (upstream) => {
+    if (upstream === "tooLarge") return { response: tooLarge(limit), delivered: Promise.resolve() };
+    if (!upstream.ok || !upstream.body) return { response: upstream, delivered: Promise.resolve() };
+    if ((await metered.verdict) === "tooLarge") {
+      await upstream.body.cancel().catch(() => undefined);
+      return { response: tooLarge(limit), delivered: Promise.resolve() };
+    }
+    const [toPusher, toLedger] = upstream.body.tee();
+    const delivered = deliverReported(toLedger, metered.commands, (command) => deliver(pushedOf(repo, command.ref, command.sha, "edge")));
+    return { response: new Response(toPusher.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ flush: () => delivered })), { status: upstream.status, headers: upstream.headers }), delivered };
+  });
+  waitUntil(exchange.then(({ delivered }) => delivered));
+  return (await exchange).response;
+}
+
+async function deliverReported(report: ReadableStream<Uint8Array>, commands: () => ReadonlyArray<Command>, deliver: (command: Command) => Promise<unknown>) {
+  const { unpacked, accepted } = reportOf(new Uint8Array(await new Response(report).arrayBuffer()));
+  if (!unpacked) return;
+  for (const command of commands().filter((command) => command.sha !== zero && accepted.has(command.ref))) await deliver(command);
+}
+
+export async function repoToken(host: RepoHost, repo: RepoRef) {
+  const { remote, token } = await upstreamOf(host, repo, "write", 600);
+  return { remote, token: token.plaintext, expiresAt: token.expiresAt };
+}
+
+export async function confirmPushed(host: RepoHost, repo: RepoRef, ref: string, sha: string): Promise<Pushed | undefined> {
+  const { remote, token } = await upstreamOf(host, repo, "read", 60);
+  const response = await fetch(`${remote}/info/refs?service=git-upload-pack`, { headers: { authorization: basic(token.plaintext) } });
+  const advertisement = new Uint8Array(await response.arrayBuffer());
+  const service = pktLines(advertisement);
+  const serviceBytes = service.lines.reduce((sum, line) => sum + line.byteLength + 4, 0) + 4;
+  const { lines } = pktLines(advertisement.subarray(serviceBytes));
+  const advertised = new Map(
+    lines.flatMap((line) => {
+      const [objectId, name] = decoder.decode(line).split("\0")[0]!.trim().split(" ");
+      return objectId && name ? [[name, objectId] as const] : [];
+    }),
+  );
+  return advertised.get(ref) === sha ? pushedOf(repo, ref, sha, "direct") : undefined;
+}

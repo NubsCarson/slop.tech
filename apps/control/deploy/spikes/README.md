@@ -1,0 +1,291 @@
+# W1 spikes: answers
+
+VibeCloud is the hosted platform where people build and ship apps from their
+own coding agent or the web, hiding repository, containers, cache, checks,
+hosting, builds and billing. These spikes answer whether three pieces of that
+platform work on Cloudflare before the R1 areas build on them.
+
+`pnpm --filter @vc/control test:deploy` runs `spikes.test.ts`. It boots
+`worker.ts` in local workerd with a local D1 and a SQLite Durable Object, next
+to two twins in the test process (`twins.ts`): Cloudflare's WfP upload API and
+Artifacts over real `git http-backend` bare repositories. The journeys share
+their sign-up, device-code and git helpers through `journey.ts`, so each one
+runs alone.
+
+The spike Worker gets a fresh random `AUTH_SECRET` and `SPIKE_OPERATOR_TOKEN`
+on every deploy. `/spike/mail` (the magic-link outbox) and `/spike/pushes`
+(the ledger) answer only that operator token, so a public `workers.dev` host
+never hands out sign-in links or push history.
+
+| Question | Answer | Where it was run |
+|---|---|---|
+| Better Auth on D1: passkeys | **Yes** | local workerd |
+| Better Auth on D1: device authorization | **Yes** | local workerd |
+| Better Auth on D1: MCP OAuth with DCR and metadata | **Yes** | local workerd |
+| WfP multipart upload with assets and a DO class, from a Worker | **Yes**, against the twin | local workerd, twin |
+| Git push through the edge proxy to Artifacts, body limit | **Yes**, against the twin | local workerd, twin |
+| One real WfP upload in `preview` | **Not run**: no credentials; `live.test.ts` runs it | live account |
+| One real Artifacts push in `preview` | **Not run**: no credentials; `live.test.ts` runs it | live account |
+
+## Chosen paths and fallbacks
+
+- **Auth: Better Auth.** The WorkOS AuthKit fallback is not needed.
+- **Large pushes: the direct-token path,** as designed. A push over the
+  edge's limit gets a 413. The pusher then asks for a repository token,
+  pushes straight to Artifacts and reports `repo.pushed` itself.
+
+## Better Auth on D1 (`src/auth.vibe`)
+
+- **Packages.** Better Auth 1.7 moved the OAuth provider out of
+  `better-auth`. `mcp()` comes from `@better-auth/mcp`. The device grant that
+  issues audience-bound tokens, `oauthDeviceAuthorization()`, comes from
+  `@better-auth/oauth-provider`. Both are dependencies of `@vc/control` at
+  catalog `1.7.29`, added here with the integrator's leave, and in
+  `pnpm-lock.yaml`, so a `--frozen-lockfile` install has them.
+- **D1.** Better Auth's Kysely adapter takes the D1 binding as it is.
+  `getMigrations(auth.options).runMigrations()` creates every table in D1.
+- **Passkeys.** A person signs in by emailed link, registers a passkey in the
+  same session, signs out and signs back in with the passkey alone. The
+  journey uses a software P-256 authenticator with `none` attestation. The
+  default is registration in a fresh session: signing up with a passkey and
+  no prior session needs `registration.requireSession: false` and a
+  `resolveUser`, which W2-IDENTITY decides.
+- **Organizations.** An organization is created and listed after the passkey
+  sign-in. Its name can change; its slug cannot, and it cannot be deleted
+  (see "Slugs are never freed" below).
+- **MCP OAuth.** The path an MCP client follows works end to end:
+  1. `POST /mcp` with no token gets a 401 whose `WWW-Authenticate` names
+     `/.well-known/oauth-protected-resource/mcp`.
+  2. That metadata (RFC 9728) names the issuer `<origin>/auth`.
+  3. `/.well-known/oauth-authorization-server/auth` (RFC 8414) gives the
+     endpoints.
+  4. Dynamic client registration at `/auth/oauth2/register` answers 201 for a
+     public PKCE client.
+  5. Authorize, then consent, then the token exchange with
+     `resource=<origin>/mcp`, gives a token that `/mcp` accepts.
+  6. The stub `/mcp` behind that token follows the Streamable HTTP
+     transport for what it is sent: a JSON-RPC notification (no `id`, such
+     as `notifications/initialized`) or a response gets 202 with no body, a
+     request gets its answer, a body that is not JSON gets `-32700`, and
+     anything else, including a message without `jsonrpc: "2.0"`, gets
+     `-32600`. The tools themselves are W1-CONTROL's.
+- **Device code.** The `vibecloud` client registers for the device grant.
+  `/auth/device/code` gives a `user_code` and
+  `verification_uri_complete = <origin>/signin?user_code=…`. The confirm page
+  must first claim the code with `GET /auth/device?user_code=…` while signed
+  in, then approve. The token is an EdDSA `at+jwt` whose `aud` is
+  `<origin>/mcp`. `requireMcpAuth` verifies it locally against the JWKS in D1.
+  The same token authenticates git pushes in the push journey.
+- **Facts to carry into W2:**
+  - The authorize endpoint answers a fetch with `{ redirect, url }` JSON, not
+    a 302. The sign-in page follows `url`.
+  - The confirm page's parameter is `user_code`, not the `code` in
+    design.md.
+  - Client ID Metadata Documents were not spiked. They need `@better-auth/cimd`
+    and a `fetchClientMetadataResource` for Workers that keeps its SSRF
+    boundary.
+  - Social providers were not spiked. W2-IDENTITY does them with the oauth
+    twin.
+  - Dynamic registration is open to anyone, as MCP expects. Its default
+    scopes and resources are pinned to the agent scopes and `/mcp`.
+
+## WfP upload with assets and a DO class (`preview.ts`)
+
+- **Flow.** The upload runs from inside the Worker, as the PlatformCell will:
+  1. `POST …/dispatch/namespaces/<ns>/scripts/<script>/assets-upload-session`
+     with the manifest. Hashes are 32 hex characters, sizes in bytes.
+  2. Each bucket goes to `POST …/workers/assets/upload?base64=true` as a
+     multipart form, with the session JWT as the bearer.
+  3. `PUT …/dispatch/namespaces/<ns>/scripts/<script>` sends the `metadata`
+     part and the module part (`application/javascript+module`). The
+     metadata carries a `durable_object_namespace` binding, a
+     `new_sqlite_classes` migration, an `assets` binding, the completion JWT
+     and tags.
+- **What the twin checks.** It refuses:
+  - a DO binding whose class is not exported and migrated;
+  - an assets JWT that is not a completion token for that script;
+  - a missing module part.
+- **Repeat uploads.** Hosting uploads the same `<org>--<project>--t<thread>` script
+  on every push. The upload first reads the script
+  (`GET …/dispatch/namespaces/<ns>/scripts/<script>`, as wrangler does) and
+  sends only the migrations after its `migration_tag`, with that tag as
+  `old_tag`; a script already at `v1` gets no migrations. The twin keeps each
+  script's tag and migrated classes and refuses, as Cloudflare does, an
+  `old_tag` that is not the current tag and a class created twice. A second
+  upload with the same assets gets no buckets and skips the asset upload.
+  The tenant bundle carries a 200 KB asset, so the base64 encoding is
+  proved past the size where spreading every byte into
+  `String.fromCharCode` overflows the stack.
+- **Names.** The script is `<org>--<project>--t<thread>`. A slug (org,
+  project or thread) is 1 to 40 lowercase letters, digits and single hyphens,
+  starting and ending with a letter or digit, so it never contains `--` and
+  the name splits back into its parts one way only. `src/auth.vibe` refuses
+  any other org slug when an organization is created, and the edge refuses
+  one in a path or body with 400 (404 on the git routes). A name over
+  Cloudflare's 63 characters is a 400 before any upload, not a 502.
+  `uploadPreview` still refuses any other script name before it builds a URL
+  with the deployer token. Hosting should use the project id.
+- **Not proved until a real run:**
+  - whether Cloudflare accepts our SHA-256-based asset hashes (wrangler uses
+    BLAKE3);
+  - that Durable Object classes and migrations are accepted for user Workers
+    in a dispatch namespace on this account's plan;
+  - that the dispatch script read returns `script.migration_tag`.
+
+## Git edge, body limit and the direct path (`git.ts`)
+
+- **Principal.** The edge takes an OAuth access token as the bearer, or as
+  the password of Basic auth, which is what `git` sends. With neither, or
+  with Basic auth that is not base64, it answers 401 with a Basic challenge.
+- **Names.** The repository is `<org>--<project>`. Because no slug contains
+  `--` or starts or ends with `-`, a repository name splits into one org and
+  one project: the journey creates `globex--x--y` and a member of `globex`
+  cannot reach it as project `x--y`.
+- **Slugs are never freed.** Tenancy and the repository and preview names
+  all come from the org's slug, so a slug that came free would hand the old
+  org's repositories and previews to whoever created an org with it next.
+  `src/auth.vibe` therefore refuses a slug in `/organization/update` unless
+  it is the org's stored slug, so a client that sends the whole org back with
+  a new name is not refused. It also turns off `/organization/delete`, which
+  answers 404. The journey has the owner of `globex` try both, and another person try
+  to create `globex`, before it checks that person's agent is still refused.
+  When W2-IDENTITY adds deleting an org, the slug has to stay taken by a
+  tombstone, or the repositories and previews must be named by the org and
+  project ids instead.
+- **Tenancy.** The token's `sub` must be a member of the org in the path,
+  read from Better Auth's `member` and `organization` tables in D1. Anyone
+  else gets 404, the same answer as a project with no repository, on the git
+  routes, `repo-token`, `pushed` and `preview`. Every member role may read and
+  push in the spike; W2 replaces this with `may(role, needs)` and the run
+  tokens scoped to one project.
+- **Upstream.** Upstream it uses a 60-second Artifacts token minted for that
+  repository and scope (read for fetches, write for `git-receive-pack`), and
+  the `remote` the repository record names, not a URL built by hand.
+- **Push detection.**
+  - The edge reads the receive-pack commands from the first pkt-lines of the
+    request.
+  - It reads `report-status` (inside side-band-64k) from the response.
+  - For each ref reported `ok`, it delivers
+    `repo.pushed {org, project, thread, sha}` to a SQLite DO under the id
+    `repo:<org>/<project>:<sha>`. `INSERT OR IGNORE` makes the delivery
+    happen once. The id carries the org because a project slug is unique only
+    within its org: the same commit pushed to `globex/shop` and
+    `initech/shop` is two pushes. W2-PROJECTS should key it by project id.
+  - The whole receive-pack exchange runs under `waitUntil`, from the
+    upstream request through reading the report to the delivery, so a pusher
+    that hangs up after sending the pack cannot cancel it, whether Artifacts
+    has answered yet or not. The edge tees the upstream response: one branch
+    goes to the pusher, the other is read to the end and delivers. The
+    pusher's branch ends only after the delivery, so a finished `git push`
+    means the push was recorded.
+  - The journey hangs up both ways with a raw receive-pack: once by
+    cancelling the response at its headers, and once before any headers,
+    while the twin holds its answer until the ref has moved. Each time it
+    waits for the ledger. The second case cannot fail in local workerd
+    (see "Not proved until a real run"), so the journey's title claims it
+    only as far as local workerd can tell.
+  - The commands are read from the request's first 64 KiB, however the
+    runtime chunks the body.
+- **Body limit.**
+  - A `Content-Length` over the limit gets 413 before any upstream call.
+  - Above `http.postBuffer` (1 MiB), `git` sends chunked bodies, so the edge
+    meters the stream. At the limit it aborts the upstream request and
+    answers 413.
+  - `git http-backend` writes its response headers before it reads the
+    push, so an upstream 200 says nothing about the size. The edge holds
+    the upstream answer until it has metered the request body to its end,
+    and answers 413 if the body went over, whichever came first.
+  - The journey proves this with a raw receive-pack: it sends the first
+    64 KiB, waits until the twin's `git http-backend` has answered 200,
+    then sends the rest. The edge answers 413. An edge that returned the
+    first upstream answer gave 200 there every time, and gave an
+    over-limit `git push` a 200 and a cut-off stream (`curl 18 transfer
+    closed with outstanding read data remaining`) about one run in five.
+  - The truncated pack never moves a ref; the journey asserts this.
+  - On Cloudflare the platform itself rejects bodies over the plan limit
+    (100 MB Free and Pro, 200 MB Business, 500 MB Enterprise) before the
+    Worker runs. The edge's own limit must stay at or under it.
+- **Direct path.**
+  1. `repoToken` returns the Artifacts remote and a 10-minute write token.
+  2. After pushing directly, the pusher reports the ref and sha.
+  3. The edge confirms through `info/refs` that the ref points at that sha
+     before it delivers.
+  - A doubled report delivers once, a forged sha gets 409, and a report with
+    no token gets 401.
+- **Not proved until a real run:**
+  - Artifacts' git auth scheme (Basic `x:<token>` is assumed);
+  - the REST paths for repositories and tokens (the twin follows the Worker
+    binding's shapes; production should mint tokens through the `Artifacts`
+    binding);
+  - whether Artifacts has a pack size limit of its own;
+  - that a hang-up cancels the request's other work. Local workerd does not
+    cancel it: the edge without `waitUntil` over the upstream request also
+    passed the before-headers case, even with three seconds between the
+    hang-up and the twin's answer. The journey proves the delivery in that
+    window, not that `waitUntil` is what saves it. Cloudflare documents that
+    a disconnect cancels everything not under `waitUntil`, and that
+    `waitUntil` work gets 30 seconds after the response. A push whose
+    unpacking outlasts that is not delivered by the edge; W2-PROJECTS should
+    reconcile edge pushes the way the direct path does, through
+    `info/refs`.
+
+## Building a Worker that imports `.vibe`
+
+Under `@alchemy.run/test` with `dev: true`, a `build.input.plugins` entry that
+compiles `.vibe` never ran. The same plugin works in plain rolldown, so the
+local provider drops function-valued build options. Rolldown's `resolve.alias`
+does not match relative specifiers either. The spike therefore compiles the
+Worker's local modules before Alchemy bundles them. `stack.ts` runs
+`vibelang/emit` for `.vibe` files and `typescript` for `.ts` files into
+`.cache/spikes`, and uses the result as `main`.
+
+For `tsc` to type a `.vibe` import from `deploy/`, `deploy/tsconfig.json`
+needs `allowArbitraryExtensions` and `rootDirs` over `..` and
+`../.vibe/declarations`, as `apps/control/tsconfig.json` has. That file is
+W1-CONTROL's. This branch carries W1-CONTROL's own version of it byte for
+byte (which also adds `packages/kit`), so the two branches merge cleanly
+and the hunk disappears once W1-CONTROL merges first. Until then it needs
+the integrator's leave, which covers only `apps/control/package.json`, the
+catalog and the lockfile.
+
+No file this slice owns can stand in for it. That config includes
+`./**/*.ts`, so it types every spike file with its own options. With
+`impl`'s version of the file, `tsc -p deploy/tsconfig.json` fails with
+TS2307 on `worker.ts`'s import of `../../src/auth.vibe`. A pattern module
+`declare module "*/src/auth.vibe"` in `deploy/spikes/` has three forms:
+
+- `export * from "../../.vibe/declarations/src/auth"` fails `tsc` (TS2305):
+  an ambient module may not re-export a relative path.
+- Members typed `typeof import("../../.vibe/declarations/src/auth.d.vibe.ts")`
+  pass `tsc`, and the lint refuses each with
+  `@typescript-eslint/consistent-type-imports` and
+  `boundaries/no-unknown-dependencies`.
+- Members written by hand pass both, but `Auth` is inferred from Better
+  Auth's options inside `auth.vibe`. A copy would only narrow it, so a change
+  to `auth.vibe` would no longer fail the `deploy/` typecheck. That weakens
+  the check.
+
+## Real-credential runs: not run
+
+`live.test.ts` deploys the same Worker to the live account in a `preview`
+stage, with a `previews-<stage>` dispatch namespace, signs a person up, pushes
+one commit through the git edge to a new Artifacts repository, uploads one
+preview twice, then deletes the script and the repository and destroys the
+stack. It runs only when all of these are set, and is skipped otherwise. Run it
+with `pnpm --filter @vc/control test:deploy`, which passes the environment
+through; the root `pnpm test:deploy` goes through Turborepo, whose strict
+environment mode keeps these variables from the task, so there it is always
+skipped (and cached as such) until `turbo.json` lists them for `test:deploy`:
+
+- `VC_SPIKE_PREVIEW=1` and `VC_SPIKE_STAGE=pr-<n>`;
+- `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` with Workers Scripts
+  Edit (dispatch namespaces) and Artifacts write; `CF_DEPLOYER_TOKEN` and
+  `ARTIFACTS_TOKEN` override it for those two calls.
+
+It has not run here:
+
+- No `CLOUDFLARE_API_TOKEN` or Alchemy profile exists in `~/vibestack/**/.env`
+  or `~/.env*`.
+- Wrangler's OAuth login has `workers_scripts:write` and `artifacts:write`
+  scopes, but its access token expired on 2026-12-03, and Alchemy does not
+  read Wrangler's token.

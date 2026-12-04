@@ -1,0 +1,102 @@
+// spec/identity/index.md, "Story: Work as a team"; spec/handoff/index.md, "Story: Connect the agent I already use"
+import { betterAuth, type BetterAuthOptions } from "better-auth"
+import { APIError } from "better-auth/api"
+import { jwt, magicLink, organization } from "better-auth/plugins"
+import { mcp } from "@better-auth/mcp"
+import { oauthDeviceAuthorization } from "@better-auth/oauth-provider"
+import { passkey } from "@better-auth/passkey"
+
+export interface AuthSetup {
+  readonly database: BetterAuthOptions["database"]
+  readonly origin: string
+  readonly secret: string
+  readonly sendMagicLink: (mail: { readonly email: string; readonly url: string }) => Promise<void>
+}
+
+export error AuthMisconfigured { cause: unknown }
+
+export const authPaths = {
+  base: "/auth",
+  signIn: "/signin",
+  consent: "/signin/consent",
+  mcp: "/mcp",
+} as const
+
+export const agentScopes = ["openid", "profile", "email", "offline_access", "mcp"]
+
+export function mcpResource(origin: string) {
+  return `${origin}${authPaths.mcp}`
+}
+
+export function issuerOf(origin: string) {
+  return `${origin}${authPaths.base}`
+}
+
+const slugPattern = /^(?=.{1,40}$)[a-z0-9]+(?:-[a-z0-9]+)*$/
+
+export function isSlug(text: string) {
+  return slugPattern.test(text)
+}
+
+function slugAllowed(slug: string | undefined) {
+  if (slug === undefined || isSlug(slug)) return Promise.resolve(undefined)
+  return Promise.reject(new APIError("BAD_REQUEST", { message: "a slug is 1 to 40 lowercase letters, digits and single hyphens, and starts and ends with a letter or digit" }))
+}
+
+type StoredSlug = (organizationId: string) => Promise<string | undefined>
+
+async function slugNeverFreed(slug: string | undefined, organizationId: string, storedSlug: StoredSlug) {
+  if (slug === undefined || slug === (await storedSlug(organizationId))) return undefined
+  throw new APIError("BAD_REQUEST", { message: "an org's slug names its repositories and previews, so it is fixed when the org is created" })
+}
+
+function options(setup: AuthSetup, storedSlug: StoredSlug) {
+  return {
+    appName: "VibeCloud",
+    baseURL: setup.origin,
+    basePath: authPaths.base,
+    secret: setup.secret,
+    database: setup.database,
+    trustedOrigins: [setup.origin],
+    disabledPaths: ["/token"],
+    plugins: [
+      passkey({ rpID: new URL(setup.origin).hostname, rpName: "VibeCloud", origin: setup.origin }),
+      magicLink({ sendMagicLink: ({ email, url }) => setup.sendMagicLink({ email, url }) }),
+      organization({
+        disableOrganizationDeletion: true,
+        organizationHooks: {
+          beforeCreateOrganization: ({ organization }) => slugAllowed(organization.slug),
+          beforeUpdateOrganization: ({ organization, member }) => slugNeverFreed(organization.slug, member.organizationId, storedSlug),
+        },
+      }),
+      jwt({ disableSettingJwtHeader: true }),
+      mcp({
+        loginPage: authPaths.signIn,
+        consentPage: authPaths.consent,
+        resource: mcpResource(setup.origin),
+        scopes: agentScopes,
+        allowDynamicClientRegistration: true,
+        allowUnauthenticatedClientRegistration: true,
+        clientRegistrationDefaultApplicationType: "infer",
+        clientRegistrationDefaultScopes: agentScopes,
+        clientRegistrationDefaultResources: [mcpResource(setup.origin)],
+        clientRegistrationAllowedResources: [mcpResource(setup.origin)],
+      }),
+      oauthDeviceAuthorization({ verificationUri: authPaths.signIn }),
+    ],
+  } satisfies BetterAuthOptions
+}
+
+export effect function makeAuth(setup: AuthSetup) {
+  const built: { auth?: Auth } = {}
+  const storedSlug: StoredSlug = async (organizationId) => {
+    const context = await built.auth?.$context
+    const stored = await context?.adapter.findOne<{ slug: string }>({ model: "organization", where: [{ field: "id", value: organizationId }] })
+    return stored?.slug
+  }
+  const auth = try Effect.try({ try: () => betterAuth(options(setup, storedSlug)), catch: (cause) => new AuthMisconfigured({ cause }) })
+  built.auth = auth
+  return auth
+}
+
+export type Auth = ReturnType<typeof betterAuth<ReturnType<typeof options>>>
