@@ -9,8 +9,8 @@ import { MisnamedNeeds } from "../src/edge.auth.vibe"
 import { serveLocal } from "../src/local.vibe"
 import { SharedVendor } from "../src/worker.vibe"
 import { policies } from "../src/policies.vibe"
-import { sendTo, sseEvents } from "./http.ts"
-import { capped, cappedContainer, container, everyCell, misnamed, org, outsider, owner, project, stripeTwice, stubAreas, stubCredentials } from "./stub.vibe"
+import { hmacOf, sendTo, sseEvents } from "./http.ts"
+import { capped, cappedContainer, container, everyCell, ledger, ledgerSecret, ledgerSignature, ledgerVendor, misnamed, org, outsider, owner, project, stripeTwice, stubAreas, stubCredentials } from "./stub.vibe"
 
 type Handler = (request: Request) => Promise<Response>
 
@@ -198,9 +198,29 @@ it.live(`Work as a team: an edge with a tool whose needs names no permission is 
   }
 })
 
-it.live(`Pay once for what was used: an edge where two areas claim one vendor's webhooks is refused when it is built, so each event of a delivery has its own id and a repeat changes nothing (spec/system/index.md, "A reading is taken once; a repeat changes nothing; a reading the wallet refuses is absorbed")`, () => effect {
+it.live(`Pay once for what was used: a vendor's delivery is verified before any of its events reach a cell, each event of it is taken once, a repeat changes nothing, and an edge where two areas claim one vendor is refused when it is built (spec/system/index.md, "The network repeats any message and delivers in any order")`, () => effect {
   provide startTwins(["clock"]) {
     const refused = try Effect.flip(served([...stubAreas, ...stripeTwice]))
-    try Effect.try(() => assert.match(refused instanceof SharedVendor ? refused.vendors : String(refused), /stripe is claimed by charges, refunds/))
+    const { handler } = try served([...stubAreas, ledger])
+    const paid = { paid: ["first", "second"] }
+    const signed = { [ledgerSignature]: try promise(() => hmacOf(ledgerSecret, JSON.stringify(paid))) }
+    const hook = `/hooks/${ledgerVendor}`
+    const ledgerWatch = watchOf(`${cellName({ kind: "project", org, project })}/ledger/`)
+    const stateOf = (answered: { readonly body: unknown }) => Effect.map(eventsOf(answered), (events) => events.map(([name, data]) => [name, data.frame?.state]))
+
+    const forged = try ask(handler, hook, { body: { paid: ["forged"] }, headers: { [ledgerSignature]: signed[ledgerSignature] } })
+    const bare = try ask(handler, hook, { body: { paid: ["bare"] } })
+    const delivered = try ask(handler, hook, { body: paid, headers: signed })
+    const once = try stateOf(try ask(handler, ledgerWatch, { as: `session:${owner}`, events: 1 }))
+    const repeated = try ask(handler, hook, { body: paid, headers: signed })
+    const elsewhere = try ask(handler, "/hooks/nobody", { body: paid, headers: signed })
+    const after = try stateOf(try ask(handler, ledgerWatch, { as: `session:${owner}`, events: 1 }))
+
+    try Effect.try(() => {
+      assert.match(refused instanceof SharedVendor ? refused.vendors : String(refused), /stripe is claimed by charges, refunds/)
+      assert.deepStrictEqual([forged.status, bare.status, elsewhere.status], [401, 401, 404])
+      assert.deepStrictEqual([delivered.status, delivered.body, repeated.status, repeated.body], [200, { accepted: 2 }, 200, { accepted: 2 }])
+      assert.deepStrictEqual([once, after], [[["frame", { notes: ["first", "second"] }]], [["frame", { notes: ["first", "second"] }]]])
+    })
   }
 })

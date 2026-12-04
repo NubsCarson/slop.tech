@@ -40,3 +40,11 @@ export function sseEvents(text: string): ReadonlyArray<readonly [string, Sse]> {
     return [name, JSON.parse(data) as Sse] as const;
   });
 }
+
+/** @throws {never} */
+export async function hmacOf(secret: string, body: Uint8Array | string): Promise<string> {
+  const bytes = typeof body === "string" ? new TextEncoder().encode(body) : new Uint8Array(body);
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signed = await crypto.subtle.sign("HMAC", key, bytes);
+  return [...new Uint8Array(signed)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}

@@ -11,15 +11,18 @@ export function absoluteUrl(href: string): URL | undefined {
 }
 
 /** @throws {never} */
-export function digest(vendor: string, body: Uint8Array): string {
-  let hash = 0xcbf29ce484222325n
-  for (const byte of [...new TextEncoder().encode(`${vendor}\n`), ...body]) hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n)
-  return `${vendor}:${body.length}:${hash.toString(16)}`
+function hex(bytes: ArrayBuffer, length?: number): string {
+  return [...new Uint8Array(bytes).slice(0, length)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** @throws {never} */
+export async function digest(vendor: string, body: Uint8Array<ArrayBuffer>): Promise<string> {
+  return `${vendor}:${hex(await crypto.subtle.digest("SHA-256", body))}`;
 }
 
 /** @throws {never} */
 export async function sessionTag(subject: string, session: string): Promise<string> {
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${subject}\n${session}`));
-  return [...new Uint8Array(hash).slice(0, 12)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return hex(hash, 12);
 }
 

@@ -245,7 +245,7 @@ effect function hook(edge: Edge, matched: ReadonlyArray<string>) {
   const bytes = new Uint8Array(edge.request.arrayBuffer catch () => new ArrayBuffer(0))
   const events = owner.verify(webHeaders(edge.request.headers), bytes) catch () => undefined
   if (events === undefined) return json({ error: "unsigned" }, 401)
-  const delivery = try sure(() => digest(vendor, bytes))
+  const delivery = try promise(() => digest(vendor, bytes))
   for (const [index, event] of events.entries()) {
     try (try Cells).command(event.cell, { kind: "outside", type: event.type, body: event.body, id: `${delivery}/${index}` })
   }

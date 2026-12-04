@@ -1,6 +1,6 @@
-// spec/identity/index.md, "Story: Work as a team"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"
+// spec/identity/index.md, "Story: Work as a team"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/system/index.md, "Story: Pay once for what was used"
 import { Twins, startTwins } from "@vc/twins"
-import type { AgentClient, AreaModule, CellKind, CellRef, ContainerId, Endpoints, Evidence, GenMachine, Instant, InstanceKey, LeaseId, OrgId, PersonId, ProjectId, ThreadId, ToolInstance } from "@vc/kit"
+import type { AgentClient, AreaModule, CellKind, CellRef, ContainerId, Endpoints, Evidence, GenMachine, Instant, InstanceKey, LeaseId, Listener, OrgId, PersonId, ProjectId, ThreadId, ToolInstance } from "@vc/kit"
 import { bindTools, cellName, defineArea, host, ids, parseCellName } from "@vc/kit"
 import { initial as walletInitial } from "../gen/billing.effect.vibe"
 import type { Wallet } from "../gen/billing.effect.vibe"
@@ -8,6 +8,7 @@ import { initial as orgInitial } from "../gen/identity.effect.vibe"
 import type { Org, Role } from "../gen/identity.effect.vibe"
 import type { Credentials } from "../src/edge.auth.vibe"
 import { needsNothing } from "../src/edge.auth.vibe"
+import { hmacOf } from "./http.ts"
 
 const fixed = (prefix: string, n: number) => `${prefix}01JDW${String(n).padStart(21, "0")}`
 
@@ -166,6 +167,37 @@ export const misnamed = defineArea({
 })
 
 const unsigned = { vendor: "stripe", verify: () => Effect.fail({ kind: "Unsigned" as const }) }
+
+export const ledgerVendor = "stubpay"
+export const ledgerSecret = "whsec_stub_ledger"
+export const ledgerSignature = "x-stubpay-signature"
+
+schema Paid { readonly paid: ReadonlyArray<string> }
+schema Receipt { readonly text: string }
+
+const notSigned = { kind: "Unsigned" as const }
+
+const receipts: Listener<Added, string, undefined, Receipt> = {
+  type: "stubpay.paid",
+  decode: Receipt,
+  event: (receipt) => [{ event: { type: "add", text: receipt.text }, detail: undefined }],
+  sender: () => succeed(ledgerVendor),
+}
+
+effect function paidIn(headers: Headers, body: Uint8Array) {
+  const expected = try promise(() => hmacOf(ledgerSecret, body))
+  if (headers.get(ledgerSignature) !== expected) throw notSigned
+  const raw = Effect.try(() => JSON.parse(new TextDecoder().decode(body)) as unknown) catch () => undefined
+  const paid = try Effect.mapError(Schema.decodeUnknownEffect(Paid)(raw), () => notSigned)
+  const cell: CellRef = { kind: "project", org, project }
+  return paid.paid.map((text) => ({ cell, type: receipts.type, body: { text } }))
+}
+
+export const ledger = defineArea({
+  name: "ledger",
+  hosts: [host({ ...noted, module: "ledger" }, { cell: "project", self: succeed("ledger") })],
+  tools: [], emits: [], accepts: [], listens: [receipts], webhooks: [{ vendor: ledgerVendor, verify: paidIn }], secrets: [], providers: () => Layer.empty,
+})
 
 export const stripeTwice = ["charges", "refunds"].map((name) => defineArea({
   name, hosts: [], tools: [], emits: [], accepts: [], listens: [], webhooks: [unsigned], secrets: [], providers: () => Layer.empty,
