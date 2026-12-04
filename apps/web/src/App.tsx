@@ -19,17 +19,16 @@ import { Start } from "./screens/public/Start.tsx"
 import { type Viewer, viewer as viewerStream } from "./session.vibe"
 import { Settle } from "./Settle.tsx"
 import { Outline } from "./shell/Outline.tsx"
-import { Shell } from "./shell/Shell.tsx"
+import { PersonShell, Shell } from "./shell/Shell.tsx"
 import { type AppRuntime, runningFacts, sectionFacts } from "./shell/watches.ts"
-
-const homeOf = (viewer: Viewer) => (viewer.orgs[0] ? `/${encodeURIComponent(viewer.orgs[0].id)}` : "/start")
+import { to } from "./shell/where.ts"
 
 const modeOf = (route: Route): Mode => (route.query.get("mode") === "join" ? "join" : "in")
 
 function NotFound({ viewer }: { readonly viewer: Viewer | undefined }) {
   return (
     <EmptyState title="Not found">
-      <Link to={viewer ? homeOf(viewer) : "/"}>{viewer ? "Your projects" : "Home"}</Link>
+      <Link to={viewer ? to.home(viewer) : "/"}>{viewer ? "Your projects" : "Home"}</Link>
     </EmptyState>
   )
 }
@@ -39,9 +38,9 @@ function SignInPage({ runtime, viewer, route, kept }: { readonly runtime: AppRun
   const back = route.query.get("back")
   if (code !== null) return isCode(code) ? <Device runtime={runtime} viewer={viewer} code={code} back={back} kept={kept} /> : <BadCode />
   if (route.query.get("device") !== null) return <EnterCode back={back} kept={kept} />
-  if (viewer) return <Settle runtime={runtime} id="home" facts={() => Stream.make({ home: homeOf(viewer) })} />
+  if (viewer) return <Settle runtime={runtime} id="home" facts={() => Stream.make({ home: to.home(viewer) })} />
   const mode = modeOf(route)
-  const entered = (who: Viewer) => navigate(mode === "join" ? "/start" : homeOf(who), { replace: true, kept })
+  const entered = (who: Viewer) => navigate(mode === "join" ? "/start" : to.home(who), { replace: true, kept })
   return <SignIn runtime={runtime} mode={mode} kept={kept} onEntered={entered} />
 }
 
@@ -74,10 +73,11 @@ const orgFor = (route: Route, viewer: Viewer): OrgId | undefined =>
   route.params.org !== undefined ? (route.params.org as OrgId) : viewer.orgs[0]?.id
 
 function AppPage({ runtime, viewer, route, here }: { readonly runtime: AppRuntime; readonly viewer: Viewer; readonly route: Route; readonly here: Here }) {
-  const org = orgFor(route, viewer)
-  if (org === undefined || (route.place === "staff" && !viewer.staff)) {
+  if (route.place === "staff" && !viewer.staff) {
     return <PublicLayout place={route.place} signinMode={null} viewer={viewer}><NotFound viewer={viewer} /></PublicLayout>
   }
+  const org = orgFor(route, viewer)
+  if (org === undefined) return <PersonShell runtime={runtime} viewer={viewer} route={route}><Outline route={route} /></PersonShell>
   const waits = awaited(route, here.hash)
   return (
     <Shell key={org} runtime={runtime} viewer={viewer} route={route} org={org} href={here.href}>

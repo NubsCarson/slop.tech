@@ -5,12 +5,14 @@ import { signOut } from "../session.vibe"
 import { Menu, MenuButton, MenuLink } from "./Menu.tsx"
 import { to, type Where } from "./where.ts"
 
-const leave = async (where: Where) => {
+export type Self = Pick<Where, "runtime" | "viewer" | "route">
+
+const leave = async (where: Self) => {
   await where.runtime.runPromise(signOut())
   navigate("/signin?mode=in")
 }
 
-export function AccountItems({ where, item }: { readonly where: Where; readonly item: string }) {
+export function AccountItems({ where, item }: { readonly where: Self; readonly item: string }) {
   return (
     <>
       <Link to={to.account()} className={item} aria-current={where.route.place === "account" ? "page" : undefined}>Your account</Link>
@@ -25,14 +27,20 @@ export function Avatar({ name }: { readonly name: string }) {
   return <span aria-hidden className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-semibold text-accent-foreground">{initials}</span>
 }
 
-export function AccountMenu({ where }: { readonly where: Where }) {
+export function YourAccount({ where }: { readonly where: Self }) {
+  return (
+    <Menu label={`${where.viewer.name}, your account`} side="right" buttonClassName="rounded-full p-0.5" button={<Avatar name={where.viewer.name} />}>
+      <MenuLink to={to.account()}>Your account</MenuLink>
+      {where.viewer.staff ? <MenuLink to={to.staff()}>Staff console</MenuLink> : null}
+      <MenuButton onClick={() => void leave(where)}>Sign out</MenuButton>
+    </Menu>
+  )
+}
+
+export function AccountMenu({ where }: { readonly where: Self }) {
   return (
     <div className="hidden md:flex">
-      <Menu label={`${where.viewer.name}, your account`} side="right" buttonClassName="rounded-full p-0.5" button={<Avatar name={where.viewer.name} />}>
-        <MenuLink to={to.account()}>Your account</MenuLink>
-        {where.viewer.staff ? <MenuLink to={to.staff()}>Staff console</MenuLink> : null}
-        <MenuButton onClick={() => void leave(where)}>Sign out</MenuButton>
-      </Menu>
+      <YourAccount where={where} />
     </div>
   )
 }

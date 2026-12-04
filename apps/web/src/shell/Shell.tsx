@@ -2,9 +2,11 @@
 import { Alert, EmptyState } from "@repo/ui"
 import type { OrgId } from "@vc/kit"
 import { type ReactNode, useId, useState } from "react"
+import { Icon } from "../Icon.tsx"
 import { Link } from "../Link.tsx"
 import type { Route } from "../routes.ts"
 import type { Viewer } from "../session.vibe"
+import { YourAccount } from "./Account.tsx"
 import { Banner } from "./banner/Banner.tsx"
 import { BellDrawer, RunningDrawer } from "./Drawers.tsx"
 import { may } from "./may.ts"
@@ -73,6 +75,21 @@ export function Shell({ runtime, viewer, route, org, href, children }: ShellProp
       </div>
       <RunningDrawer where={where} open={showing === "running"} onOpenChange={toggle("running")} />
       <BellDrawer where={where} waiting={waitingLive} open={showing === "bell"} onOpenChange={toggle("bell")} />
+    </div>
+  )
+}
+
+export function PersonShell({ runtime, viewer, route, children }: Omit<ShellProps, "org" | "href">) {
+  return (
+    <div className="flex min-h-dvh flex-col bg-background pt-safe-top">
+      <header className="flex min-h-14 shrink-0 items-center gap-2 border-b border-border bg-card px-2 py-2 md:gap-3 md:px-4">
+        <Link to={to.home(viewer)} aria-label="VibeCloud" className="flex items-center rounded-md p-1.5 text-foreground no-underline hover:bg-muted">
+          <Icon name="cloud" className="size-5.5" />
+        </Link>
+        <h1 className="min-w-0 flex-1 truncate text-base font-semibold tracking-tight">{route.title}</h1>
+        <YourAccount where={{ runtime, viewer, route }} />
+      </header>
+      <main id="view" className="flex-1 px-4 pt-5 pb-12 md:pt-8 md:pb-16">{children}</main>
     </div>
   )
 }

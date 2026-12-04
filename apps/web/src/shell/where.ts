@@ -16,6 +16,7 @@ export interface Where {
 
 export const to = {
   org: (org: OrgId) => href("/:org", { org }),
+  home: (viewer: Viewer) => (viewer.orgs[0] === undefined ? href("/start") : href("/:org", { org: viewer.orgs[0].id })),
   chat: (org: OrgId, project: string, thread?: string, query: Record<string, string | undefined> = {}) => href("/:org/:project/chat/:thread?", { org, project, thread }, query),
   settings: (org: OrgId, project: string, section?: string) => href("/:org/:project/settings/:section?", { org, project, section }),
   spine: (org: OrgId, project: string, place: "chat" | "prd" | "design" | "ship") => href(`/:org/:project/${place}` as "/:org/:project/design", { org, project }),
