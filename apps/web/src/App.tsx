@@ -38,7 +38,10 @@ function SignInPage({ runtime, viewer, route, kept }: { readonly runtime: AppRun
   const back = route.query.get("back")
   if (code !== null) return isCode(code) ? <Device runtime={runtime} viewer={viewer} code={code} back={back} kept={kept} /> : <BadCode />
   if (route.query.get("device") !== null) return <EnterCode back={back} kept={kept} />
-  if (viewer) return <Settle runtime={runtime} id="home" facts={() => Stream.make({ home: to.home(viewer) })} />
+  if (viewer) {
+    const home = to.home(viewer)
+    return <Settle runtime={runtime} id={`home${home}`} facts={() => Stream.make({ home })} />
+  }
   const mode = modeOf(route)
   const entered = (who: Viewer) => navigate(mode === "join" ? "/start" : to.home(who), { replace: true, kept })
   return <SignIn runtime={runtime} mode={mode} kept={kept} onEntered={entered} />
