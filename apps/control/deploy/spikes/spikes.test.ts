@@ -4,22 +4,29 @@ import { providers } from "@alchemy.run/cloudflare/Providers";
 import * as Test from "@alchemy.run/test/Vitest";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Redacted from "effect/Redacted";
+import * as Scope from "effect/Scope";
 import { writeFileSync } from "node:fs";
 import { expect } from "vitest";
 import { resolveStage } from "vibestack/alchemy";
 import { reservedSlugs } from "@vc/kit";
-import { client, deviceToken, eventually, invitedAs, type Jar, memberWithAgent, pkce, pktLine, postInTwoParts, signUpWithPasskey, storedWith, withPassword, workTree } from "./journey.ts";
+import { client, clientAddress, deviceToken, eventually, invitedAs, type Jar, memberWithAgent, pkce, pktLine, postInTwoParts, signUpWithPasskey, storedWith, withPassword, workTree } from "./journey.ts";
 import { freshSecrets, spikeStack, type SpikeTargets } from "./stack.ts";
 import { Authenticator } from "./webauthn.ts";
 import { tenant } from "./tenant.ts";
+import { signInLimits } from "../../src/auth.vibe";
+import { clockTwin } from "../../test/stub.vibe";
 import { accountId, artifactsNamespace, artifactsTwin, cloudflareTwin, deployerToken, reposToken } from "./twins.ts";
 
 const stage = resolveStage({ mode: "test", cwd: path.resolve(import.meta.dirname, "../..") }).stage;
 const artifacts = artifactsTwin();
 const cloudflare = cloudflareTwin();
 const pushBodyLimit = 1024 * 1024;
-const targets: SpikeTargets = { artifactsUrl: await artifacts.start(), artifactsNamespace, reposToken: Redacted.make(reposToken), cloudflareUrl: await cloudflare.start(), accountId, deployerToken: Redacted.make(deployerToken), previewsNamespace: "previews-test", pushBodyLimit };
+const twinScope = Effect.runSync(Scope.make());
+const { clock: clockUrl } = await Effect.runPromise(clockTwin(twinScope));
+const advanceClock = async (ms: number) => (await fetch(clockUrl.replace(/\/clock$/, "/__twin/clock"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ advance: ms }) })).json();
+const targets: SpikeTargets = { artifactsUrl: await artifacts.start(), artifactsNamespace, reposToken: Redacted.make(reposToken), cloudflareUrl: await cloudflare.start(), accountId, deployerToken: Redacted.make(deployerToken), previewsNamespace: "previews-test", pushBodyLimit, clockUrl };
 const secrets = freshSecrets();
 const operator = Redacted.value(secrets.operatorToken);
 const asOperator = { authorization: `Bearer ${operator}` };
@@ -29,6 +36,7 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers: pr
 const stack = beforeAll(deploy(SpikeStack));
 afterAll(destroy(SpikeStack));
 afterAll(Effect.sync(() => (artifacts.stop(), cloudflare.stop())));
+afterAll(Scope.close(twinScope, Exit.void));
 
 const workerUrl = (outputs: { readonly url?: string | undefined } | undefined) => {
   if (!outputs?.url) throw new Error("Missing local workerd URL");
@@ -77,7 +85,19 @@ test("Work as a team: a person signs up from a sign-in link that works once and 
     const phone = new Authenticator(url);
     const phoneOptions = (await (await call("/auth/passkey/generate-register-options", { jar: fresh })).json()) as { challenge: string };
     expect((await call("/auth/passkey/verify-registration", { jar: fresh, json: { response: phone.register(phoneOptions), name: "iPhone" } })).status).toBe(200);
-    expect((await passkeysOf(fresh)).length).toBe(2);
+    const held = await passkeysOf(fresh);
+    expect(held.length).toBe(2);
+    const phoneKey = held.find((key) => key.id !== first!.id)!;
+    const changes = async (session: Jar) => [(await call("/auth/passkey/generate-register-options", { jar: session })).status, (await call("/auth/passkey/delete-passkey", { jar: session, json: { id: phoneKey.id } })).status];
+    await advanceClock(4.5 * 60_000);
+    expect((await call("/auth/passkey/generate-register-options", { jar: fresh })).status).toBe(200);
+    await advanceClock(60_000);
+    expect(await changes(fresh)).toEqual([403, 403]);
+    const again: Jar = new Map();
+    const againOptions = (await (await call("/auth/passkey/generate-authenticate-options", { jar: again })).json()) as { challenge: string };
+    expect((await call("/auth/passkey/verify-authentication", { jar: again, json: { response: device.assert(againOptions) } })).status).toBe(200);
+    expect((await call("/auth/passkey/delete-passkey", { jar: again, json: { id: phoneKey.id } })).status).toBe(200);
+    expect((await passkeysOf(again)).map((key) => key.id)).toEqual([first!.id]);
     const session = (await (await call("/auth/get-session", { jar: fresh })).json()) as { user: { email: string } };
     const orgs = (await (await call("/auth/organization/list", { jar: fresh })).json()) as Array<{ name: string; slug: string }>;
     expect({ email: session.user.email, orgs: orgs.map((org) => `${org.name} ${org.slug}`) }).toEqual({ email: "ada@example.com", orgs: ["Acme Co acme"] });
@@ -134,6 +154,38 @@ test("Connect the agent I already use: an MCP client discovers, registers itself
       return { status: answer.status, body: JSON.parse(answer.body) };
     }));
     expect(malformed).toMatchObject([-32700, -32600, -32600].map((code) => ({ status: 400, body: { jsonrpc: "2.0", id: null, error: { code } } })));
+  });
+}), { timeout: journeyTimeout });
+
+test("Connect the agent I already use: one address may ask for only so many sign-in links, client registrations and device codes, and past that is refused with no link sent, while another address is still answered (spec/handoff/index.md, \"Story: Connect the agent I already use\"; spec/identity/index.md, \"Story: Work as a team\")", Effect.gen(function* () {
+  const url = workerUrl(yield* stack);
+  yield* Effect.promise(async () => {
+    const flood = client(url, clientAddress());
+    const other = client(url, clientAddress());
+    const registration = { client_name: "flood", redirect_uris: ["http://127.0.0.1:33418/callback"], token_endpoint_auth_method: "none", grant_types: ["urn:ietf:params:oauth:grant-type:device_code"], response_types: [] };
+    const askLink = (call: typeof flood, email: string) => call("/auth/sign-in/magic-link", { json: { email, callbackURL: "/" } });
+    const register = (call: typeof flood) => call("/auth/oauth2/register", { json: registration });
+    const statuses = async (times: number, send: () => Promise<Response>) => {
+      const seen: Array<number> = [];
+      for (let n = 0; n < times; n++) seen.push((await send()).status);
+      return seen;
+    };
+    const letterFor = async (email: string) => (await other(`/spike/mail?email=${encodeURIComponent(email)}`, { headers: asOperator })).json();
+
+    const links = signInLimits["/sign-in/magic-link"].max;
+    expect(await statuses(links, () => askLink(flood, "victim@example.com"))).toEqual(Array(links).fill(200));
+    expect([(await askLink(flood, "unsent@example.com")).status, await letterFor("unsent@example.com")]).toEqual([429, null]);
+    expect((await askLink(other, "victim@example.com")).status).toBe(200);
+
+    const clients = signInLimits["/oauth2/register"].max;
+    const registered = (await (await register(other)).json()) as { client_id: string };
+    expect(await statuses(clients, () => register(flood))).toEqual(Array(clients).fill(201));
+    expect([(await register(flood)).status, (await register(other)).status]).toEqual([429, 201]);
+
+    const codes = signInLimits["/device/code"].max;
+    const askCode = (call: typeof flood) => call("/auth/device/code", { form: { client_id: registered.client_id, scope: "openid mcp", resource: `${url}/mcp` } });
+    expect(await statuses(codes, () => askCode(flood))).toEqual(Array(codes).fill(200));
+    expect([(await askCode(flood)).status, (await askCode(other)).status]).toEqual([429, 200]);
   });
 }), { timeout: journeyTimeout });
 

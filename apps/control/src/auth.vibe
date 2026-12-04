@@ -8,11 +8,13 @@ import { mcp } from "@better-auth/mcp"
 import { oauthDeviceAuthorization } from "@better-auth/oauth-provider"
 import { passkey } from "@better-auth/passkey"
 import { isReservedSlug } from "@vc/kit"
+import type { ClockShape } from "@vc/kit"
 
 export interface AuthSetup {
   readonly database: BetterAuthOptions["database"]
   readonly origin: string
   readonly secret: string
+  readonly clock: ClockShape
   readonly sendMagicLink: (mail: { readonly email: string; readonly url: string }) => Promise<void>
 }
 
@@ -114,14 +116,15 @@ function presentedAt(session: object) {
   return "passkeyAt" in session && typeof session.passkeyAt === "number" ? session.passkeyAt : undefined
 }
 
-function passkeysNeedAPasskey() {
+function passkeysNeedAPasskey(clock: ClockShape) {
+  const now = () => Effect.runPromise(clock.now)
   return {
     id: "passkeys-need-a-passkey",
     schema: { session: { fields: { passkeyAt: { type: "number", required: false, input: false } } } },
     init: () => ({
       options: {
         databaseHooks: {
-          session: { create: { before: (session, context) => Promise.resolve(context?.path === passkeySignIn ? { data: { ...session, passkeyAt: Date.now() } } : undefined) } },
+          session: { create: { before: async (session, context) => (context?.path === passkeySignIn ? { data: { ...session, passkeyAt: await now() } } : undefined) } },
         },
       },
     }),
@@ -133,13 +136,21 @@ function passkeysNeedAPasskey() {
           if (signedIn === null) return
           const held = await context.context.adapter.count({ model: "passkey", where: [{ field: "userId", value: signedIn.user.id }] })
           const at = presentedAt(signedIn.session)
-          if (held === 0 || (at !== undefined && Date.now() - at <= passkeyFreshMs)) return
+          if (held === 0 || (at !== undefined && (await now()) - at <= passkeyFreshMs)) return
           throw new APIError("FORBIDDEN", { message: "adding or removing a passkey needs a passkey you already have, presented in the last five minutes" })
         }),
       }],
     },
   } satisfies BetterAuthPlugin
 }
+
+const minuteS = 60
+
+export const signInLimits = {
+  "/sign-in/magic-link": { window: 10 * minuteS, max: 5 },
+  "/oauth2/register": { window: 60 * minuteS, max: 10 },
+  "/device/code": { window: 10 * minuteS, max: 10 },
+} as const
 
 function options(setup: AuthSetup, storedSlug: StoredSlug) {
   return {
@@ -150,9 +161,11 @@ function options(setup: AuthSetup, storedSlug: StoredSlug) {
     database: setup.database,
     trustedOrigins: [setup.origin],
     disabledPaths: ["/token"],
+    rateLimit: { enabled: true, storage: "database", customRules: signInLimits },
+    advanced: { ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] } },
     plugins: [
       passkey({ rpID: new URL(setup.origin).hostname, rpName: "VibeCloud", origin: setup.origin }),
-      passkeysNeedAPasskey(),
+      passkeysNeedAPasskey(setup.clock),
       magicLink({ storeToken: "hashed", sendMagicLink: ({ email, url }) => setup.sendMagicLink({ email, url }) }),
       organization({
         roles: orgRoles,

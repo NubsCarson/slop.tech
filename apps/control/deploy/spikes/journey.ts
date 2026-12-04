@@ -12,10 +12,13 @@ import { Authenticator } from "./webauthn.ts";
 export type Jar = Map<string, string>;
 export type Call = ReturnType<typeof client>;
 
-export const client = (origin: string) => async (pathOrUrl: string, init: RequestInit & { readonly jar?: Jar; readonly json?: unknown; readonly form?: Record<string, string> } = {}) => {
+export const clientAddress = () => `2001:db8:${randomBytes(2).toString("hex")}:${randomBytes(2).toString("hex")}::1`;
+
+export const client = (origin: string, address = clientAddress()) => async (pathOrUrl: string, init: RequestInit & { readonly jar?: Jar; readonly json?: unknown; readonly form?: Record<string, string> } = {}) => {
   const { jar, json, form, ...rest } = init;
   const headers = new Headers(rest.headers);
   headers.set("origin", origin);
+  headers.set("cf-connecting-ip", address);
   if (jar?.size) headers.set("cookie", [...jar].map(([name, value]) => `${name}=${value}`).join("; "));
   if (json !== undefined) headers.set("content-type", "application/json");
   const body = json !== undefined ? JSON.stringify(json) : form ? new URLSearchParams(form) : rest.body;

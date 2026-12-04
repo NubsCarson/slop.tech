@@ -19,6 +19,7 @@ export type SpikeTargets = {
   readonly deployerToken: Redacted.Redacted<string>;
   readonly previewsNamespace: string;
   readonly pushBodyLimit: number;
+  readonly clockUrl: string;
 };
 
 export type SpikeSecrets = { readonly authSecret: Redacted.Redacted<string>; readonly operatorToken: Redacted.Redacted<string> };
@@ -40,6 +41,7 @@ export const liveTargets = (env: Readonly<Record<string, string | undefined>>, s
     deployerToken: Redacted.make(deployerToken),
     previewsNamespace: `previews-${stage}`,
     pushBodyLimit: 1024 * 1024,
+    clockUrl: "",
   };
 };
 
@@ -78,6 +80,7 @@ const spikeWorker = (db: D1.Database, targets: SpikeTargets, secrets: SpikeSecre
       CF_DEPLOYER_TOKEN: targets.deployerToken,
       PREVIEWS_NAMESPACE: targets.previewsNamespace,
       PUSH_BODY_LIMIT: String(targets.pushBodyLimit),
+      CLOCK_URL: targets.clockUrl,
     },
   });
 

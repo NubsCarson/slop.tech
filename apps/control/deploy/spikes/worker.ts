@@ -3,6 +3,7 @@ import { requireMcpAuth } from "@better-auth/mcp";
 import { getMigrations } from "better-auth/db/migration";
 import { runPromise } from "effect/Effect";
 import { agentScope, isSlug, makeAuth, mcpResource, memberRoles, type Auth } from "../../src/auth.vibe";
+import { systemClock, twinClock } from "../../src/clock.vibe";
 import { may, seated, type Permission, type Role } from "../../gen/identity.ts";
 import { confirmPushed, isPush, proxyGit, RepoMissing, repoToken, type Pushed, type RepoHost, type RepoRef } from "./git.ts";
 import { previewScriptOf, uploadPreview } from "./preview.ts";
@@ -46,6 +47,7 @@ const authFor = (env: SpikeEnv, origin: string) =>
       database: env.DB,
       origin,
       secret: env.AUTH_SECRET,
+      clock: env.CLOCK_URL === "" ? systemClock : twinClock(env.CLOCK_URL),
       sendMagicLink: async ({ email, url }) => {
         await env.DB.batch([env.DB.prepare("DELETE FROM spike_letters WHERE email = ?").bind(email), env.DB.prepare("INSERT INTO spike_letters (email, sealed) VALUES (?, ?)").bind(email, await seal(env, url))]);
       },

@@ -51,7 +51,18 @@ link that signs anyone in.
   journey uses a software P-256 authenticator with `none` attestation. The
   default is registration in a fresh session: signing up with a passkey and
   no prior session needs `registration.requireSession: false` and a
-  `resolveUser`, which W2-IDENTITY decides.
+  `resolveUser`, which W2-IDENTITY decides. Once an account holds a passkey,
+  adding or removing one needs a session signed in with a passkey in the
+  last five minutes, by the clock `makeAuth` is given (the clock twin in the
+  journey, which moves it 4.5 and then 5.5 minutes on).
+- **Sign-in limits.** Better Auth turns its limiter on only when
+  `NODE_ENV` is `production` and keeps counts in isolate memory, so
+  `makeAuth` turns it on itself, keeps the counts in D1 and keys them by
+  `cf-connecting-ip`. `signInLimits` caps each address at 5 sign-in links
+  per 10 minutes, 10 client registrations per hour and 10 device codes per
+  10 minutes; past that it answers 429 before any handler runs. One person
+  can still be sent links from many addresses: a cap per email is
+  W2-IDENTITY's, with the mail it wires.
 - **Organizations.** An organization is created and listed after the passkey
   sign-in. Its name can change; its slug cannot, and it cannot be deleted
   (see "Slugs are never freed" below).
