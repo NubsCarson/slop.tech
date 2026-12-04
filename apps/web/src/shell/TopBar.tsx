@@ -1,7 +1,7 @@
 // spec/chat/index.md, "Story: See what is running"; spec/chat/index.md, "Story: Decide what waits on me"
 import { Button, cn } from "@repo/ui"
 import type { ReactNode } from "react"
-import type { MeterFrame } from "../frames.vibe"
+import type { MeterFrame, WaitingFrame } from "../frames.vibe"
 import { Icon } from "../Icon.tsx"
 import { Link } from "../Link.tsx"
 import { spine } from "../routes.ts"
@@ -9,26 +9,29 @@ import { AccountMenu } from "./Account.tsx"
 import { Menu, MenuLink, MenuSeparator } from "./Menu.tsx"
 import { may } from "./may.ts"
 import { MeterAmount } from "./meter/Meter.tsx"
+import type { Frame } from "./watches.ts"
 import { to, type Where } from "./where.ts"
 
 interface TopBarProps {
   readonly where: Where
   readonly railId: string
   readonly meter: MeterFrame | undefined
-  readonly waiting: number | undefined
+  readonly waiting: Frame<WaitingFrame>
   readonly openRunning: () => void
   readonly openBell: () => void
 }
 
 function Right({ where, meter, waiting, openBell, extra }: Pick<TopBarProps, "where" | "meter" | "waiting" | "openBell"> & { readonly extra?: ReactNode }) {
-  const words = `${waiting ?? 0} waiting on you`
+  const count = waiting.kind === "value" ? waiting.value.waiting.length : waiting.kind === "failed" && waiting.trouble === "missing" ? 0 : undefined
+  const words = count !== undefined ? `${count} waiting on you` : waiting.kind === "waiting" ? "Waiting on you" : "Waiting on you could not load"
   return (
     <div className="ml-auto flex shrink-0 items-center gap-1.5">
       {extra}
       {meter && may(where.orgFrame?.role, "billing") ? <MeterAmount meter={meter} to={to.orgPlace(where.org, "billing")} /> : null}
       <Button variant="ghost" size="icon" aria-label={words} title={words} onClick={openBell} className="relative gap-0.5">
         <Icon name="bell" />
-        {waiting ? <span className="text-xs text-warn tabular-nums">{waiting}</span> : null}
+        {count ? <span className="text-xs text-warn tabular-nums">{count}</span> : null}
+        {waiting.kind === "failed" && waiting.trouble === "broken" ? <span aria-hidden className="text-xs text-destructive">!</span> : null}
       </Button>
       <AccountMenu where={where} />
     </div>

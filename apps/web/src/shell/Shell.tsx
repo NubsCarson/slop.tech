@@ -32,7 +32,6 @@ export function Shell({ runtime, viewer, route, org, href, children }: ShellProp
   const projects = valueOf(projectsLive)?.projects
   const meter = valueOf(useFrame(runtime, meterOf(org)))
   const waitingLive = useFrame(runtime, waitingOf(viewer.id))
-  const waiting = valueOf(waitingLive)?.waiting
   const where: Where = {
     runtime, viewer, route, org,
     orgFrame: valueOf(orgLive),
@@ -58,7 +57,7 @@ export function Shell({ runtime, viewer, route, org, href, children }: ShellProp
         <Rail where={where} meter={meter} sheet />
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <TopBar where={where} railId={railId} meter={meter} waiting={waiting?.length} openRunning={() => toggle("running")(true)} openBell={() => toggle("bell")(true)} />
+        <TopBar where={where} railId={railId} meter={meter} waiting={waitingLive} openRunning={() => toggle("running")(true)} openBell={() => toggle("bell")(true)} />
         <Banner meter={meter} billing={may(where.orgFrame?.role, "billing") ? to.orgPlace(org, "billing") : undefined} />
         <main id="view" className="min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-12 md:pt-8 md:pb-16">
           {broken ? (

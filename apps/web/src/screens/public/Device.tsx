@@ -1,12 +1,12 @@
 // spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it"; spec/handoff/index.md, "Story: Connect the agent I already use"
 import { Alert, Button, Card, Input, Label, Skeleton } from "@repo/ui"
-import type { IdemKey } from "@vc/kit"
-import { Cause, Effect, Stream } from "effect"
+import type { IdemKey, Reply, ToolError } from "@vc/kit"
+import { Cause, Effect, Option, Stream } from "effect"
 import { useState } from "react"
 import { Icon } from "../../Icon.tsx"
 import { useLive } from "../../live.ts"
 import { type Kept, navigate } from "../../location.ts"
-import { attempt } from "../../run.ts"
+import { attempt, type Outcome } from "../../run.ts"
 import { askOf, type CodeAsk, type Viewer } from "../../session.vibe"
 import type { AppRuntime } from "../../shell/watches.ts"
 import { dollars } from "../../money.ts"
@@ -16,6 +16,8 @@ import { confirmCode } from "./device.vibe"
 import { Doors } from "./SignIn.tsx"
 
 const wrong = "That code is wrong or expired. Run the command again."
+const unreachable = "Could not reach VibeCloud. Try again."
+const unconfirmed = "VibeCloud could not confirm the code just now. Try again."
 
 type Known = Exclude<CodeAsk, { readonly kind: "unknown" }>
 
@@ -41,6 +43,27 @@ type Approval =
   | { readonly kind: "busy" }
   | { readonly kind: "done" }
   | { readonly kind: "refused" }
+  | { readonly kind: "failed"; readonly text: string }
+
+const rejected = (why: ToolError | undefined) => why?.kind === "Rejected"
+
+const errorOf = (cause: Cause.Cause<ToolError>) => (Cause.hasDies(cause) ? undefined : Option.getOrUndefined(Cause.findErrorOption(cause)))
+
+// Only a Rejected code is wrong or expired: any other refusal, a failure or a defect leaves the code as it was, so it is logged and the person may try again.
+const confirmed = (code: string, idem: IdemKey) =>
+  confirmCode(code, idem).pipe(
+    Effect.tap((reply: Reply) => (reply.kind === "refused" && !rejected(reply.why) ? Effect.logError("device code confirm refused", { why: reply.why }) : Effect.void)),
+    Effect.tapCause((cause) => (rejected(errorOf(cause)) ? Effect.void : Effect.logError("device code confirm failed", { cause: Cause.pretty(cause) }))),
+  )
+
+const settled = (outcome: Outcome<Reply, ToolError>): Approval => {
+  if (outcome.kind === "ok") {
+    if (outcome.value.kind !== "refused") return { kind: "done" }
+    return rejected(outcome.value.why) ? { kind: "refused" } : { kind: "failed", text: unconfirmed }
+  }
+  if (rejected(outcome.error)) return { kind: "refused" }
+  return { kind: "failed", text: outcome.error === undefined ? unreachable : unconfirmed }
+}
 
 interface DeviceProps {
   readonly runtime: AppRuntime
@@ -52,12 +75,13 @@ interface DeviceProps {
 
 function Approve({ runtime, viewer, code, back, kept, ask }: DeviceProps & { readonly viewer: Viewer; readonly ask: Known }) {
   const [approval, setApproval] = useState<Approval>({ kind: "asking" })
+  const [idem] = useState(() => crypto.randomUUID() as IdemKey)
   const leave = safeBack(back)
   const approve = async () => {
     setApproval({ kind: "busy" })
-    const outcome = await attempt(runtime, confirmCode(code, crypto.randomUUID() as IdemKey))
-    if (outcome.kind === "ok" && outcome.value.kind !== "refused") return leave ? navigate(leave, { kept }) : setApproval({ kind: "done" })
-    setApproval({ kind: "refused" })
+    const next = settled(await attempt(runtime, confirmed(code, idem)))
+    if (next.kind === "done" && leave) return navigate(leave, { kept })
+    setApproval(next)
   }
   if (approval.kind === "done") {
     return (
@@ -69,9 +93,10 @@ function Approve({ runtime, viewer, code, back, kept, ask }: DeviceProps & { rea
       <Asks ask={ask} name={viewer.name} />
       <div className={codeText}>{code}</div>
       {approval.kind === "refused" ? <Alert variant="destructive">{wrong}</Alert> : null}
+      {approval.kind === "failed" ? <Alert variant="destructive">{approval.text}</Alert> : null}
       <div className="flex justify-end gap-2">
         <Button variant="ghost" onClick={() => navigate(leave ?? `/${encodeURIComponent(viewer.orgs[0]?.id ?? "")}`)}>Cancel</Button>
-        <Button disabled={approval.kind !== "asking"} onClick={() => void approve()}>Approve</Button>
+        <Button disabled={approval.kind === "busy" || approval.kind === "refused"} onClick={() => void approve()}>Approve</Button>
       </div>
     </Card>
   )

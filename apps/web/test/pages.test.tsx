@@ -40,8 +40,12 @@ type Served = (cell: CellRef, area: string) => Stream.Stream<{ readonly seq: num
 
 const forbidden = () => Stream.fail({ kind: "Forbidden" } as const)
 
-const transport = (serve: Served): TransportShape => ({
-  tool: () => Effect.succeed({ kind: "done", value: {}, seq: 1 }),
+type Tool = TransportShape["tool"]
+
+const accepts: Tool = () => Effect.succeed({ kind: "done", value: {}, seq: 1 })
+
+const transport = (serve: Served, tool: Tool): TransportShape => ({
+  tool,
   watch: (cell, area) => serve(cell, area) as ReturnType<TransportShape["watch"]>,
 })
 
@@ -61,10 +65,10 @@ afterEach(async () => {
   for (const unmount of mounted.splice(0)) await unmount()
 })
 
-const open = (to: string, who: Viewer | undefined, serve: Served = forbidden) => {
+const open = (to: string, who: Viewer | undefined, serve: Served = forbidden, tool: Tool = accepts) => {
   const logged: Array<string> = []
   const logger = Logger.layer([Logger.make(({ logLevel, message }) => void logged.push(`${logLevel} ${JSON.stringify(message)}`))])
-  const runtime = ManagedRuntime.make(Layer.mergeAll(session(who), Layer.succeed(Transport, transport(serve)), logger))
+  const runtime = ManagedRuntime.make(Layer.mergeAll(session(who), Layer.succeed(Transport, transport(serve, tool)), logger))
   navigate(to, { replace: true })
   const host = document.createElement("div")
   document.body.append(host)
@@ -78,6 +82,29 @@ const open = (to: string, who: Viewer | undefined, serve: Served = forbidden) =>
   const text = () => document.body.textContent ?? ""
   const shows = (words: string) => vi.waitFor(() => assert.include(text(), words), { timeout: 2000 })
   return { text, shows, logged }
+}
+
+const click = (label: string) => {
+  const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+  if (button === null) return assert.fail(`no button named ${label}`)
+  act(() => button.click())
+}
+
+const button = (words: string) => {
+  const found = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === words)
+  return found ?? assert.fail(`no button reading ${words}`)
+}
+
+// Presses a button whose handler settles after a request and waits until the page shows what it settled to. Like
+// Testing Library's waitFor, the wait is outside act: the update comes from a promise React cannot see, not an event.
+const press = async (words: string, then: string) => {
+  act(() => button(words).click())
+  globalThis.IS_REACT_ACT_ENVIRONMENT = false
+  try {
+    await vi.waitFor(() => assert.include(document.body.textContent ?? "", then), { timeout: 2000 })
+  } finally {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  }
 }
 
 describe(`Sign-in from a terminal names the agent, the computer and the person (spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it")`, () => {
@@ -133,11 +160,6 @@ describe(`An organisation the viewer may not see is not found, and a broken watc
   })
 })
 
-const click = (label: string) => {
-  const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
-  if (button === null) return assert.fail(`no button named ${label}`)
-  act(() => button.click())
-}
 
 describe(`The Running drawer tells nothing running from a watch that failed (spec/chat/index.md, "Story: See what is running")`, () => {
   it("a running watch that fails says what is running could not load, never that nothing is running, and logs why", async () => {
@@ -162,8 +184,65 @@ describe(`The bell tells nothing waiting from a watch that failed (spec/chat/ind
   it("a waiting watch that fails says what waits could not load and logs why", async () => {
     const page = open("/tidewater/harbor/chat", mara, tidewater({ approvals: Stream.fail(new TypeError("Failed to fetch")) }))
     await page.shows("Harbor Booking")
-    click("0 waiting on you")
+    await vi.waitFor(() => assert.isNotNull(document.querySelector('button[aria-label="Waiting on you could not load"]')))
+    assert.isNull(document.querySelector('button[aria-label="0 waiting on you"]'))
+    click("Waiting on you could not load")
     await page.shows("What waits on you could not load")
     assert.isTrue(page.logged.some((line) => line.includes("watch failed") && line.includes("approvals")), page.logged.join("\n"))
+  })
+
+  it("while the waiting watch loads the bell names no count", async () => {
+    const page = open("/tidewater/harbor/chat", mara, tidewater({ approvals: Stream.never }))
+    await page.shows("Harbor Booking")
+    assert.isNotNull(document.querySelector('button[aria-label="Waiting on you"]'))
+    assert.isNull(document.querySelector('button[aria-label="0 waiting on you"]'))
+  })
+
+  it("the bell counts what waits once the watch answers", async () => {
+    const page = open("/tidewater/harbor/chat", mara, tidewater({ approvals: frame({ waiting: [] }) }))
+    await page.shows("Harbor Booking")
+    await vi.waitFor(() => assert.isNotNull(document.querySelector('button[aria-label="0 waiting on you"]')))
+    click("0 waiting on you")
+    await page.shows("Nothing waits on you")
+  })
+})
+
+describe(`Approving a device code tells a wrong code from a failure to reach VibeCloud (spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it")`, () => {
+  it("a code the sign-in server rejects is wrong or expired, nothing is logged, and Approve stays off", async () => {
+    const page = open("/signin?code=HBRK-4471", mara, forbidden, () => Effect.succeed({ kind: "refused", why: { kind: "Rejected", event: "confirm" } }))
+    await page.shows("wants to sign in as Mara Okafor")
+    await press("Approve", "That code is wrong or expired. Run the command again.")
+    assert.isTrue(button("Approve").disabled)
+    assert.deepStrictEqual(page.logged, [])
+  })
+
+  it("a network failure says VibeCloud could not be reached, logs why, and Approve works again", async () => {
+    let calls = 0
+    const tool: Tool = (...args) => (++calls === 1 ? Effect.die(new TypeError("Failed to fetch")) : accepts(...args))
+    const page = open("/signin?code=HBRK-4471", mara, forbidden, tool)
+    await page.shows("wants to sign in as Mara Okafor")
+    await press("Approve", "Could not reach VibeCloud. Try again.")
+    assert.notInclude(page.text(), "wrong or expired")
+    assert.isTrue(page.logged.some((line) => line.includes("device code confirm failed") && line.includes("Failed to fetch")), page.logged.join("\n"))
+    assert.isFalse(button("Approve").disabled)
+    await press("Approve", "You can go back to your terminal.")
+    assert.strictEqual(calls, 2)
+  })
+
+  it("a refusal other than a wrong code, such as NotPermitted, is logged and may be tried again, never called wrong or expired", async () => {
+    const page = open("/signin?code=HBRK-4471", mara, forbidden, () => Effect.fail({ kind: "NotPermitted", needs: "a session" }))
+    await page.shows("wants to sign in as Mara Okafor")
+    await press("Approve", "VibeCloud could not confirm the code just now. Try again.")
+    assert.notInclude(page.text(), "wrong or expired")
+    assert.isTrue(page.logged.some((line) => line.includes("device code confirm failed") && line.includes("NotPermitted")), page.logged.join("\n"))
+    assert.isFalse(button("Approve").disabled)
+  })
+
+  it("a NoLease reply is logged and may be tried again, never called wrong or expired", async () => {
+    const page = open("/signin?code=HBRK-4471", mara, forbidden, () => Effect.succeed({ kind: "refused", why: { kind: "NoLease" } }))
+    await page.shows("wants to sign in as Mara Okafor")
+    await press("Approve", "VibeCloud could not confirm the code just now. Try again.")
+    assert.isTrue(page.logged.some((line) => line.includes("device code confirm refused") && line.includes("NoLease")), page.logged.join("\n"))
+    assert.isFalse(button("Approve").disabled)
   })
 })
