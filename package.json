@@ -58,6 +58,7 @@
     "typescript": "catalog:",
     "typescript-eslint": "catalog:",
     "vibelang": "catalog:",
+    "vibelang-runtime": "catalog:",
     "vibelang-vite": "catalog:",
     "vibestack": "catalog:",
     "vite": "catalog:",
