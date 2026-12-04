@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -43,6 +43,12 @@ export const signUpWithPasskey = async (origin: string, operator: string, email:
   return { call, jar, device, link: mail.url };
 };
 
+export const storedWith = (secret: string) => {
+  const d1 = path.resolve(import.meta.dirname, "../../.alchemy/local/d1");
+  const stored = readdirSync(d1, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => readFileSync(path.join(entry.parentPath, entry.name)));
+  return { files: stored.length > 0, withSecret: stored.filter((bytes) => bytes.includes(secret)).length };
+};
+
 export const pkce = () => {
   const verifier = randomBytes(32).toString("base64url");
   return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
@@ -58,6 +64,7 @@ export const deviceToken = async (origin: string, call: Call, jar: Jar, scope = 
   expect(new URL(deviceCode.verification_uri_complete).pathname).toBe("/signin");
   expect((await call(`/auth/device?user_code=${deviceCode.user_code}`, { jar })).status).toBe(200);
   expect((await call("/auth/device/approve", { jar, json: { userCode: deviceCode.user_code } })).status).toBe(200);
+  expect(storedWith(deviceCode.device_code)).toEqual({ files: true, withSecret: 0 });
   const token = await call(metadata.token_endpoint, { form: { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: deviceCode.device_code, client_id: cli.client_id, resource } });
   expect(token.status).toBe(200);
   return ((await token.json()) as { access_token: string }).access_token;

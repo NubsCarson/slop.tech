@@ -1,6 +1,7 @@
 // spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else"; spec/handoff/index.md, "Story: Connect the agent I already use"
-import { betterAuth, type BetterAuthOptions } from "better-auth"
+import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from "better-auth"
 import { APIError } from "better-auth/api"
+import { makeSignature } from "better-auth/crypto"
 import { jwt, magicLink, organization } from "better-auth/plugins"
 import { adminAc, memberAc, ownerAc } from "better-auth/plugins/organization/access"
 import { mcp } from "@better-auth/mcp"
@@ -65,6 +66,44 @@ async function slugNeverFreed(slug: string | undefined, organizationId: string, 
   throw new APIError("BAD_REQUEST", { message: "an org's slug names its repositories and previews, so it is fixed when the org is created" })
 }
 
+interface DeviceCodeQuery {
+  readonly model: "deviceCode"
+  readonly where?: ReadonlyArray<{ readonly field: string; readonly value: unknown }>
+  readonly data?: Readonly<Record<string, unknown>>
+}
+
+function isDeviceCodeQuery(query: unknown): query is DeviceCodeQuery {
+  return typeof query === "object" && query !== null && "model" in query && query.model === "deviceCode"
+}
+
+async function sealedQuery(query: DeviceCodeQuery, secret: string): Promise<DeviceCodeQuery> {
+  const seal = (code: unknown) => (typeof code === "string" ? makeSignature(code, secret) : Promise.resolve(code))
+  const where = query.where === undefined
+    ? undefined
+    : await Promise.all(query.where.map(async (clause) => (clause.field === "deviceCode" ? { ...clause, value: await seal(clause.value) } : clause)))
+  const data = query.data === undefined || !("deviceCode" in query.data) ? query.data : { ...query.data, deviceCode: await seal(query.data.deviceCode) }
+  return { ...query, where, data }
+}
+
+function sealingDeviceCodes<A extends object>(adapter: A, secret: string): A {
+  return new Proxy(adapter, {
+    get: (target, property, receiver) => {
+      const value: unknown = Reflect.get(target, property, receiver)
+      if (typeof value !== "function") return value
+      if (property === "transaction") return (work: (trx: object) => unknown) => value.call(target, (trx: object) => work(sealingDeviceCodes(trx, secret)))
+      return (query: unknown, ...rest: ReadonlyArray<unknown>) =>
+        isDeviceCodeQuery(query) ? sealedQuery(query, secret).then((sealed) => value.call(target, sealed, ...rest)) : value.call(target, query, ...rest)
+    },
+  })
+}
+
+function deviceCodesSealed(secret: string) {
+  return {
+    id: "device-codes-sealed",
+    init: (context) => ({ context: { adapter: sealingDeviceCodes(context.adapter, secret) } }),
+  } satisfies BetterAuthPlugin
+}
+
 function options(setup: AuthSetup, storedSlug: StoredSlug) {
   return {
     appName: "VibeCloud",
@@ -102,6 +141,7 @@ function options(setup: AuthSetup, storedSlug: StoredSlug) {
         clientRegistrationAllowedResources: [mcpResource(setup.origin)],
       }),
       oauthDeviceAuthorization({ verificationUri: authPaths.signIn }),
+      deviceCodesSealed(setup.secret),
     ],
   } satisfies BetterAuthOptions
 }

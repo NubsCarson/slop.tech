@@ -5,11 +5,11 @@ import * as Test from "@alchemy.run/test/Vitest";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { expect } from "vitest";
 import { resolveStage } from "vibestack/alchemy";
 import { reservedSlugs } from "@vc/kit";
-import { client, deviceToken, eventually, invitedAs, type Jar, memberWithAgent, pkce, pktLine, postInTwoParts, signUpWithPasskey, withPassword, workTree } from "./journey.ts";
+import { client, deviceToken, eventually, invitedAs, type Jar, memberWithAgent, pkce, pktLine, postInTwoParts, signUpWithPasskey, storedWith, withPassword, workTree } from "./journey.ts";
 import { freshSecrets, spikeStack, type SpikeTargets } from "./stack.ts";
 import { tenant } from "./tenant.ts";
 import { accountId, artifactsNamespace, artifactsTwin, cloudflareTwin, deployerToken, reposToken } from "./twins.ts";
@@ -44,9 +44,7 @@ test("Work as a team: a person signs up from a sign-in link that works once and 
   yield* Effect.promise(async () => {
     const { call, jar, device, link } = await signUpWithPasskey(url, operator, "ada@example.com");
     const token = new URL(link).searchParams.get("token")!;
-    const d1 = path.resolve(import.meta.dirname, "../../.alchemy/local/d1");
-    const stored = readdirSync(d1, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => readFileSync(path.join(entry.parentPath, entry.name)));
-    expect({ files: stored.length > 0, withToken: stored.filter((bytes) => bytes.includes(token)).length }).toEqual({ files: true, withToken: 0 });
+    expect(storedWith(token)).toEqual({ files: true, withSecret: 0 });
     const created = await call("/auth/organization/create", { jar, json: { name: "Acme", slug: "acme" } });
     expect(created.status).toBe(200);
     const acme = (await created.json()) as { id: string };
@@ -78,7 +76,7 @@ test("Work as a team: a person signs up from a sign-in link that works once and 
   });
 }), { timeout: journeyTimeout });
 
-test("Connect the agent I already use: an MCP client discovers, registers itself, gets a token for /mcp and has its notifications accepted; the CLI gets one by device code (spec/handoff/index.md, \"Story: Connect the agent I already use\")", Effect.gen(function* () {
+test("Connect the agent I already use: an MCP client discovers, registers itself, gets a token for /mcp and has its notifications accepted; the CLI gets one by device code, which D1 never holds as it was issued (spec/handoff/index.md, \"Story: Connect the agent I already use\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const { call, jar } = await signUpWithPasskey(url, operator, "grace@example.com");

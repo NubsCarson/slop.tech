@@ -78,6 +78,13 @@ link that signs anyone in.
   in, then approve. The token is an EdDSA `at+jwt` whose `aud` is
   `<origin>/mcp`. `requireMcpAuth` verifies it locally against the JWKS in D1.
   The same token authenticates git pushes in the push journey.
+- **Device codes are sealed.** Better Auth 1.7.29's device plugin writes
+  each `device_code` to D1 as issued, with no option to hash it, and the
+  code alone with the public client id redeems the person's tokens once
+  they approve. `src/auth.vibe` adds a plugin that wraps the adapter so
+  the `deviceCode` model stores and looks up the code's HMAC under
+  `AUTH_SECRET` instead. The device journeys read every local D1 file for
+  each code after approval: before the fix one file held it, now none does.
 - **Facts to carry into W2:**
   - The authorize endpoint answers a fetch with `{ redirect, url }` JSON, not
     a 302. The sign-in page follows `url`.
