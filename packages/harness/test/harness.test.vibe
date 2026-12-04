@@ -1,4 +1,4 @@
-// spec/delivery/index.md, "Story: A message between cells is applied once"; spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"; spec/containers/index.md, "Story: Start working in seconds"
+// spec/delivery/index.md, "Story: A message between cells is applied once"; spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"
 import { assert, it } from "@effect/vitest"
 import { Transport, accept, bindTools, defineArea, emit, host, ids, remoteMachine } from "@vc/kit"
 import type { CellRef, GenMachine, InstanceKey, OrgId, ProjectId, WireInstance } from "@vc/kit"
@@ -8,7 +8,8 @@ import { memberOf } from "./session.auth.vibe"
 
 const story = `spec/delivery/index.md, "Story: A message between cells is applied once"`
 const kept = `spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"`
-const provisioned = `spec/containers/index.md, "A container being provisioned becomes ready"`
+const committed = `spec/delivery/index.md, "A step commits with its outbox row"`
+const appliedOnce = `spec/delivery/index.md, "A message is applied only if the inbox has not seen it, and is always acknowledged"`
 
 schema Bump { type: "Bump" }
 schema Heard { type: "Heard" }
@@ -99,7 +100,7 @@ effect function heard(cells: Effect.Success<ReturnType<typeof inCells>>, ref: Ce
   return (frames[0]?.state as EchoState | undefined)?.heard ?? 0
 }
 
-it.live(`A remote machine round-trips an accepted event and a refused one through the cells, whose jobs run with their area's providers (${story}; ${provisioned})`, () => effect {
+it.live(`A message between cells is applied once: a page's machine round-trips an accepted event and a refused one through the cells, the wire the accepted event emits is heard once in another cell, and the job it starts there runs once with its area's providers (${story}; ${committed}; ${appliedOnce})`, () => effect {
   provide startTwins(["clock"]) {
     const cells = try inCells([probe])
     const org = ids.make("OrgId")
@@ -128,7 +129,7 @@ it.live(`A remote machine round-trips an accepted event and a refused one throug
   }
 })
 
-it.live(`A manual network holds messages until delivered, repeats them, and survives crashes on either side (${story}; ${kept})`, () => effect {
+it.live(`Nothing is lost and nothing is taken twice: a manual network holds messages until delivered, repeats them, and a crash on either side loses none and applies none twice (${kept}; ${story})`, () => effect {
   provide startTwins(["clock"]) {
     const cells = try inCells([probe], { schedule: "manual" })
     const org = ids.make("OrgId")
