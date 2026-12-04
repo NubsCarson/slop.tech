@@ -4,9 +4,6 @@ import { type Json, bodyJson, bodyText, deliver, fromBase64, header, hmacHex, or
 module node {
   /** @throws {never} */
   export function parseForm(text: string): Readonly<Record<string, unknown>> {
-    // Every level has no prototype, so a key such as `__proto__[x]` names an
-    // ordinary parameter instead of reaching Object.prototype, which every
-    // twin in this process shares and reset cannot restore.
     const root: Record<string, unknown> = Object.create(null)
     for (const [key, value] of new URLSearchParams(text)) {
       const path = key.replace(/\]/g, "").split("[")

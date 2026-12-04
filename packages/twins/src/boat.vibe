@@ -898,7 +898,6 @@ effect function boatRunning(controls: Controls) {
       if (header(request, "x-ascii-confirm-delete") !== sandbox.id) return try fail(409, "confirmation_required", "X-Ascii-Confirm-Delete must equal the sandbox id")
       const now = try controls.now
       if (running(sandbox)) try become(sandbox, "archived")
-      // A sandbox in any state (error included) can still own process groups.
       endJobs(sandbox.jobs)
       sandbox.hosted.clear()
       sandbox.deleted = true

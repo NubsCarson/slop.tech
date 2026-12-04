@@ -4,12 +4,12 @@ import { Twins, startTwins } from "../src/index.ts"
 import { boatWebhookSecret } from "../src/boat.vibe"
 import { cloudflareTwinToken } from "../src/cloudflare.vibe"
 import { stripeTestCards, stripeWebhookSecret } from "../src/stripe.vibe"
-import { oauthTwinClients } from "../src/oauth.vibe"
+import { oauthTwinCallback, oauthTwinClients } from "../src/oauth.vibe"
 import { base64, discard, run, scratch, utf8 } from "../src/boat.vibe"
 import { type Exchange, realFrom, twinTarget, verify, walkTwin } from "./contracts.vibe"
 
 module node {
-  import { createHash, createHmac, createPublicKey, verify } from "node:crypto"
+  import { createHash, createHmac, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto"
   import { existsSync } from "node:fs"
   import { createServer, request as httpRequest } from "node:http"
   import { connect, createServer as createNetServer } from "node:net"
@@ -230,6 +230,18 @@ module node {
   }
 
   /** @throws {never} */
+  export function appleClientSecret(privateKey: string, keyId: string, claims: Readonly<Record<string, unknown>>): string {
+    const head = Buffer.from(JSON.stringify({ alg: "ES256", kid: keyId })).toString("base64url")
+    const body = Buffer.from(JSON.stringify(claims)).toString("base64url")
+    return `${head}.${body}.${sign("sha256", Buffer.from(`${head}.${body}`), { key: privateKey, dsaEncoding: "ieee-p1363" }).toString("base64url")}`
+  }
+
+  /** @throws {never} */
+  export function p256Keys(): { readonly privateKey: string; readonly publicKey: string } {
+    return generateKeyPairSync("ec", { namedCurve: "P-256", publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs8", format: "pem" } })
+  }
+
+  /** @throws {never} */
   export function jsonOf(text: string): any {
     try {
       return JSON.parse(text)
@@ -243,7 +255,7 @@ module node {
     return createHmac("sha256", secret).update(text).digest("hex")
   }
 }
-import { alive, answers, assetHash, burst, exists, freePort, hmac, hostOnly, http, jsonOf, multipart, pkce, receiver, verifiedClaims, vibecloudStandIn, withHost } from node
+import { alive, answers, appleClientSecret, assetHash, burst, exists, freePort, hmac, hostOnly, http, jsonOf, multipart, p256Keys, pkce, receiver, verifiedClaims, vibecloudStandIn, withHost } from node
 
 effect function hooks() {
   return try acquireRelease(promise(() => receiver()), (r) => promise(() => r.close()))
@@ -770,6 +782,15 @@ effect function previewsServed() {
         { allowed: statuses["200"], limited: statuses["429"], refused: [refused.status, refused.json.errors[0].code, Number(refused.headers["retry-after"]) > 0], recovered: recovered.status },
         { allowed: 1191, limited: 9, refused: [429, 971, true], recovered: 200 },
       )
+      try promise(() => multipart("PUT", `${account}/dispatch/namespaces/vc-previews/scripts/prj-1-t-3`, [
+        { name: "metadata", content: JSON.stringify({ main_module: "worker.js" }), type: "application/json" },
+        { name: "worker.js", content: previewWorker, type: "application/javascript+module", filename: "worker.js" },
+        { name: "lib", content: "export const a = 1", type: "application/javascript+module", filename: "lib" },
+        { name: "lib/util.js", content: "export const b = 2", type: "application/javascript+module", filename: "lib/util.js" },
+      ], auth))
+      const boot = () => promise(() => http("GET", `${endpoints.cloudflare}/__twin/serve/acc_1/vc-previews/prj-1-t-3/hello`))
+      const unbootable = [try boot(), try boot()]
+      try same(unbootable.map((r) => [r.status, r.text.startsWith("workerd could not run prj-1-t-3:\nworkerd could not be prepared for prj-1-t-3")]), [[500, true], [500, true]])
 
       try promise(() => http("POST", `${endpoints.cloudflare}/__twin/tokens`, { body: { token: "cf_acc_2_only", accounts: ["acc_2"] } }))
       const acc2 = { authorization: "Bearer cf_acc_2_only" }
@@ -814,23 +835,28 @@ it.live(`The oauth twin signs people in through GitHub, Google and Apple with PK
     try same(
       { contract: steps(contract), againstItself: [againstItself.agrees, againstItself.diffs], offline: realFrom("oauth", {}) },
       {
-        contract: ["Google discovery 200", "Google signing keys 200", "Google refuses an unknown code 400", "Google refuses an unknown access token 401", "GitHub refuses an unknown token 401", "Apple discovery 200", "Apple signing keys 200"],
+        contract: ["Google discovery 200", "Google signing keys 200", "Google refuses an unknown code 400", "Google refuses an unknown access token 401", "GitHub refuses an unknown token 401", "Apple discovery 200", "Apple signing keys 200",
+          "Google refuses device codes for a web client 401", "Google refuses to revoke an unknown token 400", "Apple refuses a revoke without client credentials 400"],
         againstItself: [true, []], offline: { skipped: "no credentials in the environment" },
       },
     )
-    const back = "https://vibecloud.test/auth/callback"
+    const back = oauthTwinCallback
+    const elsewhere = "https://elsewhere.test/auth/callback"
     const codeOf = (location: string) => new URL(location).searchParams.get("code") ?? ""
     const form = (url: string, fields: Readonly<Record<string, string>>, accept = "application/json") => promise(() => http("POST", url, { raw: new URLSearchParams(fields).toString(), headers: { "content-type": "application/x-www-form-urlencoded", accept } }))
+    const get = (url: string) => promise(() => http("GET", url))
+    const register = (body: unknown) => promise(() => http("POST", `${oauth}/__twin/clients`, { body }))
+    const advance = (ms: number) => promise(() => http("POST", `${oauth.replace(/\/oauth$/, "/__twin")}/clock`, { body: { advance: ms } }))
 
-    const discovery = try promise(() => http("GET", `${oauth}/google/.well-known/openid-configuration`))
+    const discovery = try get(`${oauth}/google/.well-known/openid-configuration`)
     const googleSecret = oauthTwinClients.google.secret
     const verifier = "a-long-random-verifier-for-the-pkce-check-0123456789"
-    const authorize = (state: string) => promise(() => http("GET", `${discovery.json.authorization_endpoint}?client_id=vc-web&redirect_uri=${encodeURIComponent(back)}&response_type=code&scope=openid%20email%20profile&state=${state}&nonce=n-1&code_challenge=${pkce(verifier)}&code_challenge_method=S256`))
+    const authorize = (state: string, extra = "&access_type=offline") => get(`${discovery.json.authorization_endpoint}?client_id=vc-web&redirect_uri=${encodeURIComponent(back)}&response_type=code&scope=openid%20email%20profile&state=${state}&nonce=n-1&code_challenge=${pkce(verifier)}&code_challenge_method=S256${extra}`)
     const wrong = try authorize("s-0")
     const badVerifier = try form(discovery.json.token_endpoint, { grant_type: "authorization_code", code: codeOf(wrong.headers.location), client_id: "vc-web", client_secret: googleSecret, redirect_uri: back, code_verifier: "not-it" })
     const signedIn = try authorize("s-1")
     const tokens = try form(discovery.json.token_endpoint, { grant_type: "authorization_code", code: codeOf(signedIn.headers.location), client_id: "vc-web", client_secret: googleSecret, redirect_uri: back, code_verifier: verifier })
-    const jwks = try promise(() => http("GET", discovery.json.jwks_uri))
+    const jwks = try get(discovery.json.jwks_uri)
     const claims = verifiedClaims(tokens.json.id_token, jwks.json.keys)
     const profile = try promise(() => http("GET", discovery.json.userinfo_endpoint, { headers: { authorization: `Bearer ${tokens.json.access_token}` } }))
     const withoutRedirect = try form(discovery.json.token_endpoint, { grant_type: "authorization_code", code: codeOf((try authorize("s-3")).headers.location), client_id: "vc-web", client_secret: googleSecret, code_verifier: verifier })
@@ -843,21 +869,72 @@ it.live(`The oauth twin signs people in through GitHub, Google and Apple with PK
     const wrongSecretCode = codeOf((try authorize("s-6")).headers.location)
     const wrongSecret = try form(discovery.json.token_endpoint, { grant_type: "authorization_code", code: wrongSecretCode, client_id: "vc-web", client_secret: "GOCSPX-misconfigured", redirect_uri: back, code_verifier: verifier })
     const afterWrongSecret = try form(discovery.json.token_endpoint, { grant_type: "authorization_code", code: wrongSecretCode, client_id: "vc-web", client_secret: googleSecret, redirect_uri: back, code_verifier: verifier })
-    const unknownClient = try promise(() => http("GET", `${discovery.json.authorization_endpoint}?client_id=vc-unregistered&redirect_uri=${encodeURIComponent(back)}&response_type=code&scope=openid`))
-    const registered = try promise(() => http("POST", `${oauth}/__twin/clients`, { body: { provider: "google", client_id: "vc-mobile", client_secret: "GOCSPX-mobile" } }))
-    const mobileCode = codeOf((try promise(() => http("GET", `${discovery.json.authorization_endpoint}?client_id=vc-mobile&redirect_uri=${encodeURIComponent(back)}&response_type=code&scope=openid`))).headers.location)
+    const unknownClient = try get(`${discovery.json.authorization_endpoint}?client_id=vc-unregistered&redirect_uri=${encodeURIComponent(back)}&response_type=code&scope=openid`)
+    const unregisteredRedirect = try get(`${discovery.json.authorization_endpoint}?client_id=vc-web&redirect_uri=${encodeURIComponent(elsewhere)}&response_type=code&scope=openid`)
+    const implicit = try get(`${discovery.json.authorization_endpoint}?client_id=vc-web&redirect_uri=${encodeURIComponent(back)}&response_type=token&scope=openid`)
+    const registered = try register({ provider: "google", client_id: "vc-mobile", client_secret: "GOCSPX-mobile", redirect_uris: [back] })
+    const plainHttp = try register({ provider: "google", client_id: "vc-plain", client_secret: "GOCSPX-plain", redirect_uris: ["http://vibecloud.test/auth/callback"] })
+    const mobileCode = codeOf((try get(`${discovery.json.authorization_endpoint}?client_id=vc-mobile&redirect_uri=${encodeURIComponent(back)}&response_type=code&scope=openid`)).headers.location)
     const mobileWithWebSecret = try form(discovery.json.token_endpoint, { grant_type: "authorization_code", code: mobileCode, client_id: "vc-mobile", client_secret: googleSecret, redirect_uri: back })
     const mobile = try form(discovery.json.token_endpoint, { grant_type: "authorization_code", code: mobileCode, client_id: "vc-mobile", client_secret: "GOCSPX-mobile", redirect_uri: back })
     try same(
       {
         withoutRedirect: [withoutRedirect.status, withoutRedirect.json.error], withoutClient: [withoutClient.status, withoutClient.json.error], basicClient: [basicClient.status, typeof basicClient.json.access_token],
         wrongSecret: [wrongSecret.status, wrongSecret.json.error], afterWrongSecret: [afterWrongSecret.status, typeof afterWrongSecret.json.access_token], unknownClient: unknownClient.status,
-        registered: registered.status, mobileWithWebSecret: [mobileWithWebSecret.status, mobileWithWebSecret.json.error], mobile: [mobile.status, typeof mobile.json.access_token],
+        unregisteredRedirect: [unregisteredRedirect.status, unregisteredRedirect.headers.location], implicit: implicit.status, registered: registered.status, plainHttp: [plainHttp.status, plainHttp.json.error],
+        mobileWithWebSecret: [mobileWithWebSecret.status, mobileWithWebSecret.json.error], mobile: [mobile.status, typeof mobile.json.access_token, "refresh_token" in mobile.json],
       },
       {
         withoutRedirect: [400, "invalid_request"], withoutClient: [400, "invalid_request"], basicClient: [200, "string"],
         wrongSecret: [401, "invalid_client"], afterWrongSecret: [200, "string"], unknownClient: 401,
-        registered: 200, mobileWithWebSecret: [401, "invalid_client"], mobile: [200, "string"],
+        unregisteredRedirect: [400, undefined], implicit: 400, registered: 200, plainHttp: [400, "invalid_registration"],
+        mobileWithWebSecret: [401, "invalid_client"], mobile: [200, "string", false],
+      },
+    )
+    const refresh = (token: string) => form(discovery.json.token_endpoint, { grant_type: "refresh_token", refresh_token: token, client_id: "vc-web", client_secret: googleSecret })
+    const refreshed = try refresh(tokens.json.refresh_token)
+    const refreshedProfile = try promise(() => http("GET", discovery.json.userinfo_endpoint, { headers: { authorization: `Bearer ${refreshed.json.access_token}` } }))
+    const otherClientsRefresh = try form(discovery.json.token_endpoint, { grant_type: "refresh_token", refresh_token: tokens.json.refresh_token, client_id: "vc-mobile", client_secret: "GOCSPX-mobile" })
+    const revoked = try form(discovery.json.revocation_endpoint, { token: tokens.json.refresh_token })
+    const afterRevoke = try refresh(tokens.json.refresh_token)
+    const revokedTwice = try form(discovery.json.revocation_endpoint, { token: tokens.json.refresh_token })
+    const revokedAccess = try promise(() => http("GET", discovery.json.userinfo_endpoint, { headers: { authorization: `Bearer ${refreshed.json.access_token}` } }))
+    try same(
+      {
+        grants: discovery.json.grant_types_supported, refreshed: [refreshed.status, Object.keys(refreshed.json).sort(), verifiedClaims(refreshed.json.id_token, jwks.json.keys)?.email, refreshedProfile.json.email],
+        otherClientsRefresh: [otherClientsRefresh.status, otherClientsRefresh.json.error], revoked: revoked.status, afterRevoke: [afterRevoke.status, afterRevoke.json.error],
+        revokedTwice: [revokedTwice.status, revokedTwice.json.error], revokedAccess: revokedAccess.status,
+      },
+      {
+        grants: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"], refreshed: [200, ["access_token", "expires_in", "id_token", "scope", "token_type"], "ada@example.com", "ada@example.com"],
+        otherClientsRefresh: [400, "unauthorized_client"], revoked: 200, afterRevoke: [400, "invalid_grant"],
+        revokedTwice: [400, "invalid_token"], revokedAccess: 401,
+      },
+    )
+
+    try register({ provider: "google", client_id: "vc-tv", client_secret: "GOCSPX-tv", type: "limited_input" })
+    const webDevice = try form(discovery.json.device_authorization_endpoint, { client_id: "vc-web", scope: "openid email" })
+    const device = try form(discovery.json.device_authorization_endpoint, { client_id: "vc-tv", scope: "openid email" })
+    const poll = () => form(discovery.json.token_endpoint, { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: device.json.device_code, client_id: "vc-tv", client_secret: "GOCSPX-tv" })
+    const pending = try poll()
+    const tooSoon = try poll()
+    try promise(() => http("POST", `${oauth}/__twin/script`, { body: { provider: "google", user: { id: "110000000000000000002", email: "grace@example.com", name: "Grace Hopper" } } }))
+    const wrongCode = try get(`${device.json.verification_url}?user_code=BBBB-BBBB`)
+    const approved = try get(`${device.json.verification_url}?user_code=${device.json.user_code}`)
+    try advance(device.json.interval * 1000)
+    const deviceTokens = try poll()
+    try advance(device.json.interval * 1000)
+    const deviceSpent = try poll()
+    try same(
+      {
+        webDevice: [webDevice.status, webDevice.json.error], device: [device.status, device.json.interval, device.json.expires_in, device.json.verification_url === `${oauth}/google/device`],
+        pending: [pending.status, pending.json.error], tooSoon: [tooSoon.status, tooSoon.json.error], wrongCode: wrongCode.status, approved: approved.status,
+        deviceTokens: [deviceTokens.status, typeof deviceTokens.json.refresh_token, verifiedClaims(deviceTokens.json.id_token, jwks.json.keys)?.email], deviceSpent: [deviceSpent.status, deviceSpent.json.error],
+      },
+      {
+        webDevice: [401, "invalid_client"], device: [200, 5, 1800, true],
+        pending: [428, "authorization_pending"], tooSoon: [403, "slow_down"], wrongCode: 400, approved: 200,
+        deviceTokens: [200, "string", "grace@example.com"], deviceSpent: [400, "invalid_grant"],
       },
     )
     try promise(() => http("POST", `${oauth}/__twin/script`, { body: { provider: "google", deny: true } }))
@@ -871,7 +948,7 @@ it.live(`The oauth twin signs people in through GitHub, Google and Apple with PK
     )
 
     try promise(() => http("POST", `${oauth}/__twin/script`, { body: { provider: "github", user: { id: "2002", login: "grace", email: "grace@example.com", name: "Grace Hopper" } } }))
-    const github = try promise(() => http("GET", `${oauth}/github/login/oauth/authorize?client_id=Iv1.vc&redirect_uri=${encodeURIComponent(back)}&scope=read:user%20user:email&state=g-1`))
+    const github = try get(`${oauth}/github/login/oauth/authorize?client_id=Iv1.vc&redirect_uri=${encodeURIComponent(back)}&scope=read:user%20user:email&state=g-1`)
     const githubCode = codeOf(github.headers.location)
     const githubToken = try form(`${oauth}/github/login/oauth/access_token`, { client_id: "Iv1.vc", client_secret: oauthTwinClients.github.secret, code: githubCode, redirect_uri: back })
     const reused = try form(`${oauth}/github/login/oauth/access_token`, { client_id: "Iv1.vc", client_secret: oauthTwinClients.github.secret, code: githubCode })
@@ -879,20 +956,69 @@ it.live(`The oauth twin signs people in through GitHub, Google and Apple with PK
     const user = try promise(() => http("GET", `${oauth}/github/user`, { headers: { authorization: `token ${githubToken.json.access_token}` } }))
     const emails = try promise(() => http("GET", `${oauth}/github/user/emails`, { headers: { authorization: `Bearer ${githubToken.json.access_token}` } }))
     const stranger = try promise(() => http("GET", `${oauth}/github/user`, { headers: { authorization: "Bearer gho_nope" } }))
+    const githubElsewhere = new URL((try get(`${oauth}/github/login/oauth/authorize?client_id=Iv1.vc&redirect_uri=${encodeURIComponent(elsewhere)}&state=g-2`)).headers.location)
+    const githubBelow = new URL((try get(`${oauth}/github/login/oauth/authorize?client_id=Iv1.vc&redirect_uri=${encodeURIComponent(`${back}/github`)}&state=g-3`)).headers.location)
+    const githubDefault = new URL((try get(`${oauth}/github/login/oauth/authorize?client_id=Iv1.vc&state=g-4`)).headers.location)
     try same(
-      { token: [githubToken.json.token_type, String(githubToken.json.access_token).startsWith("gho_")], reused: [reused.status, reused.json.error], githubWrongSecret: [githubWrongSecret.status, githubWrongSecret.json.error], user: [user.json.login, user.json.id], emails: emails.json, stranger: [stranger.status, stranger.json.message] },
-      { token: ["bearer", true], reused: [200, "bad_verification_code"], githubWrongSecret: [200, "incorrect_client_credentials"], user: ["grace", 2002], emails: [{ email: "grace@example.com", primary: true, verified: true, visibility: "private" }], stranger: [401, "Bad credentials"] },
+      {
+        token: [githubToken.json.token_type, String(githubToken.json.access_token).startsWith("gho_")], reused: [reused.status, reused.json.error], githubWrongSecret: [githubWrongSecret.status, githubWrongSecret.json.error], user: [user.json.login, user.json.id], emails: emails.json, stranger: [stranger.status, stranger.json.message],
+        elsewhere: [`${githubElsewhere.origin}${githubElsewhere.pathname}`, githubElsewhere.searchParams.get("error"), githubElsewhere.searchParams.get("state")], below: [githubBelow.pathname, githubBelow.searchParams.has("code")], byDefault: [`${githubDefault.origin}${githubDefault.pathname}`, githubDefault.searchParams.has("code")],
+      },
+      {
+        token: ["bearer", true], reused: [200, "bad_verification_code"], githubWrongSecret: [200, "incorrect_client_credentials"], user: ["grace", 2002], emails: [{ email: "grace@example.com", primary: true, verified: true, visibility: "private" }], stranger: [401, "Bad credentials"],
+        elsewhere: [back, "redirect_uri_mismatch", "g-2"], below: ["/auth/callback/github", true], byDefault: [back, true],
+      },
     )
 
-    const apple = try promise(() => http("GET", `${oauth}/apple/auth/authorize?client_id=app.vibecloud&redirect_uri=${encodeURIComponent(back)}&response_type=code&response_mode=form_post&scope=name%20email&state=a-1`))
+    const appleClient = oauthTwinClients.apple
+    const seconds = Math.floor((try get(`${oauth.replace(/\/oauth$/, "/__twin")}/clock`)).json.now / 1000)
+    const appleSecret = (claims: Readonly<Record<string, unknown>> = {}, privateKey = appleClient.privateKey, keyId = appleClient.keyId) => appleClientSecret(privateKey, keyId, { iss: appleClient.teamId, iat: seconds, exp: seconds + 3600, aud: "https://appleid.apple.com", sub: appleClient.id, ...claims })
+    const apple = try get(`${oauth}/apple/auth/authorize?client_id=app.vibecloud&redirect_uri=${encodeURIComponent(back)}&response_type=code&response_mode=form_post&scope=name%20email&state=a-1`)
     const field = (name: string) => apple.text.match(new RegExp(`name="${name}" value="([^"]*)"`))?.[1]?.replace(/&quot;/g, '"') ?? ""
-    const appleTokens = try form(`${oauth}/apple/auth/token`, { grant_type: "authorization_code", code: field("code"), client_id: "app.vibecloud", client_secret: oauthTwinClients.apple.secret, redirect_uri: back })
-    const appleWrongSecret = try form(`${oauth}/apple/auth/token`, { grant_type: "authorization_code", code: field("code"), client_id: "app.vibecloud", client_secret: "eyJ.not-the-registered.secret", redirect_uri: back })
-    const appleKeys = try promise(() => http("GET", `${oauth}/apple/auth/keys`))
+    const appleToken = (secret: string) => form(`${oauth}/apple/auth/token`, { grant_type: "authorization_code", code: field("code"), client_id: "app.vibecloud", client_secret: secret, redirect_uri: back })
+    const strangerKey = p256Keys()
+    const refusedSecrets = [
+      try appleToken("eyJ.not-the-registered.secret"), try appleToken(appleSecret({}, strangerKey.privateKey)), try appleToken(appleSecret({}, appleClient.privateKey, "OTHERKEY01")),
+      try appleToken(appleSecret({ sub: "app.someone-else" })), try appleToken(appleSecret({ aud: oauth })), try appleToken(appleSecret({ iat: seconds - 7200, exp: seconds - 60 })),
+      try appleToken(appleSecret({ exp: seconds + 15_777_001 })),
+    ]
+    const appleTokens = try appleToken(appleSecret())
+    const appleReused = try appleToken(appleSecret())
+    const appleKeys = try get(`${oauth}/apple/auth/keys`)
     const appleClaims = verifiedClaims(appleTokens.json.id_token, appleKeys.json.keys)
+    const appleRefresh = (secret: string) => form(`${oauth}/apple/auth/token`, { grant_type: "refresh_token", refresh_token: appleTokens.json.refresh_token, client_id: "app.vibecloud", client_secret: secret })
+    const appleRefreshed = try appleRefresh(appleSecret())
+    const appleRevokeBare = try form(`${oauth}/apple/auth/revoke`, { token: appleTokens.json.refresh_token })
+    const appleRevokeForged = try form(`${oauth}/apple/auth/revoke`, { client_id: "app.vibecloud", client_secret: appleSecret({}, strangerKey.privateKey), token: appleTokens.json.refresh_token })
+    const appleStillRefreshes = try appleRefresh(appleSecret())
+    const appleRevoke = try form(`${oauth}/apple/auth/revoke`, { client_id: "app.vibecloud", client_secret: appleSecret(), token: appleTokens.json.refresh_token, token_type_hint: "refresh_token" })
+    const appleAfterRevoke = try appleRefresh(appleSecret())
+    const appleElsewhere = try get(`${oauth}/apple/auth/authorize?client_id=app.vibecloud&redirect_uri=${encodeURIComponent(elsewhere)}&response_type=code&state=a-2`)
     try same(
-      { posted: [apple.status, field("state"), jsonOf(field("user"))?.email], claims: [appleClaims?.sub, appleClaims?.is_private_email, appleClaims?.aud], appleWrongSecret: [appleWrongSecret.status, appleWrongSecret.json] },
-      { posted: [200, "a-1", "ada@privaterelay.appleid.com"], claims: ["000123.ada0001.0001", true, "app.vibecloud"], appleWrongSecret: [400, { error: "invalid_client" }] },
+      {
+        posted: [apple.status, field("state"), jsonOf(field("user"))?.email], claims: [appleClaims?.sub, appleClaims?.is_private_email, appleClaims?.aud],
+        refusedSecrets: refusedSecrets.map((r) => [r.status, r.json]), tokens: [appleTokens.status, Object.keys(appleTokens.json).sort()], reused: [appleReused.status, appleReused.json],
+        refreshed: [appleRefreshed.status, Object.keys(appleRefreshed.json).sort()], revokeBare: [appleRevokeBare.status, appleRevokeBare.json], revokeForged: [appleRevokeForged.status, appleRevokeForged.json],
+        stillRefreshes: appleStillRefreshes.status, revoke: [appleRevoke.status, appleRevoke.text], afterRevoke: [appleAfterRevoke.status, appleAfterRevoke.json], elsewhere: appleElsewhere.status,
+      },
+      {
+        posted: [200, "a-1", "ada@privaterelay.appleid.com"], claims: ["000123.ada0001.0001", true, "app.vibecloud"],
+        refusedSecrets: Array(7).fill([400, { error: "invalid_client" }]), tokens: [200, ["access_token", "expires_in", "id_token", "refresh_token", "token_type"]], reused: [400, { error: "invalid_grant", error_description: "The code has expired or has been revoked." }],
+        refreshed: [200, ["access_token", "expires_in", "id_token", "token_type"]], revokeBare: [400, { error: "invalid_client" }], revokeForged: [400, { error: "invalid_client" }],
+        stillRefreshes: 200, revoke: [200, ""], afterRevoke: [400, { error: "invalid_grant", error_description: "The token has expired or has been revoked." }], elsewhere: 400,
+      },
+    )
+
+    const teamKey = p256Keys()
+    const onLocalhost = try register({ provider: "apple", client_id: "app.vibecloud.web", team_id: "OWNTEAM001", key_id: "OWNKEY0001", public_key: teamKey.publicKey, redirect_uris: ["http://localhost:5173/auth/callback"] })
+    const withoutKey = try register({ provider: "apple", client_id: "app.vibecloud.web", team_id: "OWNTEAM001", key_id: "OWNKEY0001", public_key: "not a key", redirect_uris: [back] })
+    const ownApple = try register({ provider: "apple", client_id: "app.vibecloud.web", team_id: "OWNTEAM001", key_id: "OWNKEY0001", public_key: teamKey.publicKey, redirect_uris: [back] })
+    const ownCode = codeOf((try get(`${oauth}/apple/auth/authorize?client_id=app.vibecloud.web&redirect_uri=${encodeURIComponent(back)}&response_type=code&scope=openid&state=a-3`)).headers.location)
+    const ownSecret = appleClientSecret(teamKey.privateKey, "OWNKEY0001", { iss: "OWNTEAM001", iat: seconds, exp: seconds + 600, aud: "https://appleid.apple.com", sub: "app.vibecloud.web" })
+    const ownTokens = try form(`${oauth}/apple/auth/token`, { grant_type: "authorization_code", code: ownCode, client_id: "app.vibecloud.web", client_secret: ownSecret, redirect_uri: back })
+    try same(
+      { onLocalhost: [onLocalhost.status, onLocalhost.json.error], withoutKey: [withoutKey.status, withoutKey.json.error], ownApple: ownApple.status, ownTokens: [ownTokens.status, verifiedClaims(ownTokens.json.id_token, appleKeys.json.keys)?.aud] },
+      { onLocalhost: [400, "invalid_registration"], withoutKey: [400, "invalid_registration"], ownApple: 200, ownTokens: [200, "app.vibecloud.web"] },
     )
   }
 })

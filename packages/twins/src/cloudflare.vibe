@@ -74,6 +74,11 @@ module node {
   }
 
   /** @throws {never} */
+  export function unstarted(log: string): Runtime {
+    return { port: 0, state: { log, exited: true }, kill: () => {} }
+  }
+
+  /** @throws {never} */
   export function halt(runtime: Runtime | undefined): void {
     runtime?.kill()
   }
@@ -89,7 +94,7 @@ module node {
     return { status: response.status, headers: [...response.headers.entries()].filter(([name]) => name !== "content-encoding" && name !== "content-length" && name !== "transfer-encoding"), body: new Uint8Array(await response.arrayBuffer()) }
   }
 }
-import { answers, forward, freePort, halt, serve, workerd } from node
+import { answers, forward, freePort, halt, serve, unstarted, workerd } from node
 import type { Runtime, Workerd } from node
 
 const workerName = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}$/
@@ -503,9 +508,6 @@ effect function cloudflareRunning(controls: Controls) {
       return try ok({ script: scriptView(script), created_on: iso(script.createdOn), modified_on: iso(script.modifiedOn) })
     }
 
-    // One workerd per script: the first request starts it and every request
-    // that arrives meanwhile waits for the same start, so none is forwarded
-    // to a port that is not listening yet and no second workerd is spawned.
     effect function started(script: Script) {
       const pending = script.ready
       if (pending !== undefined) {
@@ -522,11 +524,12 @@ effect function cloudflareRunning(controls: Controls) {
     }
 
     effect function boot(script: Script) {
-      const runner: Workerd = try Effect.orDie(Effect.try(() => workerd()))
       const dir = `${root}/${randomToken(8)}`
       const port = try promise(() => freePort())
-      try Effect.orDie(Effect.try(() => writeTree(dir, { "config.capnp": configOf(script, port, runner.newestDate, dir), "durable/.keep": "", ...Object.fromEntries(script.modules.map((m) => [`modules/${m.name}`, m.bytes])) })))
-      const runtime = serve(runner.binary, dir, port)
+      const files = (runner: Workerd) => ({ "config.capnp": configOf(script, port, runner.newestDate, dir), "durable/.keep": "", ...Object.fromEntries(script.modules.map((m) => [`modules/${m.name}`, m.bytes])) })
+      const prepared = (Effect.try(() => { const runner: Workerd = workerd(); writeTree(dir, files(runner)); return runner }) catch (error) => `workerd could not be prepared for ${script.name}: ${String(error.cause)}`)
+      if (typeof prepared === "string") return unstarted(prepared)
+      const runtime = serve(prepared.binary, dir, port)
       script.runtime = runtime
       for (let attempt = 0; attempt < 300 && !runtime.state.exited; attempt++) {
         if (try promise(() => answers(port))) return runtime

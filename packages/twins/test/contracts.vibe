@@ -96,6 +96,8 @@ export default { fetch(request, env) { return new Response(env.GREETING) } }
     ["/google/.well-known/", "https://accounts.google.com/.well-known/"],
     ["/google/oauth2/", "https://www.googleapis.com/oauth2/"],
     ["/google/token", "https://oauth2.googleapis.com/token"],
+    ["/google/device/code", "https://oauth2.googleapis.com/device/code"],
+    ["/google/revoke", "https://oauth2.googleapis.com/revoke"],
     ["/google/v1/userinfo", "https://openidconnect.googleapis.com/v1/userinfo"],
     ["/github/login/", "https://github.com/login/"],
     ["/github/", "https://api.github.com/"],
@@ -253,6 +255,9 @@ export default { fetch(request, env) { return new Response(env.GREETING) } }
         await walk.ask("GitHub refuses an unknown token", { method: "GET", path: "/github/user", key: false, headers: { authorization: "Bearer gho_twinverifyunknown000000000000000000", accept: "application/vnd.github+json" } })
         await walk.ask("Apple discovery", { method: "GET", path: "/apple/.well-known/openid-configuration", key: false })
         await walk.ask("Apple signing keys", { method: "GET", path: "/apple/auth/keys", key: false })
+        await walk.ask("Google refuses device codes for a web client", { method: "POST", path: "/google/device/code", key: false, form: { client_id: walk.target.key, scope: "openid email" } })
+        await walk.ask("Google refuses to revoke an unknown token", { method: "POST", path: "/google/revoke", key: false, form: { token: "ya29.twin-verify-unknown" } })
+        await walk.ask("Apple refuses a revoke without client credentials", { method: "POST", path: "/apple/auth/revoke", key: false, form: { token: "twin-verify-unknown" } })
       },
     },
   }
