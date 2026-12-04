@@ -228,7 +228,7 @@ it.live(`Work as a team: an edge with a tool whose needs names no permission is 
   }
 })
 
-it.live(`Pay once for what was used: a vendor's delivery is verified before any of its events reach a cell, each event of it is taken once, a repeat changes nothing, and an edge where two areas claim one vendor is refused when it is built (spec/system/index.md, "The network repeats any message and delivers in any order")`, () => effect {
+it.live(`Pay once for what was used: a vendor's delivery is verified before any of its events reach a cell, each event of it is taken once, a repeat changes nothing, and an edge where two areas claim one vendor is refused when it is built (spec/system/index.md, "A reading is taken once; a repeat changes nothing; a reading the wallet refuses is absorbed")`, () => effect {
   provide startTwins(["clock"]) {
     const refused = try Effect.flip(served([...stubAreas, ...stripeTwice]))
     const { handler } = try served([...stubAreas, ledger])
