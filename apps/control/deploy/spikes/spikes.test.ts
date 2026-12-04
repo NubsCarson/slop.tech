@@ -1,95 +1,44 @@
-import { spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
+import { randomBytes } from "node:crypto";
 import { providers } from "@alchemy.run/cloudflare/Providers";
 import * as Test from "@alchemy.run/test/Vitest";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import { writeFileSync } from "node:fs";
 import { expect } from "vitest";
 import { resolveStage } from "vibestack/alchemy";
-import { spikeStack } from "./stack.ts";
+import { client, deviceToken, type Jar, memberWithAgent, pkce, signUpWithPasskey, withPassword, workTree } from "./journey.ts";
+import { freshSecrets, spikeStack, type SpikeTargets } from "./stack.ts";
 import { accountId, artifactsNamespace, artifactsTwin, cloudflareTwin, deployerToken, reposToken } from "./twins.ts";
-import { Authenticator } from "./webauthn.ts";
 
 const stage = resolveStage({ mode: "test", cwd: path.resolve(import.meta.dirname, "../..") }).stage;
 const artifacts = artifactsTwin();
 const cloudflare = cloudflareTwin();
 const pushBodyLimit = 1024 * 1024;
-const twins = { artifactsUrl: await artifacts.start(), artifactsNamespace, reposToken, cloudflareUrl: await cloudflare.start(), accountId, deployerToken, pushBodyLimit };
+const targets: SpikeTargets = { artifactsUrl: await artifacts.start(), artifactsNamespace, reposToken: Redacted.make(reposToken), cloudflareUrl: await cloudflare.start(), accountId, deployerToken: Redacted.make(deployerToken), previewsNamespace: "previews-test", pushBodyLimit };
+const secrets = freshSecrets();
+const operator = Redacted.value(secrets.operatorToken);
+const asOperator = { authorization: `Bearer ${operator}` };
 
-const SpikeStack = Alchemy.Stack("ControlSpikes", { providers: providers(), state: Alchemy.localState() }, spikeStack(twins));
+const SpikeStack = Alchemy.Stack("ControlSpikes", { providers: providers(), state: Alchemy.localState() }, spikeStack(targets, secrets, false));
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers: providers(), dev: true, sidecar: false, stage });
 const stack = beforeAll(deploy(SpikeStack));
 afterAll(destroy(SpikeStack));
 afterAll(Effect.sync(() => (artifacts.stop(), cloudflare.stop())));
-
-type Jar = Map<string, string>;
 
 const workerUrl = (outputs: { readonly url?: string | undefined } | undefined) => {
   if (!outputs?.url) throw new Error("Missing local workerd URL");
   return outputs.url;
 };
 
-const client = (origin: string) => {
-  const call = async (pathOrUrl: string, init: RequestInit & { readonly jar?: Jar; readonly json?: unknown; readonly form?: Record<string, string> } = {}) => {
-    const { jar, json, form, ...rest } = init;
-    const headers = new Headers(rest.headers);
-    headers.set("origin", origin);
-    if (jar?.size) headers.set("cookie", [...jar].map(([name, value]) => `${name}=${value}`).join("; "));
-    if (json !== undefined) headers.set("content-type", "application/json");
-    const body = json !== undefined ? JSON.stringify(json) : form ? new URLSearchParams(form) : rest.body;
-    const response = await fetch(new URL(pathOrUrl, origin), { ...rest, method: rest.method ?? (body ? "POST" : "GET"), headers, body, redirect: "manual" });
-    for (const cookie of response.headers.getSetCookie()) {
-      const [pair] = cookie.split(";");
-      const name = pair!.slice(0, pair!.indexOf("="));
-      const value = pair!.slice(pair!.indexOf("=") + 1);
-      if (value === "" || /max-age=0/i.test(cookie)) jar?.delete(name);
-      else jar?.set(name, value);
-    }
-    return response;
-  };
-  return call;
-};
-
-const signUpWithPasskey = async (origin: string, email: string) => {
-  const call = client(origin);
-  const jar: Jar = new Map();
-  expect((await call("/auth/sign-in/magic-link", { jar, json: { email, callbackURL: "/" } })).status).toBe(200);
-  const mail = (await (await call(`/spike/mail?email=${encodeURIComponent(email)}`)).json()) as { url: string };
-  expect((await call(mail.url, { jar })).status).toBe(302);
-  const device = new Authenticator(origin);
-  const registerOptions = (await (await call("/auth/passkey/generate-register-options", { jar })).json()) as { challenge: string };
-  const registered = await call("/auth/passkey/verify-registration", { jar, json: { response: device.register(registerOptions), name: "MacBook Pro" } });
-  expect(registered.status).toBe(200);
-  return { call, jar, device };
-};
-
-const pkce = () => {
-  const verifier = randomBytes(32).toString("base64url");
-  return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
-};
-
-const run = (command: string, args: ReadonlyArray<string>, cwd: string, home: string) =>
-  new Promise<{ status: number; stdout: string; stderr: string }>((resolve) => {
-    const child = spawn(command, args, {
-      cwd,
-      env: { PATH: process.env.PATH, HOME: home, GIT_CONFIG_GLOBAL: path.join(home, ".gitconfig"), GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "Ada", GIT_AUTHOR_EMAIL: "ada@example.com", GIT_COMMITTER_NAME: "Ada", GIT_COMMITTER_EMAIL: "ada@example.com" },
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk: Buffer) => { stdout += chunk; });
-    child.stderr.on("data", (chunk: Buffer) => { stderr += chunk; });
-    child.on("close", (status) => resolve({ status: status ?? -1, stdout, stderr }));
-  });
-
-let agentToken = "";
+const createRepo = async (name: string) =>
+  (await fetch(`${targets.artifactsUrl}/client/v4/accounts/${accountId}/artifacts/namespaces/${artifactsNamespace}/repos`, { method: "POST", headers: { authorization: `Bearer ${reposToken}`, "content-type": "application/json" }, body: JSON.stringify({ name }) })).status;
 
 test("Work as a team: a person signs up, registers a passkey and signs back in with it, on D1 in workerd (spec/identity/index.md, \"Story: Work as a team\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
-    const { call, jar, device } = await signUpWithPasskey(url, "ada@example.com");
+    const { call, jar, device } = await signUpWithPasskey(url, operator, "ada@example.com");
     expect((await call("/auth/organization/create", { jar, json: { name: "Acme", slug: "acme" } })).status).toBe(200);
     expect((await call("/auth/sign-out", { jar, json: {} })).status).toBe(200);
     const fresh: Jar = new Map();
@@ -104,7 +53,7 @@ test("Work as a team: a person signs up, registers a passkey and signs back in w
 test("Connect the agent I already use: an MCP client discovers, registers itself and gets a token for /mcp; the CLI gets one by device code (spec/handoff/index.md, \"Story: Connect the agent I already use\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
-    const { call, jar } = await signUpWithPasskey(url, "grace@example.com");
+    const { call, jar } = await signUpWithPasskey(url, operator, "grace@example.com");
     const resource = `${url}/mcp`;
     const listTools = { jsonrpc: "2.0", id: 1, method: "tools/list" };
 
@@ -138,101 +87,109 @@ test("Connect the agent I already use: an MCP client discovers, registers itself
     const tools = await call("/mcp", { json: listTools, headers: { authorization: `Bearer ${claudeToken.access_token}` } });
     expect({ status: tools.status, body: await tools.json() }).toEqual({ status: 200, body: { jsonrpc: "2.0", id: 1, result: { tools: [] } } });
 
-    const cli = (await (await call(metadata.registration_endpoint, { json: { client_name: "vibecloud", redirect_uris: [redirectUri], token_endpoint_auth_method: "none", grant_types: ["urn:ietf:params:oauth:grant-type:device_code"], response_types: [] } })).json()) as { client_id: string };
-    const deviceCodeResponse = await call("/auth/device/code", { form: { client_id: cli.client_id, scope: "openid offline_access mcp", resource } });
-    expect(deviceCodeResponse.status).toBe(200);
-    const deviceCode = (await deviceCodeResponse.json()) as { device_code: string; user_code: string; verification_uri: string; verification_uri_complete: string };
-    expect(new URL(deviceCode.verification_uri_complete).pathname).toBe("/signin");
-    expect((await call(`/auth/device?user_code=${deviceCode.user_code}`, { jar })).status).toBe(200);
-    expect((await call("/auth/device/approve", { jar, json: { userCode: deviceCode.user_code } })).status).toBe(200);
-    const deviceToken = await call(metadata.token_endpoint, { form: { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: deviceCode.device_code, client_id: cli.client_id, resource } });
-    expect(deviceToken.status).toBe(200);
-    agentToken = ((await deviceToken.json()) as { access_token: string }).access_token;
+    const agentToken = await deviceToken(url, call, jar);
     expect((await call("/mcp", { json: listTools, headers: { authorization: `Bearer ${agentToken}` } })).status).toBe(200);
   });
 }));
 
-test("Preview every change: the platform uploads a tenant Worker with assets and a Durable Object class to the dispatch namespace (spec/hosting/index.md, \"Story: Preview every change\")", Effect.gen(function* () {
+test("Preview every change: the platform uploads a tenant Worker with assets and a Durable Object class to the dispatch namespace, and uploads it again on the next push (spec/hosting/index.md, \"Story: Preview every change\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
-    const call = client(url);
-    const first = await call("/spike/preview", { json: { project: "shop", thread: "7" } });
-    expect({ status: first.status, body: await first.json() }).toMatchObject({ status: 200, body: { ok: true, result: { id: "shop-t7", has_assets: true } } });
-    const uploaded = cloudflare.script("previews-test", "shop-t7");
-    expect({ classes: uploaded?.classes, bindings: uploaded?.bindings, assets: Object.keys(uploaded?.assets ?? {}).sort(), tags: uploaded?.tags }).toEqual({
+    const hopper = await memberWithAgent(url, operator, "hopper@example.com", "hooli");
+    const outsider = await memberWithAgent(url, operator, "mallory@example.com", "evilcorp");
+    const preview = (token: string | undefined, json: unknown) => hopper.call("/spike/preview", { json, headers: token ? { authorization: `Bearer ${token}` } : {} });
+
+    expect((await preview(undefined, { org: "hooli", project: "shop", thread: "7" })).status).toBe(401);
+    expect((await preview(outsider.token, { org: "hooli", project: "shop", thread: "7" })).status).toBe(404);
+    expect((await Promise.all([{ org: "hooli", project: "../../x", thread: "7" }, { org: "hooli", project: "shop", thread: "7/../../x" }, { org: "hooli", project: "shop" }].map(async (json) => (await preview(hopper.token, json)).status)))).toEqual([400, 400, 400]);
+
+    const first = await preview(hopper.token, { org: "hooli", project: "shop", thread: "7" });
+    expect({ status: first.status, body: await first.json() }).toMatchObject({ status: 200, body: { ok: true, result: { id: "hooli--shop-t7", has_assets: true } } });
+    const uploaded = cloudflare.script("previews-test", "hooli--shop-t7");
+    expect({ classes: uploaded?.classes, migrationTag: uploaded?.migrationTag, bindings: uploaded?.bindings, assets: Object.keys(uploaded?.assets ?? {}).sort(), tags: uploaded?.tags }).toEqual({
       classes: ["TenantState"],
+      migrationTag: "v1",
       bindings: [{ type: "durable_object_namespace", name: "STATE", class_name: "TenantState" }, { type: "assets", name: "ASSETS" }],
       assets: ["/app.js", "/index.html"],
-      tags: ["project:shop", "thread:7"],
+      tags: ["org:hooli", "project:shop", "thread:7"],
     });
-    expect((await call("/spike/preview", { json: { project: "shop", thread: "8" } })).status).toBe(200);
+    expect((await preview(hopper.token, { org: "hooli", project: "shop", thread: "8" })).status).toBe(200);
+    const again = await preview(hopper.token, { org: "hooli", project: "shop", thread: "7" });
+    expect({ status: again.status, body: await again.json() }).toMatchObject({ status: 200, body: { ok: true, result: { id: "hooli--shop-t7" } } });
+    expect(cloudflare.script("previews-test", "hooli--shop-t7")?.migrationTag).toBe("v1");
     expect(cloudflare.calls().map((recorded) => `${recorded.method} ${recorded.path.split("/").slice(-2).join("/")} ${recorded.status}`)).toEqual([
-      "POST shop-t7/assets-upload-session 200",
+      "GET scripts/hooli--shop-t7 404",
+      "POST hooli--shop-t7/assets-upload-session 200",
       "POST assets/upload 201",
-      "PUT scripts/shop-t7 200",
-      "POST shop-t8/assets-upload-session 200",
-      "PUT scripts/shop-t8 200",
+      "PUT scripts/hooli--shop-t7 200",
+      "GET scripts/hooli--shop-t8 404",
+      "POST hooli--shop-t8/assets-upload-session 200",
+      "PUT scripts/hooli--shop-t8 200",
+      "GET scripts/hooli--shop-t7 200",
+      "POST hooli--shop-t7/assets-upload-session 200",
+      "PUT scripts/hooli--shop-t7 200",
     ]);
   });
 }));
 
-test("Start a project from a prompt: a push through the git edge reaches the repository and delivers repo.pushed once; a push over the body limit takes the direct path (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
+test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once; a push over the body limit takes the direct path; another org's agent can neither read nor write it (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
-    expect(agentToken).not.toBe("");
+    const owner = await memberWithAgent(url, operator, "margaret@example.com", "globex");
+    const other = await memberWithAgent(url, operator, "linus@example.com", "initech");
     const call = client(url);
-    const created = await fetch(`${twins.artifactsUrl}/client/v4/accounts/${accountId}/artifacts/namespaces/${artifactsNamespace}/repos`, { method: "POST", headers: { authorization: `Bearer ${reposToken}`, "content-type": "application/json" }, body: JSON.stringify({ name: "acme--shop" }) });
-    expect(created.status).toBe(201);
-    const home = mkdtempSync(path.join(tmpdir(), "vc-push-home-"));
-    const work = mkdtempSync(path.join(tmpdir(), "vc-push-work-"));
-    try {
-      writeFileSync(path.join(home, ".gitconfig"), "[credential]\n\thelper =\n");
-      const git = (...args: string[]) => run("git", args, work, home);
-      const edge = new URL(`${url}/git/acme/shop.git`);
-      const authed = new URL(edge);
-      authed.username = "x";
-      authed.password = agentToken;
+    const as = (token: string) => ({ authorization: `Bearer ${token}` });
+    expect([await createRepo("globex--shop"), await createRepo("initech--shop")]).toEqual([201, 201]);
 
-      await git("init", "--quiet", "--initial-branch=main");
-      writeFileSync(path.join(work, "README.md"), "shop\n");
+    await workTree(async ({ dir, git }) => {
+      const edge = (org: string) => `${url}/git/${org}/shop.git`;
+      writeFileSync(path.join(dir, "README.md"), "shop\n");
       await git("add", ".");
       await git("commit", "--quiet", "-m", "first");
       const first = (await git("rev-parse", "HEAD")).stdout.trim();
 
-      expect((await git("ls-remote", edge.href)).status).not.toBe(0);
-      const pushed = await git("push", authed.href, "HEAD:refs/heads/t1");
-      expect(pushed).toMatchObject({ status: 0 });
-      expect(artifacts.refsOf("acme--shop")).toBe(`refs/heads/t1 ${first}`);
+      expect((await git("ls-remote", edge("globex"))).status).not.toBe(0);
+      expect(await git("push", withPassword(edge("globex"), owner.token), "HEAD:refs/heads/t1")).toMatchObject({ status: 0 });
+      expect(artifacts.refsOf("globex--shop")).toBe(`refs/heads/t1 ${first}`);
 
-      writeFileSync(path.join(work, "big.bin"), randomBytes(2 * pushBodyLimit));
+      const intruding = [await git("ls-remote", withPassword(edge("globex"), other.token)), await git("push", withPassword(edge("globex"), other.token), "HEAD:refs/heads/t9")];
+      expect(intruding.map((result) => ({ status: result.status === 0, notFound: result.stderr.includes("not found") || result.stderr.includes("404") }))).toEqual([{ status: false, notFound: true }, { status: false, notFound: true }]);
+      expect(artifacts.refsOf("globex--shop")).toBe(`refs/heads/t1 ${first}`);
+      expect(await git("push", withPassword(edge("initech"), other.token), "HEAD:refs/heads/t1")).toMatchObject({ status: 0 });
+
+      writeFileSync(path.join(dir, "big.bin"), randomBytes(2 * pushBodyLimit));
       await git("add", ".");
       await git("commit", "--quiet", "-m", "big");
       const big = (await git("rev-parse", "HEAD")).stdout.trim();
-      const refused = await git("push", authed.href, "HEAD:refs/heads/t2");
+      const refused = await git("push", withPassword(edge("globex"), owner.token), "HEAD:refs/heads/t2");
       expect(refused.status).not.toBe(0);
       expect(refused.stderr).toContain("413");
-      expect(artifacts.refsOf("acme--shop")).toBe(`refs/heads/t1 ${first}`);
+      expect(artifacts.refsOf("globex--shop")).toBe(`refs/heads/t1 ${first}`);
 
-      const direct = (await (await call("/spike/repo-token", { json: { org: "acme", project: "shop" }, headers: { authorization: `Bearer ${agentToken}` } })).json()) as { remote: string; token: string };
-      const remote = new URL(direct.remote);
-      remote.username = "x";
-      remote.password = direct.token;
-      expect((await git("push", remote.href, "HEAD:refs/heads/t2")).status).toBe(0);
-      const report = { org: "acme", project: "shop", ref: "refs/heads/t2", sha: big };
-      const reported = await Promise.all([report, report].map(async (json) => (await call("/spike/pushed", { json, headers: { authorization: `Bearer ${agentToken}` } })).json()));
+      const repoToken = (token: string, json: unknown) => call("/spike/repo-token", { json, headers: as(token) });
+      expect((await Promise.all([repoToken(other.token, { org: "globex", project: "shop" }), repoToken(owner.token, { org: "globex", project: "nothing" }), repoToken(owner.token, { org: "..", project: "shop" })])).map((response) => response.status)).toEqual([404, 404, 400]);
+      const direct = (await (await repoToken(owner.token, { org: "globex", project: "shop" })).json()) as { remote: string; token: string };
+      expect((await git("push", withPassword(direct.remote, direct.token), "HEAD:refs/heads/t2")).status).toBe(0);
+
+      const report = { org: "globex", project: "shop", ref: "refs/heads/t2", sha: big };
+      const reported = await Promise.all([report, report].map(async (json) => (await call("/spike/pushed", { json, headers: as(owner.token) })).json()));
       expect(reported.map((answer) => (answer as { delivered: boolean }).delivered).sort()).toEqual([false, true]);
-      expect((await call("/spike/pushed", { json: { ...report, sha: first }, headers: { authorization: `Bearer ${agentToken}` } })).status).toBe(409);
-      expect((await call("/spike/pushed", { json: report })).status).toBe(401);
-      expect((await call("/spike/repo-token", { json: { org: "..", project: "shop" }, headers: { authorization: `Bearer ${agentToken}` } })).status).toBe(400);
-      expect((await call("/spike/pushed", { json: report, headers: { authorization: `Basic ${btoa("x:not-a-token")}` } })).status).toBe(401);
-
-      expect(await (await call("/spike/pushes")).json()).toEqual([
-        { id: `repo:shop:${first}`, project: "shop", thread: "t1", sha: first, via: "edge" },
-        { id: `repo:shop:${big}`, project: "shop", thread: "t2", sha: big, via: "direct" },
+      const statuses = await Promise.all([
+        call("/spike/pushed", { json: { ...report, sha: first }, headers: as(owner.token) }),
+        call("/spike/pushed", { json: report, headers: as(other.token) }),
+        call("/spike/pushed", { json: report }),
+        ...["x:not-a-token", "abcde", "abc==", "x"].map((credential) => call("/spike/pushed", { json: report, headers: { authorization: `Basic ${credential === "x:not-a-token" ? btoa(credential) : credential}` } })),
+        call("/spike/pushes"),
+        call("/spike/mail?email=margaret%40example.com"),
+        call("/spike/pushes", { headers: as(owner.token) }),
       ]);
-    } finally {
-      rmSync(home, { recursive: true, force: true });
-      rmSync(work, { recursive: true, force: true });
-    }
+      expect(statuses.map((response) => response.status)).toEqual([409, 404, 401, 401, 401, 401, 401, 401, 401, 401]);
+
+      expect(await (await call("/spike/pushes", { headers: asOperator })).json()).toEqual([
+        { id: `repo:globex/shop:${first}`, org: "globex", project: "shop", thread: "t1", sha: first, via: "edge" },
+        { id: `repo:initech/shop:${first}`, org: "initech", project: "shop", thread: "t1", sha: first, via: "edge" },
+        { id: `repo:globex/shop:${big}`, org: "globex", project: "shop", thread: "t2", sha: big, via: "direct" },
+      ]);
+    });
   });
 }));

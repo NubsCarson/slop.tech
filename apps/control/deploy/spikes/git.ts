@@ -7,7 +7,7 @@ export type RepoHost = {
 
 export type RepoRef = { readonly org: string; readonly project: string };
 
-export type Pushed = { readonly id: string; readonly project: string; readonly thread: string; readonly sha: string; readonly via: "edge" | "direct" };
+export type Pushed = { readonly id: string; readonly org: string; readonly project: string; readonly thread: string; readonly sha: string; readonly via: "edge" | "direct" };
 
 type Command = { readonly old: string; readonly sha: string; readonly ref: string };
 
@@ -52,7 +52,8 @@ const reportOf = (body: Uint8Array) => {
 };
 
 export const repoName = ({ org, project }: RepoRef) => `${org}--${project}`;
-export const pushId = (project: string, sha: string) => `repo:${project}:${sha}`;
+export const pushId = ({ org, project }: RepoRef, sha: string) => `repo:${org}/${project}:${sha}`;
+const pushedOf = (repo: RepoRef, ref: string, sha: string, via: Pushed["via"]): Pushed => ({ id: pushId(repo, sha), org: repo.org, project: repo.project, thread: threadOf(ref), sha, via });
 const threadOf = (ref: string) => ref.replace(/^refs\/heads\//, "");
 
 export class PushTooLarge extends Error {
@@ -61,18 +62,30 @@ export class PushTooLarge extends Error {
   }
 }
 
-async function mintToken(host: RepoHost, repo: RepoRef, scope: "read" | "write", ttl: number) {
-  const response = await fetch(`${host.apiUrl}/client/v4/accounts/${host.accountId}/artifacts/namespaces/${host.namespace}/repos/${repoName(repo)}/tokens`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${host.token}`, "content-type": "application/json" },
-    body: JSON.stringify({ scope, ttl }),
-  });
-  const envelope = (await response.json()) as { readonly success: boolean; readonly result: { readonly plaintext: string; readonly expiresAt: string } };
-  if (!envelope.success) throw new Error(`artifacts refused a ${scope} token for ${repoName(repo)}: ${response.status}`);
+export class RepoMissing extends Error {
+  constructor(readonly repo: RepoRef) {
+    super(`there is no repository for ${repo.org}/${repo.project}`);
+  }
+}
+
+const reposUrl = (host: RepoHost, repo: RepoRef) => `${host.apiUrl}/client/v4/accounts/${encodeURIComponent(host.accountId)}/artifacts/namespaces/${encodeURIComponent(host.namespace)}/repos/${encodeURIComponent(repoName(repo))}`;
+
+async function artifacts<T>(host: RepoHost, repo: RepoRef, path: string, init: RequestInit = {}) {
+  const response = await fetch(`${reposUrl(host, repo)}${path}`, { ...init, headers: { authorization: `Bearer ${host.token}`, "content-type": "application/json" } });
+  if (response.status === 404) throw new RepoMissing(repo);
+  const envelope = (await response.json()) as { readonly success: boolean; readonly result: T };
+  if (!envelope.success) throw new Error(`artifacts refused ${init.method ?? "GET"} ${path || "/"} for ${repoName(repo)}: ${response.status}`);
   return envelope.result;
 }
 
-const remoteOf = (host: RepoHost, repo: RepoRef) => `${host.apiUrl}/git/${host.namespace}/${repoName(repo)}.git`;
+async function upstreamOf(host: RepoHost, repo: RepoRef, scope: "read" | "write", ttl: number) {
+  const [{ remote }, token] = await Promise.all([
+    artifacts<{ readonly remote: string }>(host, repo, ""),
+    artifacts<{ readonly plaintext: string; readonly expiresAt: string }>(host, repo, "/tokens", { method: "POST", body: JSON.stringify({ scope, ttl }) }),
+  ]);
+  return { remote, token };
+}
+
 const basic = (token: string) => `Basic ${btoa(`x:${token}`)}`;
 
 function meter(limit: number) {
@@ -106,8 +119,8 @@ export async function proxyGit(request: Request, host: RepoHost, repo: RepoRef, 
   const pushing = rest === "/git-receive-pack" || url.searchParams.get("service") === "git-receive-pack";
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (pushing && declared > limit) return tooLarge(limit);
-  const upstreamToken = await mintToken(host, repo, pushing ? "write" : "read", 60);
-  const headers = new Headers({ authorization: basic(upstreamToken.plaintext) });
+  const { remote, token } = await upstreamOf(host, repo, pushing ? "write" : "read", 60);
+  const headers = new Headers({ authorization: basic(token.plaintext) });
   for (const name of ["content-type", "accept", "git-protocol", "content-encoding", "user-agent"]) {
     const value = request.headers.get(name);
     if (value !== null) headers.set(name, value);
@@ -115,7 +128,7 @@ export async function proxyGit(request: Request, host: RepoHost, repo: RepoRef, 
   const metered = meter(limit);
   const body = request.method === "POST" && request.body ? (rest === "/git-receive-pack" ? request.body.pipeThrough(metered.stream) : request.body) : undefined;
   const upstream = await Promise.race([
-    fetch(`${remoteOf(host, repo)}${rest}${url.search}`, { method: request.method, headers, body, signal: metered.signal }).catch((error: unknown) => {
+    fetch(`${remote}${rest}${url.search}`, { method: request.method, headers, body, signal: metered.signal }).catch((error: unknown) => {
       if (metered.signal.aborted) return "tooLarge" as const;
       throw error;
     }),
@@ -134,7 +147,7 @@ export async function proxyGit(request: Request, host: RepoHost, repo: RepoRef, 
         const { unpacked, accepted } = reportOf(concat(report));
         if (!unpacked) return;
         for (const command of metered.commands().filter((command) => command.sha !== zero && accepted.has(command.ref))) {
-          await deliver({ id: pushId(repo.project, command.sha), project: repo.project, thread: threadOf(command.ref), sha: command.sha, via: "edge" });
+          await deliver(pushedOf(repo, command.ref, command.sha, "edge"));
         }
       },
     }),
@@ -143,13 +156,13 @@ export async function proxyGit(request: Request, host: RepoHost, repo: RepoRef, 
 }
 
 export async function repoToken(host: RepoHost, repo: RepoRef) {
-  const token = await mintToken(host, repo, "write", 600);
-  return { remote: remoteOf(host, repo), token: token.plaintext, expiresAt: token.expiresAt };
+  const { remote, token } = await upstreamOf(host, repo, "write", 600);
+  return { remote, token: token.plaintext, expiresAt: token.expiresAt };
 }
 
 export async function confirmPushed(host: RepoHost, repo: RepoRef, ref: string, sha: string): Promise<Pushed | undefined> {
-  const token = await mintToken(host, repo, "read", 60);
-  const response = await fetch(`${remoteOf(host, repo)}/info/refs?service=git-upload-pack`, { headers: { authorization: basic(token.plaintext) } });
+  const { remote, token } = await upstreamOf(host, repo, "read", 60);
+  const response = await fetch(`${remote}/info/refs?service=git-upload-pack`, { headers: { authorization: basic(token.plaintext) } });
   const advertisement = new Uint8Array(await response.arrayBuffer());
   const service = pktLines(advertisement);
   const serviceBytes = service.lines.reduce((sum, line) => sum + line.byteLength + 4, 0) + 4;
@@ -160,5 +173,5 @@ export async function confirmPushed(host: RepoHost, repo: RepoRef, ref: string, 
       return objectId && name ? [[name, objectId] as const] : [];
     }),
   );
-  return advertised.get(ref) === sha ? { id: pushId(repo.project, sha), project: repo.project, thread: threadOf(ref), sha, via: "direct" } : undefined;
+  return advertised.get(ref) === sha ? pushedOf(repo, ref, sha, "direct") : undefined;
 }

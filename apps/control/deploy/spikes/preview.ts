@@ -9,8 +9,11 @@ export type TenantBundle = {
   readonly mainModule: string;
   readonly code: string;
   readonly durableObjects: ReadonlyArray<{ readonly binding: string; readonly className: string }>;
+  readonly migrations: ReadonlyArray<Migration>;
   readonly assets: Readonly<Record<string, string>>;
 };
+
+export type Migration = { readonly tag: string; readonly new_sqlite_classes?: ReadonlyArray<string>; readonly deleted_classes?: ReadonlyArray<string> };
 
 type CloudflareEnvelope<T> = { readonly success: boolean; readonly errors: ReadonlyArray<{ readonly code: number; readonly message: string }>; readonly result: T };
 
@@ -31,9 +34,23 @@ const base64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().e
 const hashOf = async (file: string, body: string) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${base64(body)}${file.slice(file.lastIndexOf("."))}`))).slice(0, 32);
 const typeOf = (file: string) => (file.endsWith(".html") ? "text/html" : file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "application/octet-stream");
 
+export const scriptName = /^[a-z0-9][a-z0-9_-]{0,62}$/;
+
+const migrationsAfter = (bundle: TenantBundle, current: string | undefined) => {
+  const at = current === undefined ? 0 : bundle.migrations.findIndex((migration) => migration.tag === current) + 1;
+  if (at === 0 && current !== undefined) throw new CloudflareRefused("migrations", 409, [{ code: 0, message: `the script is at migration ${current}, which this bundle does not list` }]);
+  const pending = bundle.migrations.slice(at);
+  if (pending.length === 0) return undefined;
+  return { ...(current === undefined ? {} : { old_tag: current }), new_tag: pending.at(-1)!.tag, steps: pending.map(({ tag: _tag, ...step }) => step) };
+};
+
 export async function uploadPreview(target: PreviewTarget, script: string, bundle: TenantBundle, tags: ReadonlyArray<string>) {
-  const scriptUrl = `${target.apiUrl}/client/v4/accounts/${target.accountId}/workers/dispatch/namespaces/${target.namespace}/scripts/${script}`;
+  if (!scriptName.test(script)) throw new CloudflareRefused("script-name", 400, [{ code: 0, message: `${JSON.stringify(script)} is not a Worker script name` }]);
+  const scriptUrl = `${target.apiUrl}/client/v4/accounts/${encodeURIComponent(target.accountId)}/workers/dispatch/namespaces/${encodeURIComponent(target.namespace)}/scripts/${script}`;
   const deployer = { authorization: `Bearer ${target.token}` };
+  const existing = await fetch(scriptUrl, { headers: deployer });
+  const current = existing.status === 404 ? undefined : (await call<{ readonly script: { readonly migration_tag?: string } }>("script-get", existing)).script.migration_tag;
+  const migrations = migrationsAfter(bundle, current);
   const files = await Promise.all(Object.entries(bundle.assets).map(async ([file, body]) => ({ file, body, hash: await hashOf(file, body), size: new TextEncoder().encode(body).byteLength })));
   const session = await call<{ readonly jwt: string; readonly buckets?: ReadonlyArray<ReadonlyArray<string>> }>(
     "assets-upload-session",
@@ -53,7 +70,7 @@ export async function uploadPreview(target: PreviewTarget, script: string, bundl
     }
     const uploaded = await call<{ readonly jwt?: string }>(
       "assets-upload",
-      await fetch(`${target.apiUrl}/client/v4/accounts/${target.accountId}/workers/assets/upload?base64=true`, { method: "POST", headers: { authorization: `Bearer ${session.jwt}` }, body: form }),
+      await fetch(`${target.apiUrl}/client/v4/accounts/${encodeURIComponent(target.accountId)}/workers/assets/upload?base64=true`, { method: "POST", headers: { authorization: `Bearer ${session.jwt}` }, body: form }),
     );
     completion = uploaded.jwt ?? completion;
   }
@@ -64,7 +81,7 @@ export async function uploadPreview(target: PreviewTarget, script: string, bundl
       ...bundle.durableObjects.map(({ binding, className }) => ({ type: "durable_object_namespace", name: binding, class_name: className })),
       { type: "assets", name: "ASSETS" },
     ],
-    migrations: { new_tag: "v1", new_sqlite_classes: bundle.durableObjects.map(({ className }) => className) },
+    ...(migrations ? { migrations } : {}),
     assets: { jwt: completion, config: { html_handling: "auto-trailing-slash", not_found_handling: "single-page-application" } },
     tags,
   };

@@ -3,20 +3,22 @@ import { requireMcpAuth } from "@better-auth/mcp";
 import { getMigrations } from "better-auth/db/migration";
 import { runPromise } from "effect/Effect";
 import { makeAuth, mcpResource, type Auth } from "../../src/auth.vibe";
-import { confirmPushed, proxyGit, repoToken, type Pushed, type RepoHost, type RepoRef } from "./git.ts";
+import { confirmPushed, proxyGit, RepoMissing, repoToken, type Pushed, type RepoHost, type RepoRef } from "./git.ts";
 import { uploadPreview, type TenantBundle } from "./preview.ts";
 import type { SpikeEnv } from "./stack.ts";
 
+const pushedTable = "CREATE TABLE IF NOT EXISTS pushed (id TEXT PRIMARY KEY, org TEXT, project TEXT, thread TEXT, sha TEXT, via TEXT)";
+
 export class PushLedger extends DurableObject {
   record(pushed: Pushed) {
-    this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS pushed (id TEXT PRIMARY KEY, project TEXT, thread TEXT, sha TEXT, via TEXT)");
-    const inserted = this.ctx.storage.sql.exec("INSERT OR IGNORE INTO pushed (id, project, thread, sha, via) VALUES (?, ?, ?, ?, ?)", pushed.id, pushed.project, pushed.thread, pushed.sha, pushed.via).rowsWritten;
+    this.ctx.storage.sql.exec(pushedTable);
+    const inserted = this.ctx.storage.sql.exec("INSERT OR IGNORE INTO pushed (id, org, project, thread, sha, via) VALUES (?, ?, ?, ?, ?, ?)", pushed.id, pushed.org, pushed.project, pushed.thread, pushed.sha, pushed.via).rowsWritten;
     return { delivered: inserted > 0 };
   }
 
   list() {
-    this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS pushed (id TEXT PRIMARY KEY, project TEXT, thread TEXT, sha TEXT, via TEXT)");
-    return this.ctx.storage.sql.exec<Pushed>("SELECT id, project, thread, sha, via FROM pushed ORDER BY rowid").toArray();
+    this.ctx.storage.sql.exec(pushedTable);
+    return this.ctx.storage.sql.exec<Pushed>("SELECT id, org, project, thread, sha, via FROM pushed ORDER BY rowid").toArray();
   }
 }
 
@@ -28,6 +30,7 @@ const tenant: TenantBundle = {
     "export default { async fetch(request, env) { if (new URL(request.url).pathname === \"/api/hits\") return Response.json({ hits: await env.STATE.get(env.STATE.idFromName(\"app\")).hit() }); return env.ASSETS.fetch(request); } };",
   ].join("\n"),
   durableObjects: [{ binding: "STATE", className: "TenantState" }],
+  migrations: [{ tag: "v1", new_sqlite_classes: ["TenantState"] }],
   assets: { "/index.html": "<!doctype html><title>preview</title><script src=\"/app.js\"></script>", "/app.js": "fetch('/api/hits')" },
 };
 
@@ -55,30 +58,57 @@ const authFor = (env: SpikeEnv, origin: string) =>
 const repoHost = (env: SpikeEnv): RepoHost => ({ apiUrl: env.ARTIFACTS_URL, accountId: env.CF_ACCOUNT_ID, namespace: env.ARTIFACTS_NAMESPACE, token: env.ARTIFACTS_TOKEN });
 const ledger = (env: SpikeEnv) => env.PUSHES.get(env.PUSHES.idFromName("project"));
 
+const digest = async (text: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))].join(",");
+const sameSecret = async (given: string, expected: string) => (await digest(given)) === (await digest(expected));
+const isOperator = (env: SpikeEnv, request: Request) => sameSecret(request.headers.get("authorization") ?? "", `Bearer ${env.SPIKE_OPERATOR_TOKEN}`);
+
+const decodeBase64 = (text: string) => {
+  try {
+    return atob(text);
+  } catch {
+    return undefined;
+  }
+};
+
 const credentialOf = (request: Request) => {
   const header = request.headers.get("authorization") ?? "";
-  if (header.startsWith("Bearer ")) return header.slice(7);
+  if (header.startsWith("Bearer ")) return header.slice(7) || undefined;
   if (!header.startsWith("Basic ")) return undefined;
-  const decoded = /^[A-Za-z0-9+/]+={0,2}$/.test(header.slice(6)) ? atob(header.slice(6)) : "";
-  return decoded.split(":").slice(1).join(":") || undefined;
+  const decoded = decodeBase64(header.slice(6));
+  return decoded?.split(":").slice(1).join(":") || undefined;
 };
+
+const signIn = () => new Response("sign in with a VibeCloud token\n", { status: 401, headers: { "www-authenticate": 'Basic realm="VibeCloud"' } });
 
 const asAgent = (auth: Auth, origin: string, request: Request, handler: (subject: string) => Promise<Response>) => {
   const token = credentialOf(request);
-  if (!token) return Promise.resolve(new Response("sign in with a VibeCloud token\n", { status: 401, headers: { "www-authenticate": 'Basic realm="VibeCloud"' } }));
+  if (!token) return Promise.resolve(signIn());
   const bearer = new Request(request.url, { method: "GET", headers: { authorization: `Bearer ${token}` } });
-  return requireMcpAuth(auth, (_verified, claims) => handler(String(claims.sub)), { resource: mcpResource(origin) })(bearer);
+  return requireMcpAuth(auth, (_verified, claims) => (typeof claims.sub === "string" && claims.sub !== "" ? handler(claims.sub) : Promise.resolve(signIn())), { resource: mcpResource(origin) })(bearer);
 };
 
-const slug = /^[a-z0-9-]+$/;
-const gitRoute = /^\/git\/([a-z0-9-]+)\/([a-z0-9-]+)\.git(\/.*)$/;
+const roleIn = async (env: SpikeEnv, subject: string, org: string) =>
+  (await env.DB.prepare("SELECT m.role AS role FROM member m JOIN organization o ON o.id = m.organizationId WHERE o.slug = ? AND m.userId = ?").bind(org, subject).first<{ role: string }>())?.role;
+
+const noSuchProject = (repo: RepoRef) => Response.json({ error: `there is no project ${repo.org}/${repo.project} you can use` }, { status: 404 });
+
+const forMember = async (env: SpikeEnv, subject: string, repo: RepoRef, handler: () => Promise<Response>) => {
+  if ((await roleIn(env, subject, repo.org)) === undefined) return noSuchProject(repo);
+  return handler().catch((error: unknown) => {
+    if (error instanceof RepoMissing) return noSuchProject(repo);
+    throw error;
+  });
+};
+
+const slug = /^[a-z0-9-]{1,40}$/;
+const gitRoute = /^\/git\/([a-z0-9-]{1,40})\/([a-z0-9-]{1,40})\.git(\/.*)$/;
 
 const repoRequestOf = async (request: Request) => {
   const body: unknown = await request.clone().json().catch(() => undefined);
   if (typeof body !== "object" || body === null) return undefined;
-  const { org, project, ref, sha } = body as Record<string, unknown>;
+  const { org, project, ref, sha, thread } = body as Record<string, unknown>;
   if (typeof org !== "string" || typeof project !== "string" || !slug.test(org) || !slug.test(project)) return undefined;
-  return { org, project, ref: typeof ref === "string" ? ref : "", sha: typeof sha === "string" ? sha : "" };
+  return { org, project, ref: typeof ref === "string" ? ref : "", sha: typeof sha === "string" ? sha : "", thread: typeof thread === "string" && slug.test(thread) ? thread : undefined };
 };
 
 const badRequest = () => Response.json({ error: "name an org and a project" }, { status: 400 });
@@ -94,37 +124,47 @@ export default {
         return Response.json({ jsonrpc: "2.0", id: call.id, result: call.method === "tools/list" ? { tools: [] } : { subject: claims.sub, scope: claims.scope } });
       }, { resource: mcpResource(url.origin) })(request);
     }
-    if (url.pathname === "/spike/mail") {
+    if (url.pathname === "/spike/mail" || url.pathname === "/spike/pushes") {
+      if (!(await isOperator(env, request))) return Response.json({ error: "operator only" }, { status: 401 });
+      if (url.pathname === "/spike/pushes") return Response.json(await ledger(env).list());
       const mail = await env.DB.prepare("SELECT url FROM spike_mail WHERE email = ? ORDER BY rowid DESC LIMIT 1").bind(url.searchParams.get("email")).first<{ url: string }>();
       return Response.json(mail);
     }
     const git = url.pathname.match(gitRoute);
     if (git) {
       const repo: RepoRef = { org: git[1]!, project: git[2]! };
-      return asAgent(auth, url.origin, request, () => proxyGit(request, repoHost(env), repo, git[3]!, Number(env.PUSH_BODY_LIMIT), (pushed) => ledger(env).record(pushed)));
+      return asAgent(auth, url.origin, request, (subject) => forMember(env, subject, repo, () => proxyGit(request, repoHost(env), repo, git[3]!, Number(env.PUSH_BODY_LIMIT), (pushed) => ledger(env).record(pushed))));
     }
     if (url.pathname === "/spike/repo-token" && request.method === "POST") {
-      return asAgent(auth, url.origin, request, async () => {
+      return asAgent(auth, url.origin, request, async (subject) => {
         const repo = await repoRequestOf(request);
-        return repo ? Response.json(await repoToken(repoHost(env), repo)) : badRequest();
+        return repo ? forMember(env, subject, repo, async () => Response.json(await repoToken(repoHost(env), repo))) : badRequest();
       });
     }
     if (url.pathname === "/spike/pushed" && request.method === "POST") {
-      return asAgent(auth, url.origin, request, async () => {
+      return asAgent(auth, url.origin, request, async (subject) => {
         const body = await repoRequestOf(request);
         if (!body) return badRequest();
-        const pushed = await confirmPushed(repoHost(env), body, body.ref, body.sha);
-        return pushed ? Response.json(await ledger(env).record(pushed)) : Response.json({ error: "that ref does not point at that commit" }, { status: 409 });
+        return forMember(env, subject, body, async () => {
+          const pushed = await confirmPushed(repoHost(env), body, body.ref, body.sha);
+          return pushed ? Response.json(await ledger(env).record(pushed)) : Response.json({ error: "that ref does not point at that commit" }, { status: 409 });
+        });
       });
     }
-    if (url.pathname === "/spike/pushes") return Response.json(await ledger(env).list());
     if (url.pathname === "/spike/preview" && request.method === "POST") {
-      const { project, thread } = (await request.json()) as { readonly project: string; readonly thread: string };
-      const uploaded = await uploadPreview({ apiUrl: env.CF_API_URL, accountId: env.CF_ACCOUNT_ID, token: env.CF_DEPLOYER_TOKEN, namespace: env.PREVIEWS_NAMESPACE }, `${project}-t${thread}`, tenant, [`project:${project}`, `thread:${thread}`]).then(
-        (result) => ({ ok: true, result }),
-        (error: unknown) => ({ ok: false, error: String(error) }),
-      );
-      return Response.json(uploaded, { status: uploaded.ok ? 200 : 502 });
+      return asAgent(auth, url.origin, request, async (subject) => {
+        const body = await repoRequestOf(request);
+        if (!body?.thread) return Response.json({ error: "name an org, a project and a thread" }, { status: 400 });
+        const { org, project, thread } = body;
+        return forMember(env, subject, body, async () => {
+          const target = { apiUrl: env.CF_API_URL, accountId: env.CF_ACCOUNT_ID, token: env.CF_DEPLOYER_TOKEN, namespace: env.PREVIEWS_NAMESPACE };
+          const uploaded = await uploadPreview(target, `${org}--${project}-t${thread}`, tenant, [`org:${org}`, `project:${project}`, `thread:${thread}`]).then(
+            (result) => ({ ok: true, result }),
+            (error: unknown) => ({ ok: false, error: String(error) }),
+          );
+          return Response.json(uploaded, { status: uploaded.ok ? 200 : 502 });
+        });
+      });
     }
     return Response.json({ error: "not found" }, { status: 404 });
   },

@@ -8,7 +8,14 @@ platform work on Cloudflare before the R1 areas build on them.
 `pnpm --filter @vc/control test:deploy` runs `spikes.test.ts`. It boots
 `worker.ts` in local workerd with a local D1 and a SQLite Durable Object, next
 to two twins in the test process (`twins.ts`): Cloudflare's WfP upload API and
-Artifacts over real `git http-backend` bare repositories.
+Artifacts over real `git http-backend` bare repositories. The journeys share
+their sign-up, device-code and git helpers through `journey.ts`, so each one
+runs alone.
+
+The spike Worker gets a fresh random `AUTH_SECRET` and `SPIKE_OPERATOR_TOKEN`
+on every deploy. `/spike/mail` (the magic-link outbox) and `/spike/pushes`
+(the ledger) answer only that operator token, so a public `workers.dev` host
+never hands out sign-in links or push history.
 
 | Question | Answer | Where it was run |
 |---|---|---|
@@ -17,8 +24,8 @@ Artifacts over real `git http-backend` bare repositories.
 | Better Auth on D1: MCP OAuth with DCR and metadata | **Yes** | local workerd |
 | WfP multipart upload with assets and a DO class, from a Worker | **Yes**, against the twin | local workerd, twin |
 | Git push through the edge proxy to Artifacts, body limit | **Yes**, against the twin | local workerd, twin |
-| One real WfP upload in `preview` | **Not done** | no credentials |
-| One real Artifacts push in `preview` | **Not done** | no credentials |
+| One real WfP upload in `preview` | **Not run**: no credentials; `live.test.ts` runs it | live account |
+| One real Artifacts push in `preview` | **Not run**: no credentials; `live.test.ts` runs it | live account |
 
 ## Chosen paths and fallbacks
 
@@ -32,7 +39,10 @@ Artifacts over real `git http-backend` bare repositories.
 - **Packages.** Better Auth 1.7 moved the OAuth provider out of
   `better-auth`. `mcp()` comes from `@better-auth/mcp`. The device grant that
   issues audience-bound tokens, `oauthDeviceAuthorization()`, comes from
-  `@better-auth/oauth-provider`. Both were added to `apps/control`.
+  `@better-auth/oauth-provider`. Neither is in `apps/control/package.json`
+  yet: that file is W1-CONTROL's, so adding both (catalog `1.7.29`) is a
+  request to W1-CONTROL, not an edit here. Until it lands, this branch needs
+  both installed to type-check and run.
 - **D1.** Better Auth's Kysely adapter takes the D1 binding as it is.
   `getMigrations(auth.options).runMigrations()` creates every table in D1.
 - **Passkeys.** A person signs in by emailed link, registers a passkey in the
@@ -89,29 +99,48 @@ Artifacts over real `git http-backend` bare repositories.
   - a DO binding whose class is not exported and migrated;
   - an assets JWT that is not a completion token for that script;
   - a missing module part.
-- **Repeat uploads.** A second upload with the same assets gets no buckets
-  and skips the asset upload.
+- **Repeat uploads.** Hosting uploads the same `<project>-t<thread>` script
+  on every push. The upload first reads the script
+  (`GET …/dispatch/namespaces/<ns>/scripts/<script>`, as wrangler does) and
+  sends only the migrations after its `migration_tag`, with that tag as
+  `old_tag`; a script already at `v1` gets no migrations. The twin keeps each
+  script's tag and migrated classes and refuses, as Cloudflare does, an
+  `old_tag` that is not the current tag and a class created twice. A second
+  upload with the same assets gets no buckets and skips the asset upload.
+- **Names.** The script is `<org>--<project>-t<thread>` and every part is a
+  checked slug; `uploadPreview` refuses any other script name before it
+  builds a URL with the deployer token. Hosting should use the project id.
 - **Not proved until a real run:**
   - whether Cloudflare accepts our SHA-256-based asset hashes (wrangler uses
     BLAKE3);
   - that Durable Object classes and migrations are accepted for user Workers
-    in a dispatch namespace on this account's plan.
+    in a dispatch namespace on this account's plan;
+  - that the dispatch script read returns `script.migration_tag`.
 
 ## Git edge, body limit and the direct path (`git.ts`)
 
 - **Principal.** The edge takes an OAuth access token as the bearer, or as
-  the password of Basic auth, which is what `git` sends. With neither, it
-  answers 401 with a Basic challenge.
+  the password of Basic auth, which is what `git` sends. With neither, or
+  with Basic auth that is not base64, it answers 401 with a Basic challenge.
+- **Tenancy.** The token's `sub` must be a member of the org in the path,
+  read from Better Auth's `member` and `organization` tables in D1. Anyone
+  else gets 404, the same answer as a project with no repository, on the git
+  routes, `repo-token`, `pushed` and `preview`. Every member role may read and
+  push in the spike; W2 replaces this with `may(role, needs)` and the run
+  tokens scoped to one project.
 - **Upstream.** Upstream it uses a 60-second Artifacts token minted for that
-  repository and scope (read for fetches, write for `git-receive-pack`).
+  repository and scope (read for fetches, write for `git-receive-pack`), and
+  the `remote` the repository record names, not a URL built by hand.
 - **Push detection.**
   - The edge reads the receive-pack commands from the first pkt-lines of the
     request.
   - It reads `report-status` (inside side-band-64k) from the response.
   - For each ref reported `ok`, it delivers
-    `repo.pushed {project, thread, sha}` to a SQLite DO under the id
-    `repo:<project>:<sha>`. `INSERT OR IGNORE` makes the delivery happen
-    once.
+    `repo.pushed {org, project, thread, sha}` to a SQLite DO under the id
+    `repo:<org>/<project>:<sha>`. `INSERT OR IGNORE` makes the delivery
+    happen once. The id carries the org because a project slug is unique only
+    within its org: the same commit pushed to `globex/shop` and
+    `initech/shop` is two pushes. W2-PROJECTS should key it by project id.
   - The delivery completes before the client reads the end of the response,
     so a finished `git push` means the push was recorded.
 - **Body limit.**
@@ -147,18 +176,29 @@ Worker's local modules before Alchemy bundles them. `stack.ts` runs
 `vibelang/emit` for `.vibe` files and `typescript` for `.ts` files into
 `.cache/spikes`, and uses the result as `main`.
 
-`deploy/tsconfig.json` gained `allowArbitraryExtensions` and `rootDirs` over
-`.vibe/declarations`, so `tsc` types a `.vibe` import from `deploy/`. W1-CONTROL
-needs both for `durable.vibe`.
+For `tsc` to type a `.vibe` import from `deploy/`, `deploy/tsconfig.json`
+needs `allowArbitraryExtensions` and `rootDirs` over `..` and
+`../.vibe/declarations`, as `apps/control/tsconfig.json` has. That file is
+W1-CONTROL's, and `durable.vibe` needs the same, so it is a request to
+W1-CONTROL rather than an edit here.
 
-## Real-credential runs: not done
+## Real-credential runs: not run
+
+`live.test.ts` deploys the same Worker to the live account in a `preview`
+stage, with a `previews-<stage>` dispatch namespace, signs a person up, pushes
+one commit through the git edge to a new Artifacts repository, uploads one
+preview twice, then deletes the script and the repository and destroys the
+stack. It runs only when all of these are set, and is skipped otherwise:
+
+- `VC_SPIKE_PREVIEW=1` and `VC_SPIKE_STAGE=pr-<n>`;
+- `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` with Workers Scripts
+  Edit (dispatch namespaces) and Artifacts write; `CF_DEPLOYER_TOKEN` and
+  `ARTIFACTS_TOKEN` override it for those two calls.
+
+It has not run here:
 
 - No `CLOUDFLARE_API_TOKEN` or Alchemy profile exists in `~/vibestack/**/.env`
   or `~/.env*`.
 - Wrangler's OAuth login has `workers_scripts:write` and `artifacts:write`
   scopes, but its access token expired on 2026-12-03, and Alchemy does not
   read Wrangler's token.
-- One WfP upload and one Artifacts push in the `preview` stage need:
-  - a token with Workers Scripts Edit (dispatch namespaces) and Artifacts
-    write;
-  - a `previews-preview` dispatch namespace.

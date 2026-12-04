@@ -165,11 +165,15 @@ export function artifactsTwin() {
 }
 
 type Upload = { readonly scriptName: string; readonly manifest: Record<string, { readonly hash: string; readonly size: number }>; readonly pending: Set<string>; readonly completion: string };
+type MigrationStep = { readonly new_sqlite_classes?: ReadonlyArray<string>; readonly new_classes?: ReadonlyArray<string>; readonly deleted_classes?: ReadonlyArray<string> };
 export type Uploaded = {
   readonly namespace: string;
   readonly script: string;
+  readonly etag: string;
   readonly mainModule: string;
   readonly classes: ReadonlyArray<string>;
+  readonly migratedClasses: ReadonlyArray<string>;
+  readonly migrationTag: string | undefined;
   readonly bindings: ReadonlyArray<{ readonly type: string; readonly name: string; readonly class_name?: string }>;
   readonly assets: Record<string, string>;
   readonly tags: ReadonlyArray<string>;
@@ -209,6 +213,12 @@ export function cloudflareTwin() {
       return upload.pending.size ? ok({}, 202) : ok({ jwt: upload.completion }, 201);
     }
     const script = url.pathname.match(new RegExp(`^${base}/dispatch/namespaces/([^/]+)/scripts/([^/]+)$`));
+    if (script && request.method === "GET") {
+      if (bearerOf(request) !== deployerToken) return refused(403, 10000, "Authentication error");
+      const existing = scripts.get(`${script[1]}/${script[2]}`);
+      if (!existing) return refused(404, 10007, "This Worker does not exist on your account.");
+      return ok({ dispatch_namespace: existing.namespace, script: { id: existing.script, etag: existing.etag, ...(existing.migrationTag ? { migration_tag: existing.migrationTag } : {}) } });
+    }
     if (script && request.method === "PUT") {
       if (bearerOf(request) !== deployerToken) return refused(403, 10000, "Authentication error");
       const form = await formOf(request, body);
@@ -220,23 +230,37 @@ export function cloudflareTwin() {
       const code = await main.text();
       const exported = [...code.matchAll(/export\s+class\s+(\w+)/g)].map((match) => match[1]!);
       const bindings = metadata.bindings as Uploaded["bindings"];
-      const declared = [...(metadata.migrations?.new_sqlite_classes ?? []), ...(metadata.migrations?.new_classes ?? [])] as string[];
-      const unbacked = bindings.filter((binding) => binding.type === "durable_object_namespace" && !(exported.includes(binding.class_name ?? "") && declared.includes(binding.class_name ?? "")));
+      const existing = scripts.get(`${script[1]}/${script[2]}`);
+      const migrations = metadata.migrations as { readonly old_tag?: string; readonly new_tag?: string; readonly steps?: ReadonlyArray<MigrationStep> } & MigrationStep | undefined;
+      if (migrations && migrations.old_tag !== existing?.migrationTag) return refused(400, 10079, `Migration tag precondition failed; current tag is ${existing?.migrationTag ?? "unset"}, old_tag is ${migrations.old_tag ?? "unset"}`);
+      const steps = migrations ? (migrations.steps ?? [migrations]) : [];
+      let migrated = [...(existing?.migratedClasses ?? [])];
+      for (const step of steps) {
+        const created = [...(step.new_sqlite_classes ?? []), ...(step.new_classes ?? [])];
+        const again = created.find((className) => migrated.includes(className));
+        if (again) return refused(400, 10074, `Cannot create Durable Object class ${again}: it already exists`);
+        migrated = [...migrated.filter((className) => !(step.deleted_classes ?? []).includes(className)), ...created];
+      }
+      const unbacked = bindings.filter((binding) => binding.type === "durable_object_namespace" && !(exported.includes(binding.class_name ?? "") && migrated.includes(binding.class_name ?? "")));
       if (unbacked.length) return refused(400, 10074, `Durable Object class ${unbacked[0]!.class_name} is not exported and migrated`);
       const upload = metadata.assets ? sessions.get(metadata.assets.jwt) : undefined;
       if (metadata.assets && (!upload || upload.completion !== metadata.assets.jwt || upload.scriptName !== script[2])) return refused(400, 10021, "assets.jwt is not a completion token for this script");
       if (upload && bindings.every((binding) => binding.type !== "assets")) return refused(400, 10021, "assets uploaded without an assets binding");
+      const etag = createHash("sha256").update(code).digest("hex");
       const uploaded: Uploaded = {
         namespace: script[1]!,
         script: script[2]!,
+        etag,
         mainModule: code,
         classes: exported,
+        migratedClasses: migrated,
+        migrationTag: migrations?.new_tag ?? existing?.migrationTag,
         bindings,
         assets: Object.fromEntries(Object.entries(upload?.manifest ?? {}).map(([file, entry]) => [file, assets.get(entry.hash)?.toString() ?? ""])),
         tags: metadata.tags ?? [],
       };
       scripts.set(`${script[1]}/${script[2]}`, uploaded);
-      return ok({ id: script[2], etag: createHash("sha256").update(code).digest("hex"), has_assets: upload !== undefined, has_modules: true });
+      return ok({ id: script[2], etag, has_assets: upload !== undefined, has_modules: true });
     }
     return refused(404, 7003, "No route for that URI");
   };

@@ -1,20 +1,44 @@
+import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import * as D1 from "@alchemy.run/cloudflare/D1";
 import * as Workers from "@alchemy.run/cloudflare/Workers";
+import * as WorkersForPlatforms from "@alchemy.run/cloudflare/WorkersForPlatforms";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import ts from "typescript";
 import { emitModule } from "vibelang/emit";
 import type * as Spike from "./worker.ts";
 
-export type SpikeTwins = {
+export type SpikeTargets = {
   readonly artifactsUrl: string;
   readonly artifactsNamespace: string;
-  readonly reposToken: string;
+  readonly reposToken: Redacted.Redacted<string>;
   readonly cloudflareUrl: string;
   readonly accountId: string;
-  readonly deployerToken: string;
+  readonly deployerToken: Redacted.Redacted<string>;
+  readonly previewsNamespace: string;
   readonly pushBodyLimit: number;
+};
+
+export type SpikeSecrets = { readonly authSecret: Redacted.Redacted<string>; readonly operatorToken: Redacted.Redacted<string> };
+
+export const freshSecrets = (): SpikeSecrets => ({ authSecret: Redacted.make(randomBytes(32).toString("hex")), operatorToken: Redacted.make(randomBytes(32).toString("hex")) });
+
+export const liveTargets = (env: Readonly<Record<string, string | undefined>>, stage: string): SpikeTargets | undefined => {
+  const apiToken = env.CLOUDFLARE_API_TOKEN;
+  const accountId = env.CLOUDFLARE_ACCOUNT_ID;
+  if (env.VC_SPIKE_PREVIEW !== "1" || !apiToken || !accountId) return undefined;
+  return {
+    artifactsUrl: "https://api.cloudflare.com",
+    artifactsNamespace: env.VC_SPIKE_ARTIFACTS_NAMESPACE ?? `vc-spike-${stage}`,
+    reposToken: Redacted.make(env.ARTIFACTS_TOKEN ?? apiToken),
+    cloudflareUrl: "https://api.cloudflare.com",
+    accountId,
+    deployerToken: Redacted.make(env.CF_DEPLOYER_TOKEN ?? apiToken),
+    previewsNamespace: `previews-${stage}`,
+    pushBodyLimit: 1024 * 1024,
+  };
 };
 
 const controlRoot = path.resolve(import.meta.dirname, "../..");
@@ -35,29 +59,31 @@ const compileForWorkerd = (entry: string) => {
   return compiledPath(entry);
 };
 
-const spikeWorker = (db: D1.Database, twins: SpikeTwins) =>
+const spikeWorker = (db: D1.Database, targets: SpikeTargets, secrets: SpikeSecrets) =>
   Workers.Worker("Spike", {
     main: compileForWorkerd(path.resolve(import.meta.dirname, "worker.ts")),
     workersDev: true,
     env: {
       DB: db,
       PUSHES: Workers.DurableObject<Spike.PushLedger>("PushLedger", { className: "PushLedger" }),
-      AUTH_SECRET: "spike-auth-secret-0123456789abcdef0123456789",
-      ARTIFACTS_URL: twins.artifactsUrl,
-      ARTIFACTS_NAMESPACE: twins.artifactsNamespace,
-      ARTIFACTS_TOKEN: twins.reposToken,
-      CF_API_URL: twins.cloudflareUrl,
-      CF_ACCOUNT_ID: twins.accountId,
-      CF_DEPLOYER_TOKEN: twins.deployerToken,
-      PREVIEWS_NAMESPACE: "previews-test",
-      PUSH_BODY_LIMIT: String(twins.pushBodyLimit),
+      AUTH_SECRET: secrets.authSecret,
+      SPIKE_OPERATOR_TOKEN: secrets.operatorToken,
+      ARTIFACTS_URL: targets.artifactsUrl,
+      ARTIFACTS_NAMESPACE: targets.artifactsNamespace,
+      ARTIFACTS_TOKEN: targets.reposToken,
+      CF_API_URL: targets.cloudflareUrl,
+      CF_ACCOUNT_ID: targets.accountId,
+      CF_DEPLOYER_TOKEN: targets.deployerToken,
+      PREVIEWS_NAMESPACE: targets.previewsNamespace,
+      PUSH_BODY_LIMIT: String(targets.pushBodyLimit),
     },
   });
 
-export const spikeStack = (twins: SpikeTwins) =>
+export const spikeStack = (targets: SpikeTargets, secrets: SpikeSecrets, live: boolean) =>
   Effect.gen(function* () {
     const db = yield* D1.Database("SpikeAuth");
-    const worker = yield* spikeWorker(db, twins);
+    if (live) yield* WorkersForPlatforms.DispatchNamespace("Previews", { name: targets.previewsNamespace });
+    const worker = yield* spikeWorker(db, targets, secrets);
     return { url: worker.url };
   });
 
