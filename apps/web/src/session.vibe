@@ -1,0 +1,55 @@
+// spec/identity/index.md, "Story: Work as a team"; spec/handoff/index.md, "Story: Connect the agent I already use"; spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it"
+import type { OrgId, PersonId } from "@vc/kit"
+
+export interface OrgLink {
+  readonly id: OrgId
+  readonly name: string
+}
+
+export interface Viewer {
+  readonly id: PersonId
+  readonly name: string
+  readonly email: string
+  readonly staff: boolean
+  readonly orgs: ReadonlyArray<OrgLink>
+}
+
+export type Provider = "GitHub" | "Google" | "Apple"
+
+export type Door =
+  | { readonly kind: "passkey" }
+  | { readonly kind: "provider"; readonly provider: Provider }
+  | { readonly kind: "email"; readonly email: string }
+
+export type Entry = { readonly kind: "signedIn"; readonly viewer: Viewer } | { readonly kind: "linkSent"; readonly email: string }
+
+export error SignInRefused { reason: string }
+
+export type CodeAsk =
+  | { readonly kind: "signIn"; readonly harness: string; readonly computer: string }
+  | { readonly kind: "pair"; readonly computer: string; readonly harness: string }
+  | { readonly kind: "unknown" }
+
+export service Session {
+  readonly viewer: Stream.Stream<Viewer | undefined>
+  signIn(door: Door, mode: "in" | "join"): Entry!SignInRefused
+  signOut(): void!!
+  askOf(code: string): CodeAsk!!
+}
+
+export effect function signIn(door: Door, mode: "in" | "join") {
+  const session = try Session
+  return try session.signIn(door, mode)
+}
+
+export effect function signOut() {
+  const session = try Session
+  try session.signOut()
+}
+
+export effect function askOf(code: string) {
+  const session = try Session
+  return try session.askOf(code)
+}
+
+export const viewer = Stream.unwrap(Session.use((session) => succeed(session.viewer)))
