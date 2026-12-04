@@ -225,6 +225,50 @@ it.effect(`Work runs only while the organization may pay for it: gated work wait
   try same(platform.db.rows("select until from lease where holder = 'bucket:boatStart' and until >= ?", renewed!.until - 500).length, 1)
 })
 
+it.effect(`Work runs only while the organization may pay for it: a start queued under a lease that has ended never reaches the provider, even when a renewal granted late brings the same lease back, while a start queued on the lease it brought back does (${leases}; ${liveLease}; ${awakeHeld})`, () => effect {
+  const made = makeWorld(scratchDir())
+  const at = refs(made)
+  const network = routeTo(made)
+  const grants = { held: false }
+  const org = try serve(made, at.org, { deliver: (signal: Signal) => (grants.held && signal.body.kind === "grant" ? Effect.fail({ kind: "Unreachable" as const }) : network.deliver(signal)) })
+  try serve(made, at.project)
+  const container = try serve(made, at.container)
+  try serve(made, at.platform)
+  const spare = (key: string) => state<SpareState>(container, "toy__spare", key)
+  const late = "late"
+  try same(try callTool(container, "boot", { key: late }), { kind: "refused", why: { kind: "NoLease" } } satisfies Reply)
+  try drain(made)
+  const [lease] = container.db.rows<{ readonly id: string; readonly until: number }>("select id, until from lease where id like 'lse_%'")
+  const renewAt = lease!.until - 150_000
+  made.time.now = renewAt
+  try check((try callTool(container, "boot", { key: late })).kind === "done", "the box did not boot on its lease")
+  grants.held = true
+  try container.runtime.command({ kind: "alarm", now: renewAt as Instant })
+  const started = booting.started.length
+  booting.time = made.time
+  booting.fails = 1
+  booting.slowMs = 149_500
+  try drain(made)
+  const grant = sentBy(org).find((signal) => signal.body.kind === "grant" && signal.body.lease === lease!.id)
+  try check(grant !== undefined, "the organization granted no renewal")
+  try same([booting.started.length - started, container.db.rows<{ readonly due: number }>("select due from outbox where kind = 'job'").every((row) => row.due > lease!.until)], [0, true])
+
+  made.time.now = lease!.until
+  try container.runtime.command({ kind: "alarm", now: lease!.until as Instant })
+  try same([try spare(late), leaseUntil(container)], [{ booting: false, up: false }, undefined])
+  made.time.now = lease!.until + 100
+  try container.runtime.command({ kind: "signal", signal: grant! })
+  try same(container.db.rows("select id, until from lease where id like 'lse_%'"), [{ id: lease!.id, until: renewAt + 600_000 }])
+  grants.held = false
+  try finish(made)
+  try same([booting.started.slice(started), try spare(late), count(container, "outbox")], [[], { booting: false, up: false }, 0])
+
+  const fresh = "fresh"
+  try check((try callTool(container, "boot", { key: fresh })).kind === "done", "the box did not boot on the lease the late grant brought back")
+  try finish(made)
+  try same([booting.started.slice(started), try spare(fresh)], [[fresh], { booting: false, up: true }])
+})
+
 effect function finish(made: World) {
   for (let round = 0; round < 50; round++) {
     const dues = [...made.cells.values()].flatMap((c) => c.db.rows<{ readonly due: number | null }>("select min(due) as due from outbox")).map((row) => row.due).filter((due): due is number => due !== null)
@@ -234,7 +278,7 @@ effect function finish(made: World) {
   }
 }
 
-it.effect(`Start working in seconds: a job takes a fresh permit for every provider call it makes, a retried job too, a start the plan's caps defer waits until every window of its bucket has room, and a call that failed slowly backs off from when it failed (${startSeconds}; ${kept})`, () => effect {
+it.effect(`Start working in seconds: a job takes a fresh permit for every provider call it makes, a retried job too, a start the plan's caps defer waits until every window of its bucket has room, each window fixed to the clock so a full one opens again at its next start, and a call that failed slowly backs off from when it failed (${startSeconds}; ${kept})`, () => effect {
   const made = makeWorld(scratchDir())
   const at = refs(made)
   const asked = new Map<string, string>()

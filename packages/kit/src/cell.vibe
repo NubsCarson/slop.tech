@@ -30,7 +30,7 @@ export interface OutboxRow {
   readonly attempts: number
 }
 
-interface JobTarget { readonly module: string; readonly key: InstanceKey; readonly job: string; readonly lease?: string }
+interface JobTarget { readonly module: string; readonly key: InstanceKey; readonly job: string; readonly lease?: { readonly id: string; readonly since: number } }
 
 interface Cell {
   readonly def: AnyDef
@@ -222,7 +222,7 @@ effect function step(r: Run, host: AnyHost, key: InstanceKey, event: { readonly 
   const lease = startsWork ? (try liveLease(r))?.id ?? "" : undefined
   for (const job of jobs) {
     const id = try nextId(r.cell)
-    const target: JobTarget = lease === undefined ? { module: area, key, job: job.name } : { module: area, key, job: job.name, lease }
+    const target: JobTarget = lease === undefined ? { module: area, key, job: job.name } : { module: area, key, job: job.name, lease: { id: lease, since: r.now } }
     try run("insert into outbox (id, kind, target, body, due, attempts) values (?, 'job', ?, ?, ?, 0)", id, toJson(target), toJson(after), r.now)
   }
   r.touched.push({ area, key })
@@ -570,7 +570,7 @@ effect function forget(job: string) {
 }
 
 effect function waitingUnder(lease: string) {
-  const queued = try rows<{ readonly id: string }>("select id from outbox where kind = 'job' and json_extract(target, '$.lease') = ?", lease)
+  const queued = try rows<{ readonly id: string }>("select id from outbox where kind = 'job' and json_extract(target, '$.lease.id') = ?", lease)
   for (const { id } of queued) {
     const held = try kept<JobPermits>("permits", id)
     if (held !== undefined && Object.keys(held.asked).length > 0) try forget(id)
@@ -581,8 +581,9 @@ effect function unleased(r: Run, row: OutboxRow, target: JobTarget) {
   const [queued] = try rows<{ readonly id: string }>("select id from outbox where id = ?", row.id)
   if (queued === undefined) return true
   if (target.lease === undefined) return false
-  const [held] = try rows<{ readonly id: string }>("select id from lease where id = ? and until > ?", target.lease, r.now)
-  if (held !== undefined) return false
+  const [held] = try rows<{ readonly id: string }>("select id from lease where id = ? and until > ?", target.lease.id, r.now)
+  const ended = try kept<number>("ended", target.lease.id)
+  if (held !== undefined && (ended === undefined || ended <= target.lease.since)) return false
   try forget(row.id)
   return true
 }
@@ -605,6 +606,7 @@ effect function endLeases(r: Run) {
       }
     }
     try waitingUnder(lease.id)
+    try note("ended", lease.id, lease.until)
     try run("delete from lease where id = ?", lease.id)
   }
 }
