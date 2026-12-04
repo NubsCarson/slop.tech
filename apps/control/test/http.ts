@@ -40,7 +40,7 @@ export interface Opened {
 /** @throws {never} */
 export async function openEvents(handler: (request: Request) => Promise<Response>, url: string, sent: Sent): Promise<Opened> {
   const response = await handler(new Request(url, sent));
-  const reader = response.body?.getReader();
+  const reader: ReadableStreamDefaultReader<Uint8Array> | undefined = response.body?.getReader();
   const decoder = new TextDecoder();
   let buffered = "";
   return {
