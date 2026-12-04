@@ -95,8 +95,6 @@ const button = (words: string) => {
   return found ?? assert.fail(`no button reading ${words}`)
 }
 
-// Presses a button whose handler settles after a request and waits until the page shows what it settled to. Like
-// Testing Library's waitFor, the wait is outside act: the update comes from a promise React cannot see, not an event.
 const press = async (words: string, then: string) => {
   act(() => button(words).click())
   globalThis.IS_REACT_ACT_ENVIRONMENT = false

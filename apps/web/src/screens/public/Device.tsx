@@ -49,7 +49,6 @@ const rejected = (why: ToolError | undefined) => why?.kind === "Rejected"
 
 const errorOf = (cause: Cause.Cause<ToolError>) => (Cause.hasDies(cause) ? undefined : Option.getOrUndefined(Cause.findErrorOption(cause)))
 
-// Only a Rejected code is wrong or expired: any other refusal, a failure or a defect leaves the code as it was, so it is logged and the person may try again.
 const confirmed = (code: string, idem: IdemKey) =>
   confirmCode(code, idem).pipe(
     Effect.tap((reply: Reply) => (reply.kind === "refused" && !rejected(reply.why) ? Effect.logError("device code confirm refused", { why: reply.why }) : Effect.void)),
