@@ -113,9 +113,10 @@ never hands out sign-in links or push history.
   script's tag and migrated classes and refuses, as Cloudflare does, an
   `old_tag` that is not the current tag and a class created twice. A second
   upload with the same assets gets no buckets and skips the asset upload.
-  The tenant bundle carries a 200 KB asset, so the base64 encoding is
-  proved past the size where spreading every byte into
-  `String.fromCharCode` overflows the stack.
+  The tenant bundle (`tenant.ts`) carries a 200 KB asset, so the base64
+  encoding is proved past the size where spreading every byte into
+  `String.fromCharCode` overflows the stack. The twin decodes what it is
+  sent, and the journey compares every asset's bytes with the bundle's.
 - **Names.** The script is `<org>--<project>--t<thread>`. A slug (org,
   project or thread) is 1 to 40 lowercase letters, digits and single hyphens,
   starting and ending with a letter or digit, so it never contains `--` and

@@ -10,6 +10,7 @@ import { expect } from "vitest";
 import { resolveStage } from "vibestack/alchemy";
 import { client, deviceToken, eventually, type Jar, memberWithAgent, pkce, pktLine, postInTwoParts, signUpWithPasskey, withPassword, workTree } from "./journey.ts";
 import { freshSecrets, spikeStack, type SpikeTargets } from "./stack.ts";
+import { tenant } from "./tenant.ts";
 import { accountId, artifactsNamespace, artifactsTwin, cloudflareTwin, deployerToken, reposToken } from "./twins.ts";
 
 const stage = resolveStage({ mode: "test", cwd: path.resolve(import.meta.dirname, "../..") }).stage;
@@ -111,7 +112,7 @@ test("Connect the agent I already use: an MCP client discovers, registers itself
   });
 }), { timeout: journeyTimeout });
 
-test("Preview every change: the platform uploads a tenant Worker with assets of any size and a Durable Object class to the dispatch namespace, and uploads it again on the next push (spec/hosting/index.md, \"Story: Preview every change\")", Effect.gen(function* () {
+test("Preview every change: the platform uploads a tenant Worker with assets of any size, byte for byte, and a Durable Object class to the dispatch namespace, and uploads it again on the next push (spec/hosting/index.md, \"Story: Preview every change\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const [hopper, outsider] = await Promise.all([memberWithAgent(url, operator, "hopper@example.com", "hooli"), memberWithAgent(url, operator, "mallory@example.com", "evilcorp")]);
@@ -124,11 +125,11 @@ test("Preview every change: the platform uploads a tenant Worker with assets of 
     const first = await preview(hopper.token, { org: "hooli", project: "shop", thread: "7" });
     expect({ status: first.status, body: await first.json() }).toMatchObject({ status: 200, body: { ok: true, result: { id: "hooli--shop--t7", has_assets: true } } });
     const uploaded = cloudflare.script("previews-test", "hooli--shop--t7");
-    expect({ classes: uploaded?.classes, migrationTag: uploaded?.migrationTag, bindings: uploaded?.bindings, assets: Object.keys(uploaded?.assets ?? {}).sort(), tags: uploaded?.tags }).toEqual({
+    expect({ classes: uploaded?.classes, migrationTag: uploaded?.migrationTag, bindings: uploaded?.bindings, assets: uploaded?.assets, tags: uploaded?.tags }).toEqual({
       classes: ["TenantState"],
       migrationTag: "v1",
       bindings: [{ type: "durable_object_namespace", name: "STATE", class_name: "TenantState" }, { type: "assets", name: "ASSETS" }],
-      assets: ["/app.js", "/index.html", "/vendor.js"],
+      assets: Object.fromEntries(Object.entries(tenant.assets).map(([file, body]) => [file, Buffer.from(body)])),
       tags: ["org:hooli", "project:shop", "thread:7"],
     });
     expect((await preview(hopper.token, { org: "hooli", project: "shop", thread: "8" })).status).toBe(200);
