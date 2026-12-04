@@ -29,10 +29,10 @@ function machine<S, Ev extends { readonly type: string }>(
 
 schema Add { type: "Add"; note: string }
 schema Secret { type: "Secret"; token: string }
-const LedgerEvent = Schema.Union([Add, Secret])
+const LedgerEvents = Schema.Union([Add, Secret])
 schema Ledger { count: number; secrets: number }
 export type LedgerState = Ledger
-export type LedgerEvent = typeof LedgerEvent.Type
+export type LedgerEvent = typeof LedgerEvents.Type
 
 schema Seen { type: "Seen" }
 schema Mirror { seen: number }
@@ -45,7 +45,7 @@ const Worker = Schema.Struct({ busy: Schema.Boolean, done: Schema.Number })
 const DeployEvent = Schema.Union([Schema.Struct({ type: Schema.Literal("Request") }), Schema.Struct({ type: Schema.Literal("Done") })])
 schema Deploy { requested: number; done: number }
 
-export const ledger = machine("toy__ledger", { count: 0, secrets: 0 }, Schema.decodeUnknownEffect(Ledger), Schema.decodeUnknownEffect(LedgerEvent), (s, e) =>
+export const ledger = machine("toy__ledger", { count: 0, secrets: 0 }, Schema.decodeUnknownEffect(Ledger), Schema.decodeUnknownEffect(LedgerEvents), (s, e) =>
   e.type === "Add" ? { ...s, count: s.count + 1 } : { ...s, secrets: s.secrets + 1 })
 const mirror = machine("toy__mirror", { seen: 0 }, Schema.decodeUnknownEffect(Mirror), Schema.decodeUnknownEffect(Seen), (s) => ({ seen: s.seen + 1 }))
 const tally = machine("toy__tally", { total: 0 }, Schema.decodeUnknownEffect(Tally), Schema.decodeUnknownEffect(Count), (s) => ({ total: s.total + 1 }))

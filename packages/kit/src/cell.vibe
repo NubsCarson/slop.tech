@@ -221,12 +221,12 @@ effect function answerPermit(r: Run, s: Signal, bucket: Bucket, job: string) {
   const [held] = try rows<{ readonly until: number; readonly epoch: number }>("select until, epoch from lease where id = ?", id)
   const before = held === undefined ? config.capacity : Math.min(config.capacity, held.epoch / 1000 + (r.now - held.until) * config.refillPerMs)
   const granted = before >= 1
-  const left = granted ? before - 1 : before
-  try run("insert into lease (id, holder, until, epoch) values (?, '', ?, ?) on conflict (id) do update set until = excluded.until, epoch = excluded.epoch", id, r.now, Math.floor(left * 1000))
+  const left = Math.floor((granted ? before - 1 : before) * 1000) / 1000
+  try run("insert into lease (id, holder, until, epoch) values (?, '', ?, ?) on conflict (id) do update set until = excluded.until, epoch = excluded.epoch", id, r.now, Math.round(left * 1000))
   const answer: Signal["body"] = granted
     ? { kind: "permitted", job }
     : { kind: "deferred", job, until: (r.now + Math.ceil((1 - left) / config.refillPerMs)) as Instant }
-  try signal(r, s.from, s.key, answer, position(r.cell, kitArea, id, Math.floor(left * 1000)))
+  try signal(r, s.from, s.key, answer, position(r.cell, kitArea, id, Math.round(left * 1000)))
 }
 
 effect function onSignal(r: Run, s: Signal) {

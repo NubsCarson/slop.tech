@@ -58,8 +58,8 @@ export function bindTools(
   handlers: Readonly<Record<string, ToolHandler<never, unknown>>>,
 ): ReadonlyArray<BoundTool> {
   return Object.keys(instances).map((name) => ({
-    instance: instances[name]!,
-    input: inputs[name]!,
+    instance: instances[name],
+    input: inputs[name],
     handler: handlers[name] as unknown as BoundTool["handler"],
   }))
 }

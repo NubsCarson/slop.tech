@@ -1,4 +1,4 @@
-import type { CellRef, ContainerId, OrgId, PersonId, ProjectId, ThreadId } from "./kit.ts"
+import type { CellRef } from "./kit.ts"
 
 type Brand<T, B extends string> = T & { readonly __brand: B }
 
@@ -58,22 +58,22 @@ export function cellName(ref: CellRef): string {
 export function parseCellName(name: string): CellRef | undefined {
   const [kind, rest = ""] = name.split(/:(.*)/s)
   const parts = rest.split("/")
-  const org = ids.parse("OrgId", parts[0]) as OrgId | undefined
-  const project = ids.parse("ProjectId", parts[1]) as ProjectId | undefined
+  const org = ids.parse("OrgId", parts[0])
+  const project = ids.parse("ProjectId", parts[1])
   switch (kind) {
     case "platform": return rest === "" && name === "platform" ? { kind: "platform" } : undefined
     case "org": return parts.length === 1 && org ? { kind: "org", org } : undefined
     case "project": return parts.length === 2 && org && project ? { kind: "project", org, project } : undefined
     case "thread": {
-      const thread = ids.parse("ThreadId", parts[2]) as ThreadId | undefined
+      const thread = ids.parse("ThreadId", parts[2])
       return parts.length === 3 && org && project && thread ? { kind: "thread", org, project, thread } : undefined
     }
     case "container": {
-      const container = ids.parse("ContainerId", parts[2]) as ContainerId | undefined
+      const container = ids.parse("ContainerId", parts[2])
       return parts.length === 3 && org && project && container ? { kind: "container", org, project, container } : undefined
     }
     case "person": {
-      const person = ids.parse("PersonId", rest) as PersonId | undefined
+      const person = ids.parse("PersonId", rest)
       return person ? { kind: "person", person } : undefined
     }
     case "cache": {

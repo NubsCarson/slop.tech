@@ -12,7 +12,7 @@ export const cellSchema = [
   "create table lease (id text primary key, holder text, until integer, epoch integer)",
 ] as const
 
-const rolledBack = Symbol("rolled back")
+class RolledBack extends Error {}
 
 /** @throws {never} */
 export function atomically<A, E>(driver: SqlDriver, program: Effect.Effect<A, E>): Exit.Exit<A, E> {
@@ -22,12 +22,12 @@ export function atomically<A, E>(driver: SqlDriver, program: Effect.Effect<A, E>
       const exit = Effect.runSyncExit(program)
       if (Exit.isFailure(exit)) {
         failure = exit
-        throw rolledBack
+        throw new RolledBack()
       }
       return exit
     })
   } catch (error) {
-    if (error === rolledBack && failure !== undefined) return failure
+    if (error instanceof RolledBack && failure !== undefined) return failure
     return Exit.die(error)
   }
 }

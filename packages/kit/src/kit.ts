@@ -32,9 +32,14 @@ export type CellRef =
   | { readonly kind: "platform" }
 export type CellKind = CellRef["kind"]
 
+/** @throws {never} */
 export const cellName: (ref: CellRef) => string = naming
+/** @throws {never} */
 export const parseCellName: (name: string) => CellRef | undefined = parsing
-export const ids: { readonly parse: <B extends string>(brand: B, input: unknown) => Brand<string, B> | undefined; readonly make: <B extends string>(brand: B) => Brand<string, B> } = minting
+export const ids: {
+  /** @throws {never} */ readonly parse: <B extends string>(brand: B, input: unknown) => Brand<string, B> | undefined
+  /** @throws {never} */ readonly make: <B extends string>(brand: B) => Brand<string, B>
+} = minting
 
 export type Channel = "web" | "push" | "telegram" | "email"
 export type ServiceName = "scheduler" | "platform" | "repo" | "checks" | "sweeper"
@@ -58,6 +63,7 @@ export type Evidence =
   | { readonly kind: "runToken"; readonly org: OrgId; readonly project: ProjectId; readonly container: ContainerId; readonly lease: LeaseId; readonly trusted: boolean }
   | { readonly kind: "delivered"; readonly service: ServiceName; readonly cause: LogPosition }
   | { readonly kind: "access"; readonly person: PersonId }
+/** @throws {never} */
 export const verifiedFrom: (evidence: Evidence) => Verified = verifying
 
 export interface Acting {
@@ -84,8 +90,10 @@ export interface Lens<S, Proof, Detail> {
   readonly rows?: (key: InstanceKey) => Effect.Effect<ReadonlyArray<unknown>, never, CellStore>
 }
 
+/** @throws {never} */
 export const wholeState: <S, Proof>(decodeState: (raw: unknown) => Effect.Effect<S, unknown>, initial: S) => Lens<S, Proof, void> = whole
 
+/** @throws {never} */
 export const lifted: <S, Shared, Own, Proof>(defs: {
   /** @throws {never} */ readonly view: (shared: Shared, own: Own) => S
   /** @throws {never} */ readonly split: (state: S) => { readonly shared: Shared; readonly own: Own }
@@ -110,6 +118,7 @@ export interface EmitRule<Proof, Detail, Msg> {
   /** @throws {never} */ readonly payload: (accepted: Proof, before: unknown, detail: Detail, key: InstanceKey) => Msg | undefined
   /** @throws {never} */ readonly to: (msg: Msg, from: CellRef) => { readonly cell: CellRef; readonly key: InstanceKey }
 }
+/** @throws {never} */
 export const emit: <Proof, Detail, Msg>(
   wire: WireInstance & { readonly side: "Emit" },
   payload: EmitRule<Proof, Detail, Msg>["payload"],
@@ -122,6 +131,7 @@ export interface AcceptRule<Ev, By, Detail, Msg> {
   /** @throws {never} */ readonly event: (msg: Msg) => { readonly event: Ev; readonly detail: Detail }
   readonly sender: (delivered: Verified<Extract<Principal, { kind: "service" }>>) => Effect.Effect<By>
 }
+/** @throws {never} */
 export const accept: <Ev, By, Detail, Msg>(
   wire: WireInstance & { readonly side: "Accept" },
   decode: Schema.Schema<Msg>,
@@ -160,6 +170,7 @@ export interface BoundTool<Input = unknown, Out = unknown> {
   readonly handler: ToolHandler<Input, Out>
 }
 
+/** @throws {never} */
 export const bindTools: <
   Instances extends Record<string, ToolInstance>,
   Inputs extends { readonly [K in keyof Instances]: Schema.Schema<any> },
@@ -204,6 +215,7 @@ export interface GenMachine<S, Ev, By, Proof> {
   readonly decodeState: (raw: unknown) => Effect.Effect<S, unknown>
 }
 
+/** @throws {never} */
 export const host: <S, Ev extends { readonly type: string }, By, Proof, Detail = void>(
   gen: GenMachine<S, Ev, By, Proof>,
   options: Pick<Host<S, Ev, By, Proof, Detail>, "cell" | "self"> & Partial<Pick<Host<S, Ev, By, Proof, Detail>, "lens" | "clock" | "jobs" | "lease" | "redact">>,
@@ -237,6 +249,7 @@ export interface CellDef<K extends CellKind> {
   readonly accepts: ReadonlyArray<AcceptRule<any, any, any, any>>
   readonly listens: ReadonlyArray<Listener<any, any, any, any>>
 }
+/** @throws {Error} */
 export const cellsOf: (areas: ReadonlyArray<AreaModule<string>>) => { readonly [K in CellKind]: CellDef<K> } = grouping
 
 export type Command =
@@ -305,6 +318,7 @@ export interface TransportShape {
 export const Transport: Context.Service<"Transport", TransportShape> = transportTag
 export type Transport = "Transport"
 
+/** @throws {never} */
 export const remoteMachine: <S, Ev extends { readonly type: string }, By, Proof, MachineId, MachineShape>(args: {
   readonly tag: Context.Key<MachineId, MachineShape>
   readonly cell: CellRef
@@ -315,5 +329,6 @@ export const remoteMachine: <S, Ev extends { readonly type: string }, By, Proof,
   /** @throws {never} */ readonly toolFor: (event: Ev) => string
 }) => Layer.Layer<MachineId, never, Transport> = remote
 
+/** @throws {never} */
 export const useTool: <T extends BoundTool>(runtime: ManagedRuntime.ManagedRuntime<"Transport", never>, tool: T) =>
   T["instance"]["stepUp"] extends "Passkey" ? { readonly open: () => void } : { readonly run: (input: Schema.Schema.Type<T["input"]>) => Promise<Reply> } = using
