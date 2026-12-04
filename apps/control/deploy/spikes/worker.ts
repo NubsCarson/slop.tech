@@ -2,9 +2,9 @@ import { DurableObject } from "cloudflare:workers";
 import { requireMcpAuth } from "@better-auth/mcp";
 import { getMigrations } from "better-auth/db/migration";
 import { runPromise } from "effect/Effect";
-import { makeAuth, mcpResource, type Auth } from "../../src/auth.vibe";
+import { isSlug, makeAuth, mcpResource, type Auth } from "../../src/auth.vibe";
 import { confirmPushed, proxyGit, RepoMissing, repoToken, type Pushed, type RepoHost, type RepoRef } from "./git.ts";
-import { uploadPreview, type TenantBundle } from "./preview.ts";
+import { previewScriptOf, uploadPreview, type TenantBundle } from "./preview.ts";
 import type { SpikeEnv } from "./stack.ts";
 
 const pushedTable = "CREATE TABLE IF NOT EXISTS pushed (id TEXT PRIMARY KEY, org TEXT, project TEXT, thread TEXT, sha TEXT, via TEXT)";
@@ -100,15 +100,14 @@ const forMember = async (env: SpikeEnv, subject: string, repo: RepoRef, handler:
   });
 };
 
-const slug = /^[a-z0-9-]{1,40}$/;
-const gitRoute = /^\/git\/([a-z0-9-]{1,40})\/([a-z0-9-]{1,40})\.git(\/.*)$/;
+const gitRoute = /^\/git\/([^/]+)\/([^/]+)\.git(\/.*)$/;
 
 const repoRequestOf = async (request: Request) => {
   const body: unknown = await request.clone().json().catch(() => undefined);
   if (typeof body !== "object" || body === null) return undefined;
   const { org, project, ref, sha, thread } = body as Record<string, unknown>;
-  if (typeof org !== "string" || typeof project !== "string" || !slug.test(org) || !slug.test(project)) return undefined;
-  return { org, project, ref: typeof ref === "string" ? ref : "", sha: typeof sha === "string" ? sha : "", thread: typeof thread === "string" && slug.test(thread) ? thread : undefined };
+  if (typeof org !== "string" || typeof project !== "string" || !isSlug(org) || !isSlug(project)) return undefined;
+  return { org, project, ref: typeof ref === "string" ? ref : "", sha: typeof sha === "string" ? sha : "", thread: typeof thread === "string" && isSlug(thread) ? thread : undefined };
 };
 
 const badRequest = () => Response.json({ error: "name an org and a project" }, { status: 400 });
@@ -131,7 +130,7 @@ export default {
       return Response.json(mail);
     }
     const git = url.pathname.match(gitRoute);
-    if (git) {
+    if (git && isSlug(git[1]!) && isSlug(git[2]!)) {
       const repo: RepoRef = { org: git[1]!, project: git[2]! };
       return asAgent(auth, url.origin, request, (subject) => forMember(env, subject, repo, () => proxyGit(request, repoHost(env), repo, git[3]!, Number(env.PUSH_BODY_LIMIT), (pushed) => ledger(env).record(pushed))));
     }
@@ -156,9 +155,11 @@ export default {
         const body = await repoRequestOf(request);
         if (!body?.thread) return Response.json({ error: "name an org, a project and a thread" }, { status: 400 });
         const { org, project, thread } = body;
+        const script = previewScriptOf(org, project, thread);
+        if (!script) return Response.json({ error: "the org, project and thread names together are too long for a preview" }, { status: 400 });
         return forMember(env, subject, body, async () => {
           const target = { apiUrl: env.CF_API_URL, accountId: env.CF_ACCOUNT_ID, token: env.CF_DEPLOYER_TOKEN, namespace: env.PREVIEWS_NAMESPACE };
-          const uploaded = await uploadPreview(target, `${org}--${project}-t${thread}`, tenant, [`org:${org}`, `project:${project}`, `thread:${thread}`]).then(
+          const uploaded = await uploadPreview(target, script, tenant, [`org:${org}`, `project:${project}`, `thread:${thread}`]).then(
             (result) => ({ ok: true, result }),
             (error: unknown) => ({ ok: false, error: String(error) }),
           );

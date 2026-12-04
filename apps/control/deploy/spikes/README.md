@@ -41,8 +41,10 @@ never hands out sign-in links or push history.
   issues audience-bound tokens, `oauthDeviceAuthorization()`, comes from
   `@better-auth/oauth-provider`. Neither is in `apps/control/package.json`
   yet: that file is W1-CONTROL's, so adding both (catalog `1.7.29`) is a
-  request to W1-CONTROL, not an edit here. Until it lands, this branch needs
-  both installed to type-check and run.
+  request to W1-CONTROL, not an edit here. Until it lands, with the deploy
+  `tsconfig.json` change below, this branch does not type-check or run on a
+  fresh install, so it merges after that change. With both applied,
+  `pnpm --filter @vc/control typecheck` and `test:deploy` pass.
 - **D1.** Better Auth's Kysely adapter takes the D1 binding as it is.
   `getMigrations(auth.options).runMigrations()` creates every table in D1.
 - **Passkeys.** A person signs in by emailed link, registers a passkey in the
@@ -99,7 +101,7 @@ never hands out sign-in links or push history.
   - a DO binding whose class is not exported and migrated;
   - an assets JWT that is not a completion token for that script;
   - a missing module part.
-- **Repeat uploads.** Hosting uploads the same `<project>-t<thread>` script
+- **Repeat uploads.** Hosting uploads the same `<org>--<project>--t<thread>` script
   on every push. The upload first reads the script
   (`GET …/dispatch/namespaces/<ns>/scripts/<script>`, as wrangler does) and
   sends only the migrations after its `migration_tag`, with that tag as
@@ -107,9 +109,15 @@ never hands out sign-in links or push history.
   script's tag and migrated classes and refuses, as Cloudflare does, an
   `old_tag` that is not the current tag and a class created twice. A second
   upload with the same assets gets no buckets and skips the asset upload.
-- **Names.** The script is `<org>--<project>-t<thread>` and every part is a
-  checked slug; `uploadPreview` refuses any other script name before it
-  builds a URL with the deployer token. Hosting should use the project id.
+- **Names.** The script is `<org>--<project>--t<thread>`. A slug (org,
+  project or thread) is 1 to 40 lowercase letters, digits and single hyphens,
+  starting and ending with a letter or digit, so it never contains `--` and
+  the name splits back into its parts one way only. `src/auth.vibe` refuses
+  any other org slug when an organization is created or renamed, and the edge
+  refuses one in a path or body with 400 (404 on the git routes). A name over
+  Cloudflare's 63 characters is a 400 before any upload, not a 502.
+  `uploadPreview` still refuses any other script name before it builds a URL
+  with the deployer token. Hosting should use the project id.
 - **Not proved until a real run:**
   - whether Cloudflare accepts our SHA-256-based asset hashes (wrangler uses
     BLAKE3);
@@ -122,6 +130,10 @@ never hands out sign-in links or push history.
 - **Principal.** The edge takes an OAuth access token as the bearer, or as
   the password of Basic auth, which is what `git` sends. With neither, or
   with Basic auth that is not base64, it answers 401 with a Basic challenge.
+- **Names.** The repository is `<org>--<project>`. Because no slug contains
+  `--` or starts or ends with `-`, one repository name has one owner: the
+  journey creates `globex--x--y` and a member of `globex` cannot reach it as
+  project `x--y`.
 - **Tenancy.** The token's `sub` must be a member of the org in the path,
   read from Better Auth's `member` and `organization` tables in D1. Anyone
   else gets 404, the same answer as a project with no repository, on the git

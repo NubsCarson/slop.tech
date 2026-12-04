@@ -1,4 +1,6 @@
+// spec/identity/index.md, "Story: Work as a team"; spec/handoff/index.md, "Story: Connect the agent I already use"
 import { betterAuth, type BetterAuthOptions } from "better-auth"
+import { APIError } from "better-auth/api"
 import { jwt, magicLink, organization } from "better-auth/plugins"
 import { mcp } from "@better-auth/mcp"
 import { oauthDeviceAuthorization } from "@better-auth/oauth-provider"
@@ -30,6 +32,17 @@ export function issuerOf(origin: string) {
   return `${origin}${authPaths.base}`
 }
 
+const slugPattern = /^(?=.{1,40}$)[a-z0-9]+(?:-[a-z0-9]+)*$/
+
+export function isSlug(text: string) {
+  return slugPattern.test(text)
+}
+
+function slugAllowed(slug: string | undefined) {
+  if (slug === undefined || isSlug(slug)) return Promise.resolve(undefined)
+  return Promise.reject(new APIError("BAD_REQUEST", { message: "a slug is 1 to 40 lowercase letters, digits and single hyphens, and starts and ends with a letter or digit" }))
+}
+
 function options(setup: AuthSetup) {
   return {
     appName: "VibeCloud",
@@ -42,7 +55,12 @@ function options(setup: AuthSetup) {
     plugins: [
       passkey({ rpID: new URL(setup.origin).hostname, rpName: "VibeCloud", origin: setup.origin }),
       magicLink({ sendMagicLink: ({ email, url }) => setup.sendMagicLink({ email, url }) }),
-      organization(),
+      organization({
+        organizationHooks: {
+          beforeCreateOrganization: ({ organization }) => slugAllowed(organization.slug),
+          beforeUpdateOrganization: ({ organization }) => slugAllowed(organization.slug),
+        },
+      }),
       jwt({ disableSettingJwtHeader: true }),
       mcp({
         loginPage: authPaths.signIn,

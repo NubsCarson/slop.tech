@@ -41,7 +41,12 @@ test("Work as a team: a person signs up, registers a passkey and signs back in w
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const { call, jar, device } = await signUpWithPasskey(url, operator, "ada@example.com");
-    expect((await call("/auth/organization/create", { jar, json: { name: "Acme", slug: "acme" } })).status).toBe(200);
+    const created = await call("/auth/organization/create", { jar, json: { name: "Acme", slug: "acme" } });
+    expect(created.status).toBe(200);
+    const acme = (await created.json()) as { id: string };
+    const statusOf = async (route: string, json: unknown) => (await call(route, { jar, json })).status;
+    const create = (slug: string) => statusOf("/auth/organization/create", { name: "Acme", slug });
+    expect([await create("acme--x"), await create("-acme"), await create("acme-"), await create("Acme"), await statusOf("/auth/organization/update", { organizationId: acme.id, data: { slug: "acme--x" } })]).toEqual([400, 400, 400, 400, 400]);
     expect((await call("/auth/sign-out", { jar, json: {} })).status).toBe(200);
     const fresh: Jar = new Map();
     const loginOptions = (await (await call("/auth/passkey/generate-authenticate-options", { jar: fresh })).json()) as { challenge: string };
@@ -102,11 +107,11 @@ test("Preview every change: the platform uploads a tenant Worker with assets and
 
     expect((await preview(undefined, { org: "hooli", project: "shop", thread: "7" })).status).toBe(401);
     expect((await preview(outsider.token, { org: "hooli", project: "shop", thread: "7" })).status).toBe(404);
-    expect((await Promise.all([{ org: "hooli", project: "../../x", thread: "7" }, { org: "hooli", project: "shop", thread: "7/../../x" }, { org: "hooli", project: "shop" }].map(async (json) => (await preview(hopper.token, json)).status)))).toEqual([400, 400, 400]);
+    expect((await Promise.all([{ org: "hooli", project: "../../x", thread: "7" }, { org: "hooli", project: "shop", thread: "7/../../x" }, { org: "hooli", project: "shop" }, { org: "hooli", project: "shop--x", thread: "7" }, { org: "hooli", project: "p".repeat(40), thread: "7".repeat(40) }].map(async (json) => (await preview(hopper.token, json)).status)))).toEqual([400, 400, 400, 400, 400]);
 
     const first = await preview(hopper.token, { org: "hooli", project: "shop", thread: "7" });
-    expect({ status: first.status, body: await first.json() }).toMatchObject({ status: 200, body: { ok: true, result: { id: "hooli--shop-t7", has_assets: true } } });
-    const uploaded = cloudflare.script("previews-test", "hooli--shop-t7");
+    expect({ status: first.status, body: await first.json() }).toMatchObject({ status: 200, body: { ok: true, result: { id: "hooli--shop--t7", has_assets: true } } });
+    const uploaded = cloudflare.script("previews-test", "hooli--shop--t7");
     expect({ classes: uploaded?.classes, migrationTag: uploaded?.migrationTag, bindings: uploaded?.bindings, assets: Object.keys(uploaded?.assets ?? {}).sort(), tags: uploaded?.tags }).toEqual({
       classes: ["TenantState"],
       migrationTag: "v1",
@@ -116,19 +121,24 @@ test("Preview every change: the platform uploads a tenant Worker with assets and
     });
     expect((await preview(hopper.token, { org: "hooli", project: "shop", thread: "8" })).status).toBe(200);
     const again = await preview(hopper.token, { org: "hooli", project: "shop", thread: "7" });
-    expect({ status: again.status, body: await again.json() }).toMatchObject({ status: 200, body: { ok: true, result: { id: "hooli--shop-t7" } } });
-    expect(cloudflare.script("previews-test", "hooli--shop-t7")?.migrationTag).toBe("v1");
+    expect({ status: again.status, body: await again.json() }).toMatchObject({ status: 200, body: { ok: true, result: { id: "hooli--shop--t7" } } });
+    expect(cloudflare.script("previews-test", "hooli--shop--t7")?.migrationTag).toBe("v1");
+    const longest = await preview(hopper.token, { org: "hooli", project: "p".repeat(40), thread: "7".repeat(13) });
+    expect({ status: longest.status, body: await longest.json() }).toMatchObject({ status: 200, body: { ok: true, result: { id: `hooli--${"p".repeat(40)}--t${"7".repeat(13)}` } } });
     expect(cloudflare.calls().map((recorded) => `${recorded.method} ${recorded.path.split("/").slice(-2).join("/")} ${recorded.status}`)).toEqual([
-      "GET scripts/hooli--shop-t7 404",
-      "POST hooli--shop-t7/assets-upload-session 200",
+      "GET scripts/hooli--shop--t7 404",
+      "POST hooli--shop--t7/assets-upload-session 200",
       "POST assets/upload 201",
-      "PUT scripts/hooli--shop-t7 200",
-      "GET scripts/hooli--shop-t8 404",
-      "POST hooli--shop-t8/assets-upload-session 200",
-      "PUT scripts/hooli--shop-t8 200",
-      "GET scripts/hooli--shop-t7 200",
-      "POST hooli--shop-t7/assets-upload-session 200",
-      "PUT scripts/hooli--shop-t7 200",
+      "PUT scripts/hooli--shop--t7 200",
+      "GET scripts/hooli--shop--t8 404",
+      "POST hooli--shop--t8/assets-upload-session 200",
+      "PUT scripts/hooli--shop--t8 200",
+      "GET scripts/hooli--shop--t7 200",
+      "POST hooli--shop--t7/assets-upload-session 200",
+      "PUT scripts/hooli--shop--t7 200",
+      `GET scripts/hooli--${"p".repeat(40)}--t${"7".repeat(13)} 404`,
+      `POST hooli--${"p".repeat(40)}--t${"7".repeat(13)}/assets-upload-session 200`,
+      `PUT scripts/hooli--${"p".repeat(40)}--t${"7".repeat(13)} 200`,
     ]);
   });
 }), { timeout: journeyTimeout });
@@ -139,7 +149,7 @@ test("Start a project from a prompt: a member's push through the git edge reache
     const [owner, other] = await Promise.all([memberWithAgent(url, operator, "margaret@example.com", "globex"), memberWithAgent(url, operator, "linus@example.com", "initech")]);
     const call = client(url);
     const as = (token: string) => ({ authorization: `Bearer ${token}` });
-    expect([await createRepo("globex--shop"), await createRepo("initech--shop")]).toEqual([201, 201]);
+    expect([await createRepo("globex--shop"), await createRepo("initech--shop"), await createRepo("globex--x--y")]).toEqual([201, 201, 201]);
 
     await workTree(async ({ dir, git }) => {
       const edge = (org: string) => `${url}/git/${org}/shop.git`;
@@ -152,8 +162,14 @@ test("Start a project from a prompt: a member's push through the git edge reache
       expect(await git("push", withPassword(edge("globex"), owner.token), "HEAD:refs/heads/t1")).toMatchObject({ status: 0 });
       expect(artifacts.refsOf("globex--shop")).toBe(`refs/heads/t1 ${first}`);
 
-      const intruding = [await git("ls-remote", withPassword(edge("globex"), other.token)), await git("push", withPassword(edge("globex"), other.token), "HEAD:refs/heads/t9")];
-      expect(intruding.map((result) => ({ status: result.status === 0, notFound: result.stderr.includes("not found") || result.stderr.includes("404") }))).toEqual([{ status: false, notFound: true }, { status: false, notFound: true }]);
+      const intruding = [
+        await git("ls-remote", withPassword(edge("globex"), other.token)),
+        await git("push", withPassword(edge("globex"), other.token), "HEAD:refs/heads/t9"),
+        await git("ls-remote", withPassword(`${url}/git/globex/x--y.git`, owner.token)),
+        await git("push", withPassword(`${url}/git/globex/x--y.git`, owner.token), "HEAD:refs/heads/t9"),
+      ];
+      expect(intruding.map((result) => ({ status: result.status === 0, notFound: result.stderr.includes("not found") || result.stderr.includes("404") }))).toEqual(Array(4).fill({ status: false, notFound: true }));
+      expect(artifacts.refsOf("globex--x--y")).toBe("");
       expect(artifacts.refsOf("globex--shop")).toBe(`refs/heads/t1 ${first}`);
       expect(await git("push", withPassword(edge("initech"), other.token), "HEAD:refs/heads/t1")).toMatchObject({ status: 0 });
 
@@ -167,7 +183,7 @@ test("Start a project from a prompt: a member's push through the git edge reache
       expect(artifacts.refsOf("globex--shop")).toBe(`refs/heads/t1 ${first}`);
 
       const repoToken = (token: string, json: unknown) => call("/spike/repo-token", { json, headers: as(token) });
-      expect((await Promise.all([repoToken(other.token, { org: "globex", project: "shop" }), repoToken(owner.token, { org: "globex", project: "nothing" }), repoToken(owner.token, { org: "..", project: "shop" })])).map((response) => response.status)).toEqual([404, 404, 400]);
+      expect((await Promise.all([repoToken(other.token, { org: "globex", project: "shop" }), repoToken(owner.token, { org: "globex", project: "nothing" }), repoToken(owner.token, { org: "..", project: "shop" }), repoToken(owner.token, { org: "globex", project: "x--y" }), repoToken(owner.token, { org: "globex-", project: "-x--y" })])).map((response) => response.status)).toEqual([404, 404, 400, 400, 400]);
       const direct = (await (await repoToken(owner.token, { org: "globex", project: "shop" })).json()) as { remote: string; token: string };
       expect((await git("push", withPassword(direct.remote, direct.token), "HEAD:refs/heads/t2")).status).toBe(0);
 

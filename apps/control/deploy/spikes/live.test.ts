@@ -27,7 +27,7 @@ if (stage === undefined || targets === undefined) {
   afterAll(destroy(SpikeStack), { timeout: 600_000 });
 
   const reposUrl = `${targets.artifactsUrl}/client/v4/accounts/${targets.accountId}/artifacts/namespaces/${targets.artifactsNamespace}/repos`;
-  const scriptUrl = `${targets.cloudflareUrl}/client/v4/accounts/${targets.accountId}/workers/dispatch/namespaces/${targets.previewsNamespace}/scripts/spike--app-t1`;
+  const scriptUrl = `${targets.cloudflareUrl}/client/v4/accounts/${targets.accountId}/workers/dispatch/namespaces/${targets.previewsNamespace}/scripts/spike--app--t1`;
 
   test(title, Effect.gen(function* () {
     const url = (yield* stack)?.url;
@@ -46,7 +46,7 @@ if (stage === undefined || targets === undefined) {
           expect(await (await fetch(`${url}/spike/pushes`, { headers: { authorization: `Bearer ${operator}` } })).json()).toEqual([{ id: `repo:spike/app:${sha}`, org: "spike", project: "app", thread: "t1", sha, via: "edge" }]);
         });
         const upload = async () => (await person.call("/spike/preview", { json: { org: "spike", project: "app", thread: "1" }, headers: { authorization: `Bearer ${person.token}` } })).json();
-        expect([await upload(), await upload()]).toMatchObject([{ ok: true, result: { id: "spike--app-t1", has_assets: true } }, { ok: true, result: { id: "spike--app-t1" } }]);
+        expect([await upload(), await upload()]).toMatchObject([{ ok: true, result: { id: "spike--app--t1", has_assets: true } }, { ok: true, result: { id: "spike--app--t1" } }]);
       } finally {
         await fetch(scriptUrl, { method: "DELETE", headers: { authorization: `Bearer ${deployer}` } });
         await fetch(`${reposUrl}/spike--app`, { method: "DELETE", headers: { authorization: `Bearer ${reposToken}` } });

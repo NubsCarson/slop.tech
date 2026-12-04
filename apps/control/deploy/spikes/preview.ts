@@ -36,6 +36,11 @@ const typeOf = (file: string) => (file.endsWith(".html") ? "text/html" : file.en
 
 export const scriptName = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 
+export const previewScriptOf = (org: string, project: string, thread: string) => {
+  const script = `${org}--${project}--t${thread}`;
+  return scriptName.test(script) ? script : undefined;
+};
+
 const migrationsAfter = (bundle: TenantBundle, current: string | undefined) => {
   const at = current === undefined ? 0 : bundle.migrations.findIndex((migration) => migration.tag === current) + 1;
   if (at === 0 && current !== undefined) throw new CloudflareRefused("migrations", 409, [{ code: 0, message: `the script is at migration ${current}, which this bundle does not list` }]);
