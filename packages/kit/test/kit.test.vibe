@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { Transport, cellName, ids, parseCellName, remoteMachine, resumeAsk, useTool, verifiedFrom, withInput } from "../src/index.ts"
 import type { Acting, AskId, Frame, InstanceKey, Instant, PersonId, Reply, Signal, TransportShape } from "../src/index.ts"
-import { acting, actingAs, callTool, drain, frame, ledger, makeWorld, refs, rings, rotateTool, rotated, routeTo, serve, state, timer, toy, toySecrets, viewerOf } from "./toy.vibe"
+import { acting, actingAs, callTool, drain, frame, ledger, makeWorld, refs, rings, Rotated, rotateTool, rotated, routeTo, serve, state, timer, toy, toySecrets, viewerOf } from "./toy.vibe"
 import type { LedgerEvent, LedgerState, Served, TimerEvent, TimerState, World } from "./toy.vibe"
 import { parseJson, scratchDir, visitingWith } from "./sqlite.ts"
 
@@ -349,7 +349,8 @@ it.effect(`A web control runs its tool, and a step-up tool runs only the request
 
   const token = "tok-never-stored"
   const label = "unmarked-secret-never-stored"
-  const input = { key: made.project, token: Redacted.make(token), label }
+  const pin = 4111_1111
+  const input = new Rotated({ key: made.project, token: Redacted.make(token), label, pin })
   const asked = () => project.db.rows<{ readonly id: string; readonly body: string }>("select id, body from row where kind = 'stepUp' order by id")
     .map((row) => ({ ask: row.id, ...(parseJson(row.body) as { readonly key: string; readonly tool: string; readonly digest: string; readonly input: unknown; readonly by: string; readonly at: number }) }))
   const kept = () => ["row", "log", "commands", "outbox"].flatMap((table) => project.db.rows<Record<string, unknown>>(`select * from ${table}`)).map((row) => JSON.stringify(row)).join("\n")
@@ -358,7 +359,7 @@ it.effect(`A web control runs its tool, and a step-up tool runs only the request
     |> Effect.map(%, (frames) => frames[0]?.state as unknown) |> Effect.catch(%, (error) => Effect.succeed(error as unknown))
 
   const rotate = useTool(runtime, withInput(rotateTool, input))
-  const again = useTool(runtime, withInput(rotateTool, { ...input, token: Redacted.make(token) }))
+  const again = useTool(runtime, withInput(rotateTool, new Rotated({ ...input, token: Redacted.make(token) })))
   const visited = try visits(2, () => {
     rotate.open()
     again.open()
@@ -371,11 +372,11 @@ it.effect(`A web control runs its tool, and a step-up tool runs only the request
   try same(try state(project, "toy__ledger", made.project), { count: 1, secrets: 0 })
 
   const until = made.time.now + 24 * 60 * 60 * 1000
-  const request = { tool: "toy_rotate", input: { key: made.project, token: "<redacted>", label: "<redacted>" }, at: made.time.now, until }
+  const request = { tool: "toy_rotate", input: { key: made.project, token: "<redacted>", label: "<redacted>", pin: "<redacted>" }, at: made.time.now, until }
   try same(try shown(page!.ask, session.acting), request)
   try same(try shown(page!.ask, actingAs(ids.make("PersonId"), made.org)), { kind: "Forbidden" })
   try same(try shown(ids.make("AskId"), session.acting), { kind: "Forbidden" })
-  try check(!kept().includes(token) && !kept().includes(label), "the cell kept the step-up tool's raw input")
+  try check([token, label, String(pin)].every((secret) => !kept().includes(secret)), "the cell kept the step-up tool's raw input")
 
   try same(urlOf(try resume(page!.ask)), visited[0])
   passkeyAt(made.time.now - 1)
@@ -403,22 +404,32 @@ it.effect(`A web control runs its tool, and a step-up tool runs only the request
   try same(rotated.slice(before), [token])
   try same(asked(), [])
   try same(try resume(page!.ask), { kind: "refused", why: { kind: "NotAnInput", issues: `this page holds no request waiting on ${page!.ask}; ask again where it was asked` } } satisfies Reply)
-  try check(!kept().includes(token) && !kept().includes(label), "the cell kept the step-up tool's raw input after running it")
+  try check([token, label, String(pin)].every((secret) => !kept().includes(secret)), "the cell kept the step-up tool's raw input after running it")
 
   session.acting = viewerOf(project.ref)
-  const firstAsk = try callTool(project, "rotate", { key: made.project, token: "tok-a", label: "lbl-a" }, "idem-a")
-  const secondAsk = try callTool(project, "rotate", { key: made.project, token: "tok-b", label: "lbl-b" }, "idem-b")
+  const firstAsk = try callTool(project, "rotate", { key: made.project, token: "tok-a", label: "lbl-a", pin: 31337421 }, "idem-a")
+  const secondAsk = try callTool(project, "rotate", { key: made.project, token: "tok-b", label: "lbl-b", pin: 31337421 }, "idem-b")
   const [a, b] = asked()
-  try check(a !== undefined && b !== undefined && /^[0-9a-f]{64}$/.test(a.digest) && a.digest === b.digest, `two requests that differ only in a redacted field kept ${JSON.stringify(asked())}, not one digest of what the page shows`)
-  try check(["tok-a", "tok-b", "lbl-a", "lbl-b"].every((secret) => !kept().includes(secret)), "the cell kept a redacted field")
+  const hiddenInput = { key: made.project, token: "<redacted>", label: "<redacted>", pin: "<redacted>" }
+  try same([a?.input, b?.input], [hiddenInput, hiddenInput])
+  try check(a !== undefined && b !== undefined && a.digest !== b.digest, `two requests that differ only in hidden fields kept one digest: ${JSON.stringify(asked())}`)
+  try check(["tok-a", "tok-b", "lbl-a", "lbl-b", "31337421"].every((secret) => !kept().includes(secret)), "the cell kept a hidden field")
   made.time.now += 1_000
   const fresh = { ...viewerOf(project.ref), principal: verifiedFrom({ kind: "session", person, via: "web", passkeyAt: made.time.now as Instant }) }
-  const moved = try callTool(project, "rotate", { key: "elsewhere", token: "tok-a", label: "lbl-a" }, "idem-a", fresh)
-  try same(moved.kind === "refused" ? moved.why.kind : moved.kind, "NotAnInput")
+  const swapped = [
+    { key: "elsewhere", token: "tok-a", label: "lbl-a", pin: 31337421 },
+    { key: made.project, token: "tok-b", label: "lbl-a", pin: 31337421 },
+    { key: made.project, token: "tok-a", label: "lbl-b", pin: 31337421 },
+    { key: made.project, token: "tok-a", label: "lbl-a", pin: 31337422 },
+  ]
+  for (const other of swapped) {
+    const moved = try callTool(project, "rotate", other, "idem-a", fresh)
+    try same(moved.kind === "refused" ? moved.why.kind : moved.kind, "NotAnInput")
+  }
   try same(try state(project, "toy__ledger", made.project), { count: 1, secrets: 1 })
 
   try same(project.db.alarm(), Math.min(...asked().map((row) => row.at)) + 24 * 60 * 60 * 1000)
-  const [late] = try visits(1, () => useTool(runtime, withInput(rotateTool, { ...input, token: Redacted.make("tok-late") })).open())
+  const [late] = try visits(1, () => useTool(runtime, withInput(rotateTool, new Rotated({ ...input, token: Redacted.make("tok-late") }))).open())
   const lateAsk = approvalPage(late ?? "")?.ask
   try alarm(made, project)
   try alarm(made, project)
@@ -431,8 +442,8 @@ it.effect(`A web control runs its tool, and a step-up tool runs only the request
   try same(try state(project, "toy__ledger", made.project), { count: 1, secrets: 1 })
 
   const [one, two] = (try visits(2, () => {
-    useTool(runtime, withInput(rotateTool, { ...input, token: Redacted.make("tok-one") })).open()
-    useTool(runtime, withInput(rotateTool, { ...input, token: Redacted.make("tok-two") })).open()
+    useTool(runtime, withInput(rotateTool, new Rotated({ ...input, token: Redacted.make("tok-one") }))).open()
+    useTool(runtime, withInput(rotateTool, new Rotated({ ...input, token: Redacted.make("tok-two") }))).open()
   })).map(approvalPage)
   try check(one !== undefined && two !== undefined && one.ask !== two.ask, "two requests with different secrets shared one ask")
   try Effect.promise(() => runtime.dispose())

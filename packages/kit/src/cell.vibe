@@ -5,11 +5,11 @@ import type {
 } from "./kit.ts"
 import { CellStore, Clock, Courier, CurrentArea, ProviderInputs } from "./services.ts"
 import type { CellStore as Store } from "./services.ts"
-import { atomically, cellSchema, decodeWith, fromJson, sha256, stepUpUrl, toJson } from "./store.ts"
+import { atomically, cellSchema, decodeWith, fromJson, hmac, randomKey, stepUpUrl, toJson } from "./store.ts"
 import { cellName, ids, sameCell } from "./ids.ts"
 import { mayWatch, principalKey, verifiedFrom } from "./principal.ts"
 import { listenerArea } from "./compose.ts"
-import { shownForm } from "./shown.ts"
+import { exactForm, shownForm } from "./shown.ts"
 
 type AnyDef = CellDef<CellKind>
 type AnyHost = AnyDef["hosts"][number]
@@ -352,15 +352,25 @@ function steppedUpFor(acting: Acting, ask: Ask, now: number) {
   return principal.kind === "person" && principal.passkeyAt !== undefined && principal.passkeyAt >= ask.at && now - principal.passkeyAt <= passkeyMs
 }
 
-effect function askedFor(def: AnyDef, c: Command) {
+effect function askedFor(def: AnyDef, c: Command, key: string) {
   if (c.kind !== "tool") return undefined
   const bound = def.tools.find((t) => t.instance.fullName === c.tool)
   if (bound?.instance.stepUp !== "Passkey") return undefined
   const decoded = (decodeWith(bound.input, c.input) |> Effect.map(%, (value) => ({ value }))) catch () => undefined
   if (decoded === undefined) return undefined
-  const shown = toJson(shownForm(bound.input, decoded.value))
-  const asked: Asked = { digest: try sha256(`${c.tool}\u0000${shown}`), shown: fromJson(shown) }
+  const asked: Asked = {
+    digest: try hmac(key, `${c.tool}\u0000${exactForm(decoded.value)}`),
+    shown: fromJson(toJson(shownForm(bound.input, decoded.value))),
+  }
   return asked
+}
+
+effect function askKey() {
+  const [kept] = try rows<{ readonly body: string }>("select body from row where area = ? and kind = 'askKey' and id = 'cell'", kitArea)
+  if (kept !== undefined) return fromJson(kept.body) as string
+  const made = randomKey()
+  try note("askKey", "cell", made)
+  return made
 }
 
 effect function onTool(r: Run, c: ToolCommand, asked: Asked | undefined): Reply!ToolError!Store {
@@ -638,7 +648,7 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
 
   effect function command(c: Command): Reply!! {
     const now = c.kind === "alarm" ? c.now : try clock.now
-    const asked = try askedFor(def, c)
+    const asked = try askedFor(def, c, askingKey)
     const outcome = try exclusive(now, (r) => dispatch(r, c, asked))
     if (Exit.isSuccess(outcome)) return outcome.value
     const why = try errorOf(outcome.cause)
@@ -741,8 +751,10 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
     try migrate()
     try wakesOf(cell)
     store.setAlarm((try wakeAt(runAt(cell, 0))) as Instant | undefined)
+    return try askKey()
   }))
-  if (Exit.isFailure(opened)) try orDie(Effect.failCause(opened.cause))
+  if (Exit.isFailure(opened)) return try orDie(Effect.failCause(opened.cause))
+  const askingKey = opened.value
 
   const runtime: CellRuntime = { command, watch, pump }
   return runtime

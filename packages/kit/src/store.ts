@@ -73,11 +73,20 @@ export function askIn(url: string): AskId | undefined {
   return place === "approve" && rest.length === 0 ? ids.parse("AskId", ask) : undefined
 }
 
+const hex = (bytes: ArrayBuffer | Uint8Array): string => Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("")
+
 /** @throws {never} */
-export function sha256(text: string): Effect.Effect<string> {
-  return Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))).pipe(
-    Effect.map((bytes) => Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("")),
-  )
+export function randomKey(): string {
+  return hex(crypto.getRandomValues(new Uint8Array(32)))
+}
+
+/** @throws {never} */
+export function hmac(key: string, text: string): Effect.Effect<string> {
+  const raw = Uint8Array.from(key.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16))
+  return Effect.promise(async () => {
+    const imported = await crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
+    return hex(await crypto.subtle.sign("HMAC", imported, new TextEncoder().encode(text)))
+  })
 }
 
 /** @throws {never} */

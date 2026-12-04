@@ -114,7 +114,12 @@ function tool(name: string, value: string, stepUp: "NoStepUp" | "Passkey" = "NoS
 schema Keyed { key: string }
 schema Noted { key: string; note: string }
 schema At { key: string; at: number }
-const Rotated = Schema.Struct({ key: shown(Schema.String), token: Schema.RedactedFromValue(Schema.String), label: Schema.String })
+export class Rotated extends Schema.Class<Rotated>("Rotated")({
+  key: shown(Schema.String).pipe(Schema.check(Schema.isMinLength(1))),
+  token: Schema.RedactedFromValue(Schema.String),
+  label: Schema.String,
+  pin: Schema.Number,
+}) {}
 
 export const rotated: Array<string> = []
 
