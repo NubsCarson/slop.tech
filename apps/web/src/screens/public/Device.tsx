@@ -1,20 +1,32 @@
 // spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it"; spec/handoff/index.md, "Story: Connect the agent I already use"
-import { Alert, Button, Card, Input, Label } from "@repo/ui"
+import { Alert, Button, Card, Input, Label, Skeleton } from "@repo/ui"
 import type { IdemKey } from "@vc/kit"
+import { Cause, Effect, Stream } from "effect"
 import { useState } from "react"
 import { Icon } from "../../Icon.tsx"
+import { useLive } from "../../live.ts"
 import { type Kept, navigate } from "../../location.ts"
 import { attempt } from "../../run.ts"
-import type { Viewer } from "../../session.vibe"
+import { askOf, type CodeAsk, type Viewer } from "../../session.vibe"
 import type { AppRuntime } from "../../shell/watches.ts"
 import { dollars } from "../../money.ts"
-import { isVendor, trial, vendors } from "./catalog.ts"
+import { trial } from "./catalog.ts"
 import { isCode, safeBack } from "./code.ts"
 import { confirmCode } from "./device.vibe"
 import { Doors } from "./SignIn.tsx"
 
 const wrong = "That code is wrong or expired. Run the command again."
-const harnessOf = (agent: string | null) => (isVendor(agent) ? vendors[agent].harness : "Your agent")
+
+type Known = Exclude<CodeAsk, { readonly kind: "unknown" }>
+
+const asked = (code: string) =>
+  Stream.fromEffect(askOf(code)).pipe(Stream.tapCause((cause) => Effect.logError("device code lookup failed", { cause: Cause.pretty(cause) })))
+
+function Asks({ ask, name }: { readonly ask: Known; readonly name?: string }) {
+  const person = name === undefined ? null : <strong className="whitespace-nowrap">{name}</strong>
+  if (ask.kind === "pair") return <p><strong>{ask.computer}</strong> wants to run {ask.harness}{person ? <> for {person}</> : null}</p>
+  return <p><strong>{ask.harness} on {ask.computer}</strong> wants to sign in{person ? <> as {person}</> : null}</p>
+}
 
 const normalize = (typed: string) => {
   const raw = typed.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8)
@@ -34,14 +46,12 @@ interface DeviceProps {
   readonly runtime: AppRuntime
   readonly viewer: Viewer | undefined
   readonly code: string
-  readonly agent: string | null
   readonly back: string | null
   readonly kept: Kept
 }
 
-function Approve({ runtime, viewer, code, agent, back, kept }: DeviceProps & { readonly viewer: Viewer }) {
+function Approve({ runtime, viewer, code, back, kept, ask }: DeviceProps & { readonly viewer: Viewer; readonly ask: Known }) {
   const [approval, setApproval] = useState<Approval>({ kind: "asking" })
-  const harness = harnessOf(agent)
   const leave = safeBack(back)
   const approve = async () => {
     setApproval({ kind: "busy" })
@@ -56,7 +66,7 @@ function Approve({ runtime, viewer, code, agent, back, kept }: DeviceProps & { r
   }
   return (
     <Card className="flex flex-col gap-6 p-6">
-      <p><strong>{harness}</strong> wants to sign in as <strong className="whitespace-nowrap">{viewer.name}</strong></p>
+      <Asks ask={ask} name={viewer.name} />
       <div className={codeText}>{code}</div>
       {approval.kind === "refused" ? <Alert variant="destructive">{wrong}</Alert> : null}
       <div className="flex justify-end gap-2">
@@ -68,14 +78,18 @@ function Approve({ runtime, viewer, code, agent, back, kept }: DeviceProps & { r
 }
 
 export function Device(props: DeviceProps) {
-  const { runtime, viewer, code, agent } = props
+  const { runtime, viewer, code } = props
+  const ask = useLive(runtime, `ask/${code}`, () => asked(code))
+  if (ask.kind === "waiting") return <div className={frame}><h1 className="text-2xl font-semibold tracking-tight">Confirm sign-in</h1><Skeleton className="h-40" /></div>
+  if (ask.kind === "failed") return <Refusal text="This code could not be checked. Reload the page to try again." />
+  if (ask.value.kind === "unknown") return <BadCode />
   return (
     <div className={frame}>
       <h1 className="text-2xl font-semibold tracking-tight">Confirm sign-in</h1>
-      {viewer ? <Approve key={code} {...props} viewer={viewer} /> : (
+      {viewer ? <Approve key={code} {...props} viewer={viewer} ask={ask.value} /> : (
         <>
           <Card className="flex flex-col gap-6 p-6">
-            <p><strong>{harnessOf(agent)}</strong> wants to sign in</p>
+            <Asks ask={ask.value} />
             <div className={codeText}>{code}</div>
           </Card>
           <Doors runtime={runtime} mode="in" passkey onEntered={() => undefined} />
@@ -86,16 +100,20 @@ export function Device(props: DeviceProps) {
   )
 }
 
-export function BadCode() {
+function Refusal({ text }: { readonly text: string }) {
   return (
     <div className={frame}>
       <h1 className="text-2xl font-semibold tracking-tight">Confirm sign-in</h1>
-      <Alert variant="destructive">{wrong}</Alert>
+      <Alert variant="destructive">{text}</Alert>
     </div>
   )
 }
 
-export function EnterCode({ agent, back, kept }: { readonly agent: string | null; readonly back: string | null; readonly kept: Kept }) {
+export function BadCode() {
+  return <Refusal text={wrong} />
+}
+
+export function EnterCode({ back, kept }: { readonly back: string | null; readonly kept: Kept }) {
   const [typed, setTyped] = useState("")
   const [note, setNote] = useState(false)
   return (
@@ -111,7 +129,6 @@ export function EnterCode({ agent, back, kept }: { readonly agent: string | null
             setNote(!isCode(code))
             if (!isCode(code)) return
             const query = new URLSearchParams({ code })
-            if (isVendor(agent)) query.set("agent", agent)
             const leave = safeBack(back)
             if (leave) query.set("back", leave)
             navigate(`/signin?${query}`, { kept })

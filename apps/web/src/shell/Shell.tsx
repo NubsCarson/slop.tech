@@ -1,5 +1,5 @@
 // spec/chat/index.md, "Story: See what is running"; spec/chat/index.md, "Story: Decide what waits on me"; spec/billing/index.md, "Story: Never be surprised by a bill"
-import { EmptyState } from "@repo/ui"
+import { Alert, EmptyState } from "@repo/ui"
 import type { OrgId } from "@vc/kit"
 import { type ReactNode, useId, useState } from "react"
 import { Link } from "../Link.tsx"
@@ -10,7 +10,7 @@ import { BellDrawer, RunningDrawer } from "./Drawers.tsx"
 import { may } from "./may.ts"
 import { Rail } from "./Rail.tsx"
 import { TabBar, TopBar } from "./TopBar.tsx"
-import { type AppRuntime, meterOf, orgOf, projectsOf, useFrame, waitingOf } from "./watches.ts"
+import { type AppRuntime, meterOf, orgOf, projectsOf, useFrame, valueOf, waitingOf } from "./watches.ts"
 import { to, type Where } from "./where.ts"
 
 interface ShellProps {
@@ -24,16 +24,15 @@ interface ShellProps {
 
 type Open = { readonly drawer: "running" | "bell"; readonly at: string } | undefined
 
-const valueOf = <A, E>(live: { readonly kind: "waiting" } | { readonly kind: "value"; readonly value: A } | { readonly kind: "failed"; readonly error: E }) =>
-  live.kind === "value" ? live.value : undefined
-
 export function Shell({ runtime, viewer, route, org, href, children }: ShellProps) {
   const railId = useId()
   const [open, setOpen] = useState<Open>(undefined)
   const orgLive = useFrame(runtime, orgOf(org))
-  const projects = valueOf(useFrame(runtime, projectsOf(org)))?.projects
+  const projectsLive = useFrame(runtime, projectsOf(org))
+  const projects = valueOf(projectsLive)?.projects
   const meter = valueOf(useFrame(runtime, meterOf(org)))
-  const waiting = valueOf(useFrame(runtime, waitingOf(viewer.id)))?.waiting
+  const waitingLive = useFrame(runtime, waitingOf(viewer.id))
+  const waiting = valueOf(waitingLive)?.waiting
   const where: Where = {
     runtime, viewer, route, org,
     orgFrame: valueOf(orgLive),
@@ -42,7 +41,9 @@ export function Shell({ runtime, viewer, route, org, href, children }: ShellProp
   }
   const showing = open?.at === href ? open.drawer : undefined
   const toggle = (drawer: "running" | "bell") => (next: boolean) => setOpen(next ? { drawer, at: href } : undefined)
-  const missing = orgLive.kind === "failed" || (projects !== undefined && route.params.project !== undefined && where.project === undefined)
+  const failed = [orgLive, projectsLive].flatMap((live) => (live.kind === "failed" ? [live.trouble] : []))
+  const broken = failed.includes("broken")
+  const missing = failed.includes("missing") || (projects !== undefined && route.params.project !== undefined && where.project === undefined)
   return (
     <div className="flex h-dvh overflow-hidden pt-safe-top">
       <aside aria-label="Navigation" className="hidden w-60 shrink-0 border-r border-border lg:flex lg:flex-col">
@@ -60,7 +61,9 @@ export function Shell({ runtime, viewer, route, org, href, children }: ShellProp
         <TopBar where={where} railId={railId} meter={meter} waiting={waiting?.length} openRunning={() => toggle("running")(true)} openBell={() => toggle("bell")(true)} />
         <Banner meter={meter} billing={may(where.orgFrame?.role, "billing") ? to.orgPlace(org, "billing") : undefined} />
         <main id="view" className="min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-12 md:pt-8 md:pb-16">
-          {missing ? (
+          {broken ? (
+            <Alert variant="destructive">This page could not load. Reload to try again.</Alert>
+          ) : missing ? (
             <EmptyState title="Not found">
               <Link to={to.org(viewer.orgs[0]?.id ?? org)}>Your projects</Link>
             </EmptyState>
@@ -69,7 +72,7 @@ export function Shell({ runtime, viewer, route, org, href, children }: ShellProp
         <TabBar where={where} />
       </div>
       <RunningDrawer where={where} open={showing === "running"} onOpenChange={toggle("running")} />
-      <BellDrawer where={where} waiting={waiting} open={showing === "bell"} onOpenChange={toggle("bell")} />
+      <BellDrawer where={where} waiting={waitingLive} open={showing === "bell"} onOpenChange={toggle("bell")} />
     </div>
   )
 }

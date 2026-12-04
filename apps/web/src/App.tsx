@@ -36,10 +36,9 @@ function NotFound({ viewer }: { readonly viewer: Viewer | undefined }) {
 
 function SignInPage({ runtime, viewer, route, kept }: { readonly runtime: AppRuntime; readonly viewer: Viewer | undefined; readonly route: Route; readonly kept: Kept }) {
   const code = route.query.get("code")
-  const agent = route.query.get("agent")
   const back = route.query.get("back")
-  if (code !== null) return isCode(code) ? <Device runtime={runtime} viewer={viewer} code={code} agent={agent} back={back} kept={kept} /> : <BadCode />
-  if (route.query.get("device") !== null) return <EnterCode agent={agent} back={back} kept={kept} />
+  if (code !== null) return isCode(code) ? <Device runtime={runtime} viewer={viewer} code={code} back={back} kept={kept} /> : <BadCode />
+  if (route.query.get("device") !== null) return <EnterCode back={back} kept={kept} />
   if (viewer) return <Settle runtime={runtime} id="home" facts={() => Stream.make({ home: homeOf(viewer) })} />
   const mode = modeOf(route)
   const entered = (who: Viewer) => navigate(mode === "join" ? "/start" : homeOf(who), { replace: true, kept })

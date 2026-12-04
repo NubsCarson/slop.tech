@@ -6,6 +6,7 @@ const noSession = Layer.succeed(Session, {
   viewer: Stream.concat(Stream.make<[Viewer | undefined]>(undefined), Stream.never),
   signIn: () => Effect.fail(new SignInRefused({ reason: "Sign-in is not open yet" })),
   signOut: () => Effect.void,
+  askOf: () => succeed({ kind: "unknown" } as const),
 })
 
 const noTransport = Layer.succeed(Transport, {

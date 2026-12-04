@@ -1,6 +1,6 @@
 // spec/handoff/index.md, "Story: Connect the agent I already use"; spec/chat/index.md, "Story: See what is running"; spec/prd/index.md, "Story: Edit the PRD and keep the specs in step"
 import { type CellRef, type IdemKey, type InstanceKey, type OrgId, type PersonId, type Reply, Transport } from "@vc/kit"
-import { type Door, type Entry, Session, type Viewer } from "../session.vibe"
+import { type CodeAsk, type Door, type Entry, Session, type Viewer } from "../session.vibe"
 
 const org = (id: string) => id as OrgId
 
@@ -54,7 +54,10 @@ const scene: Readonly<Record<string, unknown>> = {
   },
 }
 
-const codes = new Set(["HBRK-4471", "KQ7M-2290"])
+const asks: ReadonlyMap<string, CodeAsk> = new Map([
+  ["HBRK-4471", { kind: "signIn", harness: "Claude Code", computer: "MacBook Air" }],
+  ["KQ7M-2290", { kind: "pair", computer: "MacBook Pro", harness: "Codex CLI" }],
+])
 
 const addressOf = (cell: CellRef) => {
   switch (cell.kind) {
@@ -78,6 +81,7 @@ const stubSession = Layer.effect(Session, effect {
       return { kind: "signedIn", viewer: mara } satisfies Entry
     },
     signOut: () => SubscriptionRef.set(signedIn, undefined),
+    askOf: (code: string) => succeed(asks.get(code) ?? ({ kind: "unknown" } satisfies CodeAsk)),
   }
 })
 
@@ -86,7 +90,7 @@ const stubTransport = Layer.effect(Transport, effect {
   return {
     effect tool(fullName: string, input: unknown, _idem: IdemKey) {
       const code = typeof input === "object" && input !== null && "code" in input ? input.code : undefined
-      if (fullName === "handoff_confirmCode" && typeof code === "string" && codes.has(code)) return { kind: "done", value: { code }, seq: 1 } satisfies Reply
+      if (fullName === "handoff_confirmCode" && typeof code === "string" && asks.has(code)) return { kind: "done", value: { code }, seq: 1 } satisfies Reply
       return { kind: "refused", why: { kind: "Rejected", event: fullName } } satisfies Reply
     },
     watch: (cell: CellRef, area: string, key: InstanceKey) =>

@@ -53,7 +53,7 @@ export function OnYourComputer({ vendor, back, kept }: { readonly vendor: Vendor
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-muted-foreground">Your terminal shows a code</span>
         <Button asChild variant="outline" size="sm">
-          <Link to={`/signin?device=1&agent=${vendor}&back=${encodeURIComponent(back)}`} kept={kept}>Enter the code</Link>
+          <Link to={`/signin?device=1&back=${encodeURIComponent(back)}`} kept={kept}>Enter the code</Link>
         </Button>
       </div>
     </div>

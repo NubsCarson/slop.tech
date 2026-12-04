@@ -1,4 +1,4 @@
-// spec/prd/index.md, "Story: Follow a link both ways"; spec/review/index.md, "Story: Share a prototype with a client"; spec/chat/index.md, "Story: Talk to one chat per project"; spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it"
+// spec/prd/index.md, "Story: Follow a link both ways"; spec/builds/index.md, "Story: Try it on a device I don't own"; spec/review/index.md, "Story: Share a prototype with a client"; spec/chat/index.md, "Story: Talk to one chat per project"; spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it"
 import { assert, describe, it } from "@effect/vitest"
 import { type OrgId, type ProjectId, Transport, type TransportShape } from "@vc/kit"
 import { Effect, Logger, Option, Stream } from "effect"
@@ -149,6 +149,16 @@ describe(`An old thread link opens the thread it names (spec/chat/index.md, "Sto
     assert.strictEqual(to, "/tidewater/harbor/chat/t%2F4%20b")
     assert.strictEqual(route?.place, "chat")
     assert.strictEqual(route?.params.thread, "t/4 b")
+  })
+})
+
+describe(`An old device-run link opens that device's session on Ship (spec/builds/index.md, "Story: Try it on a device I don't own")`, () => {
+  it("a known device opens its target, and any other name, inherited object names too, opens the web target", () => {
+    assert.strictEqual(canonical(at("/tidewater/harbor#runs?device=ios")), "/tidewater/harbor/ship/ios?session=ios")
+    assert.strictEqual(canonical(at("/tidewater/harbor#runs?device=desktop")), "/tidewater/harbor/ship/macos?session=desktop")
+    for (const device of ["__proto__", "constructor", "toString", "hasOwnProperty"]) {
+      assert.strictEqual(canonical(at(`/tidewater/harbor#runs?device=${device}`)), `/tidewater/harbor/ship/web?session=${device}`, device)
+    }
   })
 })
 

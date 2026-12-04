@@ -137,7 +137,7 @@ const parseHash = (hash: string): Hash | undefined => {
   return { raw, name, segs, params: Object.fromEntries(new URLSearchParams(q < 0 ? "" : raw.slice(q + 1))) }
 }
 
-const deviceTarget: Record<string, string> = { ios: "ios", android: "android", browser: "web", desktop: "macos" }
+const deviceTarget: ReadonlyMap<string, string> = new Map([["ios", "ios"], ["android", "android"], ["browser", "web"], ["desktop", "macos"]])
 
 type Where = { readonly org?: string; readonly project?: string; readonly routed: boolean; readonly search: string }
 type Resolve = (h: Hash, at: Where, facts: AliasFacts) => string | undefined
@@ -176,7 +176,7 @@ const aliases: Readonly<Record<string, Resolve>> = {
   },
   runs: (h, at, facts) => {
     const device = h.params.device
-    if (device) return inProject("ship", () => [deviceTarget[device] ?? "web"], () => ({ session: device }))(h, at, facts)
+    if (device) return inProject("ship", () => [deviceTarget.get(device) ?? "web"], () => ({ session: device }))(h, at, facts)
     if (facts.running === undefined) return awaiting("chat")(h, at, facts)
     const thread = newest(facts.running)?.thread
     return inProject("chat", () => (thread ? [thread] : []), (): Record<string, string> => (thread ? { panel: "checks" } : {}))(h, at, facts)
