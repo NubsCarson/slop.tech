@@ -47,7 +47,7 @@ test("Work as a team: a person signs up, registers a passkey and signs back in w
     const statusOf = async (route: string, json: unknown) => (await call(route, { jar, json })).status;
     const create = (slug: string) => statusOf("/auth/organization/create", { name: "Acme", slug });
     const update = (data: unknown) => statusOf("/auth/organization/update", { organizationId: acme.id, data });
-    expect([await create("acme--x"), await create("-acme"), await create("acme-"), await create("Acme"), await update({ slug: "acme--x" }), await update({ slug: "acme-co" }), await update({ name: "Acme Co" })]).toEqual([400, 400, 400, 400, 400, 400, 200]);
+    expect([await create("acme--x"), await create("-acme"), await create("acme-"), await create("Acme"), await update({ slug: "acme--x" }), await update({ slug: "acme-co" }), await update({ name: "Acme Co" }), await update({ name: "Acme Co", slug: "acme" })]).toEqual([400, 400, 400, 400, 400, 400, 200, 200]);
     expect((await call("/auth/sign-out", { jar, json: {} })).status).toBe(200);
     const fresh: Jar = new Map();
     const loginOptions = (await (await call("/auth/passkey/generate-authenticate-options", { jar: fresh })).json()) as { challenge: string };

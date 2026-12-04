@@ -43,12 +43,14 @@ function slugAllowed(slug: string | undefined) {
   return Promise.reject(new APIError("BAD_REQUEST", { message: "a slug is 1 to 40 lowercase letters, digits and single hyphens, and starts and ends with a letter or digit" }))
 }
 
-function slugNeverFreed(slug: string | undefined) {
-  if (slug === undefined) return Promise.resolve(undefined)
-  return Promise.reject(new APIError("BAD_REQUEST", { message: "an org's slug names its repositories and previews, so it is fixed when the org is created" }))
+type StoredSlug = (organizationId: string) => Promise<string | undefined>
+
+async function slugNeverFreed(slug: string | undefined, organizationId: string, storedSlug: StoredSlug) {
+  if (slug === undefined || slug === (await storedSlug(organizationId))) return undefined
+  throw new APIError("BAD_REQUEST", { message: "an org's slug names its repositories and previews, so it is fixed when the org is created" })
 }
 
-function options(setup: AuthSetup) {
+function options(setup: AuthSetup, storedSlug: StoredSlug) {
   return {
     appName: "VibeCloud",
     baseURL: setup.origin,
@@ -64,7 +66,7 @@ function options(setup: AuthSetup) {
         disableOrganizationDeletion: true,
         organizationHooks: {
           beforeCreateOrganization: ({ organization }) => slugAllowed(organization.slug),
-          beforeUpdateOrganization: ({ organization }) => slugNeverFreed(organization.slug),
+          beforeUpdateOrganization: ({ organization, member }) => slugNeverFreed(organization.slug, member.organizationId, storedSlug),
         },
       }),
       jwt({ disableSettingJwtHeader: true }),
@@ -86,7 +88,15 @@ function options(setup: AuthSetup) {
 }
 
 export effect function makeAuth(setup: AuthSetup) {
-  return try Effect.try({ try: () => betterAuth(options(setup)), catch: (cause) => new AuthMisconfigured({ cause }) })
+  const built: { auth?: Auth } = {}
+  const storedSlug: StoredSlug = async (organizationId) => {
+    const context = await built.auth?.$context
+    const stored = await context?.adapter.findOne<{ slug: string }>({ model: "organization", where: [{ field: "id", value: organizationId }] })
+    return stored?.slug
+  }
+  const auth = try Effect.try({ try: () => betterAuth(options(setup, storedSlug)), catch: (cause) => new AuthMisconfigured({ cause }) })
+  built.auth = auth
+  return auth
 }
 
 export type Auth = ReturnType<typeof betterAuth<ReturnType<typeof options>>>

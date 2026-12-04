@@ -39,12 +39,9 @@ never hands out sign-in links or push history.
 - **Packages.** Better Auth 1.7 moved the OAuth provider out of
   `better-auth`. `mcp()` comes from `@better-auth/mcp`. The device grant that
   issues audience-bound tokens, `oauthDeviceAuthorization()`, comes from
-  `@better-auth/oauth-provider`. Neither is in `apps/control/package.json`
-  yet: that file is W1-CONTROL's, so adding both (catalog `1.7.29`) is a
-  request to W1-CONTROL, not an edit here. Until it lands, with the deploy
-  `tsconfig.json` change below, this branch does not type-check or run on a
-  fresh install, so it merges after that change. With both applied,
-  `pnpm --filter @vc/control typecheck` and `test:deploy` pass.
+  `@better-auth/oauth-provider`. Both are dependencies of `@vc/control` at
+  catalog `1.7.29`, added here with the integrator's leave, and in
+  `pnpm-lock.yaml`, so a `--frozen-lockfile` install has them.
 - **D1.** Better Auth's Kysely adapter takes the D1 binding as it is.
   `getMigrations(auth.options).runMigrations()` creates every table in D1.
 - **Passkeys.** A person signs in by emailed link, registers a passkey in the
@@ -138,9 +135,10 @@ never hands out sign-in links or push history.
 - **Slugs are never freed.** Tenancy and the repository and preview names
   all come from the org's slug, so a slug that came free would hand the old
   org's repositories and previews to whoever created an org with it next.
-  `src/auth.vibe` therefore refuses any slug in `/organization/update` (the
-  name can still change) and turns off `/organization/delete`, which answers
-  404. The journey has the owner of `globex` try both, and another person try
+  `src/auth.vibe` therefore refuses a slug in `/organization/update` unless
+  it is the org's stored slug, so a client that sends the whole org back with
+  a new name is not refused. It also turns off `/organization/delete`, which
+  answers 404. The journey has the owner of `globex` try both, and another person try
   to create `globex`, before it checks that person's agent is still refused.
   When W2-IDENTITY adds deleting an org, the slug has to stay taken by a
   tombstone, or the repositories and previews must be named by the org and
@@ -202,8 +200,8 @@ Worker's local modules before Alchemy bundles them. `stack.ts` runs
 For `tsc` to type a `.vibe` import from `deploy/`, `deploy/tsconfig.json`
 needs `allowArbitraryExtensions` and `rootDirs` over `..` and
 `../.vibe/declarations`, as `apps/control/tsconfig.json` has. That file is
-W1-CONTROL's, and `durable.vibe` needs the same, so it is a request to
-W1-CONTROL rather than an edit here.
+W1-CONTROL's; this branch carries W1-CONTROL's own version of it byte for
+byte (which also adds `packages/kit`), so the two branches merge cleanly.
 
 ## Real-credential runs: not run
 
