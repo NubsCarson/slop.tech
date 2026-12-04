@@ -43,6 +43,11 @@ function slugAllowed(slug: string | undefined) {
   return Promise.reject(new APIError("BAD_REQUEST", { message: "a slug is 1 to 40 lowercase letters, digits and single hyphens, and starts and ends with a letter or digit" }))
 }
 
+function slugNeverFreed(slug: string | undefined) {
+  if (slug === undefined) return Promise.resolve(undefined)
+  return Promise.reject(new APIError("BAD_REQUEST", { message: "an org's slug names its repositories and previews, so it is fixed when the org is created" }))
+}
+
 function options(setup: AuthSetup) {
   return {
     appName: "VibeCloud",
@@ -56,9 +61,10 @@ function options(setup: AuthSetup) {
       passkey({ rpID: new URL(setup.origin).hostname, rpName: "VibeCloud", origin: setup.origin }),
       magicLink({ sendMagicLink: ({ email, url }) => setup.sendMagicLink({ email, url }) }),
       organization({
+        disableOrganizationDeletion: true,
         organizationHooks: {
           beforeCreateOrganization: ({ organization }) => slugAllowed(organization.slug),
-          beforeUpdateOrganization: ({ organization }) => slugAllowed(organization.slug),
+          beforeUpdateOrganization: ({ organization }) => slugNeverFreed(organization.slug),
         },
       }),
       jwt({ disableSettingJwtHeader: true }),

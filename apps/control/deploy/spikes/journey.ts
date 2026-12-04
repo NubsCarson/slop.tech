@@ -62,8 +62,10 @@ export const deviceToken = async (origin: string, call: Call, jar: Jar) => {
 
 export const memberWithAgent = async (origin: string, operator: string, email: string, org: string) => {
   const { call, jar } = await signUpWithPasskey(origin, operator, email);
-  expect((await call("/auth/organization/create", { jar, json: { name: org, slug: org } })).status).toBe(200);
-  return { call, token: await deviceToken(origin, call, jar) };
+  const created = await call("/auth/organization/create", { jar, json: { name: org, slug: org } });
+  expect(created.status).toBe(200);
+  const { id } = (await created.json()) as { id: string };
+  return { call, jar, orgId: id, token: await deviceToken(origin, call, jar) };
 };
 
 const run = (command: string, args: ReadonlyArray<string>, cwd: string, home: string) =>

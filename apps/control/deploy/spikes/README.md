@@ -54,7 +54,8 @@ never hands out sign-in links or push history.
   no prior session needs `registration.requireSession: false` and a
   `resolveUser`, which W2-IDENTITY decides.
 - **Organizations.** An organization is created and listed after the passkey
-  sign-in.
+  sign-in. Its name can change; its slug cannot, and it cannot be deleted
+  (see "Slugs are never freed" below).
 - **MCP OAuth.** The path an MCP client follows works end to end:
   1. `POST /mcp` with no token gets a 401 whose `WWW-Authenticate` names
      `/.well-known/oauth-protected-resource/mcp`.
@@ -113,8 +114,8 @@ never hands out sign-in links or push history.
   project or thread) is 1 to 40 lowercase letters, digits and single hyphens,
   starting and ending with a letter or digit, so it never contains `--` and
   the name splits back into its parts one way only. `src/auth.vibe` refuses
-  any other org slug when an organization is created or renamed, and the edge
-  refuses one in a path or body with 400 (404 on the git routes). A name over
+  any other org slug when an organization is created, and the edge refuses
+  one in a path or body with 400 (404 on the git routes). A name over
   Cloudflare's 63 characters is a 400 before any upload, not a 502.
   `uploadPreview` still refuses any other script name before it builds a URL
   with the deployer token. Hosting should use the project id.
@@ -131,9 +132,19 @@ never hands out sign-in links or push history.
   the password of Basic auth, which is what `git` sends. With neither, or
   with Basic auth that is not base64, it answers 401 with a Basic challenge.
 - **Names.** The repository is `<org>--<project>`. Because no slug contains
-  `--` or starts or ends with `-`, one repository name has one owner: the
-  journey creates `globex--x--y` and a member of `globex` cannot reach it as
-  project `x--y`.
+  `--` or starts or ends with `-`, a repository name splits into one org and
+  one project: the journey creates `globex--x--y` and a member of `globex`
+  cannot reach it as project `x--y`.
+- **Slugs are never freed.** Tenancy and the repository and preview names
+  all come from the org's slug, so a slug that came free would hand the old
+  org's repositories and previews to whoever created an org with it next.
+  `src/auth.vibe` therefore refuses any slug in `/organization/update` (the
+  name can still change) and turns off `/organization/delete`, which answers
+  404. The journey has the owner of `globex` try both, and another person try
+  to create `globex`, before it checks that person's agent is still refused.
+  When W2-IDENTITY adds deleting an org, the slug has to stay taken by a
+  tombstone, or the repositories and previews must be named by the org and
+  project ids instead.
 - **Tenancy.** The token's `sub` must be a member of the org in the path,
   read from Better Auth's `member` and `organization` tables in D1. Anyone
   else gets 404, the same answer as a project with no repository, on the git

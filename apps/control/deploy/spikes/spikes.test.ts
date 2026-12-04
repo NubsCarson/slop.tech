@@ -46,14 +46,15 @@ test("Work as a team: a person signs up, registers a passkey and signs back in w
     const acme = (await created.json()) as { id: string };
     const statusOf = async (route: string, json: unknown) => (await call(route, { jar, json })).status;
     const create = (slug: string) => statusOf("/auth/organization/create", { name: "Acme", slug });
-    expect([await create("acme--x"), await create("-acme"), await create("acme-"), await create("Acme"), await statusOf("/auth/organization/update", { organizationId: acme.id, data: { slug: "acme--x" } })]).toEqual([400, 400, 400, 400, 400]);
+    const update = (data: unknown) => statusOf("/auth/organization/update", { organizationId: acme.id, data });
+    expect([await create("acme--x"), await create("-acme"), await create("acme-"), await create("Acme"), await update({ slug: "acme--x" }), await update({ slug: "acme-co" }), await update({ name: "Acme Co" })]).toEqual([400, 400, 400, 400, 400, 400, 200]);
     expect((await call("/auth/sign-out", { jar, json: {} })).status).toBe(200);
     const fresh: Jar = new Map();
     const loginOptions = (await (await call("/auth/passkey/generate-authenticate-options", { jar: fresh })).json()) as { challenge: string };
     expect((await call("/auth/passkey/verify-authentication", { jar: fresh, json: { response: device.assert(loginOptions) } })).status).toBe(200);
     const session = (await (await call("/auth/get-session", { jar: fresh })).json()) as { user: { email: string } };
-    const orgs = (await (await call("/auth/organization/list", { jar: fresh })).json()) as Array<{ slug: string }>;
-    expect({ email: session.user.email, orgs: orgs.map((org) => org.slug) }).toEqual({ email: "ada@example.com", orgs: ["acme"] });
+    const orgs = (await (await call("/auth/organization/list", { jar: fresh })).json()) as Array<{ name: string; slug: string }>;
+    expect({ email: session.user.email, orgs: orgs.map((org) => `${org.name} ${org.slug}`) }).toEqual({ email: "ada@example.com", orgs: ["Acme Co acme"] });
   });
 }), { timeout: journeyTimeout });
 
@@ -143,7 +144,7 @@ test("Preview every change: the platform uploads a tenant Worker with assets and
   });
 }), { timeout: journeyTimeout });
 
-test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once; a push over the body limit takes the direct path; another org's agent can neither read nor write it (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
+test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once; a push over the body limit takes the direct path; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const [owner, other] = await Promise.all([memberWithAgent(url, operator, "margaret@example.com", "globex"), memberWithAgent(url, operator, "linus@example.com", "initech")]);
@@ -161,6 +162,13 @@ test("Start a project from a prompt: a member's push through the git edge reache
       expect((await git("ls-remote", edge("globex"))).status).not.toBe(0);
       expect(await git("push", withPassword(edge("globex"), owner.token), "HEAD:refs/heads/t1")).toMatchObject({ status: 0 });
       expect(artifacts.refsOf("globex--shop")).toBe(`refs/heads/t1 ${first}`);
+
+      const freeing = [
+        await owner.call("/auth/organization/update", { jar: owner.jar, json: { organizationId: owner.orgId, data: { slug: "globex-co" } } }),
+        await owner.call("/auth/organization/delete", { jar: owner.jar, json: { organizationId: owner.orgId } }),
+        await other.call("/auth/organization/create", { jar: other.jar, json: { name: "globex", slug: "globex" } }),
+      ];
+      expect(freeing.map((response) => response.status)).toEqual([400, 404, 400]);
 
       const intruding = [
         await git("ls-remote", withPassword(edge("globex"), other.token)),
