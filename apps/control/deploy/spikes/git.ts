@@ -77,12 +77,18 @@ const basic = (token: string) => `Basic ${btoa(`x:${token}`)}`;
 
 function meter(limit: number) {
   const head: Uint8Array[] = [];
+  const overflow = Promise.withResolvers<"tooLarge">();
+  const upstream = new AbortController();
   let seen = 0;
   let commands: ReadonlyArray<Command> | undefined;
   const stream = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       seen += chunk.byteLength;
-      if (seen > limit) return controller.error(new PushTooLarge(limit));
+      if (seen > limit) {
+        overflow.resolve("tooLarge");
+        upstream.abort(new PushTooLarge(limit));
+        return controller.error(new PushTooLarge(limit));
+      }
       if (commands === undefined && seen <= 65_536) {
         head.push(chunk);
         commands = commandsOf(concat(head));
@@ -90,7 +96,7 @@ function meter(limit: number) {
       controller.enqueue(chunk);
     },
   });
-  return { stream, commands: () => commands ?? [], tooLarge: () => seen > limit };
+  return { stream, signal: upstream.signal, overflowed: overflow.promise, commands: () => commands ?? [] };
 }
 
 const tooLarge = (limit: number) => new Response(`${new PushTooLarge(limit).message}\n`, { status: 413, headers: { "content-type": "text/plain" } });
@@ -108,11 +114,14 @@ export async function proxyGit(request: Request, host: RepoHost, repo: RepoRef, 
   }
   const metered = meter(limit);
   const body = request.method === "POST" && request.body ? (rest === "/git-receive-pack" ? request.body.pipeThrough(metered.stream) : request.body) : undefined;
-  const upstream = await fetch(`${remoteOf(host, repo)}${rest}${url.search}`, { method: request.method, headers, body }).catch((error: unknown) => {
-    if (metered.tooLarge()) return tooLarge(limit);
-    throw error;
-  });
-  if (metered.tooLarge()) return tooLarge(limit);
+  const upstream = await Promise.race([
+    fetch(`${remoteOf(host, repo)}${rest}${url.search}`, { method: request.method, headers, body, signal: metered.signal }).catch((error: unknown) => {
+      if (metered.signal.aborted) return "tooLarge" as const;
+      throw error;
+    }),
+    metered.overflowed,
+  ]);
+  if (upstream === "tooLarge") return tooLarge(limit);
   if (rest !== "/git-receive-pack" || !upstream.ok || !upstream.body) return upstream;
   const report: Uint8Array[] = [];
   const watched = upstream.body.pipeThrough(

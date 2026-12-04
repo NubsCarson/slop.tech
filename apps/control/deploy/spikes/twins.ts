@@ -119,6 +119,9 @@ export function artifactsTwin() {
       },
     });
     request.pipe(cgi.stdin);
+    request.on("close", () => {
+      if (!request.complete) cgi.kill();
+    });
     let head = Buffer.alloc(0);
     let started = false;
     cgi.stdout.on("data", (chunk: Buffer) => {
