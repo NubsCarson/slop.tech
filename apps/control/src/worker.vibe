@@ -81,7 +81,9 @@ const onAgentSurface = (tools: ReadonlyArray<BoundTool>) => tools.filter((tool) 
 
 effect function inputSchema(tool: BoundTool) {
   const document = try sure(() => Schema.toJsonSchemaDocument(tool.input))
-  return { ...document.schema, $defs: document.definitions }
+  const named = typeof document.schema.$ref === "string" ? /^#\/\$defs\/(.+)$/.exec(document.schema.$ref)?.[1] : undefined
+  const top = named === undefined ? document.schema : document.definitions[named] ?? document.schema
+  return { type: "object", ...top, $defs: document.definitions }
 }
 
 effect function manifest(tools: ReadonlyArray<BoundTool>) {

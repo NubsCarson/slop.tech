@@ -70,6 +70,10 @@ const kindOf = (answered: { readonly body: unknown }) => (answered.body as { rea
 const namesOf = (answered: { readonly body: unknown }) =>
   ((answered.body as { readonly result?: { readonly tools?: ReadonlyArray<{ readonly name: string }> } }).result?.tools ?? []).map((t) => t.name)
 
+const inputsOf = (answered: { readonly body: unknown }) =>
+  ((answered.body as { readonly result?: { readonly tools?: ReadonlyArray<{ readonly name: string; readonly inputSchema: { readonly type?: unknown; readonly properties?: object } }> } }).result?.tools ?? [])
+    .map((t) => [t.name, t.inputSchema.type, Object.keys(t.inputSchema.properties ?? {})])
+
 const resultOf = (answered: { readonly body: unknown }) => (answered.body as { readonly result: { readonly structuredContent: unknown; readonly isError: boolean } }).result
 
 it.live(`Work as a team: each credential reaches only its own tenant and the tools offered to it, through the API, MCP and watches, each watch only what its role's row of the permission table lets it see, and a step-up tool asks only people, once per tool, and runs only on the passkey presented for its own ask (spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else"; spec/approvals/index.md, "Story: Step up for anything risky"; spec/approvals/index.md, "An approval is for one action")`, () => effect {
@@ -215,7 +219,7 @@ it.live(`Work as a team: each credential reaches only its own tenant and the too
       )
       assert.match(mcpSession["mcp-session-id"], /^mcpsession_[0-9A-Z]{26}\.[0-9a-f]{24}$/)
       assert.deepStrictEqual([sessionless.status, forged.status, borrowed.status], [400, 404, 404])
-      assert.deepStrictEqual(namesOf(tools), ["notes_add", "containers_start"])
+      assert.deepStrictEqual(inputsOf(tools), [["notes_add", "object", ["org", "project", "text"]], ["containers_start", "object", ["org", "project", "container"]]])
       assert.deepStrictEqual(resultOf(called), { ...resultOf(called), isError: false, structuredContent: { ...(resultOf(called).structuredContent as object), value: { notes: ["hello", "ship", "from the cli", "from mcp"] } } })
       assert.deepStrictEqual([idless.status, (idless.body as { readonly error: { readonly code: number } }).error.code], [400, -32600])
       assert.deepStrictEqual((resultOf(textId).structuredContent as { readonly value: unknown }).value, { notes: ["hello", "ship", "from the cli", "from mcp", "text id"] })

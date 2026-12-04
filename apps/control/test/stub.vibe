@@ -69,7 +69,7 @@ schema OrgInput { readonly org: string }
 schema ProjectInput { readonly org: string; readonly project: string }
 schema NoteInput { readonly org: string; readonly project: string; readonly text: string }
 const JotInput = Schema.Struct({ cell: Schema.Literals(everyCell.map(cellName)), text: Schema.String })
-schema BoxInput { readonly org: string; readonly project: string; readonly container: string }
+class BoxInput extends Schema.Class<BoxInput>("BoxInput")({ org: Schema.String, project: Schema.String, container: Schema.String }) {}
 
 const identity = defineArea({ name: "identity", hosts: [members], tools: [], emits: [], accepts: [], listens: [], webhooks: [], secrets: [], providers: () => Layer.empty })
 
