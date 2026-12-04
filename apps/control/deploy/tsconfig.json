@@ -9,7 +9,14 @@
       "node",
       "@cloudflare/workers-types"
     ],
-    "tsBuildInfoFile": "../.cache/tsbuildinfo/deploy.tsbuildinfo"
+    "tsBuildInfoFile": "../.cache/tsbuildinfo/deploy.tsbuildinfo",
+    "allowArbitraryExtensions": true,
+    "rootDirs": [
+      "..",
+      "../.vibe/declarations",
+      "../../../packages/kit",
+      "../../../packages/kit/.vibe/declarations"
+    ]
   },
   "include": [
     "./**/*.ts",

@@ -239,16 +239,22 @@ Worker's local modules before Alchemy bundles them. `stack.ts` runs
 `vibelang/emit` for `.vibe` files and `typescript` for `.ts` files into
 `.cache/spikes`, and uses the result as `main`.
 
-`deploy/tsconfig.json` is W1-CONTROL's, and it cannot resolve a `.vibe`
-import: that needs `allowArbitraryExtensions` and `rootDirs` over
-`../.vibe/declarations`, which W1-CONTROL's branch adds. This slice leaves
-that file as it is on `impl`. Instead `vibe-modules.d.ts` declares the
-module `*/src/auth.vibe` with the members `worker.ts` imports, typed from
-the declarations `vibelang` generates (`auth-declared.d.ts` brings them in
-as global aliases, since a pattern module cannot import by a relative
-path and the lint forbids `import()` types). The types are the generated
-ones, not copies. Once W1-CONTROL's tsconfig merges, the real module
-resolves first and both files can be deleted.
+For `tsc` to type a `.vibe` import from `deploy/`, `deploy/tsconfig.json`
+needs `allowArbitraryExtensions` and `rootDirs` over `..` and
+`../.vibe/declarations`, as `apps/control/tsconfig.json` has. That file is
+W1-CONTROL's. This branch carries W1-CONTROL's own version of it byte for
+byte (which also adds `packages/kit`), so the two branches merge cleanly
+and the hunk disappears once W1-CONTROL merges first. Until then it needs
+the integrator's leave, which covers only `apps/control/package.json`, the
+catalog and the lockfile.
+
+No file this slice owns can stand in for it. That config includes
+`./**/*.ts`, so it types every spike file with its own options. A pattern
+module `declare module "*/src/auth.vibe"` in `deploy/spikes/` can carry the
+generated types only by importing `../../.vibe/declarations`, which the
+lint refuses (`boundaries/no-unknown-dependencies`, and
+`consistent-type-imports` for an `import()` type); one without them leaves
+`worker.ts` untyped.
 
 ## Real-credential runs: not run
 
