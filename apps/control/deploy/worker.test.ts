@@ -157,7 +157,7 @@ test("Work as a team: in workerd a watch the cell refuses ends with a forbidden 
   controller.abort();
 }));
 
-test("Work runs only while the organization may pay for it: in workerd every cell keeps time by the endpoints' clock, so a clock twin moved a day ahead wakes a cell at that time (spec/system/index.md, \"Time passes a minute at a time, never past a lease a box is still awake on, nor past half a quantum of unreported work\")", Effect.gen(function* () {
+test("Work runs only while the organization may pay for it: in workerd every cell keeps time by the endpoints' clock, so a clock twin moved a day ahead wakes a cell at that time (spec/system/index.md, \"Time passes a minute at a time, never past a lease a box is still awake on\")", Effect.gen(function* () {
   const { stub: url } = yield* urls;
   const day = 24 * 60 * 60 * 1000;
   const moved = yield* Effect.promise(() =>

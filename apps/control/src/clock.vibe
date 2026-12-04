@@ -1,4 +1,4 @@
-// spec/system/index.md, "Time passes a minute at a time, never past a lease a box is still awake on, nor past half a quantum of unreported work"
+// spec/system/index.md, "Time passes a minute at a time, never past a lease a box is still awake on"
 import type { ClockShape, Instant } from "@vc/kit"
 
 export const systemClock: ClockShape = {

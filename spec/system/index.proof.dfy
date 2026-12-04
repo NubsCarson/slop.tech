@@ -5,12 +5,14 @@ lemma verifyEmail_ensures(s: System)
   ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysLeasesEndWithinAQuantumOfAStop(verifyEmail(s)))
   ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysNothingAwakeAQuantumAfterAStop(verifyEmail(s)))
   ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysEachReadingCountedOnce(verifyEmail(s)))
-  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysAReadingCoversAtMostHalfAQuantum(verifyEmail(s)))
-  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysAStopCostsAtMostTwoQuantaABox(verifyEmail(s)))
-  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysAbsorbedWithinTwoQuantaABox(verifyEmail(s)))
+  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysAReadingReportsSomeWork(verifyEmail(s)))
+  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysAnAskCoversTheWorkBeforeIt(verifyEmail(s)))
+  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysABoxOwesAtMostAQuantum(verifyEmail(s)))
+  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysAbsorbedWithinAQuantumPerStop(verifyEmail(s)))
   ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysEachPartKeepsItsRules(verifyEmail(s)))
 {
   if inv(s) && canVerifyEmail(s) {
+    OwedFollowsTheParts(billing_verifyEmail(s.wallet), s.org, s);
     StopFollowsTheParts(billing_verifyEmail(s.wallet), s.org, s);
   }
 }
@@ -22,12 +24,14 @@ lemma addCard_ensures(s: System, card: int)
   ensures (inv(s) ==> canAddCard(s, card) ==> alwaysLeasesEndWithinAQuantumOfAStop(addCard(s, card)))
   ensures (inv(s) ==> canAddCard(s, card) ==> alwaysNothingAwakeAQuantumAfterAStop(addCard(s, card)))
   ensures (inv(s) ==> canAddCard(s, card) ==> alwaysEachReadingCountedOnce(addCard(s, card)))
-  ensures (inv(s) ==> canAddCard(s, card) ==> alwaysAReadingCoversAtMostHalfAQuantum(addCard(s, card)))
-  ensures (inv(s) ==> canAddCard(s, card) ==> alwaysAStopCostsAtMostTwoQuantaABox(addCard(s, card)))
-  ensures (inv(s) ==> canAddCard(s, card) ==> alwaysAbsorbedWithinTwoQuantaABox(addCard(s, card)))
+  ensures (inv(s) ==> canAddCard(s, card) ==> alwaysAReadingReportsSomeWork(addCard(s, card)))
+  ensures (inv(s) ==> canAddCard(s, card) ==> alwaysAnAskCoversTheWorkBeforeIt(addCard(s, card)))
+  ensures (inv(s) ==> canAddCard(s, card) ==> alwaysABoxOwesAtMostAQuantum(addCard(s, card)))
+  ensures (inv(s) ==> canAddCard(s, card) ==> alwaysAbsorbedWithinAQuantumPerStop(addCard(s, card)))
   ensures (inv(s) ==> canAddCard(s, card) ==> alwaysEachPartKeepsItsRules(addCard(s, card)))
 {
   if inv(s) && canAddCard(s, card) {
+    OwedFollowsTheParts(billing_replaceCard(s.wallet, card, identity_Role.Owner), s.org, s);
     StopFollowsTheParts(billing_replaceCard(s.wallet, card, identity_Role.Owner), s.org, s);
   }
 }
@@ -39,12 +43,14 @@ lemma topUp_ensures(s: System, amount: int)
   ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysLeasesEndWithinAQuantumOfAStop(topUp(s, amount)))
   ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysNothingAwakeAQuantumAfterAStop(topUp(s, amount)))
   ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysEachReadingCountedOnce(topUp(s, amount)))
-  ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysAReadingCoversAtMostHalfAQuantum(topUp(s, amount)))
-  ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysAStopCostsAtMostTwoQuantaABox(topUp(s, amount)))
-  ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysAbsorbedWithinTwoQuantaABox(topUp(s, amount)))
+  ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysAReadingReportsSomeWork(topUp(s, amount)))
+  ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysAnAskCoversTheWorkBeforeIt(topUp(s, amount)))
+  ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysABoxOwesAtMostAQuantum(topUp(s, amount)))
+  ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysAbsorbedWithinAQuantumPerStop(topUp(s, amount)))
   ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysEachPartKeepsItsRules(topUp(s, amount)))
 {
   if inv(s) && canTopUp(s, amount) {
+    OwedFollowsTheParts(billing_topUp(s.wallet, amount, identity_Role.Owner), s.org, s);
     StopFollowsTheParts(billing_topUp(s.wallet, amount, identity_Role.Owner), s.org, s);
   }
 }
@@ -56,12 +62,14 @@ lemma changeCap_ensures(s: System, cap: int)
   ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysLeasesEndWithinAQuantumOfAStop(changeCap(s, cap)))
   ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysNothingAwakeAQuantumAfterAStop(changeCap(s, cap)))
   ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysEachReadingCountedOnce(changeCap(s, cap)))
-  ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysAReadingCoversAtMostHalfAQuantum(changeCap(s, cap)))
-  ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysAStopCostsAtMostTwoQuantaABox(changeCap(s, cap)))
-  ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysAbsorbedWithinTwoQuantaABox(changeCap(s, cap)))
+  ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysAReadingReportsSomeWork(changeCap(s, cap)))
+  ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysAnAskCoversTheWorkBeforeIt(changeCap(s, cap)))
+  ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysABoxOwesAtMostAQuantum(changeCap(s, cap)))
+  ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysAbsorbedWithinAQuantumPerStop(changeCap(s, cap)))
   ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysEachPartKeepsItsRules(changeCap(s, cap)))
 {
   if inv(s) && canChangeCap(s, cap) {
+    OwedFollowsTheParts(billing_changeCap(s.wallet, cap, identity_Role.Owner), s.org, s);
     StopFollowsTheParts(billing_changeCap(s.wallet, cap, identity_Role.Owner), s.org, s);
   }
 }
@@ -73,13 +81,15 @@ lemma spendElsewhere_ensures(s: System, cost: int)
   ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysLeasesEndWithinAQuantumOfAStop(spendElsewhere(s, cost)))
   ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysNothingAwakeAQuantumAfterAStop(spendElsewhere(s, cost)))
   ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysEachReadingCountedOnce(spendElsewhere(s, cost)))
-  ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysAReadingCoversAtMostHalfAQuantum(spendElsewhere(s, cost)))
-  ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysAStopCostsAtMostTwoQuantaABox(spendElsewhere(s, cost)))
-  ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysAbsorbedWithinTwoQuantaABox(spendElsewhere(s, cost)))
+  ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysAReadingReportsSomeWork(spendElsewhere(s, cost)))
+  ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysAnAskCoversTheWorkBeforeIt(spendElsewhere(s, cost)))
+  ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysABoxOwesAtMostAQuantum(spendElsewhere(s, cost)))
+  ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysAbsorbedWithinAQuantumPerStop(spendElsewhere(s, cost)))
   ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysEachPartKeepsItsRules(spendElsewhere(s, cost)))
 {
   if inv(s) && canSpendElsewhere(s, cost) {
     ChargeKeepsTheWalletsRules(s.wallet, cost, false);
+    OwedFollowsTheParts(billing_charge(s.wallet, cost, billing__prices_Meter.Building, false), s.org, s);
     StopFollowsTheParts(billing_charge(s.wallet, cost, billing__prices_Meter.Building, false), s.org, s);
   }
 }
@@ -91,13 +101,34 @@ lemma suspend_ensures(s: System)
   ensures (inv(s) ==> canSuspend(s) ==> alwaysLeasesEndWithinAQuantumOfAStop(suspend(s)))
   ensures (inv(s) ==> canSuspend(s) ==> alwaysNothingAwakeAQuantumAfterAStop(suspend(s)))
   ensures (inv(s) ==> canSuspend(s) ==> alwaysEachReadingCountedOnce(suspend(s)))
-  ensures (inv(s) ==> canSuspend(s) ==> alwaysAReadingCoversAtMostHalfAQuantum(suspend(s)))
-  ensures (inv(s) ==> canSuspend(s) ==> alwaysAStopCostsAtMostTwoQuantaABox(suspend(s)))
-  ensures (inv(s) ==> canSuspend(s) ==> alwaysAbsorbedWithinTwoQuantaABox(suspend(s)))
+  ensures (inv(s) ==> canSuspend(s) ==> alwaysAReadingReportsSomeWork(suspend(s)))
+  ensures (inv(s) ==> canSuspend(s) ==> alwaysAnAskCoversTheWorkBeforeIt(suspend(s)))
+  ensures (inv(s) ==> canSuspend(s) ==> alwaysABoxOwesAtMostAQuantum(suspend(s)))
+  ensures (inv(s) ==> canSuspend(s) ==> alwaysAbsorbedWithinAQuantumPerStop(suspend(s)))
   ensures (inv(s) ==> canSuspend(s) ==> alwaysEachPartKeepsItsRules(suspend(s)))
 {
   if inv(s) && canSuspend(s) {
+    OwedFollowsTheParts(s.wallet, identity_suspend(s.org, identity_Role.Staff), s);
     StopFollowsTheParts(s.wallet, identity_suspend(s.org, identity_Role.Staff), s);
+  }
+}
+
+lemma reinstate_ensures(s: System)
+  ensures (inv(s) ==> canReinstate(s) ==> alwaysEveryAwakeBoxHoldsALiveLease(reinstate(s)))
+  ensures (inv(s) ==> canReinstate(s) ==> alwaysNoLeaseReachesPastAQuantum(reinstate(s)))
+  ensures (inv(s) ==> canReinstate(s) ==> alwaysStoppedExactlyWhenItMayNotWork(reinstate(s)))
+  ensures (inv(s) ==> canReinstate(s) ==> alwaysLeasesEndWithinAQuantumOfAStop(reinstate(s)))
+  ensures (inv(s) ==> canReinstate(s) ==> alwaysNothingAwakeAQuantumAfterAStop(reinstate(s)))
+  ensures (inv(s) ==> canReinstate(s) ==> alwaysEachReadingCountedOnce(reinstate(s)))
+  ensures (inv(s) ==> canReinstate(s) ==> alwaysAReadingReportsSomeWork(reinstate(s)))
+  ensures (inv(s) ==> canReinstate(s) ==> alwaysAnAskCoversTheWorkBeforeIt(reinstate(s)))
+  ensures (inv(s) ==> canReinstate(s) ==> alwaysABoxOwesAtMostAQuantum(reinstate(s)))
+  ensures (inv(s) ==> canReinstate(s) ==> alwaysAbsorbedWithinAQuantumPerStop(reinstate(s)))
+  ensures (inv(s) ==> canReinstate(s) ==> alwaysEachPartKeepsItsRules(reinstate(s)))
+{
+  if inv(s) && canReinstate(s) {
+    OwedFollowsTheParts(s.wallet, identity_reinstate(s.org, identity_Role.Staff), s);
+    StopFollowsTheParts(s.wallet, identity_reinstate(s.org, identity_Role.Staff), s);
   }
 }
 
@@ -108,9 +139,10 @@ lemma chargeReading_ensures(s: System, j: int)
   ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysLeasesEndWithinAQuantumOfAStop(chargeReading(s, j)))
   ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysNothingAwakeAQuantumAfterAStop(chargeReading(s, j)))
   ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysEachReadingCountedOnce(chargeReading(s, j)))
-  ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysAReadingCoversAtMostHalfAQuantum(chargeReading(s, j)))
-  ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysAStopCostsAtMostTwoQuantaABox(chargeReading(s, j)))
-  ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysAbsorbedWithinTwoQuantaABox(chargeReading(s, j)))
+  ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysAReadingReportsSomeWork(chargeReading(s, j)))
+  ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysAnAskCoversTheWorkBeforeIt(chargeReading(s, j)))
+  ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysABoxOwesAtMostAQuantum(chargeReading(s, j)))
+  ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysAbsorbedWithinAQuantumPerStop(chargeReading(s, j)))
   ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysEachPartKeepsItsRules(chargeReading(s, j)))
 {
   if inv(s) && canChargeReading(s, j) {
@@ -177,6 +209,20 @@ lemma StopFollowsTheParts(w: billing_Wallet, o: identity_Org, s: System)
 {
 }
 
+// spec/system/index.md, "What a box may still cost during a stop is at most one quantum of work"
+lemma OwedFollowsTheParts(w: billing_Wallet, o: identity_Org, s: System)
+  requires alwaysABoxOwesAtMostAQuantum(s) && alwaysAbsorbedWithinAQuantumPerStop(s)
+  ensures alwaysABoxOwesAtMostAQuantum(withParts(w, o, s))
+{
+  var t := withParts(w, o, s);
+  forall i: int, u: int
+    ensures owed(t, i, u) <= owed(s, i, u)
+  {
+    assert boxAt(t, i).worked == boxAt(s, i).worked && boxAt(t, i).reported == boxAt(s, i).reported;
+    assert inFlight(t, i) == inFlight(s, i);
+  }
+}
+
 lemma InitialLeasesHold()
   ensures alwaysEveryAwakeBoxHoldsALiveLease(initial) && alwaysNoLeaseReachesPastAQuantum(initial)
   ensures alwaysLeasesEndWithinAQuantumOfAStop(initial) && alwaysNothingAwakeAQuantumAfterAStop(initial)
@@ -185,35 +231,37 @@ lemma InitialLeasesHold()
 }
 
 lemma InitialReadingsHold()
-  ensures alwaysEachReadingCountedOnce(initial) && alwaysAReadingCoversAtMostHalfAQuantum(initial)
+  ensures alwaysEachReadingCountedOnce(initial) && alwaysAReadingReportsSomeWork(initial)
+  ensures alwaysAnAskCoversTheWorkBeforeIt(initial)
 {
   ReadingsHoldAtRest(initial);
 }
 
 lemma ReadingsHoldAtRest(s: System)
-  requires s.box0 == noBox && s.box1 == noBox && s.taken0 == 0 && s.taken1 == 0
+  requires s.box0 == noBox && s.box1 == noBox && s.taken0 == 0 && s.taken1 == 0 && s.net == []
   requires s.charged == 0 && s.absorbed == 0 && s.metered == 0
-  ensures alwaysEachReadingCountedOnce(s) && alwaysAReadingCoversAtMostHalfAQuantum(s)
+  ensures alwaysEachReadingCountedOnce(s) && alwaysAReadingReportsSomeWork(s)
+  ensures alwaysAnAskCoversTheWorkBeforeIt(s)
 {
   assert !reporting(s, 0) && !reporting(s, 1);
 }
 
 lemma InitialStopHolds()
   ensures alwaysStoppedExactlyWhenItMayNotWork(initial)
-  ensures alwaysAStopCostsAtMostTwoQuantaABox(initial) && alwaysAbsorbedWithinTwoQuantaABox(initial)
+  ensures alwaysABoxOwesAtMostAQuantum(initial) && alwaysAbsorbedWithinAQuantumPerStop(initial)
 {
   assert initial.wallet == billing_initial;
   StopHoldsAtRest(initial);
 }
 
 lemma StopHoldsAtRest(s: System)
-  requires s.wallet.buildsPaused && s.now == 0 && s.stoppedSince == 0 && s.absorbedThisStop == 0
+  requires s.wallet.buildsPaused && s.now == 0 && s.stoppedSince == 0 && s.net == []
   requires s.box0 == noBox && s.box1 == noBox && s.taken0 == 0 && s.taken1 == 0
   ensures alwaysStoppedExactlyWhenItMayNotWork(s)
-  ensures alwaysAStopCostsAtMostTwoQuantaABox(s) && alwaysAbsorbedWithinTwoQuantaABox(s)
+  ensures alwaysABoxOwesAtMostAQuantum(s) && alwaysAbsorbedWithinAQuantumPerStop(s)
 {
   assert !mayWork(s.wallet, s.org);
   assert !reporting(s, 0) && !reporting(s, 1);
-  assert stillOwed(s, 0) == minute * quantum;
-  assert stillOwed(s, 1) == minute * quantum;
+  assert owed(s, 0, s.box0.until) == 0;
+  assert owed(s, 1, s.box1.until) == 0;
 }
