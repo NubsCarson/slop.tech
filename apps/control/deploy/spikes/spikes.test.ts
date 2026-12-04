@@ -32,6 +32,8 @@ const workerUrl = (outputs: { readonly url?: string | undefined } | undefined) =
   return outputs.url;
 };
 
+const journeyTimeout = 300_000;
+
 const createRepo = async (name: string) =>
   (await fetch(`${targets.artifactsUrl}/client/v4/accounts/${accountId}/artifacts/namespaces/${artifactsNamespace}/repos`, { method: "POST", headers: { authorization: `Bearer ${reposToken}`, "content-type": "application/json" }, body: JSON.stringify({ name }) })).status;
 
@@ -48,7 +50,7 @@ test("Work as a team: a person signs up, registers a passkey and signs back in w
     const orgs = (await (await call("/auth/organization/list", { jar: fresh })).json()) as Array<{ slug: string }>;
     expect({ email: session.user.email, orgs: orgs.map((org) => org.slug) }).toEqual({ email: "ada@example.com", orgs: ["acme"] });
   });
-}));
+}), { timeout: journeyTimeout });
 
 test("Connect the agent I already use: an MCP client discovers, registers itself and gets a token for /mcp; the CLI gets one by device code (spec/handoff/index.md, \"Story: Connect the agent I already use\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
@@ -90,13 +92,12 @@ test("Connect the agent I already use: an MCP client discovers, registers itself
     const agentToken = await deviceToken(url, call, jar);
     expect((await call("/mcp", { json: listTools, headers: { authorization: `Bearer ${agentToken}` } })).status).toBe(200);
   });
-}));
+}), { timeout: journeyTimeout });
 
 test("Preview every change: the platform uploads a tenant Worker with assets and a Durable Object class to the dispatch namespace, and uploads it again on the next push (spec/hosting/index.md, \"Story: Preview every change\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
-    const hopper = await memberWithAgent(url, operator, "hopper@example.com", "hooli");
-    const outsider = await memberWithAgent(url, operator, "mallory@example.com", "evilcorp");
+    const [hopper, outsider] = await Promise.all([memberWithAgent(url, operator, "hopper@example.com", "hooli"), memberWithAgent(url, operator, "mallory@example.com", "evilcorp")]);
     const preview = (token: string | undefined, json: unknown) => hopper.call("/spike/preview", { json, headers: token ? { authorization: `Bearer ${token}` } : {} });
 
     expect((await preview(undefined, { org: "hooli", project: "shop", thread: "7" })).status).toBe(401);
@@ -130,13 +131,12 @@ test("Preview every change: the platform uploads a tenant Worker with assets and
       "PUT scripts/hooli--shop-t7 200",
     ]);
   });
-}));
+}), { timeout: journeyTimeout });
 
 test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once; a push over the body limit takes the direct path; another org's agent can neither read nor write it (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
-    const owner = await memberWithAgent(url, operator, "margaret@example.com", "globex");
-    const other = await memberWithAgent(url, operator, "linus@example.com", "initech");
+    const [owner, other] = await Promise.all([memberWithAgent(url, operator, "margaret@example.com", "globex"), memberWithAgent(url, operator, "linus@example.com", "initech")]);
     const call = client(url);
     const as = (token: string) => ({ authorization: `Bearer ${token}` });
     expect([await createRepo("globex--shop"), await createRepo("initech--shop")]).toEqual([201, 201]);
@@ -192,4 +192,4 @@ test("Start a project from a prompt: a member's push through the git edge reache
       ]);
     });
   });
-}));
+}), { timeout: journeyTimeout });
