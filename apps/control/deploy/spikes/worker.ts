@@ -7,7 +7,7 @@ import { systemClock, twinClock } from "../../src/clock.vibe";
 import { may, seated, type Permission, type Role } from "../../gen/identity.ts";
 import { confirmPushed, gitRouteOf, isPush, proxyGit, RepoMissing, repoToken, type Pushed, type RepoHost, type RepoRef } from "./git.ts";
 import { previewScriptOf, uploadPreview } from "./preview.ts";
-import { deferred, RestDeferred, type PermitWindow } from "./rest.ts";
+import { deferred, RestDeferred, type Allowance, type Deferral, type Permit, type PermitWindow } from "./rest.ts";
 import { tenant } from "./tenant.ts";
 import type { SpikeEnv } from "./stack.ts";
 
@@ -26,26 +26,49 @@ export class PushLedger extends DurableObject {
   }
 }
 
-const permitsTable = "CREATE TABLE IF NOT EXISTS permits (window_ms INTEGER, start INTEGER, used INTEGER, PRIMARY KEY (window_ms, start))";
+export type PermitAsk = { readonly allowance: Allowance; readonly key: string; readonly windows: ReadonlyArray<PermitWindow> };
+
+const permitTables = [
+  "CREATE TABLE IF NOT EXISTS permit_counts (key TEXT, window_ms INTEGER, start INTEGER, used INTEGER, PRIMARY KEY (key, window_ms, start))",
+  "CREATE TABLE IF NOT EXISTS permit_holds (key TEXT PRIMARY KEY, until INTEGER)",
+];
 
 export class CloudflarePermits extends DurableObject {
-  take(windows: ReadonlyArray<PermitWindow>) {
+  private opened(now: number) {
     const sql = this.ctx.storage.sql;
-    sql.exec(permitsTable);
-    const now = Date.now();
-    const current = windows.map(({ limit, windowMs }) => ({ limit, windowMs, start: now - (now % windowMs) }));
-    const usedIn = ({ windowMs, start }: (typeof current)[number]) => sql.exec<{ used: number }>("SELECT used FROM permits WHERE window_ms = ? AND start = ?", windowMs, start).toArray()[0]?.used ?? 0;
-    const full = current.filter((window) => usedIn(window) >= window.limit);
-    if (full.length > 0) return { until: Math.max(...full.map(({ start, windowMs }) => start + windowMs)) };
-    for (const { windowMs, start } of current) {
-      sql.exec("DELETE FROM permits WHERE window_ms = ? AND start < ?", windowMs, start);
-      sql.exec("INSERT INTO permits (window_ms, start, used) VALUES (?, ?, 1) ON CONFLICT (window_ms, start) DO UPDATE SET used = used + 1", windowMs, start);
+    for (const statement of permitTables) sql.exec(statement);
+    sql.exec("DELETE FROM permit_counts WHERE start + window_ms <= ?", now);
+    sql.exec("DELETE FROM permit_holds WHERE until <= ?", now);
+    return sql;
+  }
+
+  take(now: number, asks: ReadonlyArray<PermitAsk>): { readonly deferral: Deferral | undefined } {
+    const sql = this.opened(now);
+    const counted = asks.flatMap(({ allowance, key, windows }) => windows.map(({ limit, windowMs }) => ({ allowance, key, limit, windowMs, start: now - (now % windowMs) })));
+    const usedIn = ({ key, windowMs, start }: (typeof counted)[number]) => sql.exec<{ used: number }>("SELECT used FROM permit_counts WHERE key = ? AND window_ms = ? AND start = ?", key, windowMs, start).toArray()[0]?.used ?? 0;
+    const blocked = [
+      ...asks.flatMap(({ allowance, key }) => sql.exec<{ until: number }>("SELECT until FROM permit_holds WHERE key = ?", key).toArray().map(({ until }) => ({ allowance, until }))),
+      ...counted.filter((window) => usedIn(window) >= window.limit).map(({ allowance, start, windowMs }) => ({ allowance, until: start + windowMs })),
+    ];
+    const [first] = blocked;
+    if (first !== undefined) {
+      const until = Math.max(...blocked.map((block) => block.until));
+      return { deferral: { allowance: first.allowance, until, waitMs: until - now } };
     }
-    return { until: undefined };
+    for (const { key, windowMs, start } of counted) sql.exec("INSERT INTO permit_counts (key, window_ms, start, used) VALUES (?, ?, ?, 1) ON CONFLICT (key, window_ms, start) DO UPDATE SET used = used + 1", key, windowMs, start);
+    return { deferral: undefined };
+  }
+
+  hold(now: number, ask: Omit<PermitAsk, "windows">, waitMs: number): Deferral {
+    const sql = this.opened(now);
+    const until = sql.exec<{ until: number }>("INSERT INTO permit_holds (key, until) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET until = max(until, excluded.until) RETURNING until", ask.key, now + waitMs).one().until;
+    return { allowance: ask.allowance, until, waitMs: until - now };
   }
 }
 
 let ready: Promise<Auth> | undefined;
+
+const clockOf = (env: SpikeEnv) => (env.CLOCK_URL === "" ? systemClock : twinClock(env.CLOCK_URL));
 
 const mailKey = async (env: SpikeEnv) =>
   crypto.subtle.importKey("raw", await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`spike mail ${env.SPIKE_OPERATOR_TOKEN}`)), "AES-GCM", false, ["encrypt", "decrypt"]);
@@ -67,7 +90,7 @@ const authFor = (env: SpikeEnv, origin: string) =>
       database: env.DB,
       origin,
       secret: env.AUTH_SECRET,
-      clock: env.CLOCK_URL === "" ? systemClock : twinClock(env.CLOCK_URL),
+      clock: clockOf(env),
       sendMagicLink: async ({ email, url }) => {
         await env.DB.batch([env.DB.prepare("DELETE FROM spike_letters WHERE email = ?").bind(email), env.DB.prepare("INSERT INTO spike_letters (email, sealed) VALUES (?, ?)").bind(email, await seal(env, url))]);
       },
@@ -81,12 +104,26 @@ const authFor = (env: SpikeEnv, origin: string) =>
     throw error;
   }));
 
-const cloudflarePermit = (env: SpikeEnv) => async () => {
-  const { until } = await env.PERMITS.get(env.PERMITS.idFromName("cloudflare")).take(JSON.parse(env.CF_REST_WINDOWS) as ReadonlyArray<PermitWindow>);
-  if (until !== undefined) throw new RestDeferred(until);
+type Spender = { readonly org: string; readonly subject: string };
+
+const windowsOf = (json: string) => JSON.parse(json) as ReadonlyArray<PermitWindow>;
+
+const cloudflarePermit = (env: SpikeEnv, { org, subject }: Spender): Permit => {
+  const permits = env.PERMITS.get(env.PERMITS.idFromName("cloudflare"));
+  const account = { allowance: "account", key: "account", windows: windowsOf(env.CF_REST_WINDOWS) } as const;
+  const share = windowsOf(env.CF_REST_SHARE);
+  const asks: ReadonlyArray<PermitAsk> = [account, { allowance: "org", key: `org:${org}`, windows: share }, { allowance: "person", key: `person:${subject}`, windows: share }];
+  const now = () => runPromise(clockOf(env).now);
+  return {
+    take: async () => {
+      const { deferral } = await permits.take(await now(), asks);
+      if (deferral !== undefined) throw new RestDeferred(deferral);
+    },
+    refused: async (waitMs) => new RestDeferred(await permits.hold(await now(), account, waitMs)),
+  };
 };
 
-const repoHost = (env: SpikeEnv): RepoHost => ({ apiUrl: env.ARTIFACTS_URL, accountId: env.CF_ACCOUNT_ID, namespace: env.ARTIFACTS_NAMESPACE, token: env.ARTIFACTS_TOKEN, permit: cloudflarePermit(env) });
+const repoHost = (env: SpikeEnv, spender: Spender): RepoHost => ({ apiUrl: env.ARTIFACTS_URL, accountId: env.CF_ACCOUNT_ID, namespace: env.ARTIFACTS_NAMESPACE, token: env.ARTIFACTS_TOKEN, permit: cloudflarePermit(env, spender) });
 const ledger = (env: SpikeEnv) => env.PUSHES.get(env.PUSHES.idFromName("project"));
 
 const digest = async (text: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))].join(",");
@@ -190,12 +227,12 @@ export default {
     const route = git ? gitRouteOf(request, git[3]!) : undefined;
     if (git && route && isSlug(git[1]!) && isSlug(git[2]!)) {
       const repo: RepoRef = { org: git[1]!, project: git[2]! };
-      return asAgent(auth, url.origin, request, (subject) => forMember(env, subject, repo, isPush(route) ? "Build" : "Clone", () => proxyGit({ request, host: repoHost(env), repo, route, limit: Number(env.PUSH_BODY_LIMIT), deliver: (pushed) => ledger(env).record(pushed), waitUntil: (work) => ctx.waitUntil(work) })));
+      return asAgent(auth, url.origin, request, (subject) => forMember(env, subject, repo, isPush(route) ? "Build" : "Clone", () => proxyGit({ request, host: repoHost(env, { org: repo.org, subject }), repo, route, limit: Number(env.PUSH_BODY_LIMIT), deliver: (pushed) => ledger(env).record(pushed), waitUntil: (work) => ctx.waitUntil(work) })));
     }
     if (url.pathname === "/spike/repo-token" && request.method === "POST") {
       return asAgent(auth, url.origin, request, async (subject) => {
         const repo = await repoRequestOf(request);
-        return repo ? forMember(env, subject, repo, "Build", async () => Response.json(await repoToken(repoHost(env), repo))) : badRequest();
+        return repo ? forMember(env, subject, repo, "Build", async () => Response.json(await repoToken(repoHost(env, { org: repo.org, subject }), repo, subject))) : badRequest();
       });
     }
     if (url.pathname === "/spike/pushed" && request.method === "POST") {
@@ -203,7 +240,7 @@ export default {
         const body = await repoRequestOf(request);
         if (!body) return badRequest();
         return forMember(env, subject, body, "Build", async () => {
-          const pushed = await confirmPushed(repoHost(env), body, body.ref, body.sha);
+          const pushed = await confirmPushed(repoHost(env, { org: body.org, subject }), body, body.ref, body.sha);
           return pushed ? Response.json(await ledger(env).record(pushed)) : Response.json({ error: "that ref does not point at that commit" }, { status: 409 });
         });
       });
@@ -216,7 +253,7 @@ export default {
         const script = previewScriptOf(org, project, thread);
         if (!script) return Response.json({ error: "the org, project and thread names together are too long for a preview" }, { status: 400 });
         return forMember(env, subject, body, "Preview", async () => {
-          const target = { apiUrl: env.CF_API_URL, accountId: env.CF_ACCOUNT_ID, token: env.CF_DEPLOYER_TOKEN, namespace: env.PREVIEWS_NAMESPACE, permit: cloudflarePermit(env) };
+          const target = { apiUrl: env.CF_API_URL, accountId: env.CF_ACCOUNT_ID, token: env.CF_DEPLOYER_TOKEN, namespace: env.PREVIEWS_NAMESPACE, permit: cloudflarePermit(env, { org, subject }) };
           const uploaded = await uploadPreview(target, script, tenant, [`org:${org}`, `project:${project}`, `thread:${thread}`]).then(
             (result) => ({ ok: true, result }),
             (error: unknown) => {

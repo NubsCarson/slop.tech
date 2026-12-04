@@ -22,9 +22,11 @@ export type SpikeTargets = {
   readonly pushBodyLimit: number;
   readonly clockUrl: string;
   readonly cloudflareWindows: readonly [PermitWindow, ...ReadonlyArray<PermitWindow>];
+  readonly cloudflareShare: readonly [PermitWindow, ...ReadonlyArray<PermitWindow>];
 };
 
 export const cloudflareWindows: SpikeTargets["cloudflareWindows"] = [{ limit: 1_200, windowMs: 5 * 60_000 }];
+export const cloudflareShare: SpikeTargets["cloudflareShare"] = [{ limit: 120, windowMs: 5 * 60_000 }];
 
 export type SpikeSecrets = { readonly authSecret: Redacted.Redacted<string>; readonly operatorToken: Redacted.Redacted<string> };
 
@@ -47,6 +49,7 @@ export const liveTargets = (env: Readonly<Record<string, string | undefined>>, s
     pushBodyLimit: 1024 * 1024,
     clockUrl: "",
     cloudflareWindows,
+    cloudflareShare,
   };
 };
 
@@ -88,6 +91,7 @@ const spikeWorker = (db: D1.Database, targets: SpikeTargets, secrets: SpikeSecre
       PUSH_BODY_LIMIT: String(targets.pushBodyLimit),
       CLOCK_URL: targets.clockUrl,
       CF_REST_WINDOWS: JSON.stringify(targets.cloudflareWindows),
+      CF_REST_SHARE: JSON.stringify(targets.cloudflareShare),
     },
   });
 

@@ -52,6 +52,7 @@ export function artifactsTwin() {
   const restCalls: Array<{ readonly method: string; readonly path: string }> = [];
   let held: PromiseWithResolvers<void> | undefined;
   let answering: PromiseWithResolvers<void> | undefined;
+  let throttledFor: number | undefined;
   let baseUrl = "";
 
   const remoteOf = (name: string) => `${baseUrl}/git/${artifactsNamespace}/${name}.git`;
@@ -167,6 +168,11 @@ export function artifactsTwin() {
     if (url.pathname.startsWith("/git/")) return git(request, response, url);
     if (url.pathname === "/__twin/calls") return send(response, { status: 200, body: calls });
     restCalls.push({ method: request.method ?? "GET", path: url.pathname });
+    if (throttledFor !== undefined) {
+      response.writeHead(429, { "content-type": "application/json", "retry-after": String(throttledFor) });
+      response.end(JSON.stringify(refused(429, 971, "Please wait and consider throttling your request speed").body));
+      return;
+    }
     rest(request, url).then((envelope) => send(response, envelope), (error: unknown) => send(response, refused(500, 1011, String(error))));
   });
 
@@ -180,6 +186,9 @@ export function artifactsTwin() {
     answeredNextReceivePack: () => {
       answering = Promise.withResolvers<void>();
       return answering.promise;
+    },
+    throttle: (retryAfterSeconds: number | undefined) => {
+      throttledFor = retryAfterSeconds;
     },
     holdNextReceivePack: () => {
       held = Promise.withResolvers<void>();

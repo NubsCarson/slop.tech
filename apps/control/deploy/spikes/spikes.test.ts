@@ -23,11 +23,13 @@ const stage = resolveStage({ mode: "test", cwd: path.resolve(import.meta.dirname
 const artifacts = artifactsTwin();
 const cloudflare = cloudflareTwin();
 const pushBodyLimit = 1024 * 1024;
+const cloudflareWindow = 5 * 60_000;
 const cloudflareCalls = 150;
+const cloudflareShare = 60;
 const twinScope = Effect.runSync(Scope.make());
 const { clock: clockUrl } = await Effect.runPromise(clockTwin(twinScope));
 const advanceClock = async (ms: number) => (await fetch(clockUrl.replace(/\/clock$/, "/__twin/clock"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ advance: ms }) })).json();
-const targets: SpikeTargets = { artifactsUrl: await artifacts.start(), artifactsNamespace, reposToken: Redacted.make(reposToken), cloudflareUrl: await cloudflare.start(), accountId, deployerToken: Redacted.make(deployerToken), previewsNamespace: "previews-test", pushBodyLimit, clockUrl, cloudflareWindows: [{ limit: cloudflareCalls, windowMs: 5 * 60_000 }] };
+const targets: SpikeTargets = { artifactsUrl: await artifacts.start(), artifactsNamespace, reposToken: Redacted.make(reposToken), cloudflareUrl: await cloudflare.start(), accountId, deployerToken: Redacted.make(deployerToken), previewsNamespace: "previews-test", pushBodyLimit, clockUrl, cloudflareWindows: [{ limit: cloudflareCalls, windowMs: cloudflareWindow }], cloudflareShare: [{ limit: cloudflareShare, windowMs: cloudflareWindow }] };
 const secrets = freshSecrets();
 const operator = Redacted.value(secrets.operatorToken);
 const asOperator = { authorization: `Bearer ${operator}` };
@@ -236,7 +238,7 @@ test("Preview every change: the platform uploads a tenant Worker with assets of 
   });
 }), { timeout: journeyTimeout });
 
-test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once, even when the pusher hangs up before the report, or before Artifacts answers as far as local workerd can tell; a new thread branch at a commit already pushed is a push of its own; a push records only the commands its report answers ok, and one naming a ref twice, or carrying any line but a shallow or a plain ref update before its pack, such as a push certificate, or that does not ask for report-status, gets 400 before Artifacts sees it; a request to any path but info/refs and the two git services, such as git-receive-pack with a trailing or doubled slash or an encoded dash, gets 404 before Artifacts sees it; a push over the body limit gets 413 even when Artifacts answers before reading it, and takes the direct path; a Billing member's agent can clone it but not push, take a repository token or report a push; a token granted without the agent scope can neither push nor take a repository token; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed; members' clones reuse the edge's Artifacts token instead of calling Cloudflare each time, and once the account's Cloudflare calls for the window are spent, whatever needs one more gets 503 with Retry-After and Cloudflare sees none (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
+test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once, even when the pusher hangs up before the report, or before Artifacts answers as far as local workerd can tell; a new thread branch at a commit already pushed is a push of its own; a push records only the commands its report answers ok, and one naming a ref twice, or carrying any line but a shallow or a plain ref update before its pack, such as a push certificate, or that does not ask for report-status, gets 400 before Artifacts sees it; a request to any path but info/refs and the two git services, such as git-receive-pack with a trailing or doubled slash or an encoded dash, gets 404 before Artifacts sees it; a push over the body limit gets 413 even when Artifacts answers before reading it, and takes the direct path; a Billing member's agent can clone it but not push, take a repository token or report a push; a token granted without the agent scope can neither push nor take a repository token; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed; members' clones reuse the edge's Artifacts token and a member's repository token is reused while it has 5 minutes left, instead of calling Cloudflare each time; once Cloudflare answers 429, every call waits out its Retry-After with 503 and Cloudflare sees none until then; one org, or one person across their orgs, may spend only its share of the account's Cloudflare calls in a window, so another org's calls still go through, and once the account's calls for the window are spent, whatever needs one more gets 503 with Retry-After and Cloudflare sees none (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const [owner, other] = await Promise.all([memberWithAgent(url, operator, "margaret@example.com", "globex"), memberWithAgent(url, operator, "linus@example.com", "initech")]);
@@ -430,23 +432,58 @@ test("Start a project from a prompt: a member's push through the git edge reache
         { id: `repo:globex/shop:refs/heads/t2:${big}`, org: "globex", project: "shop", thread: "t2", sha: big, via: "direct" },
       ]);
 
-      const spend = async (left: number): Promise<Response> => {
-        const answered = await repoToken(owner.token, { org: "globex", project: "shop" });
-        if (answered.status !== 200 || left === 0) return answered;
-        await answered.arrayBuffer();
-        return spend(left - 1);
-      };
+      const restSoFar = () => artifacts.restCalls().length + cloudflare.calls().length;
       const confirmFirst = () => call("/spike/pushed", { json: { org: "globex", project: "shop", ref: "refs/heads/t1", sha: first }, headers: as(owner.token) });
+      const developerToken = () => repoToken(developer.token, { org: "globex", project: "shop" });
+      const preview = (token: string, org: string) => call("/spike/preview", { json: { org, project: "shop", thread: "t1" }, headers: as(token) });
+      let ghosts = 0;
+      const cloneMissing = (token: string, org: string) => call(`/git/${org}/ghost-${ghosts++}.git/info/refs?service=git-upload-pack`, { headers: { authorization: `Basic ${btoa(`x:${token}`)}` } });
+      const allowanceOf = async (response: Response) => ((await response.json()) as { readonly allowance?: string }).allowance;
+      const spendAs = async (token: string, org: string, before = restSoFar(), left = cloudflareCalls): Promise<{ readonly status: number; readonly allowance: string | undefined; readonly spent: number }> => {
+        const answered = await cloneMissing(token, org);
+        if (answered.status !== 404 || left === 0) return { status: answered.status, allowance: await allowanceOf(answered), spent: restSoFar() - before };
+        await answered.arrayBuffer();
+        return spendAs(token, org, before, left - 1);
+      };
+
+      const thirdOwner = await memberWithAgent(url, operator, "ken@example.com", "umbrella");
+      expect((await owner.call("/auth/organization/create", { jar: owner.jar, json: { name: "globex-labs", slug: "globex-labs" } })).status).toBe(200);
       expect((await confirmFirst()).status).toBe(200);
-      const spent = await spend(2 * cloudflareCalls);
-      const restAfterSpent = artifacts.restCalls().length + cloudflare.calls().length;
-      const afterSpent = await Promise.all([
-        repoToken(owner.token, { org: "globex", project: "shop" }),
-        call("/spike/preview", { json: { org: "globex", project: "shop", thread: "t1" }, headers: as(owner.token) }),
-        confirmFirst(),
-      ]);
-      const retryAfter = Number(spent.headers.get("retry-after"));
-      expect({ status: spent.status, waits: retryAfter >= 1 && retryAfter <= 300, then: afterSpent.map((response) => response.status), rest: artifacts.restCalls().length + cloudflare.calls().length - restAfterSpent }).toEqual({ status: 503, waits: true, then: [503, 503, 200], rest: 0 });
+      artifacts.throttle(30);
+      const restBeforeThrottle = restSoFar();
+      const throttled = await cloneMissing(owner.token, "globex");
+      const heldBack = await Promise.all([developerToken(), preview(owner.token, "globex"), confirmFirst()]);
+      artifacts.throttle(undefined);
+      expect({ status: throttled.status, retryAfter: throttled.headers.get("retry-after"), then: heldBack.map((response) => response.status), rest: restSoFar() - restBeforeThrottle }).toEqual({ status: 503, retryAfter: "30", then: [503, 503, 200], rest: 1 });
+      await advanceClock(30_000);
+      const restBeforeTokens = restSoFar();
+      const tokens = [await developerToken(), await developerToken(), await developerToken()];
+      const held = await Promise.all(tokens.map(async (response) => ((await response.json()) as { readonly token: string }).token));
+      expect({ tokens: new Set(held).size, rest: restSoFar() - restBeforeTokens }).toEqual({ tokens: 1, rest: 1 });
+
+      const { now } = (await (await fetch(`${clockUrl}/now`)).json()) as { readonly now: number };
+      await advanceClock(cloudflareWindow - (now % cloudflareWindow));
+      const restAtWindow = restSoFar();
+      const ownerInGlobex = await spendAs(owner.token, "globex");
+      const developerInGlobex = await spendAs(developer.token, "globex");
+      const ownerInAnotherOrg = await spendAs(owner.token, "globex-labs");
+      const otherOrgToken = (await repoToken(other.token, { org: "initech", project: "shop" })).status;
+      const otherOrg = await spendAs(other.token, "initech");
+      const thirdOrg = await spendAs(thirdOwner.token, "umbrella");
+      expect({ ownerInGlobex, developerInGlobex, ownerInAnotherOrg, otherOrgToken, otherOrg, thirdOrg, rest: restSoFar() - restAtWindow }).toEqual({
+        ownerInGlobex: { status: 503, allowance: "org", spent: cloudflareShare },
+        developerInGlobex: { status: 503, allowance: "org", spent: 0 },
+        ownerInAnotherOrg: { status: 503, allowance: "person", spent: 0 },
+        otherOrgToken: 200,
+        otherOrg: { status: 503, allowance: "org", spent: cloudflareShare - 1 },
+        thirdOrg: { status: 503, allowance: "account", spent: cloudflareCalls - 2 * cloudflareShare },
+        rest: cloudflareCalls,
+      });
+
+      const restAfterSpent = restSoFar();
+      const afterSpent = await Promise.all([repoToken(thirdOwner.token, { org: "umbrella", project: "shop" }), preview(thirdOwner.token, "umbrella"), confirmFirst(), developerToken()]);
+      const retryAfter = Number(afterSpent[0]!.headers.get("retry-after"));
+      expect({ then: afterSpent.map((response) => response.status), allowances: await Promise.all(afterSpent.slice(0, 2).map(allowanceOf)), waits: retryAfter >= 1 && retryAfter <= 300, rest: restSoFar() - restAfterSpent }).toEqual({ then: [503, 503, 200, 200], allowances: ["account", "account"], waits: true, rest: 0 });
     });
   });
 }), { timeout: journeyTimeout });

@@ -211,18 +211,44 @@ link that signs anyone in.
   (read the repository, mint a token) and left a token behind, so 600 clones
   by any seated member spent the account's whole Cloudflare allowance. The
   journey has three members clone in a row with no REST call. The direct
-  path's token, which the pusher holds, is minted fresh each time.
+  path's token, which the pusher holds, is minted for 10 minutes per member
+  and repository and handed back to that member again while it has 5
+  minutes left, so asking for it again costs no REST call; the journey asks
+  three times and Artifacts sees one mint.
 - **Cloudflare calls.** Cloudflare allows an account 1,200 REST calls per 5
   minutes and blocks every call for 5 minutes past that, so every call the
   spike makes (Artifacts repositories and tokens, the WfP upload) first takes
   a permit from a SQLite DO that counts them in fixed windows aligned to the
-  clock, as the PlatformCell's `cloudflare` bucket does. While the window is
-  full, or Cloudflare answers 429, the request gets 503 with `Retry-After`
-  and nothing reaches Cloudflare. The journey runs with 150 calls per window,
-  spends them on repository tokens, and checks that a token, a preview and a
-  pushed report that needs a fresh token all get 503 with no call upstream,
-  while a pushed report the edge's held token covers still answers.
-  W2-PROJECTS takes these permits from the PlatformCell itself.
+  platform clock, as the PlatformCell's `cloudflare` bucket does. Each call
+  counts three times: against the account, against the org it is for, and
+  against the person who asked. An org, and a person across all their orgs,
+  may spend 120 calls per window (a tenth of the account's), so a member
+  who clones repositories that do not exist, under name after name, spends
+  their own share and not every org's. When any of the three is spent the
+  request gets 503 with `Retry-After` until that window ends, and a body
+  naming which allowance (`account`, `org` or `person`) ran out. When
+  Cloudflare answers 429, the DO holds every later call for the account
+  until the `Retry-After` Cloudflare sent (5 minutes when it sends none),
+  so nothing else reaches Cloudflare in that time either: another caller
+  on the account (an Alchemy deploy, a meter query) can spend the allowance
+  without the DO's count. The journey runs with 150 calls per window and a
+  share of 60, on the clock twin. The Artifacts twin answers 429 with
+  `Retry-After: 30`; the clone that met it, a member's repository token and
+  a preview then get 503 with `Retry-After: 30` and Artifacts sees only the
+  first call, while a pushed report the edge's held token covers still
+  answers, and once the clock moves 30 seconds the token is minted. In a
+  fresh window an Owner spends globex's 60 on clones of missing
+  repositories; globex's Developer then gets 503 for `org` and the Owner,
+  in a second org, for `person`, both with no call upstream; initech's
+  member still takes a repository token, then spends initech's share, and a
+  third org spends the last 30. Cloudflare sees exactly 150 calls in that
+  window. After that a repository token and a preview that need a call get
+  503 for `account` with no call upstream, while a pushed report and a
+  repository token the edge already holds still answer. Someone who signs
+  up under ten email addresses still gets ten shares, the whole allowance:
+  the sign-in limit (5 links per network address per 10 minutes) slows
+  that, and nothing in the spike stops it. W2-PROJECTS takes these permits
+  from the PlatformCell itself.
 - **Push detection.**
   - The edge reads the receive-pack commands from the first pkt-lines of the
     request before anything goes upstream. A push whose commands name the

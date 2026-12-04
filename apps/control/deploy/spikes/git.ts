@@ -103,9 +103,13 @@ const edgeTokenTtl = 300;
 const edgeTokenMargin = 60_000;
 const remotes = new Map<string, string>();
 const edgeTokens = new Map<string, RepoToken>();
+const directTokenTtl = 600;
+const directTokenLeft = 300_000;
+const directTokens = new Map<string, Map<string, RepoToken>>();
 
 const forget = (host: RepoHost, repo: RepoRef) => {
   remotes.delete(reposUrl(host, repo));
+  directTokens.delete(reposUrl(host, repo));
   for (const scope of ["read", "write"] as const) edgeTokens.delete(`${reposUrl(host, repo)} ${scope}`);
 };
 
@@ -287,9 +291,12 @@ async function deliverReported(report: ReadableStream<Uint8Array>, commands: Rea
   for (const command of commands.filter((command, at) => command.sha !== zero && statuses[at] === `ok ${command.ref}`)) await deliver(command);
 }
 
-export async function repoToken(host: RepoHost, repo: RepoRef) {
+export async function repoToken(host: RepoHost, repo: RepoRef, holder: string) {
   const remote = await remoteOf(host, repo);
-  const token = await minted(host, repo, "write", 600);
+  const holders = directTokens.get(reposUrl(host, repo)) ?? new Map<string, RepoToken>();
+  const held = holders.get(holder);
+  const token = held !== undefined && Date.parse(held.expiresAt) - Date.now() > directTokenLeft ? held : await minted(host, repo, "write", directTokenTtl);
+  directTokens.set(reposUrl(host, repo), holders.set(holder, token));
   return { remote, token: token.plaintext, expiresAt: token.expiresAt };
 }
 
