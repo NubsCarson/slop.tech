@@ -30,7 +30,12 @@ const call = async <T>(step: string, response: Response): Promise<T> => {
 };
 
 const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-const base64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+const base64 = (text: string) => {
+  const bytes = new TextEncoder().encode(text);
+  const binary: string[] = [];
+  for (let at = 0; at < bytes.byteLength; at += 32_768) binary.push(String.fromCharCode(...bytes.subarray(at, at + 32_768)));
+  return btoa(binary.join(""));
+};
 const hashOf = async (file: string, body: string) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${base64(body)}${file.slice(file.lastIndexOf("."))}`))).slice(0, 32);
 const typeOf = (file: string) => (file.endsWith(".html") ? "text/html" : file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "application/octet-stream");
 

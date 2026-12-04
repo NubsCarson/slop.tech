@@ -31,7 +31,7 @@ const tenant: TenantBundle = {
   ].join("\n"),
   durableObjects: [{ binding: "STATE", className: "TenantState" }],
   migrations: [{ tag: "v1", new_sqlite_classes: ["TenantState"] }],
-  assets: { "/index.html": "<!doctype html><title>preview</title><script src=\"/app.js\"></script>", "/app.js": "fetch('/api/hits')" },
+  assets: { "/index.html": "<!doctype html><title>preview</title><script src=\"/app.js\"></script>", "/app.js": "fetch('/api/hits')", "/vendor.js": `globalThis.vendor = "${"v".repeat(200_000)}";` },
 };
 
 let ready: Promise<Auth> | undefined;
@@ -110,18 +110,25 @@ const repoRequestOf = async (request: Request) => {
   return { org, project, ref: typeof ref === "string" ? ref : "", sha: typeof sha === "string" ? sha : "", thread: typeof thread === "string" && isSlug(thread) ? thread : undefined };
 };
 
+const rpcRefusal = (code: number, message: string) => Response.json({ jsonrpc: "2.0", id: null, error: { code, message } }, { status: 400 });
+
+const answerMcp = async (request: Request, subject: unknown, scope: unknown) => {
+  const call: unknown = await request.json().catch(() => undefined);
+  if (call === undefined) return rpcRefusal(-32700, "the body is not JSON");
+  const { id, method } = typeof call === "object" && call !== null ? (call as Record<string, unknown>) : {};
+  if ((typeof id !== "number" && typeof id !== "string") || typeof method !== "string") return rpcRefusal(-32600, "send a JSON-RPC request with an id and a method");
+  return Response.json({ jsonrpc: "2.0", id, result: method === "tools/list" ? { tools: [] } : { subject, scope } });
+};
+
 const badRequest = () => Response.json({ error: "name an org and a project" }, { status: 400 });
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const auth = await authFor(env, url.origin);
     if (url.pathname.startsWith("/auth/") || url.pathname.startsWith("/.well-known/")) return auth.handler(request);
     if (url.pathname === "/mcp") {
-      return requireMcpAuth(auth, async (_request, claims) => {
-        const call = (await request.json()) as { readonly id: number; readonly method: string };
-        return Response.json({ jsonrpc: "2.0", id: call.id, result: call.method === "tools/list" ? { tools: [] } : { subject: claims.sub, scope: claims.scope } });
-      }, { resource: mcpResource(url.origin) })(request);
+      return requireMcpAuth(auth, (_request, claims) => answerMcp(request, claims.sub, claims.scope), { resource: mcpResource(url.origin) })(request);
     }
     if (url.pathname === "/spike/mail" || url.pathname === "/spike/pushes") {
       if (!(await isOperator(env, request))) return Response.json({ error: "operator only" }, { status: 401 });
@@ -132,7 +139,7 @@ export default {
     const git = url.pathname.match(gitRoute);
     if (git && isSlug(git[1]!) && isSlug(git[2]!)) {
       const repo: RepoRef = { org: git[1]!, project: git[2]! };
-      return asAgent(auth, url.origin, request, (subject) => forMember(env, subject, repo, () => proxyGit(request, repoHost(env), repo, git[3]!, Number(env.PUSH_BODY_LIMIT), (pushed) => ledger(env).record(pushed))));
+      return asAgent(auth, url.origin, request, (subject) => forMember(env, subject, repo, () => proxyGit({ request, host: repoHost(env), repo, rest: git[3]!, limit: Number(env.PUSH_BODY_LIMIT), deliver: (pushed) => ledger(env).record(pushed), waitUntil: (work) => ctx.waitUntil(work) })));
     }
     if (url.pathname === "/spike/repo-token" && request.method === "POST") {
       return asAgent(auth, url.origin, request, async (subject) => {

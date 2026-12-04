@@ -1,8 +1,10 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import { expect } from "vitest";
 import { Authenticator } from "./webauthn.ts";
 
@@ -68,12 +70,11 @@ export const memberWithAgent = async (origin: string, operator: string, email: s
   return { call, jar, orgId: id, token: await deviceToken(origin, call, jar) };
 };
 
+const gitEnv = (home: string) => ({ PATH: process.env.PATH, HOME: home, GIT_CONFIG_GLOBAL: path.join(home, ".gitconfig"), GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "Ada", GIT_AUTHOR_EMAIL: "ada@example.com", GIT_COMMITTER_NAME: "Ada", GIT_COMMITTER_EMAIL: "ada@example.com" });
+
 const run = (command: string, args: ReadonlyArray<string>, cwd: string, home: string) =>
   new Promise<{ status: number; stdout: string; stderr: string }>((resolve) => {
-    const child = spawn(command, args, {
-      cwd,
-      env: { PATH: process.env.PATH, HOME: home, GIT_CONFIG_GLOBAL: path.join(home, ".gitconfig"), GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "Ada", GIT_AUTHOR_EMAIL: "ada@example.com", GIT_COMMITTER_NAME: "Ada", GIT_COMMITTER_EMAIL: "ada@example.com" },
-    });
+    const child = spawn(command, args, { cwd, env: gitEnv(home) });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk: Buffer) => { stdout += chunk; });
@@ -81,14 +82,21 @@ const run = (command: string, args: ReadonlyArray<string>, cwd: string, home: st
     child.on("close", (status) => resolve({ status: status ?? -1, stdout, stderr }));
   });
 
-export const workTree = async <A>(use: (tree: { readonly dir: string; readonly git: (...args: string[]) => ReturnType<typeof run> }) => Promise<A>) => {
+type WorkTree = {
+  readonly dir: string;
+  readonly git: (...args: string[]) => ReturnType<typeof run>;
+  readonly pack: (revs: ReadonlyArray<string>) => Buffer;
+};
+
+export const workTree = async <A>(use: (tree: WorkTree) => Promise<A>) => {
   const home = mkdtempSync(path.join(tmpdir(), "vc-push-home-"));
   const dir = mkdtempSync(path.join(tmpdir(), "vc-push-work-"));
   try {
     writeFileSync(path.join(home, ".gitconfig"), "[credential]\n\thelper =\n");
     const git = (...args: string[]) => run("git", args, dir, home);
     await git("init", "--quiet", "--initial-branch=main");
-    return await use({ dir, git });
+    const pack = (revs: ReadonlyArray<string>) => spawnSync("git", ["pack-objects", "--stdout", "--revs", "-q"], { cwd: dir, env: gitEnv(home), input: `${revs.join("\n")}\n` }).stdout;
+    return await use({ dir, git, pack });
   } finally {
     rmSync(home, { recursive: true, force: true });
     rmSync(dir, { recursive: true, force: true });
@@ -101,3 +109,7 @@ export const withPassword = (remote: string, token: string) => {
   url.password = token;
   return url.href;
 };
+
+export const pktLine = (text: string) => Buffer.from(`${(Buffer.byteLength(text) + 4).toString(16).padStart(4, "0")}${text}`);
+
+export const eventually = (check: () => Promise<void>) => Effect.runPromise(Effect.retry(Effect.tryPromise(check), { schedule: Schedule.spaced("100 millis"), times: 100 }));

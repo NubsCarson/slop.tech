@@ -8,7 +8,7 @@ import * as Redacted from "effect/Redacted";
 import { writeFileSync } from "node:fs";
 import { expect } from "vitest";
 import { resolveStage } from "vibestack/alchemy";
-import { client, deviceToken, type Jar, memberWithAgent, pkce, signUpWithPasskey, withPassword, workTree } from "./journey.ts";
+import { client, deviceToken, eventually, type Jar, memberWithAgent, pkce, pktLine, signUpWithPasskey, withPassword, workTree } from "./journey.ts";
 import { freshSecrets, spikeStack, type SpikeTargets } from "./stack.ts";
 import { accountId, artifactsNamespace, artifactsTwin, cloudflareTwin, deployerToken, reposToken } from "./twins.ts";
 
@@ -97,10 +97,15 @@ test("Connect the agent I already use: an MCP client discovers, registers itself
 
     const agentToken = await deviceToken(url, call, jar);
     expect((await call("/mcp", { json: listTools, headers: { authorization: `Bearer ${agentToken}` } })).status).toBe(200);
+    const malformed = await Promise.all(["{ not json", JSON.stringify({ jsonrpc: "2.0", method: "tools/list" })].map(async (body) => {
+      const answer = await call("/mcp", { method: "POST", body, headers: { authorization: `Bearer ${agentToken}`, "content-type": "application/json" } });
+      return { status: answer.status, body: await answer.json() };
+    }));
+    expect(malformed).toMatchObject([{ status: 400, body: { jsonrpc: "2.0", id: null, error: { code: -32700 } } }, { status: 400, body: { jsonrpc: "2.0", id: null, error: { code: -32600 } } }]);
   });
 }), { timeout: journeyTimeout });
 
-test("Preview every change: the platform uploads a tenant Worker with assets and a Durable Object class to the dispatch namespace, and uploads it again on the next push (spec/hosting/index.md, \"Story: Preview every change\")", Effect.gen(function* () {
+test("Preview every change: the platform uploads a tenant Worker with assets of any size and a Durable Object class to the dispatch namespace, and uploads it again on the next push (spec/hosting/index.md, \"Story: Preview every change\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const [hopper, outsider] = await Promise.all([memberWithAgent(url, operator, "hopper@example.com", "hooli"), memberWithAgent(url, operator, "mallory@example.com", "evilcorp")]);
@@ -117,7 +122,7 @@ test("Preview every change: the platform uploads a tenant Worker with assets and
       classes: ["TenantState"],
       migrationTag: "v1",
       bindings: [{ type: "durable_object_namespace", name: "STATE", class_name: "TenantState" }, { type: "assets", name: "ASSETS" }],
-      assets: ["/app.js", "/index.html"],
+      assets: ["/app.js", "/index.html", "/vendor.js"],
       tags: ["org:hooli", "project:shop", "thread:7"],
     });
     expect((await preview(hopper.token, { org: "hooli", project: "shop", thread: "8" })).status).toBe(200);
@@ -144,7 +149,7 @@ test("Preview every change: the platform uploads a tenant Worker with assets and
   });
 }), { timeout: journeyTimeout });
 
-test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once; a push over the body limit takes the direct path; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
+test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once, even when the pusher hangs up before the report; a push over the body limit takes the direct path; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const [owner, other] = await Promise.all([memberWithAgent(url, operator, "margaret@example.com", "globex"), memberWithAgent(url, operator, "linus@example.com", "initech")]);
@@ -152,7 +157,7 @@ test("Start a project from a prompt: a member's push through the git edge reache
     const as = (token: string) => ({ authorization: `Bearer ${token}` });
     expect([await createRepo("globex--shop"), await createRepo("initech--shop"), await createRepo("globex--x--y")]).toEqual([201, 201, 201]);
 
-    await workTree(async ({ dir, git }) => {
+    await workTree(async ({ dir, git, pack }) => {
       const edge = (org: string) => `${url}/git/${org}/shop.git`;
       writeFileSync(path.join(dir, "README.md"), "shop\n");
       await git("add", ".");
@@ -181,14 +186,32 @@ test("Start a project from a prompt: a member's push through the git edge reache
       expect(artifacts.refsOf("globex--shop")).toBe(`refs/heads/t1 ${first}`);
       expect(await git("push", withPassword(edge("initech"), other.token), "HEAD:refs/heads/t1")).toMatchObject({ status: 0 });
 
-      writeFileSync(path.join(dir, "big.bin"), randomBytes(2 * pushBodyLimit));
-      await git("add", ".");
-      await git("commit", "--quiet", "-m", "big");
-      const big = (await git("rev-parse", "HEAD")).stdout.trim();
+      const commit = async (file: string, body: string | Buffer) => {
+        writeFileSync(path.join(dir, file), body);
+        await git("add", ".");
+        await git("commit", "--quiet", "-m", file);
+        return (await git("rev-parse", "HEAD")).stdout.trim();
+      };
+      const ledger = async () => (await (await call("/spike/pushes", { headers: asOperator })).json()) as Array<{ readonly sha: string }>;
+      const mid = await commit("mid.bin", randomBytes(pushBodyLimit / 2));
+      expect(await git("push", withPassword(edge("globex"), owner.token), "HEAD:refs/heads/t3")).toMatchObject({ status: 0 });
+      expect((await ledger()).map((pushed) => pushed.sha)).toContain(mid);
+
+      const hungUp = await commit("hung-up.txt", "the pusher hangs up before the report\n");
+      const receivePack = await fetch(`${edge("globex")}/git-receive-pack`, {
+        method: "POST",
+        headers: { ...as(owner.token), "content-type": "application/x-git-receive-pack-request" },
+        body: Buffer.concat([pktLine(`${"0".repeat(40)} ${hungUp} refs/heads/t4\0report-status side-band-64k\n`), Buffer.from("0000"), pack([hungUp, `^${mid}`])]),
+      });
+      expect(receivePack.status).toBe(200);
+      await receivePack.body?.cancel();
+      await eventually(async () => expect((await ledger()).map((pushed) => pushed.sha)).toContain(hungUp));
+
+      const big = await commit("big.bin", randomBytes(2 * pushBodyLimit));
       const refused = await git("push", withPassword(edge("globex"), owner.token), "HEAD:refs/heads/t2");
       expect(refused.status).not.toBe(0);
       expect(refused.stderr).toContain("413");
-      expect(artifacts.refsOf("globex--shop")).toBe(`refs/heads/t1 ${first}`);
+      expect(artifacts.refsOf("globex--shop")).toBe([`refs/heads/t1 ${first}`, `refs/heads/t3 ${mid}`, `refs/heads/t4 ${hungUp}`].join("\n"));
 
       const repoToken = (token: string, json: unknown) => call("/spike/repo-token", { json, headers: as(token) });
       expect((await Promise.all([repoToken(other.token, { org: "globex", project: "shop" }), repoToken(owner.token, { org: "globex", project: "nothing" }), repoToken(owner.token, { org: "..", project: "shop" }), repoToken(owner.token, { org: "globex", project: "x--y" }), repoToken(owner.token, { org: "globex-", project: "-x--y" })])).map((response) => response.status)).toEqual([404, 404, 400, 400, 400]);
@@ -212,6 +235,8 @@ test("Start a project from a prompt: a member's push through the git edge reache
       expect(await (await call("/spike/pushes", { headers: asOperator })).json()).toEqual([
         { id: `repo:globex/shop:${first}`, org: "globex", project: "shop", thread: "t1", sha: first, via: "edge" },
         { id: `repo:initech/shop:${first}`, org: "initech", project: "shop", thread: "t1", sha: first, via: "edge" },
+        { id: `repo:globex/shop:${mid}`, org: "globex", project: "shop", thread: "t3", sha: mid, via: "edge" },
+        { id: `repo:globex/shop:${hungUp}`, org: "globex", project: "shop", thread: "t4", sha: hungUp, via: "edge" },
         { id: `repo:globex/shop:${big}`, org: "globex", project: "shop", thread: "t2", sha: big, via: "direct" },
       ]);
     });

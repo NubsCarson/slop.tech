@@ -102,7 +102,7 @@ function meter(limit: number) {
         upstream.abort(new PushTooLarge(limit));
         return controller.error(new PushTooLarge(limit));
       }
-      if (commands === undefined && seen <= 65_536) {
+      if (commands === undefined && seen - chunk.byteLength < 65_536) {
         head.push(chunk);
         commands = commandsOf(concat(head));
       }
@@ -114,7 +114,17 @@ function meter(limit: number) {
 
 const tooLarge = (limit: number) => new Response(`${new PushTooLarge(limit).message}\n`, { status: 413, headers: { "content-type": "text/plain" } });
 
-export async function proxyGit(request: Request, host: RepoHost, repo: RepoRef, rest: string, limit: number, deliver: (pushed: Pushed) => Promise<unknown>) {
+export type GitProxy = {
+  readonly request: Request;
+  readonly host: RepoHost;
+  readonly repo: RepoRef;
+  readonly rest: string;
+  readonly limit: number;
+  readonly deliver: (pushed: Pushed) => Promise<unknown>;
+  readonly waitUntil: (work: Promise<unknown>) => void;
+};
+
+export async function proxyGit({ request, host, repo, rest, limit, deliver, waitUntil }: GitProxy) {
   const url = new URL(request.url);
   const pushing = rest === "/git-receive-pack" || url.searchParams.get("service") === "git-receive-pack";
   const declared = Number(request.headers.get("content-length") ?? "0");
@@ -136,23 +146,16 @@ export async function proxyGit(request: Request, host: RepoHost, repo: RepoRef, 
   ]);
   if (upstream === "tooLarge") return tooLarge(limit);
   if (rest !== "/git-receive-pack" || !upstream.ok || !upstream.body) return upstream;
-  const report: Uint8Array[] = [];
-  const watched = upstream.body.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        report.push(chunk);
-        controller.enqueue(chunk);
-      },
-      async flush() {
-        const { unpacked, accepted } = reportOf(concat(report));
-        if (!unpacked) return;
-        for (const command of metered.commands().filter((command) => command.sha !== zero && accepted.has(command.ref))) {
-          await deliver(pushedOf(repo, command.ref, command.sha, "edge"));
-        }
-      },
-    }),
-  );
-  return new Response(watched, { status: upstream.status, headers: upstream.headers });
+  const [toPusher, toLedger] = upstream.body.tee();
+  const delivered = (async () => {
+    const { unpacked, accepted } = reportOf(new Uint8Array(await new Response(toLedger).arrayBuffer()));
+    if (!unpacked) return;
+    for (const command of metered.commands().filter((command) => command.sha !== zero && accepted.has(command.ref))) {
+      await deliver(pushedOf(repo, command.ref, command.sha, "edge"));
+    }
+  })();
+  waitUntil(delivered);
+  return new Response(toPusher.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ flush: () => delivered })), { status: upstream.status, headers: upstream.headers });
 }
 
 export async function repoToken(host: RepoHost, repo: RepoRef) {

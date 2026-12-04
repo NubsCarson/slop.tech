@@ -107,6 +107,9 @@ never hands out sign-in links or push history.
   script's tag and migrated classes and refuses, as Cloudflare does, an
   `old_tag` that is not the current tag and a class created twice. A second
   upload with the same assets gets no buckets and skips the asset upload.
+  The tenant bundle carries a 200 KB asset, so the base64 encoding is
+  proved past the size where spreading every byte into
+  `String.fromCharCode` overflows the stack.
 - **Names.** The script is `<org>--<project>--t<thread>`. A slug (org,
   project or thread) is 1 to 40 lowercase letters, digits and single hyphens,
   starting and ending with a letter or digit, so it never contains `--` and
@@ -162,8 +165,14 @@ never hands out sign-in links or push history.
     happen once. The id carries the org because a project slug is unique only
     within its org: the same commit pushed to `globex/shop` and
     `initech/shop` is two pushes. W2-PROJECTS should key it by project id.
-  - The delivery completes before the client reads the end of the response,
-    so a finished `git push` means the push was recorded.
+  - The edge tees the upstream response: one branch goes to the pusher, the
+    other is read to the end under `waitUntil` and delivers. A pusher that
+    hangs up before the report still gets its push delivered; the journey
+    sends a raw receive-pack, cancels the response at its headers and waits
+    for the ledger. The pusher's branch ends only after the delivery, so a
+    finished `git push` means the push was recorded.
+  - The commands are read from the request's first 64 KiB, however the
+    runtime chunks the body.
 - **Body limit.**
   - A `Content-Length` over the limit gets 413 before any upstream call.
   - Above `http.postBuffer` (1 MiB), `git` sends chunked bodies, so the edge
@@ -200,8 +209,13 @@ Worker's local modules before Alchemy bundles them. `stack.ts` runs
 For `tsc` to type a `.vibe` import from `deploy/`, `deploy/tsconfig.json`
 needs `allowArbitraryExtensions` and `rootDirs` over `..` and
 `../.vibe/declarations`, as `apps/control/tsconfig.json` has. That file is
-W1-CONTROL's; this branch carries W1-CONTROL's own version of it byte for
-byte (which also adds `packages/kit`), so the two branches merge cleanly.
+W1-CONTROL's, and no file this slice owns can stand in for it: that config
+includes `./**/*.ts`, so it types every spike file, and only its own
+options let one import `.vibe`. This branch carries W1-CONTROL's own version
+of it byte for byte (which also adds `packages/kit`), so the two branches
+merge cleanly and the hunk disappears once W1-CONTROL merges first. The
+integrator's leave covers `apps/control/package.json`, the catalog and the
+lockfile, not this file; it is the integrator's call.
 
 ## Real-credential runs: not run
 
@@ -209,7 +223,11 @@ byte (which also adds `packages/kit`), so the two branches merge cleanly.
 stage, with a `previews-<stage>` dispatch namespace, signs a person up, pushes
 one commit through the git edge to a new Artifacts repository, uploads one
 preview twice, then deletes the script and the repository and destroys the
-stack. It runs only when all of these are set, and is skipped otherwise:
+stack. It runs only when all of these are set, and is skipped otherwise. Run it
+with `pnpm --filter @vc/control test:deploy`, which passes the environment
+through; the root `pnpm test:deploy` goes through Turborepo, whose strict
+environment mode keeps these variables from the task, so there it is always
+skipped (and cached as such) until `turbo.json` lists them for `test:deploy`:
 
 - `VC_SPIKE_PREVIEW=1` and `VC_SPIKE_STAGE=pr-<n>`;
 - `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` with Workers Scripts
