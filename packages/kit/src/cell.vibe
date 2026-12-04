@@ -582,6 +582,22 @@ effect function endLeases(r: Run) {
   }
 }
 
+effect function sleepUnleased(r: Run) {
+  if (!holdsLeases(r.cell) || (try liveLease(r)) !== undefined) return
+  const done = new Set<string>()
+  for (const { area, key } of [...r.touched]) {
+    const host = hostOf(r.cell, area)
+    const ending = host?.lease
+    if (host === undefined || ending === undefined || done.has(wakeKey(area, key))) continue
+    done.add(wakeKey(area, key))
+    const by = try host.self
+    const cause = position(r.cell, kitArea, key, r.now)
+    for (const event of ending.onEnd(try inArea(area, host.lens.load(key)))) {
+      (step(r, host, key, event, by, cause, undefined, false) |> Effect.map(%, () => undefined)) catch () => undefined
+    }
+  }
+}
+
 effect function renewal(r: Run) {
   if (r.cell.ref.kind !== "container" || !holdsLeases(r.cell)) return undefined
   const held = try liveLease(r)
@@ -688,6 +704,12 @@ function backoff(attempts: number) {
   return Math.min(maxBackoffMs, 1000 * 2 ** attempts)
 }
 
+function defectName(cause: Cause.Cause<unknown>) {
+  const defect = Cause.squash(cause)
+  if (typeof defect !== "object" || defect === null) return typeof defect
+  return "_tag" in defect && typeof defect._tag === "string" ? defect._tag : String(Object.getPrototypeOf(defect)?.constructor?.name ?? "object")
+}
+
 effect function errorOf<E>(cause: Cause.Cause<E>) {
   const found = Cause.findErrorOption(cause)
   if (Option.isSome(found)) return found.value
@@ -737,6 +759,7 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
     const r = runAt(cell, now)
     const outcome = atomically(store, inStore(effect {
       const value = try program(r)
+      try sleepUnleased(r)
       if (r.pending.ask) try ask(r)
       store.setAlarm((try wakeAt(r)) as Instant | undefined)
       return value
@@ -778,11 +801,12 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
     return { kind: "refused", why }
   }
 
-  function permitsFor(job: string, now: number) {
+  function permitsFor(job: string) {
     const taken: Array<Bucket> = []
     const attempt = { asked: false }
     const take = (bucket: Bucket) => effect {
       taken.push(bucket)
+      const now = try clock.now
       const outcome = try settle(now, (r) => effect {
         const held = (try kept<JobPermits>("permits", job)) ?? noPermits
         const left = held.granted[bucket] ?? 0
@@ -814,29 +838,30 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
     return { permits, attempt }
   }
 
-  effect function retry(row: OutboxRow, now: number) {
+  effect function retry(row: OutboxRow) {
+    const now = try clock.now
     try settle(now, () => run("update outbox set attempts = attempts + 1, due = max(due, ?) where id = ?", now + backoff(row.attempts), row.id))
   }
 
-  effect function drop(row: OutboxRow, now: number, why: unknown) {
-    try settle(now, () => effect {
+  effect function drop(row: OutboxRow, why: unknown) {
+    try settle(try clock.now, () => effect {
       if (why !== undefined) try note("stuck", row.id, why)
       try run("delete from outbox where id = ?", row.id)
       try run("delete from row where area = ? and kind = 'permits' and id = ?", kitArea, row.id)
     })
   }
 
-  effect function deliverSignal(row: OutboxRow, now: number) {
+  effect function deliverSignal(row: OutboxRow) {
     const reply = courier.deliver(fromJson(row.body) as Signal) catch () => undefined
-    if (reply === undefined || (reply.kind === "refused" && reply.why.kind === "NoLease")) try retry(row, now)
-    else try drop(row, now, undefined)
+    if (reply === undefined || (reply.kind === "refused" && reply.why.kind === "NoLease")) try retry(row)
+    else try drop(row, undefined)
   }
 
-  effect function performJob(row: OutboxRow, now: number) {
+  effect function performJob(row: OutboxRow) {
     const target = fromJson(row.target) as JobTarget
     const job = def.hosts.find((h) => h.module === target.module)?.jobs.find((j) => j.name === target.job)
-    if (job === undefined) return try drop(row, now, { job: target, why: "no such job here" })
-    const permitted = permitsFor(row.id, now)
+    if (job === undefined) return try drop(row, { job: target, why: "no such job here" })
+    const permitted = permitsFor(row.id)
     const performed = job.perform(target.key, fromJson(row.body), row.id as IdemKey)
       |> Effect.provideService(%, Permits, permitted.permits)
       |> Effect.provideService(%, ProviderInputs, definedByArea(job) ? inputs : { secrets: {}, endpoints: inputs.endpoints })
@@ -844,15 +869,14 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
     if (Exit.isSuccess(outcome)) return try command({ kind: "jobDone", job: row.id, events: outcome.value })
     if (permitted.attempt.asked) return
     const failure = Cause.findErrorOption(outcome.cause)
-    if (Option.isSome(failure) && failure.value.retryable && row.attempts + 1 < jobAttempts) return try retry(row, now)
-    const died = Option.isSome(failure) ? undefined : Cause.pretty(outcome.cause).split("\n")[0]
-    try drop(row, now, died === undefined ? { job: target, attempts: row.attempts + 1 } : { job: target, attempts: row.attempts + 1, died })
+    if (Option.isSome(failure) && failure.value.retryable && row.attempts + 1 < jobAttempts) return try retry(row)
+    const attempts = row.attempts + 1
+    try drop(row, Option.isSome(failure) ? { job: target, attempts } : { job: target, attempts, died: defectName(outcome.cause) })
   }
 
   effect function deliverRow(row: OutboxRow) {
-    const now = try clock.now
-    if (row.kind === "signal") try deliverSignal(row, now)
-    else try performJob(row, now)
+    if (row.kind === "signal") try deliverSignal(row)
+    else try performJob(row)
   }
 
   const pump = effect {

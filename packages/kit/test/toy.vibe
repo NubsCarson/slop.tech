@@ -42,6 +42,10 @@ const TimerEvents = Schema.Union([Schema.Struct({ type: Schema.Literal("Arm"), a
 schema Timer { armed: boolean; at: number; fired: number }
 const WorkerEvent = Schema.Union([Schema.Struct({ type: Schema.Literal("Work") }), Schema.Struct({ type: Schema.Literal("Stop") })])
 const Worker = Schema.Struct({ busy: Schema.Boolean, done: Schema.Number })
+const SpareEvent = Schema.Union([Schema.Struct({ type: Schema.Literal("Boot") }), Schema.Struct({ type: Schema.Literal("Up") }), Schema.Struct({ type: Schema.Literal("Down") })])
+type SpareEvents = typeof SpareEvent.Type
+schema Spare { booting: boolean; up: boolean }
+export type SpareState = Spare
 const DeployEvent = Schema.Union([Schema.Struct({ type: Schema.Literal("Request") }), Schema.Struct({ type: Schema.Literal("Done") })])
 type DeployEvents = typeof DeployEvent.Type
 schema Deploy { requested: number; done: number }
@@ -88,6 +92,8 @@ export const timer = machine("toy__timer", { armed: false, at: 0, fired: 0 }, Sc
   e.type === "Arm" ? (s.armed ? undefined : { ...s, armed: true, at: e.at }) : (s.armed ? { ...s, armed: false, fired: s.fired + 1 } : undefined))
 const worker = machine("toy__worker", { busy: false, done: 0 }, Schema.decodeUnknownEffect(Worker), Schema.decodeUnknownEffect(WorkerEvent), (s, e) =>
   e.type === "Work" ? { busy: true, done: s.done + 1 } : (s.busy ? { ...s, busy: false } : undefined))
+const spare = machine("toy__spare", { booting: false, up: false }, Schema.decodeUnknownEffect(Spare), Schema.decodeUnknownEffect(SpareEvent), (s, e) =>
+  e.type === "Boot" ? { ...s, booting: true } : e.type === "Up" ? { booting: false, up: true } : (s.up ? { ...s, up: false } : undefined))
 const kicker = machine("toy__kicker", { kicks: 0 }, Schema.decodeUnknownEffect(Kicker), Schema.decodeUnknownEffect(Kick), (s) => ({ kicks: s.kicks + 1 }))
 const outgoing = machine("toy__outgoing", { shipped: 0 }, Schema.decodeUnknownEffect(Outgoing), Schema.decodeUnknownEffect(Ship), (s) => ({ shipped: s.shipped + 1 }))
 const incoming = machine("toy__incoming", { taken: 0 }, Schema.decodeUnknownEffect(Incoming), Schema.decodeUnknownEffect(Take), (s) => ({ taken: s.taken + 1 }))
@@ -125,6 +131,8 @@ export const peeked: Array<Readonly<Record<string, string>>> = []
 
 export const echoed = "echo the bell"
 
+export const crashed = "crash the bell"
+
 const echoJobs: ReadonlyArray<Job<LedgerEvent, Ledger, Bell>> = [{
   name: "echo",
   when: (_accepted, event) => event.type === "Secret" && event.token === echoed,
@@ -132,6 +140,19 @@ const echoJobs: ReadonlyArray<Job<LedgerEvent, Ledger, Bell>> = [{
     const token = try (try Bell).token()
     return [{ type: "Leak", token } as unknown as LedgerEvent]
   },
+}, {
+  name: "crash",
+  when: (_accepted, event) => event.type === "Secret" && event.token === crashed,
+  perform: () => effect {
+    const token = try (try Bell).token()
+    return try die(new Error(`POST https://bell.invalid/bot${token}/ring failed`))
+  },
+}]
+
+const spareJobs: ReadonlyArray<Job<SpareEvents, Spare, never>> = [{
+  name: "up",
+  when: (_accepted, event) => event.type === "Boot",
+  perform: () => succeed([{ type: "Up" as const }]),
 }]
 
 const peekJobs: ReadonlyArray<Job<Peek, Peeks, Permits | ProviderInputs>> = [{
@@ -145,7 +166,7 @@ const peekJobs: ReadonlyArray<Job<Peek, Peeks, Permits | ProviderInputs>> = [{
 
 export const called: Array<"boatStart" | "cloudflare"> = []
 
-export const failing = { calls: 0 }
+export const failing = { calls: 0, rings: 0, slowMs: 0, failedAt: 0, time: { now: 0 } }
 
 const deployJobs: ReadonlyArray<Job<DeployEvents, Deploy, Permits | Bell>> = [{
   name: "boot",
@@ -165,6 +186,12 @@ const deployJobs: ReadonlyArray<Job<DeployEvents, Deploy, Permits | Bell>> = [{
   name: "ring",
   when: (_accepted, event) => event.type === "Done",
   perform: (key) => effect {
+    if (failing.rings > 0) {
+      failing.rings -= 1
+      failing.time.now += failing.slowMs
+      failing.failedAt = failing.time.now
+      throw { retryable: true }
+    }
     try (try Bell).ring(key)
     return []
   },
@@ -232,6 +259,7 @@ const defined = defineArea({
     }),
     host(worker, { cell: "container", self, reads: builders, lease: { gated: ["Work"], onEnd: (s) => (s.busy ? [{ type: "Stop" as const }] : []) } }),
     host(kicker, { cell: "container", self, reads: builders }),
+    host(spare, { cell: "container", self, reads: builders, jobs: spareJobs, lease: { gated: ["Boot"], onEnd: (s) => (s.up ? [{ type: "Down" as const }] : []) } }),
     host(outgoing, { cell: "project", self, reads: builders }),
     host(incoming, { cell: "container", self, reads: builders, lease: { gated: ["Take"], onEnd: () => [] } }),
     host(box, {
@@ -278,6 +306,7 @@ const defined = defineArea({
       work: tool("work", "Work"),
       rest: tool("rest", "Stop"),
       kick: tool("kick", "Kick"),
+      boot: tool("boot", "Boot"),
       ship: tool("ship", "Ship"),
       request: tool("request", "Request"),
       peek: tool("peek", "Peek"),
@@ -288,7 +317,7 @@ const defined = defineArea({
       spend: tool("spend", "Spend"),
       trial: tool("trial", "Begin"),
     },
-    { add: Noted, addThenRefuse: Noted, secret: Noted, arm: At, fireThenRefuse: Keyed, work: Keyed, rest: Keyed, kick: Keyed, ship: Keyed, request: Keyed, peek: Keyed, run: At, pause: Keyed, halt: Keyed, start: Keyed, spend: Keyed, trial: At },
+    { add: Noted, addThenRefuse: Noted, secret: Noted, arm: At, fireThenRefuse: Keyed, work: Keyed, rest: Keyed, kick: Keyed, boot: Keyed, ship: Keyed, request: Keyed, peek: Keyed, run: At, pause: Keyed, halt: Keyed, start: Keyed, spend: Keyed, trial: At },
     {
       add: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Add", note: input.note }, "person") |> Effect.as(%, input.note) },
       addThenRefuse: {
@@ -310,6 +339,7 @@ const defined = defineArea({
       work: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Work" }, "person") },
       rest: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Stop" }, "person") },
       kick: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Kick" }, "person") },
+      boot: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Boot" }, "person") },
       ship: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Ship" }, "person") },
       request: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Request" }, "person") },
       peek: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Peek" }, "person") },

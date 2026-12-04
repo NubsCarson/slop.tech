@@ -2,8 +2,8 @@
 import { assert, it } from "@effect/vitest"
 import { Transport, cellName, ids, parseCellName, remoteMachine, resumeAsk, useTool, verifiedFrom, withInput } from "../src/index.ts"
 import type { Acting, AskId, Frame, InstanceKey, Instant, PersonId, Reply, Signal, TransportShape } from "../src/index.ts"
-import { acting, actingAs, callTool, called, drain, echoed, failing, frame, ledger, makeWorld, peeked, refs, rings, Rotated, rotateTool, rotated, routeTo, serve, state, timer, toy, toySecrets, viewerOf } from "./toy.vibe"
-import type { BoxState, LedgerEvent, LedgerState, PurseState, Served, TickerState, TimerEvent, TimerState, TrialState, WalletState, World } from "./toy.vibe"
+import { acting, actingAs, callTool, called, crashed, drain, echoed, failing, frame, ledger, makeWorld, peeked, refs, rings, Rotated, rotateTool, rotated, routeTo, serve, state, timer, toy, toySecrets, viewerOf } from "./toy.vibe"
+import type { BoxState, LedgerEvent, LedgerState, PurseState, Served, SpareState, TickerState, TimerEvent, TimerState, TrialState, WalletState, World } from "./toy.vibe"
 import { parseJson, scratchDir, visitingWith } from "./sqlite.ts"
 
 const story = `spec/delivery/index.md, "Story: A message between cells is applied once"`
@@ -166,7 +166,7 @@ it.effect(`Work runs only while the organization may pay for it: time passes by 
   try same(try state<WalletState>(org, "toy__wallet", ""), { paused: false, charged: until - start, absorbed: 0 })
 })
 
-it.effect(`Work runs only while the organization may pay for it: gated work waits for a lease, and the lease's end stops it (${leases}; ${liveLease}; ${awakeHeld})`, () => effect {
+it.effect(`Work runs only while the organization may pay for it: gated work waits for a lease, the lease's end stops it, and a job that wakes a box after its lease ended puts it back to sleep at once (${leases}; ${liveLease}; ${awakeHeld})`, () => effect {
   const { made, container } = try world()
   const key = "worker"
   const first = try callTool(container, "work", { key })
@@ -186,6 +186,21 @@ it.effect(`Work runs only while the organization may pay for it: gated work wait
   try same(count(container, "lease"), 0)
   const third = try callTool(container, "work", { key })
   try same(third, { kind: "refused", why: { kind: "NoLease" } } satisfies Reply)
+
+  made.allow.value = true
+  made.time.now += 300_000
+  const spare = "spare"
+  try same(try callTool(container, "boot", { key: spare }), { kind: "refused", why: { kind: "NoLease" } } satisfies Reply)
+  try drain(made)
+  const booted = try callTool(container, "boot", { key: spare })
+  try check(booted.kind === "done", `boot was ${booted.kind}`)
+  const [held] = container.db.rows<{ readonly until: number }>("select until from lease")
+  made.time.now = held!.until
+  try container.runtime.command({ kind: "alarm", now: held!.until as Instant })
+  try same(count(container, "lease"), 0)
+  try drain(made)
+  try same(try state<SpareState>(container, "toy__spare", spare), { booting: false, up: false })
+  try same(count(container, "lease"), 0)
 })
 
 effect function finish(made: World) {
@@ -236,8 +251,12 @@ it.effect(`Keep secrets in their environment: a job takes a fresh permit for eve
   try check(made.time.now >= start + 60_000, "the second job started a box before the minute window had room")
 
   failing.calls = 1
+  failing.rings = 1
+  failing.slowMs = 120_000
+  failing.time = made.time
   try callTool(project, "request", { key })
   try finish(made)
+  try check(made.time.now >= failing.failedAt + 1000, "a call that failed slowly was retried before its backoff from the failure had passed")
   try same(try state(project, "toy__deploy", key), { requested: 3, done: 3 })
   try same(tally(granted), tally(called.slice(calls)))
   try same(count(project, "outbox"), 0)
@@ -263,6 +282,7 @@ it.effect(`Keep secrets in their environment: the log keeps redacted events that
   }
   try same(replayed, try state(project, "toy__ledger", key))
   try callTool(project, "secret", { key, note: echoed })
+  try callTool(project, "secret", { key, note: crashed })
   try drain(made)
   try project.runtime.command({ kind: "outside", id: "leak-1", type: "toy.leak", body: { token: "hunter2" } })
   const cause = { cell: at.project, area: "toy__ledger", key: key as InstanceKey, seq: 1 }
@@ -272,6 +292,7 @@ it.effect(`Keep secrets in their environment: the log keeps redacted events that
     [
       { kind: "refused", body: JSON.stringify({ type: "toy.leak", event: "Leak", why: "no machine here takes it" }) },
       { kind: "refused", body: JSON.stringify({ job: "echo", event: "Leak", why: "not an event" }) },
+      { kind: "stuck", body: JSON.stringify({ job: { module: "toy__ledger", key, job: "crash" }, attempts: 1, died: "Error" }) },
       { kind: "stuck", body: JSON.stringify({ wire: "ledgerToTally", key: "tally", why: "not a message of this wire" }) },
     ],
   )
