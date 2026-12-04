@@ -88,19 +88,36 @@ async function upstreamOf(host: RepoHost, repo: RepoRef, scope: "read" | "write"
 
 const basic = (token: string) => `Basic ${btoa(`x:${token}`)}`;
 
-function meter(limit: number) {
+type Metered = "complete" | "cut" | "tooLarge";
+
+function meter(source: ReadableStream<Uint8Array>, limit: number) {
+  const reader = source.getReader();
   const head: Uint8Array[] = [];
-  const overflow = Promise.withResolvers<"tooLarge">();
+  const verdict = Promise.withResolvers<Metered>();
   const upstream = new AbortController();
   let seen = 0;
   let commands: ReadonlyArray<Command> | undefined;
-  const stream = new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      let next: ReadableStreamReadResult<Uint8Array>;
+      try {
+        next = await reader.read();
+      } catch (error) {
+        verdict.resolve("cut");
+        return controller.error(error);
+      }
+      if (next.done) {
+        verdict.resolve("complete");
+        return controller.close();
+      }
+      const chunk = next.value;
       seen += chunk.byteLength;
       if (seen > limit) {
-        overflow.resolve("tooLarge");
-        upstream.abort(new PushTooLarge(limit));
-        return controller.error(new PushTooLarge(limit));
+        const refused = new PushTooLarge(limit);
+        verdict.resolve("tooLarge");
+        upstream.abort(refused);
+        reader.cancel(refused).catch(() => undefined);
+        return controller.error(refused);
       }
       if (commands === undefined && seen - chunk.byteLength < 65_536) {
         head.push(chunk);
@@ -108,8 +125,12 @@ function meter(limit: number) {
       }
       controller.enqueue(chunk);
     },
+    cancel(reason) {
+      verdict.resolve("cut");
+      return reader.cancel(reason);
+    },
   });
-  return { stream, signal: upstream.signal, overflowed: overflow.promise, commands: () => commands ?? [] };
+  return { stream, signal: upstream.signal, verdict: verdict.promise, commands: () => commands ?? [] };
 }
 
 const tooLarge = (limit: number) => new Response(`${new PushTooLarge(limit).message}\n`, { status: 413, headers: { "content-type": "text/plain" } });
@@ -135,23 +156,21 @@ export async function proxyGit({ request, host, repo, rest, limit, deliver, wait
     const value = request.headers.get(name);
     if (value !== null) headers.set(name, value);
   }
-  const metered = meter(limit);
-  const receiving = rest === "/git-receive-pack";
-  const body = request.method === "POST" && request.body ? (receiving ? request.body.pipeThrough(metered.stream) : request.body) : undefined;
-  const answered = Promise.race([
-    fetch(`${remote}${rest}${url.search}`, { method: request.method, headers, body, signal: metered.signal }).catch((error: unknown) => {
-      if (metered.signal.aborted) return "tooLarge" as const;
-      throw error;
-    }),
-    metered.overflowed,
-  ]);
-  if (!receiving) {
-    const upstream = await answered;
-    return upstream === "tooLarge" ? tooLarge(limit) : upstream;
-  }
-  const exchange = answered.then((upstream) => {
+  const target = `${remote}${rest}${url.search}`;
+  if (rest !== "/git-receive-pack" || request.method !== "POST" || !request.body) return fetch(target, { method: request.method, headers, body: request.method === "POST" ? request.body : undefined });
+  const metered = meter(request.body, limit);
+  const sent = fetch(target, { method: "POST", headers, body: metered.stream, signal: metered.signal }).catch((error: unknown) => {
+    if (metered.signal.aborted) return "tooLarge" as const;
+    throw error;
+  });
+  const overflowed = metered.verdict.then((verdict) => (verdict === "tooLarge" ? ("tooLarge" as const) : new Promise<never>(() => undefined)));
+  const exchange = Promise.race([sent, overflowed]).then(async (upstream) => {
     if (upstream === "tooLarge") return { response: tooLarge(limit), delivered: Promise.resolve() };
     if (!upstream.ok || !upstream.body) return { response: upstream, delivered: Promise.resolve() };
+    if ((await metered.verdict) === "tooLarge") {
+      await upstream.body.cancel().catch(() => undefined);
+      return { response: tooLarge(limit), delivered: Promise.resolve() };
+    }
     const [toPusher, toLedger] = upstream.body.tee();
     const delivered = deliverReported(toLedger, metered.commands, (command) => deliver(pushedOf(repo, command.ref, command.sha, "edge")));
     return { response: new Response(toPusher.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ flush: () => delivered })), { status: upstream.status, headers: upstream.headers }), delivered };

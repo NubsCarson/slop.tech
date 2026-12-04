@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as Effect from "effect/Effect";
@@ -95,7 +96,7 @@ export const workTree = async <A>(use: (tree: WorkTree) => Promise<A>) => {
     writeFileSync(path.join(home, ".gitconfig"), "[credential]\n\thelper =\n");
     const git = (...args: string[]) => run("git", args, dir, home);
     await git("init", "--quiet", "--initial-branch=main");
-    const pack = (revs: ReadonlyArray<string>) => spawnSync("git", ["pack-objects", "--stdout", "--revs", "-q"], { cwd: dir, env: gitEnv(home), input: `${revs.join("\n")}\n` }).stdout;
+    const pack = (revs: ReadonlyArray<string>) => spawnSync("git", ["pack-objects", "--stdout", "--revs", "-q"], { cwd: dir, env: gitEnv(home), input: `${revs.join("\n")}\n`, maxBuffer: 64 * 1024 * 1024 }).stdout;
     return await use({ dir, git, pack });
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -109,6 +110,17 @@ export const withPassword = (remote: string, token: string) => {
   url.password = token;
   return url.href;
 };
+
+export const postInTwoParts = (url: string, headers: Record<string, string>, body: Buffer, splitAt: number, between: Promise<unknown>) =>
+  new Promise<number>((resolve, reject) => {
+    const sending = request(url, { method: "POST", headers }, (response) => {
+      response.resume();
+      resolve(response.statusCode ?? 0);
+    });
+    sending.on("error", reject);
+    sending.write(body.subarray(0, splitAt));
+    between.then(() => sending.end(body.subarray(splitAt)), reject);
+  });
 
 export const pktLine = (text: string) => Buffer.from(`${(Buffer.byteLength(text) + 4).toString(16).padStart(4, "0")}${text}`);
 

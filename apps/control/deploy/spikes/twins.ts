@@ -50,6 +50,7 @@ export function artifactsTwin() {
   const tokens = new Map<string, Token>();
   const calls: Array<{ readonly method: string; readonly path: string; readonly bytes: number; readonly status: number }> = [];
   let held: PromiseWithResolvers<void> | undefined;
+  let answering: PromiseWithResolvers<void> | undefined;
   let baseUrl = "";
 
   const remoteOf = (name: string) => `${baseUrl}/git/${artifactsNamespace}/${name}.git`;
@@ -123,8 +124,11 @@ export function artifactsTwin() {
     request.on("close", () => {
       if (!request.complete) cgi.kill();
     });
-    const hold = request.method === "POST" && route[2] === "/git-receive-pack" ? held?.promise : undefined;
+    const receiving = request.method === "POST" && route[2] === "/git-receive-pack";
+    const hold = receiving ? held?.promise : undefined;
     if (hold) held = undefined;
+    const answered = receiving ? answering : undefined;
+    if (answered) answering = undefined;
     const output: Buffer[] = [];
     let head = Buffer.alloc(0);
     let started = false;
@@ -141,8 +145,10 @@ export function artifactsTwin() {
       delete headers.status;
       calls.push({ method: request.method ?? "GET", path: url.pathname, bytes, status });
       response.writeHead(status, headers);
+      response.flushHeaders();
       response.write(head.subarray(end + 4));
       started = true;
+      answered?.resolve();
     };
     cgi.stdout.on("data", (chunk: Buffer) => (hold ? output.push(chunk) : forward(chunk)));
     cgi.on("close", () => {
@@ -167,6 +173,10 @@ export function artifactsTwin() {
       return baseUrl;
     },
     calls: () => [...calls],
+    answeredNextReceivePack: () => {
+      answering = Promise.withResolvers<void>();
+      return answering.promise;
+    },
     holdNextReceivePack: () => {
       held = Promise.withResolvers<void>();
       return held.resolve;

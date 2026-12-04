@@ -181,14 +181,26 @@ never hands out sign-in links or push history.
   - The journey hangs up both ways with a raw receive-pack: once by
     cancelling the response at its headers, and once before any headers,
     while the twin holds its answer until the ref has moved. Each time it
-    waits for the ledger.
+    waits for the ledger. The second case cannot fail in local workerd
+    (see "Not proved until a real run"), so the journey's title claims it
+    only as far as local workerd can tell.
   - The commands are read from the request's first 64 KiB, however the
     runtime chunks the body.
 - **Body limit.**
   - A `Content-Length` over the limit gets 413 before any upstream call.
   - Above `http.postBuffer` (1 MiB), `git` sends chunked bodies, so the edge
-    meters the stream. At the limit it answers 413 at once and aborts the
-    upstream request.
+    meters the stream. At the limit it aborts the upstream request and
+    answers 413.
+  - `git http-backend` writes its response headers before it reads the
+    push, so an upstream 200 says nothing about the size. The edge holds
+    the upstream answer until it has metered the request body to its end,
+    and answers 413 if the body went over, whichever came first.
+  - The journey proves this with a raw receive-pack: it sends the first
+    64 KiB, waits until the twin's `git http-backend` has answered 200,
+    then sends the rest. The edge answers 413. An edge that returned the
+    first upstream answer gave 200 there every time, and gave an
+    over-limit `git push` a 200 and a cut-off stream (`curl 18 transfer
+    closed with outstanding read data remaining`) about one run in five.
   - The truncated pack never moves a ref; the journey asserts this.
   - On Cloudflare the platform itself rejects bodies over the plan limit
     (100 MB Free and Pro, 200 MB Business, 500 MB Enterprise) before the
@@ -227,16 +239,16 @@ Worker's local modules before Alchemy bundles them. `stack.ts` runs
 `vibelang/emit` for `.vibe` files and `typescript` for `.ts` files into
 `.cache/spikes`, and uses the result as `main`.
 
-For `tsc` to type a `.vibe` import from `deploy/`, `deploy/tsconfig.json`
-needs `allowArbitraryExtensions` and `rootDirs` over `..` and
-`../.vibe/declarations`, as `apps/control/tsconfig.json` has. That file is
-W1-CONTROL's, and no file this slice owns can stand in for it: that config
-includes `./**/*.ts`, so it types every spike file, and only its own
-options let one import `.vibe`. This branch carries W1-CONTROL's own version
-of it byte for byte (which also adds `packages/kit`), so the two branches
-merge cleanly and the hunk disappears once W1-CONTROL merges first. The
-integrator's leave covers `apps/control/package.json`, the catalog and the
-lockfile, not this file; it is the integrator's call.
+`deploy/tsconfig.json` is W1-CONTROL's, and it cannot resolve a `.vibe`
+import: that needs `allowArbitraryExtensions` and `rootDirs` over
+`../.vibe/declarations`, which W1-CONTROL's branch adds. This slice leaves
+that file as it is on `impl`. Instead `vibe-modules.d.ts` declares the
+module `*/src/auth.vibe` with the members `worker.ts` imports, typed from
+the declarations `vibelang` generates (`auth-declared.d.ts` brings them in
+as global aliases, since a pattern module cannot import by a relative
+path and the lint forbids `import()` types). The types are the generated
+ones, not copies. Once W1-CONTROL's tsconfig merges, the real module
+resolves first and both files can be deleted.
 
 ## Real-credential runs: not run
 

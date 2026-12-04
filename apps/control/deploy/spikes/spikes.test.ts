@@ -8,7 +8,7 @@ import * as Redacted from "effect/Redacted";
 import { writeFileSync } from "node:fs";
 import { expect } from "vitest";
 import { resolveStage } from "vibestack/alchemy";
-import { client, deviceToken, eventually, type Jar, memberWithAgent, pkce, pktLine, signUpWithPasskey, withPassword, workTree } from "./journey.ts";
+import { client, deviceToken, eventually, type Jar, memberWithAgent, pkce, pktLine, postInTwoParts, signUpWithPasskey, withPassword, workTree } from "./journey.ts";
 import { freshSecrets, spikeStack, type SpikeTargets } from "./stack.ts";
 import { accountId, artifactsNamespace, artifactsTwin, cloudflareTwin, deployerToken, reposToken } from "./twins.ts";
 
@@ -155,7 +155,7 @@ test("Preview every change: the platform uploads a tenant Worker with assets of 
   });
 }), { timeout: journeyTimeout });
 
-test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once, even when the pusher hangs up before Artifacts answers or before the report; a push over the body limit takes the direct path; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
+test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once, even when the pusher hangs up before the report, or before Artifacts answers as far as local workerd can tell; a push over the body limit gets 413 even when Artifacts answers before reading it, and takes the direct path; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const [owner, other] = await Promise.all([memberWithAgent(url, operator, "margaret@example.com", "globex"), memberWithAgent(url, operator, "linus@example.com", "initech")]);
@@ -229,6 +229,10 @@ test("Start a project from a prompt: a member's push through the git edge reache
       await eventually(async () => expect((await ledger()).map((pushed) => pushed.sha)).toContain(unanswered));
 
       const big = await commit("big.bin", randomBytes(2 * pushBodyLimit));
+      const overLimit = Buffer.concat([pktLine(`${"0".repeat(40)} ${big} refs/heads/t6\0report-status side-band-64k\n`), Buffer.from("0000"), pack([big, `^${unanswered}`])]);
+      expect(overLimit.byteLength).toBeGreaterThan(pushBodyLimit);
+      const answeredBeforeTheRest = artifacts.answeredNextReceivePack();
+      expect(await postInTwoParts(`${edge("globex")}/git-receive-pack`, { ...as(owner.token), "content-type": "application/x-git-receive-pack-request" }, overLimit, 65_536, answeredBeforeTheRest)).toBe(413);
       const refused = await git("push", withPassword(edge("globex"), owner.token), "HEAD:refs/heads/t2");
       expect(refused.status).not.toBe(0);
       expect(refused.stderr).toContain("413");
