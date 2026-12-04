@@ -215,7 +215,7 @@ export function checkCitations(rootDir: string): Report {
 
 export const citationsCommand = defineCommand({
   name: "citations",
-  summary: "Check that every test of a @vc/* package, in test/ or deploy/, cites a story or rule that exists",
+  summary: "Check that every test of a workspace package under apps/ or packages/, in test/ or deploy/, cites a story or rule that exists",
   usage: "pnpm cli citations [--json]",
   run: (_args, ctx) => {
     const report = checkCitations(ctx.rootDir);
