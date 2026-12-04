@@ -71,6 +71,15 @@ export const memberWithAgent = async (origin: string, operator: string, email: s
   return { call, jar, orgId: id, token: await deviceToken(origin, call, jar) };
 };
 
+export const invitedAs = async (origin: string, operator: string, owner: { readonly call: Call; readonly jar: Jar; readonly orgId: string }, email: string, role: "admin" | "developer" | "billing") => {
+  const invited = await owner.call("/auth/organization/invite-member", { jar: owner.jar, json: { email, role, organizationId: owner.orgId } });
+  expect(invited.status).toBe(200);
+  const { id } = (await invited.json()) as { id: string };
+  const { call, jar } = await signUpWithPasskey(origin, operator, email);
+  expect((await call("/auth/organization/accept-invitation", { jar, json: { invitationId: id } })).status).toBe(200);
+  return { call, jar, token: await deviceToken(origin, call, jar) };
+};
+
 const gitEnv = (home: string) => ({ PATH: process.env.PATH, HOME: home, GIT_CONFIG_GLOBAL: path.join(home, ".gitconfig"), GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "Ada", GIT_AUTHOR_EMAIL: "ada@example.com", GIT_COMMITTER_NAME: "Ada", GIT_COMMITTER_EMAIL: "ada@example.com" });
 
 const run = (command: string, args: ReadonlyArray<string>, cwd: string, home: string) =>

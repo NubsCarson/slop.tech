@@ -2,8 +2,9 @@ import { DurableObject } from "cloudflare:workers";
 import { requireMcpAuth } from "@better-auth/mcp";
 import { getMigrations } from "better-auth/db/migration";
 import { runPromise } from "effect/Effect";
-import { isSlug, makeAuth, mcpResource, type Auth } from "../../src/auth.vibe";
-import { confirmPushed, proxyGit, RepoMissing, repoToken, type Pushed, type RepoHost, type RepoRef } from "./git.ts";
+import { isSlug, makeAuth, mcpResource, memberRoles, type Auth } from "../../src/auth.vibe";
+import { may, seated, type Permission, type Role } from "../../gen/identity.ts";
+import { confirmPushed, isPush, proxyGit, RepoMissing, repoToken, type Pushed, type RepoHost, type RepoRef } from "./git.ts";
 import { previewScriptOf, uploadPreview } from "./preview.ts";
 import { tenant } from "./tenant.ts";
 import type { SpikeEnv } from "./stack.ts";
@@ -76,13 +77,23 @@ const asAgent = (auth: Auth, origin: string, request: Request, handler: (subject
   return requireMcpAuth(auth, (_verified, claims) => (typeof claims.sub === "string" && claims.sub !== "" ? handler(claims.sub) : Promise.resolve(signIn())), { resource: mcpResource(origin) })(bearer);
 };
 
-const roleIn = async (env: SpikeEnv, subject: string, org: string) =>
-  (await env.DB.prepare("SELECT m.role AS role FROM member m JOIN organization o ON o.id = m.organizationId WHERE o.slug = ? AND m.userId = ?").bind(org, subject).first<{ role: string }>())?.role;
+const identityRoles: ReadonlyMap<string, Role> = new Map(Object.entries(memberRoles));
+
+const rolesIn = async (env: SpikeEnv, subject: string, org: string) => {
+  const member = await env.DB.prepare("SELECT m.role AS role FROM member m JOIN organization o ON o.id = m.organizationId WHERE o.slug = ? AND m.userId = ?").bind(org, subject).first<{ role: string }>();
+  return (member?.role ?? "").split(",").flatMap((stored) => identityRoles.get(stored.trim()) ?? []);
+};
 
 const noSuchProject = (repo: RepoRef) => Response.json({ error: `there is no project ${repo.org}/${repo.project} you can use` }, { status: 404 });
+const notPermitted = (repo: RepoRef, needs: Permission) => Response.json({ error: `your role in ${repo.org} may not ${needs} in ${repo.project}` }, { status: 403 });
 
-const forMember = async (env: SpikeEnv, subject: string, repo: RepoRef, handler: () => Promise<Response>) => {
-  if ((await roleIn(env, subject, repo.org)) === undefined) return noSuchProject(repo);
+// spec/projects/index.md, "A member can clone the repository from the moment it is set up until the project is purged"; spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else"
+type Needs = Permission | "Clone";
+
+const forMember = async (env: SpikeEnv, subject: string, repo: RepoRef, needs: Needs, handler: () => Promise<Response>) => {
+  const roles = (await rolesIn(env, subject, repo.org)).filter(seated);
+  if (roles.length === 0) return noSuchProject(repo);
+  if (needs !== "Clone" && !roles.some((role) => may(role, needs))) return notPermitted(repo, needs);
   return handler().catch((error: unknown) => {
     if (error instanceof RepoMissing) return noSuchProject(repo);
     throw error;
@@ -133,19 +144,19 @@ export default {
     const git = url.pathname.match(gitRoute);
     if (git && isSlug(git[1]!) && isSlug(git[2]!)) {
       const repo: RepoRef = { org: git[1]!, project: git[2]! };
-      return asAgent(auth, url.origin, request, (subject) => forMember(env, subject, repo, () => proxyGit({ request, host: repoHost(env), repo, rest: git[3]!, limit: Number(env.PUSH_BODY_LIMIT), deliver: (pushed) => ledger(env).record(pushed), waitUntil: (work) => ctx.waitUntil(work) })));
+      return asAgent(auth, url.origin, request, (subject) => forMember(env, subject, repo, isPush(request, git[3]!) ? "Build" : "Clone", () => proxyGit({ request, host: repoHost(env), repo, rest: git[3]!, limit: Number(env.PUSH_BODY_LIMIT), deliver: (pushed) => ledger(env).record(pushed), waitUntil: (work) => ctx.waitUntil(work) })));
     }
     if (url.pathname === "/spike/repo-token" && request.method === "POST") {
       return asAgent(auth, url.origin, request, async (subject) => {
         const repo = await repoRequestOf(request);
-        return repo ? forMember(env, subject, repo, async () => Response.json(await repoToken(repoHost(env), repo))) : badRequest();
+        return repo ? forMember(env, subject, repo, "Build", async () => Response.json(await repoToken(repoHost(env), repo))) : badRequest();
       });
     }
     if (url.pathname === "/spike/pushed" && request.method === "POST") {
       return asAgent(auth, url.origin, request, async (subject) => {
         const body = await repoRequestOf(request);
         if (!body) return badRequest();
-        return forMember(env, subject, body, async () => {
+        return forMember(env, subject, body, "Build", async () => {
           const pushed = await confirmPushed(repoHost(env), body, body.ref, body.sha);
           return pushed ? Response.json(await ledger(env).record(pushed)) : Response.json({ error: "that ref does not point at that commit" }, { status: 409 });
         });
@@ -158,7 +169,7 @@ export default {
         const { org, project, thread } = body;
         const script = previewScriptOf(org, project, thread);
         if (!script) return Response.json({ error: "the org, project and thread names together are too long for a preview" }, { status: 400 });
-        return forMember(env, subject, body, async () => {
+        return forMember(env, subject, body, "Preview", async () => {
           const target = { apiUrl: env.CF_API_URL, accountId: env.CF_ACCOUNT_ID, token: env.CF_DEPLOYER_TOKEN, namespace: env.PREVIEWS_NAMESPACE };
           const uploaded = await uploadPreview(target, script, tenant, [`org:${org}`, `project:${project}`, `thread:${thread}`]).then(
             (result) => ({ ok: true, result }),
