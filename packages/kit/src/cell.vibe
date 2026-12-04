@@ -143,6 +143,14 @@ function orgOf(ref: CellRef): CellRef | undefined {
   return ref.kind === "container" ? { kind: "org", org: ref.org } : undefined
 }
 
+const sendable = "not (kind = 'signal' and target = ? and rowid > (select min(rowid) from outbox where kind = 'signal' and target = ?))"
+
+function orgQueue(ref: CellRef) {
+  const org = orgOf(ref)
+  const queue = org === undefined ? "" : cellName(org)
+  return [queue, queue] as const
+}
+
 function numberOf(id: string) {
   return Number(id.slice(id.lastIndexOf(":") + 1))
 }
@@ -626,7 +634,7 @@ effect function dispatch(r: Run, c: Command, asked: Asked | undefined): Reply!To
 }
 
 effect function wakeAt(r: Run) {
-  const [out] = try rows<{ readonly due: number | null }>("select min(due) as due from outbox")
+  const [out] = try rows<{ readonly due: number | null }>(`select min(due) as due from outbox where ${sendable}`, ...orgQueue(r.cell.ref))
   const [ending] = holdsLeases(r.cell) ? try rows<{ readonly until: number | null }>("select min(until) as until from lease where id like 'lse_%' and until > 0") : []
   const renewAt = try renewal(r)
   const [asked] = try rows<{ readonly at: number | null }>("select min(json_extract(body, '$.at')) as at from row where area = ? and kind = 'stepUp'", kitArea)
@@ -847,14 +855,10 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
     else try performJob(row, now)
   }
 
-  const toOrg = orgOf(ref)
-  const queued = toOrg === undefined ? undefined : cellName(toOrg)
-
   const pump = effect {
     const now = try clock.now
-    const [first] = queued === undefined ? [] : try inStore(rows<{ readonly id: string }>("select id from outbox where kind = 'signal' and target = ? order by rowid limit 1", queued))
-    const due = (try inStore(rows<OutboxRow>("select id, kind, target, body, due, attempts from outbox where due <= ? order by due", now)))
-      .filter((row) => !sending.has(row.id) && (row.kind !== "signal" || row.target !== queued || row.id === first?.id))
+    const due = (try inStore(rows<OutboxRow>(`select id, kind, target, body, due, attempts from outbox where due <= ? and ${sendable} order by due`, now, ...orgQueue(ref))))
+      .filter((row) => !sending.has(row.id))
     for (const row of due) sending.add(row.id)
     for concurrent (const row of due) {
       try ensuring(deliverRow(row), sync(() => sending.delete(row.id)))

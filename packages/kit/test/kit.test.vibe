@@ -403,8 +403,8 @@ it.effect(`Work runs only while the organization may pay for it: a box asks with
   try same([leaseUntil(trial.container), try state<TrialState>(trial.org, "toy__trial", ""), try callTool(trial.container, "run", { key, at: trial.made.time.now })], [0, { ends, over: true }, noLease])
 })
 
-it.effect(`Pay once for what was used: a box's work up to an event that ends it is read before the event, so every second it worked is on the bill once (${paidOnce}; ${reportsWork})`, () => effect {
-  const { made, org, container } = try world()
+it.effect(`Pay once for what was used: a box's work up to an event that ends it is read before the event, so every second it worked is on the bill once, even when its organization cannot be reached for a while, and a box whose first reading waits to be sent again sleeps until then (${paidOnce}; ${reportsWork})`, () => effect {
+  const { made, at, org, container } = try world()
   const start = made.time.now
   const key = "box"
   try callTool(container, "run", { key, at: start })
@@ -418,6 +418,23 @@ it.effect(`Pay once for what was used: a box's work up to an event that ends it 
   try same(try state<BoxState>(container, "toy__box", key), { running: false, since: start + 240_000, worked: 240_000 })
   try drain(made)
   try same(try state<WalletState>(org, "toy__wallet", ""), { paused: false, charged: 240_000, absorbed: 0 })
+  made.cells.delete(cellName(at.org))
+  try callTool(container, "run", { key, at: made.time.now })
+  made.time.now += 60_000
+  try callTool(container, "halt", { key })
+  try container.runtime.pump
+  const retried = made.time.now + 1_000
+  try callTool(container, "run", { key, at: made.time.now })
+  made.time.now += 600
+  try callTool(container, "halt", { key })
+  try same([container.db.alarm(), readingsOf(container).map((reading) => reading.msg)], [retried, [{ ms: 60_000 }, { ms: 600 }]])
+  try alarm(made, container)
+  try container.runtime.pump
+  try check((container.db.alarm() ?? 0) > made.time.now, "the box woke again at once while its organization's queue waited out a retry")
+  made.cells.set(cellName(at.org), org)
+  try alarm(made, container)
+  try drain(made)
+  try same(try state<WalletState>(org, "toy__wallet", ""), { paused: false, charged: 300_600, absorbed: 0 })
 })
 
 it.effect(`Pay once for what was used: time a box's clock has read is never read again, even when what it read waits for a lease the box then asks for (${paidOnce}; ${chargedOnce})`, () => effect {
