@@ -40,7 +40,7 @@ export const signUpWithPasskey = async (origin: string, operator: string, email:
   const registerOptions = (await (await call("/auth/passkey/generate-register-options", { jar })).json()) as { challenge: string };
   const registered = await call("/auth/passkey/verify-registration", { jar, json: { response: device.register(registerOptions), name: "MacBook Pro" } });
   expect(registered.status).toBe(200);
-  return { call, jar, device };
+  return { call, jar, device, link: mail.url };
 };
 
 export const pkce = () => {

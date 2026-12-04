@@ -15,7 +15,9 @@ runs alone.
 The spike Worker gets a fresh random `AUTH_SECRET` and `SPIKE_OPERATOR_TOKEN`
 on every deploy. `/spike/mail` (the magic-link outbox) and `/spike/pushes`
 (the ledger) answer only that operator token, so a public `workers.dev` host
-never hands out sign-in links or push history.
+never hands out sign-in links or push history. The outbox keeps each link
+sealed with AES-GCM under a key derived from that token, so D1 never holds a
+link that signs anyone in.
 
 | Question | Answer | Where it was run |
 |---|---|---|

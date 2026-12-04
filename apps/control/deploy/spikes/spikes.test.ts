@@ -5,7 +5,7 @@ import * as Test from "@alchemy.run/test/Vitest";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import { writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { expect } from "vitest";
 import { resolveStage } from "vibestack/alchemy";
 import { reservedSlugs } from "@vc/kit";
@@ -39,10 +39,14 @@ const journeyTimeout = 300_000;
 const createRepo = async (name: string) =>
   (await fetch(`${targets.artifactsUrl}/client/v4/accounts/${accountId}/artifacts/namespaces/${artifactsNamespace}/repos`, { method: "POST", headers: { authorization: `Bearer ${reposToken}`, "content-type": "application/json" }, body: JSON.stringify({ name }) })).status;
 
-test("Work as a team: a person signs up from a sign-in link that works once, registers a passkey and signs back in with it, on D1 in workerd, no org takes a name the site's own pages use, and a member holds exactly one role, which an Admin can change but never widen into two (spec/identity/index.md, \"Each role may do what its row of the permission table says, and nothing else\"; spec/identity/index.md, \"Story: Work as a team\")", Effect.gen(function* () {
+test("Work as a team: a person signs up from a sign-in link that works once and is stored nowhere as it was sent, registers a passkey and signs back in with it, on D1 in workerd, no org takes a name the site's own pages use, and a member holds exactly one role, which an Admin can change but never widen into two (spec/identity/index.md, \"Each role may do what its row of the permission table says, and nothing else\"; spec/identity/index.md, \"Story: Work as a team\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
-    const { call, jar, device } = await signUpWithPasskey(url, operator, "ada@example.com");
+    const { call, jar, device, link } = await signUpWithPasskey(url, operator, "ada@example.com");
+    const token = new URL(link).searchParams.get("token")!;
+    const d1 = path.resolve(import.meta.dirname, "../../.alchemy/local/d1");
+    const stored = readdirSync(d1, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => readFileSync(path.join(entry.parentPath, entry.name)));
+    expect({ files: stored.length > 0, withToken: stored.filter((bytes) => bytes.includes(token)).length }).toEqual({ files: true, withToken: 0 });
     const created = await call("/auth/organization/create", { jar, json: { name: "Acme", slug: "acme" } });
     expect(created.status).toBe(200);
     const acme = (await created.json()) as { id: string };

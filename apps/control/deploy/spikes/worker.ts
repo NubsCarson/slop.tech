@@ -26,6 +26,20 @@ export class PushLedger extends DurableObject {
 
 let ready: Promise<Auth> | undefined;
 
+const mailKey = async (env: SpikeEnv) =>
+  crypto.subtle.importKey("raw", await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`spike mail ${env.SPIKE_OPERATOR_TOKEN}`)), "AES-GCM", false, ["encrypt", "decrypt"]);
+
+const seal = async (env: SpikeEnv, text: string) => {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await mailKey(env), new TextEncoder().encode(text)));
+  return btoa(String.fromCharCode(...iv, ...sealed));
+};
+
+const unseal = async (env: SpikeEnv, sealed: string) => {
+  const bytes = Uint8Array.from(atob(sealed), (char) => char.charCodeAt(0));
+  return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.slice(0, 12) }, await mailKey(env), bytes.slice(12)));
+};
+
 const authFor = (env: SpikeEnv, origin: string) =>
   (ready ??= runPromise(
     makeAuth({
@@ -33,11 +47,11 @@ const authFor = (env: SpikeEnv, origin: string) =>
       origin,
       secret: env.AUTH_SECRET,
       sendMagicLink: async ({ email, url }) => {
-        await env.DB.batch([env.DB.prepare("DELETE FROM spike_mail WHERE email = ?").bind(email), env.DB.prepare("INSERT INTO spike_mail (email, url) VALUES (?, ?)").bind(email, url)]);
+        await env.DB.batch([env.DB.prepare("DELETE FROM spike_letters WHERE email = ?").bind(email), env.DB.prepare("INSERT INTO spike_letters (email, sealed) VALUES (?, ?)").bind(email, await seal(env, url))]);
       },
     }),
   ).then(async (auth) => {
-    await env.DB.exec("CREATE TABLE IF NOT EXISTS spike_mail (email TEXT, url TEXT)");
+    await env.DB.batch([env.DB.prepare("DROP TABLE IF EXISTS spike_mail"), env.DB.prepare("CREATE TABLE IF NOT EXISTS spike_letters (email TEXT, sealed TEXT)")]);
     await (await getMigrations(auth.options)).runMigrations();
     return auth;
   }).catch((error: unknown) => {
@@ -140,8 +154,9 @@ export default {
       if (!(await isOperator(env, request))) return Response.json({ error: "operator only" }, { status: 401 });
       if (url.pathname === "/spike/pushes") return Response.json(await ledger(env).list());
       const email = url.searchParams.get("email");
-      const [mail] = await env.DB.batch<{ url: string }>([env.DB.prepare("SELECT url FROM spike_mail WHERE email = ? ORDER BY rowid DESC LIMIT 1").bind(email), env.DB.prepare("DELETE FROM spike_mail WHERE email = ?").bind(email)]);
-      return Response.json(mail?.results[0] ?? null);
+      const [mail] = await env.DB.batch<{ sealed: string }>([env.DB.prepare("SELECT sealed FROM spike_letters WHERE email = ? ORDER BY rowid DESC LIMIT 1").bind(email), env.DB.prepare("DELETE FROM spike_letters WHERE email = ?").bind(email)]);
+      const letter = mail?.results[0];
+      return Response.json(letter ? { url: await unseal(env, letter.sealed) } : null);
     }
     const git = url.pathname.match(gitRoute);
     if (git && isSlug(git[1]!) && isSlug(git[2]!)) {
