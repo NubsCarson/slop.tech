@@ -235,7 +235,7 @@ test("Preview every change: the platform uploads a tenant Worker with assets of 
   });
 }), { timeout: journeyTimeout });
 
-test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once, even when the pusher hangs up before the report, or before Artifacts answers as far as local workerd can tell; a new thread branch at a commit already pushed is a push of its own; a push records only the commands its report answers ok, and one naming a ref twice, or carrying any line but a shallow or a plain ref update before its pack, such as a push certificate, gets 400 before Artifacts sees it; a push over the body limit gets 413 even when Artifacts answers before reading it, and takes the direct path; a Billing member's agent can clone it but not push, take a repository token or report a push; a token granted without the agent scope can neither push nor take a repository token; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
+test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once, even when the pusher hangs up before the report, or before Artifacts answers as far as local workerd can tell; a new thread branch at a commit already pushed is a push of its own; a push records only the commands its report answers ok, and one naming a ref twice, or carrying any line but a shallow or a plain ref update before its pack, such as a push certificate, gets 400 before Artifacts sees it; a request to any path but info/refs and the two git services, such as git-receive-pack with a trailing or doubled slash or an encoded dash, gets 404 before Artifacts sees it; a push over the body limit gets 413 even when Artifacts answers before reading it, and takes the direct path; a Billing member's agent can clone it but not push, take a repository token or report a push; a token granted without the agent scope can neither push nor take a repository token; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const [owner, other] = await Promise.all([memberWithAgent(url, operator, "margaret@example.com", "globex"), memberWithAgent(url, operator, "linus@example.com", "initech")]);
@@ -356,6 +356,18 @@ test("Start a project from a prompt: a member's push through the git edge reache
       });
       await withCert.arrayBuffer();
       expect({ status: withCert.status, upstream: receivePacks() - beforeCert, t10: artifacts.refsOf("globex--shop").includes(`refs/heads/t10 ${twice}`), forged: (await ledger()).some((pushed) => pushed.sha === forged || pushed.sha === certified) }).toEqual({ status: 400, upstream: 0, t10: true, forged: false });
+
+      const aliased = await commit("aliased.txt", "a push sent to a path git-receive-pack only resembles\n");
+      const beforeAliases = artifacts.calls().length;
+      const aliasBody = () => Buffer.concat([pktLine(`${"0".repeat(40)} ${aliased} refs/heads/t11\0report-status\n`), pktLine(`${"0".repeat(40)} ${aliased} refs/heads/t11\n`), Buffer.from("0000"), pack([aliased, `^${twice}`])]);
+      const aliases = await Promise.all([
+        ...["/git-receive-pack/", "//git-receive-pack", "/git%2Dreceive-pack"].map((rest) =>
+          fetch(`${edge("globex")}${rest}?service=git-receive-pack`, { method: "POST", headers: { ...as(developer.token), "content-type": "application/x-git-receive-pack-request" }, body: aliasBody() }),
+        ),
+        ...["/info/refs/", "//info/refs", "/info%2Frefs", "/git-receive-pack"].map((rest) => fetch(`${edge("globex")}${rest}?service=git-receive-pack`, { headers: as(developer.token) })),
+      ]);
+      await Promise.all(aliases.map((response) => response.arrayBuffer()));
+      expect({ statuses: aliases.map((response) => response.status), upstream: artifacts.calls().length - beforeAliases, t11: artifacts.refsOf("globex--shop").includes("refs/heads/t11"), ledger: (await ledger()).some((pushed) => pushed.sha === aliased) }).toEqual({ statuses: Array(7).fill(404), upstream: 0, t11: false, ledger: false });
 
       const big = await commit("big.bin", randomBytes(2 * pushBodyLimit));
       const overLimit = Buffer.concat([pktLine(`${"0".repeat(40)} ${big} refs/heads/t6\0report-status side-band-64k\n`), Buffer.from("0000"), pack([big, `^${unanswered}`])]);

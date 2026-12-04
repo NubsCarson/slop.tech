@@ -188,6 +188,19 @@ link that signs anyone in.
   other stored role, Better Auth's default `member` included, is no seat.
   W2 reads the role from identity's OrgCell instead, and adds the run tokens
   scoped to one project.
+- **Routes.** The edge serves git's four smart-HTTP routes and nothing else:
+  `GET /info/refs?service=` either service, `POST /git-upload-pack` and
+  `POST /git-receive-pack`, matched exactly. Any other path gets 404 before
+  a token is minted. The route decides the permission, the token's scope,
+  whether the push checks run, and the path sent upstream, which the edge
+  builds from the route rather than copying the request's path and query.
+  Before this, a `?service=git-receive-pack` on any path minted a write
+  token, while the push checks ran only on the exact path; Artifacts drops
+  empty segments and decodes the rest, so `/git-receive-pack/`,
+  `//git-receive-pack` and `/git%2Dreceive-pack` reached receive-pack with
+  no command check, no meter on a chunked body and no `repo.pushed`. The
+  journey sends a Developer's push to each of those, and four look-alike
+  `info/refs` requests, and gets 404 with nothing upstream.
 - **Upstream.** Upstream it uses a 60-second Artifacts token minted for that
   repository and scope (read for fetches, write for `git-receive-pack`), and
   the `remote` the repository record names, not a URL built by hand.

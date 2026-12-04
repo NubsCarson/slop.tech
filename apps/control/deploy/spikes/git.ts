@@ -162,20 +162,36 @@ export type GitProxy = {
   readonly request: Request;
   readonly host: RepoHost;
   readonly repo: RepoRef;
-  readonly rest: string;
+  readonly route: GitRoute;
   readonly limit: number;
   readonly deliver: (pushed: Pushed) => Promise<unknown>;
   readonly waitUntil: (work: Promise<unknown>) => void;
 };
 
-export const isPush = (request: Request, rest: string) => rest === "/git-receive-pack" || new URL(request.url).searchParams.get("service") === "git-receive-pack";
+type GitService = "git-upload-pack" | "git-receive-pack";
+export type GitRoute = { readonly service: GitService; readonly advertise: boolean };
 
-export async function proxyGit({ request, host, repo, rest, limit, deliver, waitUntil }: GitProxy) {
-  const url = new URL(request.url);
-  const pushing = isPush(request, rest);
+const services: ReadonlyArray<GitService> = ["git-upload-pack", "git-receive-pack"];
+
+export const gitRouteOf = (request: Request, rest: string): GitRoute | undefined => {
+  if (request.method === "GET" && rest === "/info/refs") {
+    const asked = new URL(request.url).searchParams.get("service");
+    const service = services.find((name) => name === asked);
+    return service === undefined ? undefined : { service, advertise: true };
+  }
+  const service = request.method === "POST" ? services.find((name) => rest === `/${name}`) : undefined;
+  return service === undefined ? undefined : { service, advertise: false };
+};
+
+export const isPush = (route: GitRoute) => route.service === "git-receive-pack";
+
+const upstreamPathOf = (route: GitRoute) => (route.advertise ? `/info/refs?service=${route.service}` : `/${route.service}`);
+
+export async function proxyGit({ request, host, repo, route, limit, deliver, waitUntil }: GitProxy) {
+  const pushing = isPush(route);
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (pushing && declared > limit) return tooLarge(limit);
-  const head = rest === "/git-receive-pack" && request.method === "POST" && request.body ? await headOf(request.body) : undefined;
+  const head = pushing && !route.advertise ? await headOf(request.body ?? new Blob().stream()) : undefined;
   const refused = head === undefined ? undefined : head.commands === undefined ? "the git edge reads only shallow lines and plain ref updates before the pack, in its first 64 KiB; push without a push certificate, or with a repository token from the repoToken tool" : namesARefTwice(head.commands) ? "this push names a ref more than once; name each ref once" : undefined;
   if (head && refused !== undefined) {
     await head.reader.cancel().catch(() => undefined);
@@ -187,8 +203,8 @@ export async function proxyGit({ request, host, repo, rest, limit, deliver, wait
     const value = request.headers.get(name);
     if (value !== null) headers.set(name, value);
   }
-  const target = `${remote}${rest}${url.search}`;
-  if (!head) return fetch(target, { method: request.method, headers, body: request.method === "POST" ? request.body : undefined });
+  const target = `${remote}${upstreamPathOf(route)}`;
+  if (!head) return fetch(target, { method: request.method, headers, body: route.advertise ? undefined : request.body });
   const metered = meter(head, limit);
   const sent = fetch(target, { method: "POST", headers, body: metered.stream, signal: metered.signal }).catch((error: unknown) => {
     if (metered.signal.aborted) return "tooLarge" as const;

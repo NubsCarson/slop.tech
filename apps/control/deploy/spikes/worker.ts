@@ -5,7 +5,7 @@ import { runPromise } from "effect/Effect";
 import { agentScope, isSlug, makeAuth, mcpResource, memberRoles, type Auth } from "../../src/auth.vibe";
 import { systemClock, twinClock } from "../../src/clock.vibe";
 import { may, seated, type Permission, type Role } from "../../gen/identity.ts";
-import { confirmPushed, isPush, proxyGit, RepoMissing, repoToken, type Pushed, type RepoHost, type RepoRef } from "./git.ts";
+import { confirmPushed, gitRouteOf, isPush, proxyGit, RepoMissing, repoToken, type Pushed, type RepoHost, type RepoRef } from "./git.ts";
 import { previewScriptOf, uploadPreview } from "./preview.ts";
 import { tenant } from "./tenant.ts";
 import type { SpikeEnv } from "./stack.ts";
@@ -161,9 +161,10 @@ export default {
       return Response.json(letter ? { url: await unseal(env, letter.sealed) } : null);
     }
     const git = url.pathname.match(gitRoute);
-    if (git && isSlug(git[1]!) && isSlug(git[2]!)) {
+    const route = git ? gitRouteOf(request, git[3]!) : undefined;
+    if (git && route && isSlug(git[1]!) && isSlug(git[2]!)) {
       const repo: RepoRef = { org: git[1]!, project: git[2]! };
-      return asAgent(auth, url.origin, request, (subject) => forMember(env, subject, repo, isPush(request, git[3]!) ? "Build" : "Clone", () => proxyGit({ request, host: repoHost(env), repo, rest: git[3]!, limit: Number(env.PUSH_BODY_LIMIT), deliver: (pushed) => ledger(env).record(pushed), waitUntil: (work) => ctx.waitUntil(work) })));
+      return asAgent(auth, url.origin, request, (subject) => forMember(env, subject, repo, isPush(route) ? "Build" : "Clone", () => proxyGit({ request, host: repoHost(env), repo, route, limit: Number(env.PUSH_BODY_LIMIT), deliver: (pushed) => ledger(env).record(pushed), waitUntil: (work) => ctx.waitUntil(work) })));
     }
     if (url.pathname === "/spike/repo-token" && request.method === "POST") {
       return asAgent(auth, url.origin, request, async (subject) => {

@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { expect, test as plainTest } from "vitest";
 import { resolveStage } from "vibestack/alchemy";
+import { pushId } from "./git.ts";
 import { memberWithAgent, withPassword, workTree } from "./journey.ts";
 import { freshSecrets, liveTargets, spikeStack } from "./stack.ts";
 
@@ -43,7 +44,7 @@ if (stage === undefined || targets === undefined) {
           await git("commit", "--quiet", "-m", "first");
           const sha = (await git("rev-parse", "HEAD")).stdout.trim();
           expect(await git("push", withPassword(`${url}/git/spike/app.git`, person.token), "HEAD:refs/heads/t1")).toMatchObject({ status: 0 });
-          expect(await (await fetch(`${url}/spike/pushes`, { headers: { authorization: `Bearer ${operator}` } })).json()).toEqual([{ id: `repo:spike/app:${sha}`, org: "spike", project: "app", thread: "t1", sha, via: "edge" }]);
+          expect(await (await fetch(`${url}/spike/pushes`, { headers: { authorization: `Bearer ${operator}` } })).json()).toEqual([{ id: pushId({ org: "spike", project: "app" }, "refs/heads/t1", sha), org: "spike", project: "app", thread: "t1", sha, via: "edge" }]);
         });
         const upload = async () => (await person.call("/spike/preview", { json: { org: "spike", project: "app", thread: "1" }, headers: { authorization: `Bearer ${person.token}` } })).json();
         expect([await upload(), await upload()]).toMatchObject([{ ok: true, result: { id: "spike--app--t1", has_assets: true } }, { ok: true, result: { id: "spike--app--t1" } }]);
