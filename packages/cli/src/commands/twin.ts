@@ -25,8 +25,16 @@ const fiber = Effect.runFork(Effect.scoped(Effect.gen(function* () {
   process.stdout.write(JSON.stringify({ twins: asked, endpoints, controls: endpoints.clock.replace(/\\/clock$/, "/__twin") }) + "\\n")
   yield* Effect.never
 }).pipe(Effect.provide(startTwins(asked, port)))))
-const stop = () => { Effect.runFork(Fiber.interrupt(fiber)) }
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, stop)
+// A tree kill delivers SIGTERM twice (directly and forwarded by the CLI), so
+// every signal stays handled: a repeat must not end the process on the
+// default action before the scope finalizers have killed what the twins own.
+let stopping = false
+const stop = () => {
+  if (stopping) return
+  stopping = true
+  Effect.runFork(Fiber.interrupt(fiber))
+}
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, stop)
 process.stdin.once("end", stop)
 process.stdin.resume()
 await Effect.runPromise(Effect.exit(Fiber.join(fiber)))
@@ -117,8 +125,13 @@ async function up(ctx: CliContext, only: string | undefined, port: string | unde
     child.kill();
     return ready === undefined ? { ok: false, message: "The twins did not start; their output is above.", exitCode: 1 } : { ok: false, message: ready.refused, exitCode: 2 };
   }
-  const stop = () => { child.kill("SIGTERM"); };
-  for (const signal of SIGNALS) process.once(signal, stop);
+  let stopping = false;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    child.kill("SIGTERM");
+  };
+  for (const signal of SIGNALS) process.on(signal, stop);
   child.once("exit", (code) => { process.exit(code ?? 0); });
   return {
     ok: true,

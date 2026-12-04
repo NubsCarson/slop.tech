@@ -130,6 +130,7 @@ interface Script {
   readonly createdOn: number
   modifiedOn: number
   runtime: Runtime | undefined
+  ready: Deferred.Deferred<Runtime> | undefined
 }
 
 interface Session {
@@ -376,7 +377,7 @@ effect function cloudflareRunning(controls: Controls) {
         compatibilityFlags: Array.isArray(metadata.compatibility_flags) ? metadata.compatibility_flags.map(String) : [],
         bindings: Array.isArray(metadata.bindings) ? metadata.bindings as ReadonlyArray<Json> : [], keyValueClasses: keyValueClassesOf(metadata.migrations), assets, assetConfig: (assetsInput.config ?? previous?.assetConfig ?? {}) as Json,
         tags: Array.isArray(metadata.tags) ? metadata.tags.map(String) : [], etag: sha256Hex(modules.map((m) => `${m.name}:${sha256Hex(m.bytes)}`).join(",")),
-        createdOn: previous?.createdOn ?? now, modifiedOn: now, runtime: undefined,
+        createdOn: previous?.createdOn ?? now, modifiedOn: now, runtime: undefined, ready: undefined,
       }
       scripts.set(key(account, namespace, name), script)
       return try ok(scriptView(script), 200, { messages: unsupported.map((b) => ({ code: 10000, message: `binding ${String(b.name)} of type ${String(b.type)} is accepted but not run by the cloudflare twin` })) })
@@ -502,8 +503,25 @@ effect function cloudflareRunning(controls: Controls) {
       return try ok({ script: scriptView(script), created_on: iso(script.createdOn), modified_on: iso(script.modifiedOn) })
     }
 
+    // One workerd per script: the first request starts it and every request
+    // that arrives meanwhile waits for the same start, so none is forwarded
+    // to a port that is not listening yet and no second workerd is spawned.
     effect function started(script: Script) {
-      if (script.runtime !== undefined && !script.runtime.state.exited) return script.runtime
+      const pending = script.ready
+      if (pending !== undefined) {
+        const settled = Deferred.isDoneUnsafe(pending)
+        const runtime = try Deferred.await(pending)
+        if (!settled || !runtime.state.exited) return runtime
+        const restarted = script.ready
+        if (restarted !== undefined && restarted !== pending) return try Deferred.await(restarted)
+      }
+      const ready = Deferred.makeUnsafe<Runtime>()
+      script.ready = ready
+      try Deferred.into(Effect.uninterruptible(boot(script)), ready)
+      return try Deferred.await(ready)
+    }
+
+    effect function boot(script: Script) {
       const runner: Workerd = try Effect.orDie(Effect.try(() => workerd()))
       const dir = `${root}/${randomToken(8)}`
       const port = try promise(() => freePort())

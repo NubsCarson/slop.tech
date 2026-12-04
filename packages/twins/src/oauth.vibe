@@ -1,5 +1,5 @@
 import type { Controls, Twin } from "./twin.vibe"
-import { type Json, bodyJson, bodyText, header, origin, query, randomFrom, randomToken, reply, segments, sha256Base64url, signingKey, escapeHtml, fromBase64, utf8 } from "./boat.vibe"
+import { type Json, bodyJson, bodyText, header, origin, query, randomFrom, randomToken, reply, sameText, segments, sha256Base64url, signingKey, escapeHtml, fromBase64, utf8 } from "./boat.vibe"
 
 type Provider = "github" | "google" | "apple"
 
@@ -15,6 +15,18 @@ export const oauthPeople: Readonly<Record<Provider, Person>> = {
   github: { id: "1001", login: "ada", email: "ada@example.com", name: "Ada Lovelace", emailVerified: true },
   google: { id: "110000000000000000001", login: "ada", email: "ada@example.com", name: "Ada Lovelace", emailVerified: true },
   apple: { id: "000123.ada0001.0001", login: "ada", email: "ada@privaterelay.appleid.com", name: "Ada Lovelace", emailVerified: true },
+}
+
+export interface OAuthClient {
+  readonly id: string
+  readonly secret: string
+}
+
+/** The client each provider knows from the start; `POST /oauth/__twin/clients` registers more, and reset forgets them. */
+export const oauthTwinClients: Readonly<Record<Provider, OAuthClient>> = {
+  github: { id: "Iv1.vc", secret: "twin-github-client-secret" },
+  google: { id: "vc-web", secret: "GOCSPX-twin-google-client-secret" },
+  apple: { id: "app.vibecloud", secret: "twin-apple-client-secret-jwt" },
 }
 
 interface Grant {
@@ -42,6 +54,8 @@ interface Scripted {
   readonly person: Person | undefined
   readonly deny: boolean
 }
+
+schema Registration { provider: "github" | "google" | "apple"; client_id: string; client_secret: string }
 
 schema Script { provider?: "github" | "google" | "apple"; user?: { id?: string; login?: string; email?: string; name?: string; emailVerified?: boolean }; deny?: boolean }
 
@@ -82,6 +96,11 @@ export const oauth: Twin = {
     const grants = new Map<string, Grant>()
     const tokens = new Map<string, Access>()
     const script: Array<Scripted> = []
+    const clients = new Map<string, string>(Object.entries(oauthTwinClients).map(([provider, client]) => [`${provider} ${client.id}`, client.secret]))
+
+    function secretOf(provider: Provider, clientId: string): string | undefined {
+      return clients.get(`${provider} ${clientId}`)
+    }
 
     function issuer(base: string, provider: Provider) {
       return `${base}/oauth/${provider}`
@@ -119,6 +138,10 @@ export const oauth: Twin = {
       const clientId = params.get("client_id")
       const redirectUri = params.get("redirect_uri")
       if (clientId === null || redirectUri === null) return HttpServerResponse.text("Missing client_id or redirect_uri", { status: 400 })
+      if (secretOf(provider, clientId) === undefined) {
+        if (provider === "github") return HttpServerResponse.text("Not Found", { status: 404 })
+        return HttpServerResponse.text(provider === "google" ? "Error 401: invalid_client. The OAuth client was not found." : "invalid_client", { status: provider === "google" ? 401 : 400 })
+      }
       const state = params.get("state") ?? undefined
       const formPosted = provider === "apple" && params.get("response_mode") === "form_post"
       const answer = (fields: Readonly<Record<string, string | undefined>>) => formPosted ? HttpServerResponse.html(formPost(redirectUri, fields)) : HttpServerResponse.redirect(withQuery(redirectUri, fields), { status: 302 })
@@ -136,9 +159,9 @@ export const oauth: Twin = {
       const type = header(request, "content-type") ?? ""
       const input: Json = type.includes("application/json") ? try bodyJson(request) : Object.fromEntries(new URLSearchParams(try bodyText(request)))
       const wantsJson = provider !== "github" || (header(request, "accept") ?? "").includes("json")
-      const refuse = (error: string, description: string) => {
+      const refuse = (error: string, description: string, status = 400) => {
         if (provider === "github") return wantsJson ? reply({ error, error_description: description, error_uri: "https://docs.github.com/apps/managing-oauth-apps/troubleshooting-oauth-app-access-token-request-errors" }) : succeed(HttpServerResponse.text(new URLSearchParams({ error, error_description: description }).toString(), { contentType: "application/x-www-form-urlencoded" }))
-        return reply({ error, error_description: description }, 400)
+        return reply(provider === "apple" ? { error } : { error, error_description: description }, status)
       }
       const basic = basicClient(header(request, "authorization"))
       const clientId = given(input.client_id) ?? basic?.id
@@ -147,6 +170,9 @@ export const oauth: Twin = {
       if (provider !== "github" && input.grant_type !== "authorization_code") return try refuse("unsupported_grant_type", `Invalid grant_type: ${String(input.grant_type ?? "")}`)
       if (clientId === undefined) return try refuse(provider === "github" ? "incorrect_client_credentials" : provider === "google" ? "invalid_request" : "invalid_client", "Could not determine client ID from request.")
       if (clientSecret === undefined) return try refuse(provider === "github" ? "incorrect_client_credentials" : "invalid_client", "The client_secret is missing.")
+      const expected = secretOf(provider, clientId)
+      if (expected === undefined) return try refuse(provider === "github" ? "incorrect_client_credentials" : "invalid_client", provider === "github" ? "The client_id and/or client_secret passed are incorrect." : "The OAuth client was not found.", provider === "google" ? 401 : 400)
+      if (!sameText(clientSecret, expected)) return try refuse(provider === "github" ? "incorrect_client_credentials" : "invalid_client", provider === "github" ? "The client_id and/or client_secret passed are incorrect." : "Unauthorized", provider === "google" ? 401 : 400)
       if (provider !== "github" && redirectUri === undefined) return try refuse("invalid_request", "Missing parameter: redirect_uri")
       const code = String(input.code ?? "")
       const grant = grants.get(code)
@@ -208,6 +234,11 @@ export const oauth: Twin = {
     effect function answer(request: HttpServerRequest.HttpServerRequest, path: string) {
       const base = origin(request)
       const parts = segments(path)
+      if (parts[0] === "__twin" && parts[1] === "clients" && request.method === "POST") {
+        const input = try Schema.decodeUnknownEffect(Registration)(try bodyJson(request))
+        clients.set(`${input.provider} ${input.client_id}`, input.client_secret)
+        return try reply({ provider: input.provider, client_id: input.client_id })
+      }
       if (parts[0] === "__twin" && parts[1] === "script") {
         const input = try Schema.decodeUnknownEffect(Script)(try bodyJson(request))
         const provider = input.provider
