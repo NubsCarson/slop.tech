@@ -38,8 +38,8 @@ export const defaultPolicy: Policies = {
   lease: { quantumMs: quantum * minute, renewAtFraction: 0.5, mayWork: () => succeed(true) },
   permits: {
     buckets: {
-      boatStart: { capacity: boatStartsPerDay, refillPerMs: boatStartsPerDay / day },
-      cloudflare: { capacity: 1_200, refillPerMs: 1_200 / (5 * minute) },
+      boatStart: [{ limit: boatStartsPerDay, windowMs: day }],
+      cloudflare: [{ limit: 1_200, windowMs: 5 * minute }],
     },
   },
 }

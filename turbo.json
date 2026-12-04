@@ -122,6 +122,7 @@
         "STRIPE_WEBHOOK_SECRET",
         "BOAT_API_KEY",
         "BOAT_WEBHOOK_SECRET",
+        "BOAT_PLAN",
         "CF_DEPLOYER_TOKEN",
         "CF_METER_TOKEN",
         "ARTIFACTS_TOKEN",

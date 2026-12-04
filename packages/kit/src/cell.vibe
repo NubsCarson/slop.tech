@@ -68,6 +68,18 @@ type ToolCommand = Extract<Command, { kind: "tool" }>
 
 interface Published { readonly area: string; readonly key: InstanceKey; readonly frame: Frame }
 
+interface JobPermits {
+  readonly granted: Readonly<Partial<Record<Bucket, number>>>
+  readonly asked: Readonly<Record<string, Bucket>>
+  readonly asks: number
+}
+
+const noPermits: JobPermits = { granted: {}, asked: {}, asks: 0 }
+
+function typeOf(event: unknown) {
+  return typeof event === "object" && event !== null && "type" in event && typeof event.type === "string" ? event.type : undefined
+}
+
 const kitArea = "~kit"
 const quietMs = 5 * 60 * 1000
 const inboxMs = 30 * 24 * 60 * 60 * 1000
@@ -163,10 +175,10 @@ effect function kept<T>(kind: string, id: string) {
   return row === undefined ? undefined : fromJson(row.body) as T
 }
 
-effect function signal(r: Run, to: CellRef, key: InstanceKey, body: Signal["body"], cause: LogPosition) {
+effect function signal(r: Run, to: CellRef, key: InstanceKey, body: Signal["body"], cause: LogPosition, due: number = r.now) {
   const id = try nextId(r.cell)
   const sent: Signal = { id, from: r.cell.ref, to, key, body, cause }
-  try run("insert into outbox (id, kind, target, body, due, attempts) values (?, 'signal', ?, ?, ?, 0)", id, cellName(to), toJson(sent), r.now)
+  try run("insert into outbox (id, kind, target, body, due, attempts) values (?, 'signal', ?, ?, ?, 0)", id, cellName(to), toJson(sent), due)
   const org = orgOf(r.cell.ref)
   if (body.kind === "wire" && org !== undefined && sameCell(to, org)) try note("reading", "last", numberOf(id))
 }
@@ -233,12 +245,12 @@ effect function acceptWire(r: Run, wire: string, msg: unknown, key: InstanceKey,
   const rule = r.cell.def.accepts.find((a) => a.wire.name === wire)
   const host = rule === undefined ? undefined : hostOf(r.cell, rule.wire.to)
   if (rule === undefined || host === undefined) {
-    try note("stuck", id, { wire, key, msg, why: "no accepting half in this cell" })
+    try note("stuck", id, { wire, key, why: "no accepting half in this cell" })
     return "refused"
   }
   const decoded = (decodeWith(rule.decode, msg) |> Effect.map(%, (value) => ({ value }))) catch () => undefined
   if (decoded === undefined) {
-    try refused(rule.wire.onRefused, id, { wire, key, msg, why: "not a message of this wire" })
+    try refused(rule.wire.onRefused, id, { wire, key, why: "not a message of this wire" })
     return "refused"
   }
   const { event, detail } = rule.event(decoded.value)
@@ -246,7 +258,7 @@ effect function acceptWire(r: Run, wire: string, msg: unknown, key: InstanceKey,
   const outcome = (step(r, host, key, event as { readonly type: string }, by, cause, detail, true) |> Effect.map(%, () => undefined)) catch (error) => error
   if (outcome === undefined) return "applied"
   if (outcome.kind === "NoLease") return "noLease"
-  try refused(rule.wire.onRefused, id, { wire, key, msg, why: outcome })
+  try refused(rule.wire.onRefused, id, { wire, key, why: outcome })
   return "refused"
 }
 
@@ -305,17 +317,40 @@ effect function takeGrant(r: Run, lease: string, until: number, epoch: number) {
 }
 
 effect function answerPermit(r: Run, s: Signal, bucket: Bucket, job: string) {
-  const config = r.cell.policy.permits.buckets[bucket]
-  const id = `bucket:${bucket}`
-  const [held] = try rows<{ readonly until: number; readonly epoch: number }>("select until, epoch from lease where id = ?", id)
-  const before = held === undefined ? config.capacity : Math.min(config.capacity, held.epoch / 1000 + (r.now - held.until) * config.refillPerMs)
-  const granted = before >= 1
-  const left = Math.floor((granted ? before - 1 : before) * 1000) / 1000
-  try run("insert into lease (id, holder, until, epoch) values (?, '', ?, ?) on conflict (id) do update set until = excluded.until, epoch = excluded.epoch", id, r.now, Math.round(left * 1000))
-  const answer: Signal["body"] = granted
-    ? { kind: "permitted", job }
-    : { kind: "deferred", job, until: (r.now + Math.ceil((1 - left) / config.refillPerMs)) as Instant }
-  try signal(r, s.from, s.key, answer, position(r.cell, kitArea, id, Math.round(left * 1000)))
+  const windows = r.cell.policy.permits.buckets[bucket]
+  const holder = `bucket:${bucket}`
+  try run("delete from lease where holder = ? and until <= ?", holder, r.now - Math.max(...windows.map((w) => w.windowMs)))
+  const grants = (try rows<{ readonly until: number }>("select until from lease where holder = ? order by until", holder)).map((row) => row.until)
+  const roomAt = windows.map((w) => {
+    const inside = grants.filter((at) => at > r.now - w.windowMs)
+    return inside.length < w.limit ? r.now : (inside[inside.length - w.limit] ?? r.now) + w.windowMs
+  })
+  const until = Math.max(...roomAt)
+  if (until <= r.now) try run("insert into lease (id, holder, until, epoch) values (?, ?, ?, 0)", `grant:${s.id}`, holder, r.now)
+  const answer: Signal["body"] = until <= r.now ? { kind: "permitted", job } : { kind: "deferred", job, until: until as Instant }
+  try signal(r, s.from, s.key, answer, position(r.cell, kitArea, holder, grants.length))
+}
+
+function without<T>(record: Readonly<Record<string, T>>, key: string): Readonly<Record<string, T>> {
+  return Object.fromEntries(Object.entries(record).filter(([k]) => k !== key))
+}
+
+effect function answeredPermit(r: Run, ask: string, until: number | undefined) {
+  const job = ask.slice(0, ask.lastIndexOf("#"))
+  const held = try kept<JobPermits>("permits", job)
+  const bucket = held?.asked[ask]
+  if (held === undefined || bucket === undefined) return
+  const asked = without(held.asked, ask)
+  if (until === undefined) {
+    const granted = { ...held.granted, [bucket]: (held.granted[bucket] ?? 0) + 1 }
+    try note("permits", job, { granted, asked, asks: held.asks } satisfies JobPermits)
+    if (Object.keys(asked).length === 0) try run("update outbox set due = ? where id = ?", r.now, job)
+    return
+  }
+  const again = `${job}#${held.asks}`
+  try signal(r, { kind: "platform" }, "" as InstanceKey, { kind: "permit", bucket, job: again }, position(r.cell, kitArea, job, held.asks), until)
+  try note("permits", job, { granted: held.granted, asked: { ...asked, [again]: bucket }, asks: held.asks + 1 } satisfies JobPermits)
+  try run("update outbox set due = ? where id = ?", until + permitWaitMs, job)
 }
 
 effect function onSignal(r: Run, s: Signal) {
@@ -339,11 +374,9 @@ effect function onSignal(r: Run, s: Signal) {
   } else if (body.kind === "permit") {
     try answerPermit(r, s, body.bucket, body.job)
   } else if (body.kind === "permitted") {
-    try run("update lease set epoch = epoch + 1, until = 0 where id = ? and until = 1", `permit:${body.job}`)
-    try run("update outbox set due = ? where id = ?", r.now, body.job)
+    try answeredPermit(r, body.job, undefined)
   } else if (body.kind === "deferred") {
-    try run("update lease set until = 0 where id = ?", `permit:${body.job}`)
-    try run("update outbox set due = ? where id = ?", body.until ?? r.now, body.job)
+    try answeredPermit(r, body.job, body.until ?? r.now)
   }
   try run("insert into inbox (id, at) values (?, ?)", s.id, r.now)
   return ack
@@ -472,7 +505,7 @@ effect function onOutside(r: Run, c: Extract<Command, { kind: "outside" }>) {
         const why = found === undefined
           ? "no machine here takes it"
           : (step(r, found.host, "" as InstanceKey, found.event, by, cause, each.detail, true) |> Effect.map(%, () => undefined)) catch (error) => error
-        if (why !== undefined) try note("refused", `${c.id}:${i}`, { type: c.type, event: each.event, why })
+        if (why !== undefined) try note("refused", `${c.id}:${i}`, { type: c.type, event: typeOf(each.event), why })
       }
     }
   }
@@ -574,11 +607,11 @@ effect function onJobDone(r: Run, c: Extract<Command, { kind: "jobDone" }>) {
       const why = event === undefined
         ? "not an event"
         : (step(r, host, target.key, event, by, cause, undefined, false) |> Effect.map(%, () => undefined)) catch (error) => error
-      if (why !== undefined) try note("refused", `${row.id}:${i}`, { job: target.job, event: raw, why })
+      if (why !== undefined) try note("refused", `${row.id}:${i}`, { job: target.job, event: typeOf(raw), why })
     }
   }
   try run("delete from outbox where id = ?", row.id)
-  try run("delete from lease where id = ?", `permit:${row.id}`)
+  try run("delete from row where area = ? and kind = 'permits' and id = ?", kitArea, row.id)
   return ack
 }
 
@@ -723,7 +756,8 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
 
   effect function settle<A>(now: number, program: (r: Run) => A!ToolError!Store) {
     const outcome = try exclusive(now, program)
-    if (Exit.isFailure(outcome)) try orDie(Effect.failCause(outcome.cause))
+    if (Exit.isFailure(outcome)) return try orDie(Effect.failCause(outcome.cause))
+    return outcome.value
   }
 
   effect function command(c: Command): Reply!! {
@@ -736,27 +770,40 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
     return { kind: "refused", why }
   }
 
-  function permitsFor(job: string, now: number): Permits.Shape {
-    let taken = 0
-    return {
-      take: (bucket) => effect {
-        const index = taken
-        taken += 1
-        const [held] = try inStore(rows<{ readonly until: number; readonly epoch: number }>("select until, epoch from lease where id = ?", `permit:${job}`))
-        if (index < (held?.epoch ?? 0)) return
-        if (held?.until !== 1) {
-          try settle(now, (r) => effect {
-            try run(
-              "insert into lease (id, holder, until, epoch) values (?, 'platform', 1, 0) on conflict (id) do update set until = 1",
-              `permit:${job}`,
-            )
-            try run("update outbox set due = ? where id = ?", now + permitWaitMs, job)
-            try signal(r, { kind: "platform" }, "" as InstanceKey, { kind: "permit", bucket, job }, position(cell, kitArea, job, index))
-          })
+  function permitsFor(job: string, now: number) {
+    const taken: Array<Bucket> = []
+    const attempt = { asked: false }
+    const take = (bucket: Bucket) => effect {
+      taken.push(bucket)
+      const outcome = try settle(now, (r) => effect {
+        const held = (try kept<JobPermits>("permits", job)) ?? noPermits
+        const left = held.granted[bucket] ?? 0
+        if (left > 0) {
+          try note("permits", job, { ...held, granted: { ...held.granted, [bucket]: left - 1 } } satisfies JobPermits)
+          return "taken" as const
         }
-        throw { retryable: true }
-      },
+        if (Object.keys(held.asked).length > 0) return "waiting" as const
+        const asked: Record<string, Bucket> = {}
+        let asks = held.asks
+        for (const each of new Set(taken)) {
+          const missing = taken.filter((b) => b === each).length - (held.granted[each] ?? 0)
+          for (let n = 0; n < missing; n++) {
+            const ask = `${job}#${asks}`
+            asked[ask] = each
+            try signal(r, { kind: "platform" }, "" as InstanceKey, { kind: "permit", bucket: each, job: ask }, position(cell, kitArea, job, asks))
+            asks += 1
+          }
+        }
+        try note("permits", job, { granted: held.granted, asked, asks } satisfies JobPermits)
+        try run("update outbox set due = ? where id = ?", now + permitWaitMs, job)
+        return "asked" as const
+      })
+      if (outcome === "taken") return
+      attempt.asked ||= outcome === "asked"
+      throw { retryable: true }
     }
+    const permits: Permits.Shape = { take }
+    return { permits, attempt }
   }
 
   effect function retry(row: OutboxRow, now: number) {
@@ -767,7 +814,7 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
     try settle(now, () => effect {
       if (why !== undefined) try note("stuck", row.id, why)
       try run("delete from outbox where id = ?", row.id)
-      try run("delete from lease where id = ?", `permit:${row.id}`)
+      try run("delete from row where area = ? and kind = 'permits' and id = ?", kitArea, row.id)
     })
   }
 
@@ -781,14 +828,14 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
     const target = fromJson(row.target) as JobTarget
     const job = def.hosts.find((h) => h.module === target.module)?.jobs.find((j) => j.name === target.job)
     if (job === undefined) return try drop(row, now, { job: target, why: "no such job here" })
+    const permitted = permitsFor(row.id, now)
     const performed = job.perform(target.key, fromJson(row.body), row.id as IdemKey)
-      |> Effect.provideService(%, Permits, permitsFor(row.id, now))
+      |> Effect.provideService(%, Permits, permitted.permits)
       |> Effect.provideService(%, ProviderInputs, definedByArea(job) ? inputs : { secrets: {}, endpoints: inputs.endpoints })
     const outcome = try Effect.promise((signal) => Effect.runPromiseExit(performed, { signal }))
     if (Exit.isSuccess(outcome)) return try command({ kind: "jobDone", job: row.id, events: outcome.value })
+    if (permitted.attempt.asked) return
     const failure = Cause.findErrorOption(outcome.cause)
-    const [current] = try inStore(rows<{ readonly due: number }>("select due from outbox where id = ?", row.id))
-    if (current !== undefined && current.due > now) return
     if (Option.isSome(failure) && failure.value.retryable && row.attempts + 1 < jobAttempts) return try retry(row, now)
     const died = Option.isSome(failure) ? undefined : Cause.pretty(outcome.cause).split("\n")[0]
     try drop(row, now, died === undefined ? { job: target, attempts: row.attempts + 1 } : { job: target, attempts: row.attempts + 1, died })

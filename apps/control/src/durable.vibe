@@ -1,14 +1,14 @@
 // spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/identity/index.md, "Story: Work as a team"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import type { RawWebSocket } from "@alchemy.run/cloudflare"
-import type { AreaModule, CellDef, CellKind, CellRef, CellRuntime, ClockShape, Command, CourierShape, Endpoints, Frame, InstanceKey, Acting, ProviderInputsShape, Reply, Signal, SqlDriver } from "@vc/kit"
+import type { AreaModule, CellDef, CellKind, CellRef, CellRuntime, ClockShape, Command, CourierShape, Endpoints, Frame, InstanceKey, Acting, Policies, ProviderInputsShape, Reply, Signal, SqlDriver } from "@vc/kit"
 import { CellStore, Clock, Courier, ProviderInputs, cellName, cellsOf, parseCellName, serveCell } from "@vc/kit"
 import { Cells, firstFrame, sure } from "./cells.vibe"
 import { followed, systemClock, twinClock, twinPollMs } from "./clock.vibe"
 import type { Watching } from "./durable.platform.ts"
 import { hangUp, messages, remember, say, socketOf, sqlDriver, watchRequest, watching } from "./durable.platform.ts"
 import { Credentials, viewerFromJson, viewerJson } from "./edge.auth.vibe"
-import { policies } from "./policies.vibe"
+import { boatPlans, policiesFor } from "./policies.vibe"
 import { edge } from "./worker.vibe"
 
 export interface CellShape {
@@ -44,6 +44,7 @@ interface Wiring {
   readonly clock: ClockShape
   readonly pollMs: number | undefined
   readonly inputs: ProviderInputsShape
+  readonly policy: Policies
 }
 
 effect function cellNamespaces() {
@@ -67,10 +68,12 @@ effect function wiring(areas: ReadonlyArray<AreaModule<string>>) {
     const secret = try Effect.orDie(Config.option(Config.String(name)))
     if (Option.isSome(secret)) secrets[name] = secret.value
   }
+  const plan = try Effect.orDie(Config.option(Config.String("BOAT_PLAN")))
   return {
     clock: endpoints.clock === "" ? systemClock : twinClock(endpoints.clock),
     pollMs: endpoints.clock === "" ? undefined : twinPollMs,
     inputs: { secrets, endpoints },
+    policy: policiesFor(Option.isNone(plan) ? "20" : try Effect.orDie(Schema.decodeUnknownEffect(boatPlans)(plan.value))),
   } satisfies Wiring
 }
 
@@ -122,7 +125,7 @@ export function lower(def: CellDef<CellKind>, wired: Wiring, reach: Reach) {
       }
       effect function served(ref: CellRef, over: SqlDriver) {
         provide CellStore = over, Courier = courier, Clock = time.clock, ProviderInputs = wired.inputs {
-          return try serveCell(def, ref as never, policies)
+          return try serveCell(def, ref as never, wired.policy)
         }
       }
       effect function runtimeFor(name: string) {

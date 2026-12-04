@@ -321,9 +321,11 @@ export interface Policies {
     readonly mayWork: (read: (area: string, key: InstanceKey) => Effect.Effect<unknown>, project: ProjectId) => Effect.Effect<boolean>
   }
   readonly permits: {
-    readonly buckets: Readonly<Record<"boatStart" | "cloudflare", { readonly capacity: number; readonly refillPerMs: number }>>
+    readonly buckets: Readonly<Record<"boatStart" | "cloudflare", readonly [PermitWindow, ...ReadonlyArray<PermitWindow>]>>
   }
 }
+
+export interface PermitWindow { readonly limit: number; readonly windowMs: number }
 
 export interface ClockShape { readonly now: Effect.Effect<Instant> }
 export const Clock: Context.Service<"Clock", ClockShape> = clockTag

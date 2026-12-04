@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { Transport, cellName, ids, parseCellName, remoteMachine, resumeAsk, useTool, verifiedFrom, withInput } from "../src/index.ts"
 import type { Acting, AskId, Frame, InstanceKey, Instant, PersonId, Reply, Signal, TransportShape } from "../src/index.ts"
-import { acting, actingAs, callTool, drain, frame, ledger, makeWorld, peeked, refs, rings, Rotated, rotateTool, rotated, routeTo, serve, state, timer, toy, toySecrets, viewerOf } from "./toy.vibe"
+import { acting, actingAs, callTool, called, drain, echoed, failing, frame, ledger, makeWorld, peeked, refs, rings, Rotated, rotateTool, rotated, routeTo, serve, state, timer, toy, toySecrets, viewerOf } from "./toy.vibe"
 import type { BoxState, LedgerEvent, LedgerState, PurseState, Served, TickerState, TimerEvent, TimerState, TrialState, WalletState, World } from "./toy.vibe"
 import { parseJson, scratchDir, visitingWith } from "./sqlite.ts"
 
@@ -188,33 +188,70 @@ it.effect(`Work runs only while the organization may pay for it: gated work wait
   try same(third, { kind: "refused", why: { kind: "NoLease" } } satisfies Reply)
 })
 
-it.effect(`Keep secrets in their environment: a job waits for each permit it takes and uses each grant once, a deferred one runs when the bucket refills, and a job runs with its own area's providers and secrets and never the Worker's others (${kept}; ${secretsKept})`, () => effect {
-  const { made, project, platform } = try world()
+effect function finish(made: World) {
+  for (let round = 0; round < 50; round++) {
+    const dues = [...made.cells.values()].flatMap((c) => c.db.rows<{ readonly due: number | null }>("select min(due) as due from outbox")).map((row) => row.due).filter((due): due is number => due !== null)
+    if (dues.length === 0) return
+    made.time.now = Math.max(made.time.now, Math.min(...dues))
+    try drain(made)
+  }
+}
+
+it.effect(`Keep secrets in their environment: a job takes a fresh permit for every provider call it makes, a retried job too, a deferred one waits until every window of its bucket has room, and a job runs with its own area's providers and secrets and never the Worker's others (${kept}; ${secretsKept})`, () => effect {
+  const made = makeWorld(scratchDir())
+  const at = refs(made)
+  const asked = new Map<string, string>()
+  const granted: Array<string> = []
+  const network = routeTo(made)
+  const watching = {
+    deliver: (signal: Signal) => {
+      if (signal.body.kind === "permit") asked.set(signal.body.job, signal.body.bucket)
+      if (signal.body.kind === "permitted") granted.push(asked.get(signal.body.job) ?? "unasked")
+      return network.deliver(signal)
+    },
+  }
+  const project = try serve(made, at.project, watching)
+  try serve(made, at.platform, watching)
   const rang = rings.length
+  const calls = called.length
+  const start = made.time.now
   const key = "deploy"
-  const tokens = (bucket: string) => platform.db.rows<{ readonly epoch: number }>("select epoch from lease where id = ?", `bucket:${bucket}`).map((row) => row.epoch / 1000)
+  const tally = (list: ReadonlyArray<string>) => ["boatStart", "cloudflare"].map((bucket) => list.filter((b) => b === bucket).length)
+
   try callTool(project, "request", { key })
+  try drain(made)
+  try same(try state(project, "toy__deploy", key), { requested: 1, done: 0 })
+  made.time.now = start + 1024
+  try drain(made)
+  try same(try state(project, "toy__deploy", key), { requested: 1, done: 1 })
+  try same(called.slice(calls), ["boatStart", "boatStart", "cloudflare"])
+  try same(tally(granted), [2, 1])
+
   try callTool(project, "request", { key })
+  made.time.now = start + 2048
   try drain(made)
   try same(try state(project, "toy__deploy", key), { requested: 2, done: 1 })
-  try same([tokens("boatStart"), tokens("cloudflare")], [[0], [9]])
-  const [waiting] = project.db.rows<{ readonly due: number }>("select due from outbox where kind = 'job' and target like '%boot%'")
-  try check(waiting !== undefined && waiting.due > made.time.now, "the second job was not deferred")
-  made.time.now = waiting!.due
-  try drain(made)
+  try finish(made)
   try same(try state(project, "toy__deploy", key), { requested: 2, done: 2 })
+  try check(made.time.now >= start + 60_000, "the second job started a box before the minute window had room")
+
+  failing.calls = 1
+  try callTool(project, "request", { key })
+  try finish(made)
+  try same(try state(project, "toy__deploy", key), { requested: 3, done: 3 })
+  try same(tally(granted), tally(called.slice(calls)))
   try same(count(project, "outbox"), 0)
-  try same(project.db.rows("select id from lease where id like 'permit:%'"), [])
+  try same(project.db.rows("select id from row where kind = 'permits'"), [])
   try same(project.db.rows("select id from row where kind = 'stuck'"), [])
-  try same(rings.slice(rang), [key, key].map((k) => ({ key: k, secrets: { TOY_BELL: toySecrets.TOY_BELL }, inputs: false })))
+  try same(rings.slice(rang), [key, key, key].map((k) => ({ key: k, secrets: { TOY_BELL: toySecrets.TOY_BELL }, inputs: false })))
   const peeks = peeked.length
   try callTool(project, "peek", { key: "peek" })
   try drain(made)
   try same(peeked.slice(peeks), [{}])
 })
 
-it.effect(`Keep secrets in their environment: the log keeps redacted events that still replay to the state the cell holds (${secretsKept}; ${secretHidden})`, () => effect {
-  const { made, project } = try world()
+it.effect(`Keep secrets in their environment: the log keeps redacted events that still replay to the state the cell holds, and an event or message the cell refuses is kept by its type alone (${secretsKept}; ${secretHidden})`, () => effect {
+  const { made, at, org, project } = try world()
   const key = made.project as string
   try callTool(project, "secret", { key, note: "hunter2" })
   try callTool(project, "add", { key, note: "after" })
@@ -225,6 +262,25 @@ it.effect(`Keep secrets in their environment: the log keeps redacted events that
     replayed = try orDie(ledger.apply(replayed, parseJson(row.event) as LedgerEvent, "person"))
   }
   try same(replayed, try state(project, "toy__ledger", key))
+  try callTool(project, "secret", { key, note: echoed })
+  try drain(made)
+  try project.runtime.command({ kind: "outside", id: "leak-1", type: "toy.leak", body: { token: "hunter2" } })
+  const cause = { cell: at.project, area: "toy__ledger", key: key as InstanceKey, seq: 1 }
+  try org.runtime.command({ kind: "signal", signal: { id: "leak-2", from: at.project, to: at.org, key: "tally" as InstanceKey, body: { kind: "wire", wire: "ledgerToTally", msg: { project: 7, token: "hunter2" } }, cause } })
+  try same(
+    [project, org].flatMap((served) => served.db.rows<{ readonly kind: string; readonly body: string }>("select kind, body from row where area = '~kit' and kind in ('refused', 'stuck') order by kind, id")),
+    [
+      { kind: "refused", body: JSON.stringify({ type: "toy.leak", event: "Leak", why: "no machine here takes it" }) },
+      { kind: "refused", body: JSON.stringify({ job: "echo", event: "Leak", why: "not an event" }) },
+      { kind: "stuck", body: JSON.stringify({ wire: "ledgerToTally", key: "tally", why: "not a message of this wire" }) },
+    ],
+  )
+  for (const served of [project, org]) {
+    for (const { name } of served.db.rows<{ readonly name: string }>("select name from sqlite_master where type = 'table'")) {
+      const rows = JSON.stringify(served.db.rows(`select * from ${name}`))
+      try check(!rows.includes("hunter2") && !rows.includes(toySecrets.TOY_BELL), `${cellName(served.ref)} keeps a secret in ${name}`)
+    }
+  }
 })
 
 it.effect(`Work as a team: two people who send the same tool with the same idempotency key each get their own result (${team})`, () => effect {

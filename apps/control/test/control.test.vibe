@@ -8,7 +8,7 @@ import { twinClock } from "../src/clock.vibe"
 import { MisnamedNeeds } from "../src/edge.auth.vibe"
 import { serveLocal } from "../src/local.vibe"
 import { SharedVendor } from "../src/worker.vibe"
-import { policies } from "../src/policies.vibe"
+import { policiesFor } from "../src/policies.vibe"
 import { hmacOf, openEvents, sendTo, sseEvents } from "./http.ts"
 import { capped, cappedContainer, container, developer, everyCell, payer, ledger, ledgerSecret, ledgerSignature, ledgerVendor, member, misnamed, org, outsider, owner, project, roster, stripeTwice, stubAreas, stubCredentials } from "./stub.vibe"
 
@@ -33,7 +33,7 @@ effect function ask(handler: Handler, path: string, init: Asked = {}) {
 effect function served(areas = stubAreas) {
   const { endpoints } = try Twins
   const dir = scratchDir()
-  const cells = try inCells(areas, { policy: policies, dir })
+  const cells = try inCells(areas, { policy: policiesFor("20"), dir })
   const clock = twinClock(endpoints.clock)
   const handler = try serveLocal(areas, { at: cells.at, settle: cells.settle(), clock, credentials: stubCredentials })
   return { handler, clock, dir }

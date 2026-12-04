@@ -112,6 +112,7 @@ const builders = () => "Build"
 
 export service Bell {
   ring(key: InstanceKey): void!!
+  token(): string!!
 }
 
 export const rings: Array<{ readonly key: InstanceKey; readonly secrets: Readonly<Record<string, string>>; readonly inputs: boolean }> = []
@@ -122,6 +123,17 @@ function holdsInputs() {
 
 export const peeked: Array<Readonly<Record<string, string>>> = []
 
+export const echoed = "echo the bell"
+
+const echoJobs: ReadonlyArray<Job<LedgerEvent, Ledger, Bell>> = [{
+  name: "echo",
+  when: (_accepted, event) => event.type === "Secret" && event.token === echoed,
+  perform: () => effect {
+    const token = try (try Bell).token()
+    return [{ type: "Leak", token } as unknown as LedgerEvent]
+  },
+}]
+
 const peekJobs: ReadonlyArray<Job<Peek, Peeks, Permits | ProviderInputs>> = [{
   name: "peek",
   when: () => true,
@@ -131,12 +143,22 @@ const peekJobs: ReadonlyArray<Job<Peek, Peeks, Permits | ProviderInputs>> = [{
   })),
 }]
 
+export const called: Array<"boatStart" | "cloudflare"> = []
+
+export const failing = { calls: 0 }
+
 const deployJobs: ReadonlyArray<Job<DeployEvents, Deploy, Permits | Bell>> = [{
   name: "boot",
   when: (_accepted, event) => event.type === "Request",
   perform: () => effect {
-    try (try Permits).take("boatStart")
-    try (try Permits).take("cloudflare")
+    for (const bucket of ["boatStart", "cloudflare"] as const) {
+      try (try Permits).take(bucket)
+      called.push(bucket)
+    }
+    if (failing.calls > 0) {
+      failing.calls -= 1
+      throw { retryable: true }
+    }
     return [{ type: "Done" as const }]
   },
 }, {
@@ -199,7 +221,7 @@ const nowhere = () => ({ cell: { kind: "platform" } as CellRef, key: "" as Insta
 const defined = defineArea({
   name: "toy",
   hosts: [
-    host(ledger, { cell: "project", self, reads: builders, redact: (e) => (e.type === "Secret" ? { ...e, token: "redacted" } : e) }),
+    host(ledger, { cell: "project", self, reads: builders, jobs: echoJobs, redact: (e) => (e.type === "Secret" ? { ...e, token: "redacted" } : e) }),
     host(mirror, { cell: "project", self, reads: builders }),
     host(tally, { cell: "org", self, reads: builders }),
     host(stash, { cell: "cache", self, reads: builders }),
@@ -319,7 +341,12 @@ const defined = defineArea({
     accept(toWorker.accept, Counted, () => ({ event: { type: "Work" as const }, detail: undefined }), () => self),
     accept(boxUsed.accept, Used, (used) => ({ event: { type: "Use" as const, ms: used.ms }, detail: undefined }), () => self),
   ],
-  listens: [],
+  listens: [{
+    type: "toy.leak",
+    decode: Schema.Struct({ token: Schema.String }),
+    event: (outside: { readonly token: string }) => [{ event: { type: "Leak", token: outside.token }, detail: undefined }],
+    sender: () => self,
+  }],
   webhooks: [],
   secrets: ["TOY_BELL"],
   providers: (secrets) => Layer.effect(Bell, effect {
@@ -330,6 +357,7 @@ const defined = defineArea({
         const running = try holdsInputs()
         rings.push({ key, secrets, inputs: built || running })
       },
+      token: () => succeed(secrets.TOY_BELL ?? ""),
     }
   }),
 })
@@ -386,7 +414,7 @@ export function policyOf(world: World): Policies {
       mayWork: (read) => Effect.zipWith(read("toy__wallet", "" as InstanceKey), read("toy__trial", "" as InstanceKey), (held, trial) =>
         world.allow.value && (held as Wallet | undefined)?.paused !== true && (trial as Trial | undefined)?.over !== true),
     },
-    permits: { buckets: { boatStart: { capacity: 1, refillPerMs: 1 / 1024 }, cloudflare: { capacity: 10, refillPerMs: 1 / 1000 } } },
+    permits: { buckets: { boatStart: [{ limit: 1, windowMs: 1024 }, { limit: 2, windowMs: 60_000 }], cloudflare: [{ limit: 10, windowMs: 10_000 }] } },
   }
 }
 
