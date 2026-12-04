@@ -1,8 +1,8 @@
-// spec/prd/index.md, "Story: Follow a link both ways"; spec/builds/index.md, "Story: Try it on a device I don't own"; spec/review/index.md, "Story: Share a prototype with a client"; spec/chat/index.md, "Story: Talk to one chat per project"; spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it"
+// spec/prd/index.md, "Story: Follow a link both ways"; spec/builds/index.md, "Story: Try it on a device I don't own"; spec/review/index.md, "Story: Share a prototype with a client"; spec/chat/index.md, "Story: Talk to one chat per project"; spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it"; spec/identity/index.md, "Story: Work as a team"
 import { assert, describe, it } from "@effect/vitest"
-import { type OrgId, type ProjectId, Transport, type TransportShape } from "@vc/kit"
+import { type OrgId, type ProjectId, reservedSlugs, Transport, type TransportShape } from "@vc/kit"
 import { Effect, Logger, Option, Stream } from "effect"
-import { awaited, canonical, match } from "../src/routes.ts"
+import { awaited, canonical, href, match, orgPlaces, type Pattern, routes } from "../src/routes.ts"
 import { safeBack } from "../src/screens/public/code.ts"
 import { sectionFacts } from "../src/shell/watches.ts"
 
@@ -168,5 +168,24 @@ describe(`A device sign-in goes back only to this site (spec/handoff/index.md, "
     for (const back of [`${origin}//evil.example`, "//evil.example/x", `${origin}/\\evil.example`, "/\\evil.example", "https://evil.example/x"]) assert.isUndefined(safeBack(back, origin), back)
     assert.strictEqual(safeBack(`${origin}/tidewater?x=1#runs`, origin), "/tidewater?x=1#runs")
     assert.strictEqual(safeBack("/tidewater/harbor/chat", origin), "/tidewater/harbor/chat")
+  })
+})
+
+describe(`An org's name never takes an address of the site's own pages (spec/identity/index.md, "Story: Work as a team")`, () => {
+  it("each page under a name of its own opens itself, whatever its parameters, and a reserved name never opens as an org", () => {
+    const own = (Object.keys(routes) as Pattern[]).filter((pattern) => !pattern.startsWith("/:") && pattern !== "/")
+    for (const pattern of own) {
+      for (const [value] of orgPlaces) {
+        const to = href(pattern, { link: value, ask: value, section: value })
+        assert.deepStrictEqual([match(to)?.pattern, match(to)?.params.org], [pattern, undefined], to)
+      }
+    }
+    for (const slug of reservedSlugs) {
+      for (const path of [`/${slug}`, ...orgPlaces.map(([place]) => `/${slug}/${place}`), `/${slug}/harbor/chat`, `/${slug}/harbor/settings/code`]) {
+        assert.isUndefined(match(path)?.params.org, path)
+      }
+      assert.isUndefined(canonical(at(`/${slug}/harbor`)), slug)
+    }
+    assert.deepStrictEqual([match("/tidewater/agents")?.params, canonical(at("/tidewater/harbor"))], [{ org: "tidewater" }, "/tidewater/harbor/chat"])
   })
 })

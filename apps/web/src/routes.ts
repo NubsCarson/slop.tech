@@ -1,3 +1,5 @@
+import { isReservedSlug, type ReservedSlug } from "@vc/kit"
+
 export type Place =
   | "home" | "pricing" | "connect" | "start" | "signin" | "review" | "approve"
   | "projects" | "chat" | "prd" | "design" | "ship" | "settings" | "agents" | "billing" | "team" | "account" | "staff"
@@ -8,6 +10,8 @@ export type Who = "anyone" | "reviewer" | "person"
 
 export type Param = "org" | "project" | "thread" | "section" | "target" | "link" | "ask"
 export type Params = Partial<Record<Param, string>>
+
+type RoutePattern = "/" | `/:${string}` | `/${ReservedSlug}` | `/${ReservedSlug}/${string}`
 
 interface RouteDef {
   readonly place: Place
@@ -36,7 +40,7 @@ export const routes = {
   "/:org/team/:section?": { place: "team", shell: "org", who: "person", title: "Team", watches: ["org › identity"] },
   "/account/:section?": { place: "account", shell: "org", who: "person", title: "Your account", watches: ["person › approvals"] },
   "/staff/:section?": { place: "staff", shell: "org", who: "person", title: "Staff console", watches: ["platform › keys", "D1 margins, sweeps"] },
-} as const satisfies Record<string, RouteDef>
+} as const satisfies Partial<Record<RoutePattern, RouteDef>>
 
 export type Pattern = keyof typeof routes
 export type Route = (typeof routes)[Pattern] & { readonly pattern: Pattern; readonly params: Params; readonly query: URLSearchParams }
@@ -81,6 +85,7 @@ const bind = (parts: ReadonlyArray<string>, segments: ReadonlyArray<string>): Pa
       if (segment !== part) return undefined
       continue
     }
+    if (part === ":org" && segment !== undefined && isReservedSlug(segment)) return undefined
     if (segment !== undefined) params[part.slice(1).replace(/\?$/, "") as Param] = segment
   }
   return params
@@ -231,7 +236,7 @@ export function awaited(route: Route | undefined, hash: string): Awaited | undef
 export function canonical(url: Address, facts: AliasFacts = {}): string | undefined {
   const route = match(url.pathname, url.search)
   const segments = segmentsOf(url.pathname)
-  const bareProject = route === undefined && segments.length === 2 && !reservedProjectNames.has(segments[1]) && !segments.some(dotSegment)
+  const bareProject = route === undefined && segments.length === 2 && !isReservedSlug(segments[0]) && !reservedProjectNames.has(segments[1]) && !segments.some(dotSegment)
   const at: Where = bareProject
     ? { org: segments[0], project: segments[1], routed: false, search: url.search }
     : { org: route?.params.org, project: route?.params.project, routed: route !== undefined, search: url.search }

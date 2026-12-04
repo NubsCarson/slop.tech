@@ -8,6 +8,7 @@ import * as Redacted from "effect/Redacted";
 import { writeFileSync } from "node:fs";
 import { expect } from "vitest";
 import { resolveStage } from "vibestack/alchemy";
+import { reservedSlugs } from "@vc/kit";
 import { client, deviceToken, eventually, type Jar, memberWithAgent, pkce, pktLine, postInTwoParts, signUpWithPasskey, withPassword, workTree } from "./journey.ts";
 import { freshSecrets, spikeStack, type SpikeTargets } from "./stack.ts";
 import { accountId, artifactsNamespace, artifactsTwin, cloudflareTwin, deployerToken, reposToken } from "./twins.ts";
@@ -37,7 +38,7 @@ const journeyTimeout = 300_000;
 const createRepo = async (name: string) =>
   (await fetch(`${targets.artifactsUrl}/client/v4/accounts/${accountId}/artifacts/namespaces/${artifactsNamespace}/repos`, { method: "POST", headers: { authorization: `Bearer ${reposToken}`, "content-type": "application/json" }, body: JSON.stringify({ name }) })).status;
 
-test("Work as a team: a person signs up, registers a passkey and signs back in with it, on D1 in workerd (spec/identity/index.md, \"Story: Work as a team\")", Effect.gen(function* () {
+test("Work as a team: a person signs up, registers a passkey and signs back in with it, on D1 in workerd, and no org takes a name the site's own pages use (spec/identity/index.md, \"Story: Work as a team\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const { call, jar, device } = await signUpWithPasskey(url, operator, "ada@example.com");
@@ -48,6 +49,9 @@ test("Work as a team: a person signs up, registers a passkey and signs back in w
     const create = (slug: string) => statusOf("/auth/organization/create", { name: "Acme", slug });
     const update = (data: unknown) => statusOf("/auth/organization/update", { organizationId: acme.id, data });
     expect([await create("acme--x"), await create("-acme"), await create("acme-"), await create("Acme"), await update({ slug: "acme--x" }), await update({ slug: "acme-co" }), await update({ name: "Acme Co" }), await update({ name: "Acme Co", slug: "acme" })]).toEqual([400, 400, 400, 400, 400, 400, 200, 200]);
+    const reserved: Array<number> = [];
+    for (const slug of reservedSlugs) reserved.push(await create(slug));
+    expect(reserved).toEqual(reservedSlugs.map(() => 400));
     expect((await call("/auth/sign-out", { jar, json: {} })).status).toBe(200);
     const fresh: Jar = new Map();
     const loginOptions = (await (await call("/auth/passkey/generate-authenticate-options", { jar: fresh })).json()) as { challenge: string };
