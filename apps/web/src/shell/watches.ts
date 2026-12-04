@@ -1,6 +1,6 @@
 import type { InstanceKey, OrgId, PersonId, ProjectId, Transport } from "@vc/kit"
-import { type ManagedRuntime, Stream } from "effect"
-import { MeterFrame, OrgFrame, PrdFrame, ProjectsFrame, RunningFrame, type Watch, WaitingFrame, watched } from "../frames.vibe"
+import { Effect, type ManagedRuntime, Stream } from "effect"
+import { Forbidden, MeterFrame, OrgFrame, PrdFrame, ProjectsFrame, RunningFrame, type Watch, WaitingFrame, watched } from "../frames.vibe"
 import { useLive } from "../live.ts"
 import type { AliasFacts } from "../routes.ts"
 import type { Session } from "../session.vibe"
@@ -17,11 +17,16 @@ export const runningOf = (org: OrgId, project: ProjectId) => ({ schema: RunningF
 
 export const prdOf = (org: OrgId, project: ProjectId) => ({ schema: PrdFrame, cell: { kind: "project", org, project }, area: "prd", key: key(project) }) satisfies Watch<PrdFrame>
 
-export const sectionFacts = (org: OrgId, project: ProjectId): Stream.Stream<AliasFacts, never, Transport> =>
-  Stream.orElseSucceed(Stream.map(watched(prdOf(org, project)), (frame): AliasFacts => ({ sections: frame.sections })), (): AliasFacts => ({ sections: [] }))
+const factsOf = <A>(watch: Watch<A>, facts: (frame: A) => AliasFacts, none: AliasFacts): Stream.Stream<AliasFacts, never, Transport> =>
+  Stream.map(watched(watch), facts).pipe(
+    Stream.tapError((error) =>
+      error instanceof Forbidden ? Effect.void : Effect.logError("frame does not match frames.vibe", { area: watch.area, issue: error.message })),
+    Stream.orElseSucceed(() => none),
+  )
 
-export const runningFacts = (org: OrgId, project: ProjectId): Stream.Stream<AliasFacts, never, Transport> =>
-  Stream.orElseSucceed(Stream.map(watched(runningOf(org, project)), (frame): AliasFacts => ({ running: frame.running })), (): AliasFacts => ({ running: [] }))
+export const sectionFacts = (org: OrgId, project: ProjectId) => factsOf(prdOf(org, project), (frame) => ({ sections: frame.sections }), { sections: [] })
+
+export const runningFacts = (org: OrgId, project: ProjectId) => factsOf(runningOf(org, project), (frame) => ({ running: frame.running }), { running: [] })
 
 export const useFrame = <A>(runtime: AppRuntime, watch: Watch<A>) =>
   useLive(runtime, `${JSON.stringify(watch.cell)}/${watch.area}/${watch.key}`, () => watched(watch))

@@ -130,12 +130,12 @@ const parseHash = (hash: string): Hash => {
   const raw = hash.replace(/^#/, "")
   const q = raw.indexOf("?")
   const [name = "", ...segs] = (q < 0 ? raw : raw.slice(0, q)).split("/")
-  return { raw, name, segs: segs.filter(Boolean), params: Object.fromEntries(new URLSearchParams(q < 0 ? "" : raw.slice(q + 1))) }
+  return { raw, name, segs: segs.filter(Boolean).map(decodeSegment), params: Object.fromEntries(new URLSearchParams(q < 0 ? "" : raw.slice(q + 1))) }
 }
 
 const deviceTarget: Record<string, string> = { ios: "ios", android: "android", browser: "web", desktop: "macos" }
 
-type Where = { readonly org?: string; readonly project?: string; readonly routed: boolean }
+type Where = { readonly org?: string; readonly project?: string; readonly routed: boolean; readonly search: string }
 type Resolve = (h: Hash, at: Where, facts: AliasFacts) => string | undefined
 
 const inProject = (place: string, rest: (h: Hash) => ReadonlyArray<string> = (h) => h.segs, query: (h: Hash) => Record<string, string> = (h) => h.params): Resolve =>
@@ -149,8 +149,11 @@ const top = (pattern: Pattern, param?: Param): Resolve => (h) => {
   return `${path}${query ? `?${query}` : ""}`
 }
 
-const awaiting = (place: string): Resolve => (h, at, facts) =>
-  at.routed ? undefined : inProject(place, () => [], () => ({}))(h, at, facts)?.concat(`#${h.raw}`)
+const awaiting = (place: string): Resolve => (h, at, facts) => {
+  if (at.routed) return undefined
+  const to = inProject(place, () => [], () => ({}))(h, at, facts)
+  return to === undefined ? undefined : `${to}${at.search}#${h.raw}`
+}
 
 const newest = (running: NonNullable<AliasFacts["running"]>) => running.reduce<(typeof running)[number] | undefined>((best, row) => (best === undefined || row.minutes < best.minutes ? row : best), undefined)
 
@@ -225,7 +228,9 @@ export function canonical(url: Address, facts: AliasFacts = {}): string | undefi
   const route = match(url.pathname, url.search)
   const segments = segmentsOf(url.pathname)
   const bareProject = route === undefined && segments.length === 2 && !reservedProjectNames.has(segments[1])
-  const at: Where = bareProject ? { org: segments[0], project: segments[1], routed: false } : { org: route?.params.org, project: route?.params.project, routed: route !== undefined }
+  const at: Where = bareProject
+    ? { org: segments[0], project: segments[1], routed: false, search: url.search }
+    : { org: route?.params.org, project: route?.params.project, routed: route !== undefined, search: url.search }
   const alias = aliasOf(url.hash)
   const to = alias?.resolve(alias.h, at, facts) ?? (bareProject ? `${url.pathname.replace(/\/$/, "")}/chat${url.search}` : undefined)
   const landed = to === undefined ? url : addressOf(to)
