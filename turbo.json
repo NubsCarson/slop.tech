@@ -249,7 +249,13 @@
         "@vc/kit#typecheck",
         "@vc/kit#test",
         "@vc/control#typecheck",
-        "@vc/control#test"
+        "@vc/control#test",
+        "@vc/harness#typecheck",
+        "@vc/harness#test",
+        "@vc/twins#typecheck",
+        "@vc/twins#test",
+        "@vc/web#typecheck",
+        "@vc/web#test"
       ],
       "cache": false
     },
