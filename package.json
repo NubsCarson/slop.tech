@@ -62,6 +62,7 @@
     "vibelang-runtime": "catalog:",
     "vibelang-vite": "catalog:",
     "vibestack": "catalog:",
+    "vibestack-studio": "catalog:",
     "vite": "catalog:",
     "vitest": "catalog:"
   }

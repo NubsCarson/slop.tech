@@ -165,6 +165,9 @@ catalogs:
     vibestack:
       specifier: https://github.com/lalalune/vibestack/releases/download/v0.3.2/vibestack-0.3.2.tgz
       version: 0.3.2
+    vibestack-studio:
+      specifier: https://github.com/lalalune/vibestack/releases/download/v0.3.2/vibestack-studio-0.3.2.tgz
+      version: 0.3.2
     vite:
       specifier: 8.3.5
       version: 8.3.5
@@ -260,6 +263,9 @@ importers:
       vibestack:
         specifier: 'catalog:'
         version: https://github.com/lalalune/vibestack/releases/download/v0.3.2/vibestack-0.3.2.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.17)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.17)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
+      vibestack-studio:
+        specifier: 'catalog:'
+        version: https://github.com/lalalune/vibestack/releases/download/v0.3.2/vibestack-studio-0.3.2.tgz
       vite:
         specifier: 'catalog:'
         version: 8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -5586,6 +5592,12 @@ packages:
       typescript:
         optional: true
 
+  vibestack-studio@https://github.com/lalalune/vibestack/releases/download/v0.3.2/vibestack-studio-0.3.2.tgz:
+    resolution: {tarball: https://github.com/lalalune/vibestack/releases/download/v0.3.2/vibestack-studio-0.3.2.tgz}
+    version: 0.3.2
+    engines: {node: '>=26'}
+    hasBin: true
+
   vibestack@https://github.com/lalalune/vibestack/releases/download/v0.3.2/vibestack-0.3.2.tgz:
     resolution: {tarball: https://github.com/lalalune/vibestack/releases/download/v0.3.2/vibestack-0.3.2.tgz}
     version: 0.3.2
@@ -10142,6 +10154,8 @@ snapshots:
       vibelang-darwin-x64: 0.0.13
       vibelang-linux-arm64: 0.0.13
       vibelang-linux-x64: 0.0.13
+
+  vibestack-studio@https://github.com/lalalune/vibestack/releases/download/v0.3.2/vibestack-studio-0.3.2.tgz: {}
 
   vibestack@https://github.com/lalalune/vibestack/releases/download/v0.3.2/vibestack-0.3.2.tgz(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.17)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.17)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7):
     dependencies:
