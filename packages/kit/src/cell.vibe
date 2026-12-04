@@ -8,7 +8,7 @@ import type { CellStore as Store } from "./services.ts"
 import { atomically, cellSchema, decodeWith, fromJson, hmac, randomKey, stepUpUrl, toJson } from "./store.ts"
 import { cellName, ids, sameCell } from "./ids.ts"
 import { mayWatch, principalKey, verifiedFrom } from "./principal.ts"
-import { listenerArea } from "./compose.ts"
+import { definedByArea, listenerArea } from "./compose.ts"
 import { exactForm, shownForm } from "./shown.ts"
 
 type AnyDef = CellDef<CellKind>
@@ -699,7 +699,7 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
     if (job === undefined) return try drop(row, now, { job: target, why: "no such job here" })
     const performed = job.perform(target.key, fromJson(row.body), row.id as IdemKey)
       |> Effect.provideService(%, Permits, permitsFor(row.id, now))
-      |> Effect.provideService(%, ProviderInputs, inputs)
+      |> Effect.provideService(%, ProviderInputs, definedByArea(job) ? inputs : { secrets: {}, endpoints: inputs.endpoints })
     const outcome = try Effect.promise((signal) => Effect.runPromiseExit(performed, { signal }))
     if (Exit.isSuccess(outcome)) return try command({ kind: "jobDone", job: row.id, events: outcome.value })
     const failure = Cause.findErrorOption(outcome.cause)

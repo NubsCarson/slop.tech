@@ -1,4 +1,4 @@
-import { Effect, Layer } from "effect"
+import { Context, Effect, Layer } from "effect"
 import type { Permits } from "./cell.vibe"
 import type { AcceptRule, AreaDraft, AreaModule, BoundTool, CellDef, CellKind, EmitRule, GenMachine, Host, IdemKey, InstanceKey, Job, ToolHandler, ToolInstance, WireInstance } from "./kit.ts"
 import { wholeState } from "./lens.vibe"
@@ -6,13 +6,18 @@ import { ProviderInputs } from "./services.ts"
 
 type AnyHost = AreaModule<string>["hosts"][number]
 type AnyListener = AreaModule<string>["listens"][number]
-type Performed = Effect.Effect<ReadonlyArray<unknown>, { readonly retryable: boolean }, Permits | ProviderInputs>
 
 const unbuilt = { retryable: true } as const
 
 const cellKinds: ReadonlyArray<CellKind> = ["org", "project", "thread", "container", "person", "cache", "platform"]
 
 const listenerAreas = new WeakMap<AnyListener, string>()
+const areaJobs = new WeakSet<Job<unknown, unknown, Permits | ProviderInputs>>()
+
+/** @throws {never} */
+export function definedByArea(job: Job<unknown, unknown, Permits | ProviderInputs>): boolean {
+  return areaJobs.has(job)
+}
 
 /** @throws {never} */
 export function listenerArea(listener: AnyListener): string | undefined {
@@ -73,14 +78,21 @@ export function bindTools(
 /** @throws {never} */
 export function defineArea<Name extends string, R>(area: AreaDraft<Name, R>): AreaModule<Name> {
   const own = (secrets: Readonly<Record<string, string>>) =>
-    Object.fromEntries(area.secrets.flatMap((name) => (secrets[name] === undefined ? [] : [[name, secrets[name]] as const])))
-  const provided = (job: Job<unknown, unknown, unknown>): Job<unknown, unknown, Permits | ProviderInputs> => ({
-    name: job.name,
-    when: job.when,
-    perform: (key: InstanceKey, accepted: unknown, idem: IdemKey) =>
-      ProviderInputs.use(({ secrets, endpoints }) =>
-        Effect.provide(job.perform(key, accepted, idem), Layer.catch(area.providers(own(secrets), endpoints), () => Layer.effectDiscard(Effect.fail(unbuilt)))) as Performed),
-  })
+    Object.fromEntries(area.secrets.flatMap((name) => (Object.hasOwn(secrets, name) ? [[name, secrets[name]] as const] : [])))
+  const provided = (job: Job<unknown, unknown, unknown>): Job<unknown, unknown, Permits | ProviderInputs> => {
+    const wrapped: Job<unknown, unknown, Permits | ProviderInputs> = {
+      name: job.name,
+      when: job.when,
+      perform: (key: InstanceKey, accepted: unknown, idem: IdemKey) =>
+        ProviderInputs.use(({ secrets, endpoints }) => {
+          const layer = Layer.catch(area.providers(own(secrets), endpoints), () => Layer.effectDiscard(Effect.fail(unbuilt)))
+          const inArea = Effect.provide(job.perform(key, accepted, idem), layer) as Effect.Effect<ReadonlyArray<unknown>, { readonly retryable: boolean }, Permits>
+          return Effect.updateContext(inArea, (context: Context.Context<Permits | ProviderInputs>) => Context.omit(ProviderInputs)(context))
+        }),
+    }
+    areaJobs.add(wrapped)
+    return wrapped
+  }
   return { ...area, hosts: area.hosts.map((h) => ({ ...h, jobs: h.jobs.map(provided) })) }
 }
 

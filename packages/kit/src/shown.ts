@@ -42,6 +42,13 @@ const fields = (ast: SchemaAST.Objects, value: object, marked: boolean): unknown
   return out
 }
 
+const elementAt = (ast: SchemaAST.Arrays, at: number, length: number): SchemaAST.AST | undefined => {
+  if (at < ast.elements.length) return ast.elements[at]
+  const [rest, ...after] = ast.rest
+  const fromEnd = length - at
+  return fromEnd <= after.length ? after[after.length - fromEnd] : rest
+}
+
 const walk = (ast: SchemaAST.AST, value: unknown, marked: boolean): unknown => {
   if (Redacted.isRedacted(value)) return hidden
   const shownHere = marked || isShown(ast)
@@ -69,7 +76,7 @@ const walk = (ast: SchemaAST.AST, value: unknown, marked: boolean): unknown => {
     case "Arrays": {
       if (!Array.isArray(value)) return hidden
       return value.map((item: unknown, at) => {
-        const type = ast.elements[at] ?? ast.rest[0]
+        const type = elementAt(ast, at, value.length)
         return type === undefined ? hidden : walk(type, item, shownHere)
       })
     }

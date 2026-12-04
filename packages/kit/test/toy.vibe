@@ -3,7 +3,7 @@ import {
   CellStore, Clock, Courier, ProviderInputs, accept, bindTools, cellName, cellsOf, defineArea, emit, host, ids, Permits, serveCell, shown, verifiedFrom,
 } from "../src/index.ts"
 import type {
-  Acting, CellRef, CellRuntime, ContainerId, CourierShape, Endpoints, GenMachine, Instant, InstanceKey, Job, OrgId, PersonId, Policies, ProjectId, Signal, ToolInstance, WireInstance,
+  Acting, AreaModule, CellRef, CellRuntime, ContainerId, CourierShape, Endpoints, GenMachine, Instant, InstanceKey, Job, OrgId, PersonId, Policies, ProjectId, Signal, ToolInstance, WireInstance,
 } from "../src/index.ts"
 import { openSqlite } from "./sqlite.ts"
 import type { OpenedSqlite } from "./sqlite.ts"
@@ -52,6 +52,8 @@ schema Take { type: "Take" }
 schema Incoming { taken: number }
 schema Shipped { container: string }
 schema Kicker { kicks: number }
+schema Peek { type: "Peek" }
+schema Peeks { peeks: number }
 export type TimerState = Timer
 export type TimerEvent = typeof TimerEvents.Type
 
@@ -67,6 +69,7 @@ const worker = machine("toy__worker", { busy: false, done: 0 }, Schema.decodeUnk
 const kicker = machine("toy__kicker", { kicks: 0 }, Schema.decodeUnknownEffect(Kicker), Schema.decodeUnknownEffect(Kick), (s) => ({ kicks: s.kicks + 1 }))
 const outgoing = machine("toy__outgoing", { shipped: 0 }, Schema.decodeUnknownEffect(Outgoing), Schema.decodeUnknownEffect(Ship), (s) => ({ shipped: s.shipped + 1 }))
 const incoming = machine("toy__incoming", { taken: 0 }, Schema.decodeUnknownEffect(Incoming), Schema.decodeUnknownEffect(Take), (s) => ({ taken: s.taken + 1 }))
+const peek = machine("toy__peek", { peeks: 0 }, Schema.decodeUnknownEffect(Peeks), Schema.decodeUnknownEffect(Peek), (s) => ({ peeks: s.peeks + 1 }))
 const deploy = machine("toy__deploy", { requested: 0, done: 0 }, Schema.decodeUnknownEffect(Deploy), Schema.decodeUnknownEffect(DeployEvent), (s, e) =>
   e.type === "Request" ? { ...s, requested: s.requested + 1 } : (s.done < s.requested ? { ...s, done: s.done + 1 } : undefined))
 
@@ -76,7 +79,22 @@ export service Bell {
   ring(key: InstanceKey): void!!
 }
 
-export const rings: Array<{ readonly key: InstanceKey; readonly secrets: Readonly<Record<string, string>> }> = []
+export const rings: Array<{ readonly key: InstanceKey; readonly secrets: Readonly<Record<string, string>>; readonly inputs: boolean }> = []
+
+function holdsInputs() {
+  return Effect.context<never>() |> Effect.map(%, (context) => Option.isSome(Context.getOption(context, ProviderInputs)))
+}
+
+export const peeked: Array<Readonly<Record<string, string>>> = []
+
+const peekJobs: ReadonlyArray<Job<Peek, Peeks, Permits | ProviderInputs>> = [{
+  name: "peek",
+  when: () => true,
+  perform: () => ProviderInputs.use(({ secrets }) => sync(() => {
+    peeked.push(secrets)
+    return []
+  })),
+}]
 
 const deployJobs: ReadonlyArray<Job<DeployEvents, Deploy, Permits | Bell>> = [{
   name: "boot",
@@ -119,6 +137,7 @@ export class Rotated extends Schema.Class<Rotated>("Rotated")({
   token: Schema.RedactedFromValue(Schema.String),
   label: Schema.String,
   pin: Schema.Number,
+  route: Schema.TupleWithRest(Schema.Tuple([]), [shown(Schema.String), Schema.String]),
 }) {}
 
 export const rotated: Array<string> = []
@@ -137,7 +156,7 @@ export const rotateTool = { ...rotating!, instance: { ...tool("rotate", "Add"), 
 
 const nowhere = () => ({ cell: { kind: "platform" } as CellRef, key: "" as InstanceKey })
 
-export const toy = defineArea({
+const defined = defineArea({
   name: "toy",
   hosts: [
     host(ledger, { cell: "project", self, redact: (e) => (e.type === "Secret" ? { ...e, token: "redacted" } : e) }),
@@ -171,8 +190,9 @@ export const toy = defineArea({
       kick: tool("kick", "Kick"),
       ship: tool("ship", "Ship"),
       request: tool("request", "Request"),
+      peek: tool("peek", "Peek"),
     },
-    { add: Noted, addThenRefuse: Noted, secret: Noted, arm: At, fireThenRefuse: Keyed, work: Keyed, rest: Keyed, kick: Keyed, ship: Keyed, request: Keyed },
+    { add: Noted, addThenRefuse: Noted, secret: Noted, arm: At, fireThenRefuse: Keyed, work: Keyed, rest: Keyed, kick: Keyed, ship: Keyed, request: Keyed, peek: Keyed },
     {
       add: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Add", note: input.note }, "person") |> Effect.as(%, input.note) },
       addThenRefuse: {
@@ -196,6 +216,7 @@ export const toy = defineArea({
       kick: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Kick" }, "person") },
       ship: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Ship" }, "person") },
       request: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Request" }, "person") },
+      peek: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Peek" }, "person") },
     },
   ), rotateTool],
   emits: [
@@ -216,10 +237,19 @@ export const toy = defineArea({
   listens: [],
   webhooks: [],
   secrets: ["TOY_BELL"],
-  providers: (secrets) => Layer.effect(Bell, secrets.TOY_BELL === undefined
-    ? Effect.fail({ kind: "NoBell" as const })
-    : Effect.succeed({ ring: (key: InstanceKey) => sync(() => { rings.push({ key, secrets }) }) })),
+  providers: (secrets) => Layer.effect(Bell, effect {
+    if (secrets.TOY_BELL === undefined) throw { kind: "NoBell" as const }
+    const built = try holdsInputs()
+    return {
+      ring: (key: InstanceKey) => effect {
+        const running = try holdsInputs()
+        rings.push({ key, secrets, inputs: built || running })
+      },
+    }
+  }),
 })
+
+export const toy: AreaModule<"toy"> = { ...defined, hosts: [...defined.hosts, host(peek, { cell: "project", self, jobs: peekJobs })] }
 
 const someone = ids.make("PersonId")
 

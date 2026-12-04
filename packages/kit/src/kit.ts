@@ -238,7 +238,7 @@ export interface AreaModule<Name extends string> {
 }
 export interface AreaDraft<Name extends string, R> extends Omit<AreaModule<Name>, "hosts" | "providers"> {
   readonly hosts: ReadonlyArray<Host<any, any, any, any, any, NoInfer<R> | Permits>>
-  readonly providers: (secrets: Readonly<Record<string, string>>, endpoints: Endpoints) => Layer.Layer<R, unknown, Permits | ProviderInputs>
+  readonly providers: (secrets: Readonly<Record<string, string>>, endpoints: Endpoints) => Layer.Layer<R, unknown, Permits>
 }
 /** @throws {never} */
 export const defineArea: <Name extends string, R>(area: AreaDraft<Name, R>) => AreaModule<Name> = defining
