@@ -223,6 +223,8 @@ test("Start a project from a prompt: a push through the git edge reaches the rep
       expect(reported.map((answer) => (answer as { delivered: boolean }).delivered).sort()).toEqual([false, true]);
       expect((await call("/spike/pushed", { json: { ...report, sha: first }, headers: { authorization: `Bearer ${agentToken}` } })).status).toBe(409);
       expect((await call("/spike/pushed", { json: report })).status).toBe(401);
+      expect((await call("/spike/repo-token", { json: { org: "..", project: "shop" }, headers: { authorization: `Bearer ${agentToken}` } })).status).toBe(400);
+      expect((await call("/spike/pushed", { json: report, headers: { authorization: `Basic ${btoa("x:not-a-token")}` } })).status).toBe(401);
 
       expect(await (await call("/spike/pushes")).json()).toEqual([
         { id: `repo:shop:${first}`, project: "shop", thread: "t1", sha: first, via: "edge" },

@@ -47,6 +47,9 @@ const authFor = (env: SpikeEnv, origin: string) =>
     await env.DB.exec("CREATE TABLE IF NOT EXISTS spike_mail (email TEXT, url TEXT)");
     await (await getMigrations(auth.options)).runMigrations();
     return auth;
+  }).catch((error: unknown) => {
+    ready = undefined;
+    throw error;
   }));
 
 const repoHost = (env: SpikeEnv): RepoHost => ({ apiUrl: env.ARTIFACTS_URL, accountId: env.CF_ACCOUNT_ID, namespace: env.ARTIFACTS_NAMESPACE, token: env.ARTIFACTS_TOKEN });
@@ -55,8 +58,9 @@ const ledger = (env: SpikeEnv) => env.PUSHES.get(env.PUSHES.idFromName("project"
 const credentialOf = (request: Request) => {
   const header = request.headers.get("authorization") ?? "";
   if (header.startsWith("Bearer ")) return header.slice(7);
-  if (header.startsWith("Basic ")) return atob(header.slice(6)).split(":").slice(1).join(":");
-  return undefined;
+  if (!header.startsWith("Basic ")) return undefined;
+  const decoded = /^[A-Za-z0-9+/]+={0,2}$/.test(header.slice(6)) ? atob(header.slice(6)) : "";
+  return decoded.split(":").slice(1).join(":") || undefined;
 };
 
 const asAgent = (auth: Auth, origin: string, request: Request, handler: (subject: string) => Promise<Response>) => {
@@ -66,7 +70,18 @@ const asAgent = (auth: Auth, origin: string, request: Request, handler: (subject
   return requireMcpAuth(auth, (_verified, claims) => handler(String(claims.sub)), { resource: mcpResource(origin) })(bearer);
 };
 
+const slug = /^[a-z0-9-]+$/;
 const gitRoute = /^\/git\/([a-z0-9-]+)\/([a-z0-9-]+)\.git(\/.*)$/;
+
+const repoRequestOf = async (request: Request) => {
+  const body: unknown = await request.clone().json().catch(() => undefined);
+  if (typeof body !== "object" || body === null) return undefined;
+  const { org, project, ref, sha } = body as Record<string, unknown>;
+  if (typeof org !== "string" || typeof project !== "string" || !slug.test(org) || !slug.test(project)) return undefined;
+  return { org, project, ref: typeof ref === "string" ? ref : "", sha: typeof sha === "string" ? sha : "" };
+};
+
+const badRequest = () => Response.json({ error: "name an org and a project" }, { status: 400 });
 
 export default {
   async fetch(request, env) {
@@ -89,11 +104,15 @@ export default {
       return asAgent(auth, url.origin, request, () => proxyGit(request, repoHost(env), repo, git[3]!, Number(env.PUSH_BODY_LIMIT), (pushed) => ledger(env).record(pushed)));
     }
     if (url.pathname === "/spike/repo-token" && request.method === "POST") {
-      return asAgent(auth, url.origin, request, async () => Response.json(await repoToken(repoHost(env), (await request.clone().json()) as RepoRef)));
+      return asAgent(auth, url.origin, request, async () => {
+        const repo = await repoRequestOf(request);
+        return repo ? Response.json(await repoToken(repoHost(env), repo)) : badRequest();
+      });
     }
     if (url.pathname === "/spike/pushed" && request.method === "POST") {
-      const body = (await request.clone().json()) as RepoRef & { readonly ref: string; readonly sha: string };
       return asAgent(auth, url.origin, request, async () => {
+        const body = await repoRequestOf(request);
+        if (!body) return badRequest();
         const pushed = await confirmPushed(repoHost(env), body, body.ref, body.sha);
         return pushed ? Response.json(await ledger(env).record(pushed)) : Response.json({ error: "that ref does not point at that commit" }, { status: 409 });
       });
