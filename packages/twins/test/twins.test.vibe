@@ -872,11 +872,29 @@ it.live(`The oauth twin signs people in through GitHub, Google and Apple with PK
     const unknownClient = try get(`${discovery.json.authorization_endpoint}?client_id=vc-unregistered&redirect_uri=${encodeURIComponent(back)}&response_type=code&scope=openid`)
     const unregisteredRedirect = try get(`${discovery.json.authorization_endpoint}?client_id=vc-web&redirect_uri=${encodeURIComponent(elsewhere)}&response_type=code&scope=openid`)
     const implicit = try get(`${discovery.json.authorization_endpoint}?client_id=vc-web&redirect_uri=${encodeURIComponent(back)}&response_type=token&scope=openid`)
+    const googleFragment = new URL((try authorize("s-7", "&response_mode=fragment")).headers.location)
+    const googleFormPost = try authorize("s-8", "&response_mode=form_post")
+    const googleUnknownMode = try authorize("s-9", "&response_mode=web_message")
     const registered = try register({ provider: "google", client_id: "vc-mobile", client_secret: "GOCSPX-mobile", redirect_uris: [back] })
     const plainHttp = try register({ provider: "google", client_id: "vc-plain", client_secret: "GOCSPX-plain", redirect_uris: ["http://vibecloud.test/auth/callback"] })
     const mobileCode = codeOf((try get(`${discovery.json.authorization_endpoint}?client_id=vc-mobile&redirect_uri=${encodeURIComponent(back)}&response_type=code&scope=openid`)).headers.location)
     const mobileWithWebSecret = try form(discovery.json.token_endpoint, { grant_type: "authorization_code", code: mobileCode, client_id: "vc-mobile", client_secret: googleSecret, redirect_uri: back })
     const mobile = try form(discovery.json.token_endpoint, { grant_type: "authorization_code", code: mobileCode, client_id: "vc-mobile", client_secret: "GOCSPX-mobile", redirect_uri: back })
+    const posted = (page: string, name: string) => page.match(new RegExp(`name="${name}" value="([^"]*)"`))?.[1]?.replace(/&quot;/g, '"').replace(/&amp;/g, "&")
+    try same(
+      {
+        modes: discovery.json.response_modes_supported,
+        fragment: [googleFragment.search, new URLSearchParams(googleFragment.hash.slice(1)).get("state"), new URLSearchParams(googleFragment.hash.slice(1)).has("code"), new URLSearchParams(googleFragment.hash.slice(1)).get("iss") === `${oauth}/google`],
+        formPost: [googleFormPost.status, googleFormPost.headers["content-type"]?.startsWith("text/html"), googleFormPost.text.includes(`action="${back}"`), posted(googleFormPost.text, "state"), posted(googleFormPost.text, "code") !== undefined, posted(googleFormPost.text, "iss") === `${oauth}/google`],
+        unknownMode: googleUnknownMode.status,
+      },
+      {
+        modes: ["query", "fragment", "form_post"],
+        fragment: ["", "s-7", true, true],
+        formPost: [200, true, true, "s-8", true, true],
+        unknownMode: 400,
+      },
+    )
     try same(
       {
         withoutRedirect: [withoutRedirect.status, withoutRedirect.json.error], withoutClient: [withoutClient.status, withoutClient.json.error], basicClient: [basicClient.status, typeof basicClient.json.access_token],
@@ -941,10 +959,10 @@ it.live(`The oauth twin signs people in through GitHub, Google and Apple with PK
     const denied = try authorize("s-2")
     try same(
       {
-        discovery: discovery.json.issuer === `${oauth}/google`, badVerifier: [badVerifier.status, badVerifier.json.error], signedIn: [signedIn.status, new URL(signedIn.headers.location).searchParams.get("state")],
+        discovery: discovery.json.issuer === `${oauth}/google`, badVerifier: [badVerifier.status, badVerifier.json.error], signedIn: [signedIn.status, new URL(signedIn.headers.location).searchParams.get("state"), new URL(signedIn.headers.location).searchParams.get("iss") === `${oauth}/google`],
         claims: [claims?.aud, claims?.nonce, claims?.email, claims?.iss === `${oauth}/google`], profile: profile.json.email, denied: new URL(denied.headers.location).searchParams.get("error"),
       },
-      { discovery: true, badVerifier: [400, "invalid_grant"], signedIn: [302, "s-1"], claims: ["vc-web", "n-1", "ada@example.com", true], profile: "ada@example.com", denied: "access_denied" },
+      { discovery: true, badVerifier: [400, "invalid_grant"], signedIn: [302, "s-1", true], claims: ["vc-web", "n-1", "ada@example.com", true], profile: "ada@example.com", denied: "access_denied" },
     )
 
     try promise(() => http("POST", `${oauth}/__twin/script`, { body: { provider: "github", user: { id: "2002", login: "grace", email: "grace@example.com", name: "Grace Hopper" } } }))
@@ -994,18 +1012,32 @@ it.live(`The oauth twin signs people in through GitHub, Google and Apple with PK
     const appleRevoke = try form(`${oauth}/apple/auth/revoke`, { client_id: "app.vibecloud", client_secret: appleSecret(), token: appleTokens.json.refresh_token, token_type_hint: "refresh_token" })
     const appleAfterRevoke = try appleRefresh(appleSecret())
     const appleElsewhere = try get(`${oauth}/apple/auth/authorize?client_id=app.vibecloud&redirect_uri=${encodeURIComponent(elsewhere)}&response_type=code&state=a-2`)
+    const appleAuthorize = (extra: string) => get(`${oauth}/apple/auth/authorize?client_id=app.vibecloud&redirect_uri=${encodeURIComponent(back)}${extra}`)
+    const appleDiscovery = try get(`${oauth}/apple/.well-known/openid-configuration`)
+    const appleFragment = new URL((try appleAuthorize("&response_type=code&response_mode=fragment&state=a-4")).headers.location)
+    const appleQuery = new URL((try appleAuthorize("&response_type=code&response_mode=query&state=a-5")).headers.location)
+    const appleNamedInQuery = try appleAuthorize("&response_type=code&response_mode=fragment&scope=name%20email&state=a-6")
+    const appleWithoutType = try appleAuthorize("&state=a-7")
+    const appleIdTokenType = try appleAuthorize("&response_type=id_token&response_mode=form_post&state=a-8")
+    const appleUnknownMode = try appleAuthorize("&response_type=code&response_mode=web_message&state=a-9")
     try same(
       {
         posted: [apple.status, field("state"), jsonOf(field("user"))?.email], claims: [appleClaims?.sub, appleClaims?.is_private_email, appleClaims?.aud],
         refusedSecrets: refusedSecrets.map((r) => [r.status, r.json]), tokens: [appleTokens.status, Object.keys(appleTokens.json).sort()], reused: [appleReused.status, appleReused.json],
         refreshed: [appleRefreshed.status, Object.keys(appleRefreshed.json).sort()], revokeBare: [appleRevokeBare.status, appleRevokeBare.json], revokeForged: [appleRevokeForged.status, appleRevokeForged.json],
         stillRefreshes: appleStillRefreshes.status, revoke: [appleRevoke.status, appleRevoke.text], afterRevoke: [appleAfterRevoke.status, appleAfterRevoke.json], elsewhere: appleElsewhere.status,
+        modes: appleDiscovery.json.response_modes_supported, fragment: [appleFragment.search, new URLSearchParams(appleFragment.hash.slice(1)).get("state"), new URLSearchParams(appleFragment.hash.slice(1)).has("code")],
+        query: [appleQuery.hash, appleQuery.searchParams.get("state"), appleQuery.searchParams.has("code")], namedInQuery: appleNamedInQuery.status,
+        withoutType: appleWithoutType.status, idTokenType: appleIdTokenType.status, unknownMode: appleUnknownMode.status,
       },
       {
         posted: [200, "a-1", "ada@privaterelay.appleid.com"], claims: ["000123.ada0001.0001", true, "app.vibecloud"],
         refusedSecrets: Array(7).fill([400, { error: "invalid_client" }]), tokens: [200, ["access_token", "expires_in", "id_token", "refresh_token", "token_type"]], reused: [400, { error: "invalid_grant", error_description: "The code has expired or has been revoked." }],
         refreshed: [200, ["access_token", "expires_in", "id_token", "token_type"]], revokeBare: [400, { error: "invalid_client" }], revokeForged: [400, { error: "invalid_client" }],
         stillRefreshes: 200, revoke: [200, ""], afterRevoke: [400, { error: "invalid_grant", error_description: "The token has expired or has been revoked." }], elsewhere: 400,
+        modes: ["query", "fragment", "form_post"], fragment: ["", "a-4", true],
+        query: ["", "a-5", true], namedInQuery: 400,
+        withoutType: 400, idTokenType: 400, unknownMode: 400,
       },
     )
 
