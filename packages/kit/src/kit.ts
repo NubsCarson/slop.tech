@@ -6,7 +6,8 @@ import { accept as accepting, bindTools as binding, cellsOf as grouping, defineA
 import { cellName as naming, ids as minting, parseCellName as parsing } from "./ids.ts"
 import { lifted as lifting, wholeState as whole } from "./lens.vibe"
 import { verifiedFrom as verifying } from "./principal.ts"
-import { remoteMachine as remote, resumeAsk as resuming, useTool as using } from "./remote.vibe"
+import { remoteMachine as remote, resumeAsk as resuming, useTool as using, withInput as boundWith } from "./remote.vibe"
+import { shown as marking } from "./shown.ts"
 import { CellStore as storeTag, Clock as clockTag, Courier as courierTag, ProviderInputs as inputsTag, Transport as transportTag } from "./services.ts"
 import { cellSchema as schema } from "./store.ts"
 
@@ -237,7 +238,7 @@ export interface AreaModule<Name extends string> {
 }
 export interface AreaDraft<Name extends string, R> extends Omit<AreaModule<Name>, "hosts" | "providers"> {
   readonly hosts: ReadonlyArray<Host<any, any, any, any, any, NoInfer<R> | Permits>>
-  readonly providers: (secrets: Readonly<Record<string, string>>, endpoints: Endpoints) => Layer.Layer<R>
+  readonly providers: (secrets: Readonly<Record<string, string>>, endpoints: Endpoints) => Layer.Layer<R, unknown, Permits | ProviderInputs>
 }
 /** @throws {never} */
 export const defineArea: <Name extends string, R>(area: AreaDraft<Name, R>) => AreaModule<Name> = defining
@@ -346,7 +347,13 @@ export const remoteMachine: <S, Ev extends { readonly type: string }, By, Proof,
 
 /** @throws {never} */
 export const useTool: <T extends BoundTool>(runtime: ManagedRuntime.ManagedRuntime<"Transport", never>, tool: T) =>
-  T["instance"]["stepUp"] extends "Passkey" ? { readonly open: (input: Schema.Schema.Type<T["input"]>) => Promise<Reply> } : { readonly run: (input: Schema.Schema.Type<T["input"]>) => Promise<Reply> } = using
+  T["instance"]["stepUp"] extends "Passkey" ? { readonly open: () => void } : { readonly run: (input: Schema.Schema.Type<T["input"]>) => Promise<Reply> } = using
+
+/** @throws {never} */
+export const withInput: <T extends BoundTool>(tool: T, input: Schema.Schema.Type<T["input"]>) => T = boundWith
+
+/** @throws {never} */
+export const shown: <S extends Schema.Top>(schema: S) => S["Rebuild"] = marking
 
 /** @throws {never} */
 export const resumeAsk: (runtime: ManagedRuntime.ManagedRuntime<"Transport", never>, ask: AskId) => Promise<Reply> = resuming

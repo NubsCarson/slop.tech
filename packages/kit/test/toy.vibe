@@ -1,6 +1,6 @@
 // spec/delivery/index.md, "Story: A message between cells is applied once"
 import {
-  CellStore, Clock, Courier, ProviderInputs, accept, bindTools, cellName, cellsOf, defineArea, emit, host, ids, Permits, serveCell, verifiedFrom,
+  CellStore, Clock, Courier, ProviderInputs, accept, bindTools, cellName, cellsOf, defineArea, emit, host, ids, Permits, serveCell, shown, verifiedFrom,
 } from "../src/index.ts"
 import type {
   Acting, CellRef, CellRuntime, ContainerId, CourierShape, Endpoints, GenMachine, Instant, InstanceKey, Job, OrgId, PersonId, Policies, ProjectId, Signal, ToolInstance, WireInstance,
@@ -114,7 +114,21 @@ function tool(name: string, value: string, stepUp: "NoStepUp" | "Passkey" = "NoS
 schema Keyed { key: string }
 schema Noted { key: string; note: string }
 schema At { key: string; at: number }
-const Rotated = Schema.Struct({ key: Schema.String, token: Schema.RedactedFromValue(Schema.String) })
+const Rotated = Schema.Struct({ key: shown(Schema.String), token: Schema.RedactedFromValue(Schema.String), label: Schema.String })
+
+export const rotated: Array<string> = []
+
+const [rotating] = bindTools({ rotate: tool("rotate", "Add", "Passkey") }, { rotate: Rotated }, {
+  rotate: {
+    at: () => ({ cell: { kind: "platform" } as CellRef, key: "" as InstanceKey }),
+    run: (_acting, input, send) => effect {
+      rotated.push(Redacted.value(input.token))
+      return try send(input.key as InstanceKey, { type: "Secret", token: Redacted.value(input.token) }, "person")
+    },
+  },
+})
+
+export const rotateTool = { ...rotating!, instance: { ...tool("rotate", "Add"), stepUp: "Passkey" as const }, input: Rotated }
 
 const nowhere = () => ({ cell: { kind: "platform" } as CellRef, key: "" as InstanceKey })
 
@@ -140,7 +154,7 @@ export const toy = defineArea({
       jobs: deployJobs,
     }),
   ],
-  tools: bindTools(
+  tools: [...bindTools(
     {
       add: tool("add", "Add"),
       addThenRefuse: tool("addThenRefuse", "Add"),
@@ -152,9 +166,8 @@ export const toy = defineArea({
       kick: tool("kick", "Kick"),
       ship: tool("ship", "Ship"),
       request: tool("request", "Request"),
-      rotate: tool("rotate", "Add", "Passkey"),
     },
-    { add: Noted, addThenRefuse: Noted, secret: Noted, arm: At, fireThenRefuse: Keyed, work: Keyed, rest: Keyed, kick: Keyed, ship: Keyed, request: Keyed, rotate: Rotated },
+    { add: Noted, addThenRefuse: Noted, secret: Noted, arm: At, fireThenRefuse: Keyed, work: Keyed, rest: Keyed, kick: Keyed, ship: Keyed, request: Keyed },
     {
       add: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Add", note: input.note }, "person") |> Effect.as(%, input.note) },
       addThenRefuse: {
@@ -178,9 +191,8 @@ export const toy = defineArea({
       kick: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Kick" }, "person") },
       ship: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Ship" }, "person") },
       request: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Request" }, "person") },
-      rotate: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Secret", token: Redacted.value(input.token) }, "person") },
     },
-  ),
+  ), rotateTool],
   emits: [
     emit(toTally.emit, (_accepted, _before, _detail, key) => ({ project: key as string }), (_msg, from) => ({ cell: { kind: "org", org: (from as Extract<CellRef, { kind: "project" }>).org }, key: "tally" as InstanceKey })),
     emit(toMirror.emit, () => ({ project: "" }), (_msg, from) => ({ cell: from, key: "mirror" as InstanceKey })),
@@ -199,7 +211,9 @@ export const toy = defineArea({
   listens: [],
   webhooks: [],
   secrets: ["TOY_BELL"],
-  providers: (secrets) => Layer.succeed(Bell, { ring: (key) => sync(() => { rings.push({ key, secrets }) }) }),
+  providers: (secrets) => Layer.effect(Bell, secrets.TOY_BELL === undefined
+    ? Effect.fail({ kind: "NoBell" as const })
+    : Effect.succeed({ ring: (key: InstanceKey) => sync(() => { rings.push({ key, secrets }) }) })),
 })
 
 const someone = ids.make("PersonId")

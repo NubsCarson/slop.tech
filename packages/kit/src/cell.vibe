@@ -9,6 +9,7 @@ import { atomically, cellSchema, decodeWith, fromJson, sha256, stepUpUrl, toJson
 import { cellName, ids, sameCell } from "./ids.ts"
 import { mayWatch, principalKey, verifiedFrom } from "./principal.ts"
 import { listenerArea } from "./compose.ts"
+import { shownForm } from "./shown.ts"
 
 type AnyDef = CellDef<CellKind>
 type AnyHost = AnyDef["hosts"][number]
@@ -357,7 +358,7 @@ effect function askedFor(def: AnyDef, c: Command) {
   if (bound?.instance.stepUp !== "Passkey") return undefined
   const decoded = (decodeWith(bound.input, c.input) |> Effect.map(%, (value) => ({ value }))) catch () => undefined
   if (decoded === undefined) return undefined
-  const shown = toJson(decoded.value)
+  const shown = toJson(shownForm(bound.input, decoded.value))
   const asked: Asked = { digest: try sha256(`${c.tool}\u0000${shown}`), shown: fromJson(shown) }
   return asked
 }

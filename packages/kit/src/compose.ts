@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import type { Permits } from "./cell.vibe"
 import type { AcceptRule, AreaDraft, AreaModule, BoundTool, CellDef, CellKind, EmitRule, GenMachine, Host, IdemKey, InstanceKey, Job, ToolHandler, ToolInstance, WireInstance } from "./kit.ts"
 import { wholeState } from "./lens.vibe"
@@ -6,7 +6,9 @@ import { ProviderInputs } from "./services.ts"
 
 type AnyHost = AreaModule<string>["hosts"][number]
 type AnyListener = AreaModule<string>["listens"][number]
-type Performed = Effect.Effect<ReadonlyArray<unknown>, { readonly retryable: boolean }, Permits>
+type Performed = Effect.Effect<ReadonlyArray<unknown>, { readonly retryable: boolean }, Permits | ProviderInputs>
+
+const unbuilt = { retryable: true } as const
 
 const cellKinds: ReadonlyArray<CellKind> = ["org", "project", "thread", "container", "person", "cache", "platform"]
 
@@ -76,7 +78,8 @@ export function defineArea<Name extends string, R>(area: AreaDraft<Name, R>): Ar
     name: job.name,
     when: job.when,
     perform: (key: InstanceKey, accepted: unknown, idem: IdemKey) =>
-      ProviderInputs.use(({ secrets, endpoints }) => Effect.provide(job.perform(key, accepted, idem), area.providers(own(secrets), endpoints)) as Performed),
+      ProviderInputs.use(({ secrets, endpoints }) =>
+        Effect.provide(job.perform(key, accepted, idem), Layer.catch(area.providers(own(secrets), endpoints), () => Layer.effectDiscard(Effect.fail(unbuilt)))) as Performed),
   })
   return { ...area, hosts: area.hosts.map((h) => ({ ...h, jobs: h.jobs.map(provided) })) }
 }
