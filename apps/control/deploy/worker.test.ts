@@ -4,6 +4,7 @@ import type { Providers } from "@alchemy.run/cloudflare/Providers";
 import * as Test from "@alchemy.run/test/Vitest";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
@@ -11,7 +12,7 @@ import { expect } from "vitest";
 import { resolveStage, workerOnlyProviders } from "vibestack/alchemy";
 import { controlWorker } from "../src/durable.vibe";
 import { cellName } from "@vc/kit";
-import { capped, cappedContainer, clockTwin, container, everyCell, notesKey, org, owner, project, stubAreas, stubCredentials } from "../test/stub.vibe";
+import { capped, cappedContainer, clockTwin, container, everyCell, misnamed, notesKey, org, owner, project, stubAreas, stubCredentials } from "../test/stub.vibe";
 import { prebuild } from "./build.ts";
 import { control } from "./control.ts";
 
@@ -156,7 +157,7 @@ test("Work as a team: in workerd a watch the cell refuses ends with a forbidden 
   controller.abort();
 }));
 
-test("Work runs only while the organization may pay for it: in workerd every cell keeps time by the endpoints' clock, so a clock twin moved a day ahead wakes a cell at that time (spec/system/index.md, \"Time passes a minute at a time, never past a lease a box is still awake on, nor past a quantum of unreported work\")", Effect.gen(function* () {
+test("Work runs only while the organization may pay for it: in workerd every cell keeps time by the endpoints' clock, so a clock twin moved a day ahead wakes a cell at that time (spec/system/index.md, \"Time passes a minute at a time, never past a lease a box is still awake on, nor past half a quantum of unreported work\")", Effect.gen(function* () {
   const { stub: url } = yield* urls;
   const day = 24 * 60 * 60 * 1000;
   const moved = yield* Effect.promise(() =>
@@ -171,4 +172,11 @@ test("Work runs only while the organization may pay for it: in workerd every cel
   controller.abort();
   expect(Number(woken.slice("at ".length))).toBeGreaterThanOrEqual(moved.now);
   expect(moved.now - Date.now()).toBeGreaterThan(day - 60_000);
+}));
+
+test.provider("Work as a team: a deploy with a tool whose needs names no permission is refused while Alchemy plans it, before any Worker is uploaded (spec/identity/index.md, \"Each role may do what its row of the permission table says, and nothing else\")", (scratch) => Effect.gen(function* () {
+  const main = yield* Effect.promise(() => prebuild("stub.ts"));
+  const planned = yield* Effect.exit(scratch.plan(Cloudflare.Worker("ControlMisnamed", { main }, controlWorker([...stubAreas, misnamed], stubCredentials))));
+  expect(Exit.isFailure(planned)).toBe(true);
+  if (Exit.isFailure(planned)) expect(String(Cause.squash(planned.cause))).toMatch(/misnamed_build needs "build"/);
 }));

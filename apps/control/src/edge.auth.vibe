@@ -11,6 +11,8 @@ export service Credentials {
 
 export error OutsideTenant { cell: string }
 
+export error MisnamedNeeds { tools: string }
+
 export const agentScope = "mcp"
 
 export const needsNothing = "Nothing"

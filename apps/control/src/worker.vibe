@@ -2,7 +2,7 @@
 import type { AreaModule, BoundTool, CellRef, Clock, Evidence, IdemKey, InstanceKey, Reply, Surface, ToolError } from "@vc/kit"
 import { cellName, ids, parseCellName } from "@vc/kit"
 import { Cells, sure } from "./cells.vibe"
-import { Credentials, acting, freshPasskey, misnamedNeeds, offers, permits } from "./edge.auth.vibe"
+import { Credentials, MisnamedNeeds, acting, freshPasskey, misnamedNeeds, needsNothing, offers, permits } from "./edge.auth.vibe"
 import { absoluteUrl, digest, sessionTag, webHeaders } from "./edge.web.ts"
 
 type Request = HttpServerRequest.HttpServerRequest
@@ -264,12 +264,18 @@ export const routes: ReadonlyArray<Route> = [
   { method: "POST", path: /^\/hooks\/([^/]+)$/, answer: (edge, matched) => hook(edge, matched) },
 ]
 
-export function edge(areas: ReadonlyArray<AreaModule<string>>) {
+export effect function edge(areas: ReadonlyArray<AreaModule<string>>) {
   const tools = areas.flatMap((area) => area.tools)
   const hooks = areas.flatMap((area) => area.webhooks)
   const misnamed = misnamedNeeds(tools)
+  if (misnamed.length > 0) {
+    throw new MisnamedNeeds({ tools: `a tool must need a permission of identity's table or ${JSON.stringify(needsNothing)}: ${misnamed.join("; ")}` })
+  }
+  return served(tools, hooks)
+}
+
+function served(tools: ReadonlyArray<BoundTool>, hooks: AreaModule<string>["webhooks"]) {
   return effect {
-    if (misnamed.length > 0) return try Effect.die(new Error(`a tool needs what no role is given: ${misnamed.join("; ")}`))
     const request = try HttpServerRequest.HttpServerRequest
     const url = absoluteUrl(request.originalUrl) ?? Option.getOrUndefined(HttpServerRequest.toURL(request))
     if (url === undefined) return json({ error: "not a URL" }, 400)

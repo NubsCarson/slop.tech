@@ -5,6 +5,7 @@ import type { CellRef } from "@vc/kit"
 import { inCells } from "@vc/harness"
 import { Twins, startTwins } from "@vc/twins"
 import { twinClock } from "../src/clock.vibe"
+import { MisnamedNeeds } from "../src/edge.auth.vibe"
 import { serveLocal } from "../src/local.vibe"
 import { policies } from "../src/policies.vibe"
 import { sendTo, sseEvents } from "./http.ts"
@@ -32,7 +33,7 @@ effect function served(areas = stubAreas) {
   const { endpoints } = try Twins
   const cells = try inCells(areas, { policy: policies })
   const clock = twinClock(endpoints.clock)
-  const handler = serveLocal(areas, { at: cells.at, settle: cells.settle(), clock, credentials: stubCredentials })
+  const handler = try serveLocal(areas, { at: cells.at, settle: cells.settle(), clock, credentials: stubCredentials })
   return { handler, now: try clock.now }
 }
 
@@ -189,11 +190,9 @@ it.live(`Work runs only while the organization may pay for it: a project at its 
   }
 })
 
-it.live(`Work as a team: a tool whose needs names no permission is never served (spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else")`, () => effect {
+it.live(`Work as a team: an edge with a tool whose needs names no permission is refused when it is built, and never serves a request (spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else")`, () => effect {
   provide startTwins(["clock"]) {
-    const { handler } = try served([...stubAreas, misnamed])
-    const health = try ask(handler, "/api/v1/health")
-    const built = try ask(handler, "/api/v1/tools/misnamed_build", { as: `session:${owner}`, body: { org, project } })
-    try Effect.try(() => assert.deepStrictEqual([health.status, built.status], [500, 500]))
+    const refused = try Effect.flip(served([...stubAreas, misnamed]))
+    try Effect.try(() => assert.match(refused instanceof MisnamedNeeds ? refused.tools : String(refused), /misnamed_build needs "build"/))
   }
 })
