@@ -13,8 +13,13 @@ at a time; sub-agents and commands are counted, not named. Why:
 > and can still open and steer any thread.
 
 The composer is in Plan or Build. In Plan the project chat only plans; in
-Build it turns the plan into threads. `/goal` and `/swarm` are accepted in
-Build and change nothing.
+Build every message is a goal, which the project chat splits into threads
+([Goals and swarm](../swarm/)). `/goal` and `/swarm` are accepted in Build and
+change nothing. A project has one goal open at a time
+([below](#a-project-has-one-goal-open-at-most)). While it runs, its header
+shows its text, how many of its own tasks are done, and Stop the goal; the
+count and Stop cover only that goal's tasks, never threads started outside it
+or by an earlier goal.
 
 On screen the threads are grouped as Needs you (Waiting on you and Ready for
 review), Working, Waiting on others and Done. Waiting on others holds the open
@@ -34,11 +39,12 @@ the person stopped its agent, whether its agent was already put back once,
 whether its checks passed, whether its checks failed while it waits for a
 place (on screen, Checks failed), whether the project's composer is in Plan
 or Build (Build at first), whether the project allows auto-merge, whether
-the project is paused at its cap, whether the project has a free place under
+the project is paused, whether the project has a free place under
 its parallel limit (it has at first), whether the project is mirrored to
 GitHub (not at first), whether its merge conflicted with main (on screen,
-Can't merge), whether it was merged, with or without the person, and
-whether the person who started it has left the organization. Suspension
+Can't merge), whether it was merged, with or without the person, whether
+the person who started it has left the organization or no longer builds
+there, and how many goals the project has open (none at first). Suspension
 closes each working thread as Close without merging does, keeping its
 branch; it shows "Stopped: suspended" in Done, its open questions and
 approvals end unanswered, and its machines are asleep.
@@ -59,14 +65,14 @@ type Thread = {
   stage: Stage, need: Need, agents: int, subagents: int, commands: int, steers: int, failures: int,
   stopped: bool, restarted: bool, checksPassed: bool, checksFailed: bool, mode: Mode, autoMerge: bool,
   merged: bool, unattended: bool, paused: bool, room: bool, cantMerge: bool, mirrored: bool,
-  starterLeft: bool
+  starterLeft: bool, goals: int
 }
 
 pure val initial: Thread = {
   stage: Unstarted, need: NoNeed, agents: 0, subagents: 0, commands: 0, steers: 0, failures: 0,
   stopped: false, restarted: false, checksPassed: false, checksFailed: false, mode: Build, autoMerge: false,
   merged: false, unattended: false, paused: false, room: true, cantMerge: false, mirrored: false,
-  starterLeft: false
+  starterLeft: false, goals: 0
 }
 ```
 
@@ -85,6 +91,57 @@ It only plans; the person can still start one.
 pure def projectChatMayStart(t: Thread): bool = t.mode == Build
 ```
 
+### A project has one goal open at most
+
+A goal is open from the moment the project chat plans it until it is done or
+the person stops it
+([Goals and swarm](../swarm/index.md#only-i-stop-a-goal-and-its-running-tasks-stop-and-keep-their-branches)).
+Only the project chat ends a goal as done, and only the person stops one.
+
+```quint
+pure def alwaysOneGoalAtMost(t: Thread): bool = t.goals >= 0 and t.goals <= 1
+
+pure def canFinishGoal(t: Thread, by: Actor): bool = by == ProjectChat and t.goals > 0
+pure def finishGoal(t: Thread, by: Actor): Thread = { ...t, goals: t.goals - 1 }
+
+pure def canStopGoal(t: Thread, by: Actor): bool = by == Person and t.goals > 0
+pure def stopGoal(t: Thread, by: Actor): Thread = { ...t, goals: t.goals - 1 }
+```
+
+### In Build the project chat plans a message as a new goal only while no goal is open
+
+In Plan it plans no goal.
+
+```quint
+pure def canStartGoal(t: Thread, by: Actor): bool =
+  by == ProjectChat and projectChatMayStart(t) and t.goals == 0
+pure def startGoal(t: Thread, by: Actor): Thread = { ...t, goals: t.goals + 1 }
+```
+
+### A Build message sent while a goal is open is added to it, or starts a new goal only after the person stops the open one
+
+The composer asks which. Add to <goal> is the person's choice: the project
+chat splits the message into tasks and adds them to the open goal as it adds
+any task
+([Goals and swarm](../swarm/index.md#the-checks-run-on-the-result-once-no-task-is-left-and-adding-a-task-discards-what-they-said)),
+and no other goal opens. Stop <goal> and start this first asks the Stop the
+goal confirmation: once the person confirms, the open goal stops as Stop the
+goal stops it, and then the project chat plans the message as the new goal.
+Cancelling leaves the open goal as it was and plans nothing.
+
+```quint
+pure def canAddToGoal(t: Thread, by: Actor): bool = by == Person and t.mode == Build and t.goals == 1
+pure def addToGoal(t: Thread, by: Actor): Thread = t
+
+pure def stepANewGoalOnlyAfterTheOpenOneEnds(before: Thread, via: str, after: Thread): bool =
+  (after.goals > before.goals implies (via == "startGoal" and before.goals == 0)) and
+  (via == "addToGoal" implies after.goals == before.goals)
+
+pure val eval_witness_canAddToGoal = (("startGoal", ProjectChat), ("addToGoal", Person))
+pure val eval_witness_canStartGoal =
+  (("startGoal", ProjectChat), ("stopGoal", Person), ("startGoal", ProjectChat))
+```
+
 ### The project chat or the person starts a thread, never an agent, and it starts working with one agent
 
 The person starts one in the web app or through their own agent's connector,
@@ -93,8 +150,9 @@ is [Later](../product/prd.md#later).
 A start or stop asked for through the connector by the person's own agent is
 the person's
 ([Handoff](../handoff/index.md#from-the-agent-the-person-may-create-a-project-edit-the-prd-start-and-stop-threads-read-checks-open-a-preview-ask-for-production-and-read-usage-and-nothing-else));
-a thread's agent never starts one. The checks start none either. No thread starts while the project is paused at
-its cap, or while every place under its parallel limit is taken. A thread
+a thread's agent never starts one. The checks start none either. No thread
+starts while the project is paused, or while every place under its parallel
+limit is taken. A thread
 runs only on an account of the person who starts it, never on a teammate's;
 a person with no account of their own sees "Connect your agent to start" in
 place of the composer, and nothing starts until they connect one.
@@ -131,7 +189,7 @@ pure def stepGoesToWorkOnlyWithAPlace(before: Thread, after: Thread): bool =
 Steering puts an agent on the thread when none is running, and the checks of
 what was handed in no longer count, nor does the agent already put back. A
 thread that waits on the person is steered by answering it, and a done
-thread is not steered. Nobody steers while the project is paused at its cap,
+thread is not steered. Nobody steers while the project is paused,
 or while the person who started the thread has left and no builder has
 continued it, and a thread ready for review is steered only when its project
 has a free place.
@@ -205,7 +263,7 @@ pure def alwaysOneAgentAtMost(t: Thread): bool = t.agents <= 1
 ### The project chat puts an agent back once on a working thread whose agent ended by itself, never on one the person stopped
 
 A thread whose agent the person stopped stays without one until the person
-steers it, and none is put back while the project is paused at its cap. The
+steers it, and none is put back while the project is paused. The
 agent put back keeps the thread's place, and none is put back on a thread
 whose starter has left. If it too ends by itself, the
 thread waits on the person
@@ -238,7 +296,7 @@ pure val eval_witness_sometimesWaitingToTryAgain =
 
 ### Only the agent on a working thread starts sub-agents and commands
 
-It starts none while the project is paused at its cap.
+It starts none while the project is paused.
 
 ```quint
 pure def canSpawnSubagent(t: Thread, by: Actor): bool =
@@ -319,7 +377,8 @@ pure def sometimesStoppedButOpen(t: Thread): bool = t.stage == Working and t.age
 
 A question from a thread's agent goes to the person who started the thread,
 or whose message the project chat started it from; once that person has left
-the organization, to every builder until one continues the thread
+the organization or no longer builds there, to every builder until one
+continues the thread
 ([below](#a-thread-whose-starter-left-waits-for-a-builder-to-continue-it-on-their-own-account)).
 An approval goes to every
 person who may give it, and the first answer settles it for all
@@ -327,16 +386,18 @@ person who may give it, and the first answer settles it for all
 Below, the person is whoever answers.
 
 On screen auto-merge is called "Merge when checks pass", and it is set only in
-the project's settings. While the project is paused at its cap, a waiting
-thread shows one action, top up or raise the cap
-([Billing](../billing/index.md#story-never-be-surprised-by-a-bill)).
+the project's settings. While the project is paused
+([below](#while-the-project-is-paused-nothing-new-starts-under-its-threads)),
+a waiting thread shows Billing's one action for what holds it: raise the
+cap, top up or, after a declined plan charge, Use another card
+([Billing](../billing/index.md#a-declined-plan-charge-pauses-builds-and-previews-until-the-plan-is-paid-and-alerts-the-owners-and-billing-members)).
 
 ### A thread stops only for a question, an approval or a try again, and only the person's answer sends it back to work
 
 Only its agent asks, for a question or an approval; a thread waits to try
 again only when its agent stopped twice. Answering puts an agent on the
 thread when none is left running, so the person answers only once the
-project is no longer paused at its cap and the thread has a starter, and
+project is no longer paused and the thread has a starter, and
 tries again only when the project has a free place.
 
 ```quint
@@ -367,11 +428,15 @@ pure def alwaysWaitsOnlyForANeed(t: Thread): bool = (t.stage == Waiting) iff (t.
 
 ### A thread whose starter left waits for a builder to continue it on their own account
 
-When the person who started a thread is removed or leaves the organization,
-their running turns stop as when the person stops the agent
-([Identity](../identity/index.md#removing-a-member-ends-their-sessions-containers-cloud-boxes-and-cloud-box-logins-at-once)),
+When the person who started a thread is removed, leaves the organization, or
+is moved to Billing, the one seated role that does not build, their running
+turns stop as when the person stops the agent
+([Identity](../identity/index.md#removing-a-member-ends-their-sessions-containers-cloud-boxes-and-cloud-box-logins-at-once),
+[Identity](../identity/index.md#a-members-role-can-be-changed-by-someone-who-may-give-the-new-role-and-take-the-old-one)),
 and the thread keeps its branch and its stage. On screen it reads "<name>
-left the team", with a Continue on my account action. Its question or
+left the team", or "<name> no longer builds here" after a role change, with a
+Continue on my account action. Moving that person back to a role that builds
+does not give the thread back to them; they may continue it like any builder. Its question or
 try again goes to every builder, and an approval still to everyone who may
 give it, but nothing puts an agent on the thread until a builder continues
 it: until then nobody answers, steers or rebases it, the project chat puts
@@ -414,7 +479,7 @@ Only the platform's checks record a result, while the thread is ready for
 review and not already marked Checks failed: the agent that wrote the
 change, the project chat and the person cannot say they passed. Steering the
 thread discards the result. Checks are builds, so none reports while the
-project is paused at its cap, or while the thread's starter has left and no
+project is paused, or while the thread's starter has left and no
 builder has continued it.
 
 ```quint
@@ -450,7 +515,7 @@ pure def stepFailingChecksPutAnAgentToWork(before: Thread, after: Thread): bool 
 ### A thread marked Checks failed stays ready for review until its project has a free place, then goes back to work
 
 The platform's checks send it back once a place is free, the project is
-not paused at its cap and the thread has a starter. Until then its checks report nothing new, and the
+not paused and the thread has a starter. Until then its checks report nothing new, and the
 person may still merge it, after confirming "Merge with a failing check" ›
 "Merge anyway", or close it, and may steer it once a place is free.
 
@@ -489,15 +554,23 @@ pure def canSetAutoMerge(t: Thread, by: Actor): bool = by == Person
 pure def setAutoMerge(t: Thread, allowed: bool, by: Actor): Thread = { ...t, autoMerge: allowed }
 ```
 
-### While the project is paused at its cap nothing new starts under its threads
+### While the project is paused nothing new starts under its threads
 
-The platform pauses the project when its spend reaches its cap and resumes it
-when the cap is raised or the wallet topped up
-([Billing](../billing/index.md#a-projects-builds-and-previews-are-paused-exactly-when-its-own-spend-has-reached-its-own-cap-or-everyones-are)).
+The platform pauses the project when its spend reaches its cap, when the
+wallet is empty or after a declined plan charge
+([Billing](../billing/index.md#a-projects-builds-and-previews-are-paused-exactly-when-its-own-spend-has-reached-its-own-cap-or-everyones-are)),
+and resumes it when the cap is raised, the wallet is funded, the plan is
+paid or a new month clears its spend
+([Billing](../billing/index.md#only-raising-a-cap-topping-up-paying-the-plan-making-the-organization-or-a-new-month-resumes-builds)).
 While it is paused no thread starts, no agent, sub-agent or command starts, no
 checks report, nobody steers or answers a thread, and a thread is merged
-only by hand. What already runs may go on, and anything can still be stopped,
-closed or handed in.
+only by hand. What already runs may go on: an agent already at work may still
+hand its thread in for review, and any thread can still be stopped or closed.
+No thread moves to a cloud box or onto a key in the cloud while the project
+is paused, even when its computer is asleep, and an asleep thread shows the
+pause and Billing's one action, not Continue in the cloud; only a vendor's
+own handoff to its own cloud, which spends nothing at VibeCloud, may still go
+([Handoff](../handoff/index.md#story-start-on-my-computer-continue-in-the-browser)).
 
 ```quint
 pure def mayStartWork(t: Thread): bool = not(t.paused)
@@ -505,7 +578,7 @@ pure def canSetPaused(t: Thread, paused: bool): bool = paused != t.paused
 pure def setPaused(t: Thread, paused: bool): Thread = { ...t, paused: paused }
 ```
 
-### While the project is paused at its cap the person still merges a thread by hand, and auto-merge and Merge all ready wait until builds resume
+### While the project is paused the person still merges a thread by hand, and auto-merge and Merge all ready wait until builds resume
 
 A merge by hand spends nothing, so pausing does not hold it back. Merging
 without the person and Merge all ready start again once the project is no
@@ -533,8 +606,8 @@ In a project mirrored to GitHub the person merges on the thread's pull request
 there; auto-merge and Merge all ready are off while the mirror is on
 ([below](#in-a-project-mirrored-to-github-the-person-merges-on-the-threads-pull-request-there-and-auto-merge-and-merge-all-ready-are-off-while-the-mirror-is-on)).
 The project chat does not merge while
-the project is paused at its cap
-([above](#while-the-project-is-paused-at-its-cap-the-person-still-merges-a-thread-by-hand-and-auto-merge-and-merge-all-ready-wait-until-builds-resume)).
+the project is paused
+([above](#while-the-project-is-paused-the-person-still-merges-a-thread-by-hand-and-auto-merge-and-merge-all-ready-wait-until-builds-resume)).
 A thread marked Can't merge is not
 merged until its agent has rebased it
 ([below](#a-thread-whose-merge-conflicts-with-main-stays-ready-for-review-marked-cant-merge-until-its-agent-rebases-it-on-request)).
@@ -602,8 +675,8 @@ conflict, and neither the person nor the project chat can merge it while it
 is marked. When the person asks, its agent rebases it on main: the thread
 goes back to work with an agent, the mark is cleared, its checks no longer
 count, and it is handed in and checked again like any other change. The
-rebase puts an agent to work, so it waits while the project is paused at its
-cap or has no free place, or while the thread's starter has left and no
+rebase puts an agent to work, so it waits while the project is paused or has
+no free place, or while the thread's starter has left and no
 builder has continued it. Steering or closing a marked thread works as for
 any other; only the rebase clears the mark.
 
@@ -672,8 +745,8 @@ action. A thread that is
 not ready for review, whose checks have not passed, or that is already
 marked Can't merge, is left as it is. A thread cannot merge when its merge
 conflicts with main: it stays ready for review, marked Can't merge, and
-every thread after it is left as it was. While the project is paused at its
-cap, or mirrored to GitHub, Merge all ready leaves every thread as it is.
+every thread after it is left as it was. While the project is paused, or
+mirrored to GitHub, Merge all ready leaves every thread as it is.
 
 ```quint
 type Queued = { thread: Thread, mergesCleanly: bool }

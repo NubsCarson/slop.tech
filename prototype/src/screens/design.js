@@ -232,7 +232,7 @@
   const threadOf = (s, c) => c.thread && s.threads.find((x) => x.id === c.thread);
   const merged = (t) => t.state === "done" && /^Merged/.test(t.summary);
 
-  const pins = (s, n, panel) => commentsOn(s, n).filter((c) => c.panel === panel).map((c) => `<button type="button" class="pin${c.state === "resolved" ? " done" : ""}" style="left:clamp(0px, ${c.x}%, calc(100% - 1.75rem));top:clamp(1.75rem, ${c.y}%, 100%)" data-act="design-pin" data-n="${c.n}" aria-current="${s.ui.pin === c.n}" aria-label="Comment ${c.n}, ${esc(c.by)}">${c.n}</button>`).join("");
+  const pins = (s, n, panel) => commentsOn(s, n).filter((c) => c.panel === panel).map((c) => `<button type="button" class="pin${c.state === "resolved" ? " done" : ""}" style="left:clamp(4px, ${c.x}%, calc(100% - 1.75rem - 4px));top:clamp(calc(1.75rem + 4px), ${c.y}%, calc(100% - 4px))" data-act="design-pin" data-n="${c.n}" aria-current="${s.ui.pin === c.n}" aria-label="Comment ${c.n}, ${esc(c.by)}">${c.n}</button>`).join("");
   const comment = (s, c, foot = "", client = false) => {
     const on = s.ui.pin === c.n;
     const t = c.state === "sent" && threadOf(s, c);
@@ -282,6 +282,8 @@
     items: s.design.versions.map((x) => ({ label: `v${x.n} · ${ui.ago(x.minutesAgo)} · ${x.note}`, act: "design-version", data: { n: x.n }, current: x === v })),
   });
 
+  const EXPIRES = [["never", "Never"], ["7", "7 days"], ["30", "30 days"]];
+  const endsOn = (sh) => new Date(2026, 11, sh.endsDay).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
   const review = (s, v) => {
     const d = s.design;
     const sh = d.share;
@@ -296,10 +298,12 @@
       ${reviewers ? `<div class="stack">${reviewers}</div>` : ""}
       <hr>
       <div class="stack">
-        <div class="row"><label class="grow" for="design-share">Client link</label><input type="checkbox" class="switch" id="design-share" data-model="design.share.on"${sh.on ? " checked" : ""}${VC.may("build") ? "" : " disabled"}></div>
+        <div class="row">${VC.may("build") ? `<label class="grow" for="design-share">Client link</label>` : `<span class="grow">Client link</span>`}${VC.may("build") ? `<input type="checkbox" class="switch" id="design-share" data-model="design.share.on"${sh.on ? " checked" : ""}>` : `<span class="small quiet">${sh.on ? "On" : "Off"}</span>`}</div>
         ${sh.on ? `<span class="clip mono design-url" title="https://${esc(sh.url)}">${esc(sh.url)}</span>
-          <div class="row">${ui.btn("Copy link", "copy", { size: "sm", icon: "copy", data: { text: `https://${sh.url}` } })}<a class="small" href="#review" data-act="design-preview">Preview</a></div>` : ""}
-        ${ui.disclosure(`design-link-${s.here}`, "Link settings", `<div class="stack tight"><div class="row between"><span class="field-label">Link expires</span><span class="small quiet num">${ui.plural(sh.views, "view")}</span></div>${ui.seg("design.share.expires", [["never", "Never"], ["7", "7 days"], ["30", "30 days"]], { label: "Link expires" })}</div>`)}
+          ${sh.expired ? `<span class="row tight small">${ui.dot("fail", "expired")}<span>Expired ${endsOn(sh)} · choose an expiry to renew it</span></span>` : `<div class="row">${ui.btn("Copy link", "copy", { size: "sm", icon: "copy", data: { text: `https://${sh.url}` } })}<a class="small" href="#review" data-act="design-preview">Preview</a></div>`}` : ""}
+        ${ui.disclosure(`design-link-${s.here}`, "Link settings", `<div class="stack tight"><div class="row between"><span class="field-label">Link expires</span><span class="small quiet num">${ui.plural(sh.views, "view")}</span></div>
+          <div class="seg" role="group" aria-label="Link expires">${EXPIRES.map(([value, label]) => `<button type="button" data-act="design-expires" data-value="${value}" aria-pressed="${!sh.expired && sh.expires === value}"${VC.may("build") ? "" : " disabled"}>${label}</button>`).join("")}</div>
+          ${sh.endsDay && !sh.expired ? `<span class="small quiet">Expires ${endsOn(sh)}</span>` : ""}</div>`, { open: sh.on && sh.expired ? true : undefined })}
       </div>
     </section>`;
   };
@@ -335,6 +339,14 @@
     VC.toast(`Thread started: ${t.title}`);
   });
 
+  VC.on("design-expires", (el) => {
+    const s = VC.state;
+    if (!VC.may("build")) return;
+    const sh = s.design.share;
+    const value = el.dataset.value;
+    Object.assign(sh, { expires: value, endsDay: value === "never" ? null : s.billing.day + Number(value), expired: false });
+    VC.toast(value === "never" ? "The link never expires" : `The link expires ${endsOn(sh)}`);
+  });
   VC.on("design-preview", () => { VC.state.ui.previewing = true; VC.go("review"); });
   VC.on("design-pin", (el) => {
     const u = VC.state.ui;

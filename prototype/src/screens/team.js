@@ -27,6 +27,7 @@
           : r.icon === "shield" ? "approvals" : "other");
   const record = (s, kind = "all") => [...s.audit, ...s.projects.flatMap((p) => VC.records(p.id).deploys.map((d) => ({ icon: "ship", what: `Deployed ${d.v} of ${p.name}: ${d.what}`, by: d.by, channel: "web", minutesAgo: d.minutesAgo })))]
     .filter((r) => r.minutesAgo <= 365 * 1440 && (kind === "all" || kindOf(r) === kind)).sort((a, b) => a.minutesAgo - b.minutesAgo);
+  VC.record = record;
   const note = (s, icon, what) => s.audit.unshift({ icon, what, by: s.me.name, channel: "web", minutesAgo: 0 });
 
   const BUILDERS = ["Owner", "Admin", "Developer"];
@@ -35,25 +36,46 @@
   const outranks = (s, role) => role === "Owner" && mine(s) !== "Owner";
   const member = (s, email) => s.team.find((m) => m.email === email);
   const mine = (s) => (member(s, s.me.email) || {}).role;
+  const manages = (s) => MANAGERS.includes(mine(s)) && !s.org.suspended;
+  const owns = (s) => mine(s) === "Owner" && !s.org.suspended;
   const lastOwner = (s, m) => m.role === "Owner" && !m.pending && s.team.filter((x) => x.role === "Owner" && !x.pending).length === 1;
   const countSeats = (s) => { s.org.seats = s.team.filter((m) => !m.pending && BUILDERS.includes(m.role)).length; };
   const needsOwner = (s) => `${s.org.name} needs another owner first`;
   const RANK = { Owner: 0, Admin: 1, Developer: 2, Billing: 3 };
   const sorted = (s) => [...s.team].sort((a, b) => (a.pending ? 1 : 0) - (b.pending ? 1 : 0) || RANK[a.role] - RANK[b.role]);
-  /* What removing a member ends: their signed-in sessions, the awake machines of threads on their own agent logins, and their cloud boxes. */
+  /* What removing a member ends: their running agent sessions, the awake machines of threads on their own agent logins, and their cloud boxes. */
   const ends = (s, m) => {
     const theirs = (id) => (VC.account(id) || {}).owner === m.email;
     const machines = s.projects.flatMap((p) => {
       const r = VC.records(p.id);
       return r.containers.filter((c) => c.state !== "hibernated" && r.threads.some((t) => t.id === c.thread && theirs(t.account)));
     }).length;
-    return { sessions: m.email === s.me.email ? s.prefs.sessions.length : 0, machines, boxes: s.accounts.filter((a) => a.where === "box" && a.owner === m.email).length };
+    const sessions = s.projects.flatMap((p) => VC.records(p.id).threads.filter((t) => t.by === m.email && t.state === "working")).length;
+    return { sessions, machines, boxes: s.accounts.filter((a) => a.where === "box" && a.owner === m.email).length };
+  };
+  const LOGINS = [["box", "cloud-box login"], ["key", "API key"], ["metered", "pay as you go"]];
+  const loginsOf = (s, m) => s.accounts.filter((a) => a.owner === m.email && LOGINS.some(([where]) => where === a.where));
+  const loginWords = (s, m, only = LOGINS.map(([where]) => where)) => {
+    const words = LOGINS.filter(([where]) => only.includes(where)).map(([where, word]) => [loginsOf(s, m).filter((a) => a.where === where).length, word]).filter(([n]) => n)
+      .map(([n, word]) => (word === "pay as you go" ? word : ui.plural(n, word)));
+    const n = loginsOf(s, m).filter((a) => only.includes(a.where)).length;
+    return words.length ? `${words.slice(0, -1).join(", ")}${words.length > 1 ? " and " : ""}${words[words.length - 1]} ${n === 1 ? "is" : "are"} deleted` : "";
+  };
+  const dropLogins = (s, m) => {
+    const gone = loginsOf(s, m).map((a) => a.id);
+    s.accounts = s.accounts.filter((a) => !gone.includes(a.id));
+    s.failover.order = s.failover.order.filter((id) => s.accounts.some((a) => a.id === id));
+    s.inbox.filter((i) => !i.done && i.kind === "switch" && (gone.includes(i.from) || gone.includes(i.to))).forEach((i) => {
+      i.done = true;
+      const p = s.projects.find((x) => x.id === i.project);
+      if (p) p.waiting = Math.max(0, p.waiting - 1);
+    });
   };
   const purgeDay = (s) => new Date(2026, 11, s.billing.day + 30).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
   const roleMenu = (s, m) => {
     const me = m.email === s.me.email;
-    const manage = MANAGERS.includes(mine(s)) && !outranks(s, m.role);
+    const manage = manages(s) && !outranks(s, m.role);
     const leave = me && !lastOwner(s, m);
     if (!manage && !leave) return `<span class="small quiet">${esc(m.role)}</span>`;
     const out = m.pending ? manage && "Cancel invite" : me ? leave && "Leave team" : manage && !lastOwner(s, m) && "Remove from team";
@@ -71,17 +93,17 @@
 
   const members = (s) => {
     const people = s.team.filter((m) => !m.pending).length;
-    return `<div class="row"><h2 class="grow clip">${esc(s.org.name)}</h2>${mine(s) === "Owner" ? ui.btn("Rename", "open-rename-org", { kind: "ghost", size: "sm", icon: "pencil" }) : ""}</div>
-      <div class="row between"><span>${ui.plural(people, "member")}</span>${MANAGERS.includes(mine(s)) ? ui.btn("Invite", "open-invite", { kind: "primary", icon: "plus" }) : ""}</div>
+    return `<div class="row"><h2 class="grow clip">${esc(s.org.name)}</h2>${owns(s) ? ui.btn("Rename", "open-rename-org", { kind: "ghost", size: "sm", icon: "pencil" }) : ""}</div>
+      <div class="row between"><span>${ui.plural(people, "member")}</span>${manages(s) ? ui.btn("Invite", "open-invite", { kind: "primary", icon: "plus" }) : s.org.suspended ? ui.readOnly() : ""}</div>
       <section class="card team-members" aria-label="Members">${sorted(s).map((m) => memberRow(s, m)).join("")}</section>
-      ${mine(s) === "Owner" ? `<div style="margin-top:1.5rem">${ui.btn("Close organization", "open-delete-org", { kind: "ghost danger", icon: "trash" })}</div>` : ""}`;
+      ${owns(s) ? `<div style="margin-top:1.5rem">${ui.btn("Close organization", "open-delete-org", { kind: "ghost danger", icon: "trash" })}</div>` : ""}`;
   };
 
   const activity = (s) => {
     const all = record(s, s.ui.auditKind);
     const shown = all.slice(0, s.ui.auditShown);
     return `<div class="row between wrap"><label><span class="sr">Show</span><select class="select" id="team-kind" data-model="ui.auditKind" data-model-live style="width:auto">${KINDS.map(([k, label]) => `<option value="${k}"${k === s.ui.auditKind ? " selected" : ""}>${label}</option>`).join("")}</select></label></div>
-      <section class="card flush" aria-label="Activity">${shown.map((r) => `<div class="team-entry"><span>${esc(r.what)}</span><span class="num small quiet">${ui.ago(r.minutesAgo)}</span><span class="small quiet">${esc(r.by)} · ${CHANNELS[r.channel] || "Browser"}</span></div>`).join("") || `<div class="team-entry quiet">Nothing yet</div>`}</section>
+      <section class="card flush" aria-label="Activity">${shown.map((r) => `<div class="team-entry"><span>${esc(r.what)}</span><span class="num small quiet">${ui.ago(r.minutesAgo)}</span><span class="small quiet">${r.channel === "staff" ? CHANNELS.staff : r.channel === "system" ? esc(r.by) : `${esc(r.by)} · ${CHANNELS[r.channel] || "Browser"}`}</span></div>`).join("") || `<div class="team-entry quiet">Nothing yet</div>`}</section>
       ${all.length > shown.length ? `<div class="row">${ui.btn("Show older", "team-older", { kind: "ghost" })}</div>` : ""}`;
   };
 
@@ -102,18 +124,37 @@
     const s = VC.state;
     const m = member(s, el.dataset.email);
     const role = el.dataset.role;
-    if (!m || m.role === role || !MANAGERS.includes(mine(s)) || outranks(s, m.role) || outranks(s, role)) return;
+    if (!m || m.role === role || !manages(s) || outranks(s, m.role) || outranks(s, role)) return;
     if (lastOwner(s, m)) { VC.toast(needsOwner(s)); return; }
+    const stops = !m.pending && BUILDERS.includes(m.role) && !BUILDERS.includes(role);
+    if (stops && !el.dataset.confirmed) { Object.assign(s.ui, { dialog: "change-role", dialogArg: m.email, roleTo: role }); return; }
     m.role = role;
     countSeats(s);
+    if (stops) {
+      if (VC.orphan) VC.orphan(s, m, "role");
+      dropLogins(s, m);
+      s.ui.dialog = null;
+    }
     note(s, "team", `Changed ${m.pending ? m.email : m.name}'s role to ${role}`);
     VC.toast(`${m.pending ? m.email : m.name} is now ${role}`);
+  });
+
+  VC.dialog("change-role", {
+    get title() { const s = VC.state; const m = member(s, s.ui.dialogArg); return m ? `Make ${m.name} ${s.ui.roleTo}` : "Change role"; },
+    render: (s) => {
+      const m = member(s, s.ui.dialogArg);
+      if (!m) return "";
+      const threads = s.projects.flatMap((p) => VC.records(p.id).threads.filter((t) => t.by === m.email && ["working", "waiting"].includes(t.state))).length;
+      const parts = [threads && `${ui.plural(threads, "thread")} ${threads === 1 ? "waits" : "wait"} for a builder`, loginWords(s, m)].filter(Boolean);
+      const text = `${m.name} no longer builds in ${s.org.name}.${parts.length ? ` ${parts.join("; ").replace(/^./, (x) => x.toUpperCase())}.` : ""} Their work so far is kept.`;
+      return ui.consequence({ text, button: `Make ${s.ui.roleTo}`, act: "set-role", data: { email: m.email, role: s.ui.roleTo, confirmed: "1" } });
+    },
   });
 
   VC.on("ask-remove", (el) => {
     const s = VC.state;
     const m = member(s, el.dataset.email);
-    if (!m || (m.email !== s.me.email && (!MANAGERS.includes(mine(s)) || outranks(s, m.role)))) return;
+    if (!m || (m.email !== s.me.email && (!manages(s) || outranks(s, m.role)))) return;
     if (lastOwner(s, m)) { VC.toast(needsOwner(s)); return; }
     if (m.pending) {
       s.team = s.team.filter((x) => x !== m);
@@ -132,9 +173,10 @@
       if (!m) return "";
       const e = ends(s, m);
       const me = m.email === s.me.email;
-      const ended = [[e.sessions, "session"], [e.machines, "machine"], [e.boxes, "cloud box"]].filter(([n]) => n).map(([n, word]) => ui.plural(n, word));
+      const ended = [[e.sessions, "agent session"], [e.machines, "machine"], [e.boxes, "cloud box"]].filter(([n]) => n).map(([n, word]) => ui.plural(n, word));
       const seat = BUILDERS.includes(m.role) ? ` From next month the bill drops by ${ui.dollars(seatCents(s))}.` : "";
-      const text = `${me ? "You lose" : `${m.name} loses`} access to ${s.org.name} now.${ended.length ? ` ${ended.join(", ")} end${ended.length === 1 && !/s$/.test(ended[0]) ? "s" : ""}.` : ""}${seat}`;
+      const keys = loginWords(s, m, ["key", "metered"]);
+      const text = `${me ? "You lose" : `${m.name} loses`} access to ${s.org.name} now.${ended.length ? ` ${ended.join(", ")} end${ended.length === 1 && !/s$/.test(ended[0]) ? "s" : ""}.` : ""}${keys ? ` ${keys.replace(/^./, (x) => x.toUpperCase())}.` : ""}${seat}`;
       return ui.consequence({ text, button: me ? "Leave" : "Remove", act: "remove-member", data: { email: m.email } });
     },
   });
@@ -147,11 +189,10 @@
     s.team = s.team.filter((x) => x !== m);
     countSeats(s);
     if (VC.orphan) VC.orphan(s, m);
-    s.accounts = s.accounts.filter((a) => !(a.where === "box" && a.owner === m.email));
-    s.failover.order = s.failover.order.filter((id) => s.accounts.some((a) => a.id === id));
+    dropLogins(s, m);
     s.inbox.filter((i) => !i.done && i.approve && i.by === m.email).forEach((i) => {
       Object.assign(i, { done: true, expired: true });
-      s.audit.unshift({ icon: "shield", what: `Expired: ${i.title}`, by: "VibeCloud", channel: "web", minutesAgo: 0 });
+      s.audit.unshift({ icon: "shield", what: `Expired: ${i.title}`, by: "VibeCloud", channel: "system", minutesAgo: 0 });
     });
     note(s, "team", me ? `Left ${s.org.name}` : `Removed ${m.name}`);
     s.ui.dialog = null;
@@ -172,7 +213,7 @@
     const s = VC.state;
     const email = s.ui.invite.email.trim().toLowerCase();
     if (!/^\S+@\S+\.\S+$/.test(email)) { VC.toast("Enter an email address"); return; }
-    if (!MANAGERS.includes(mine(s)) || outranks(s, s.ui.invite.role)) return;
+    if (!manages(s) || outranks(s, s.ui.invite.role)) return;
     if (member(s, email)) { VC.toast(`${email} is already on the team`); return; }
     s.team.push({ name: email, email, role: s.ui.invite.role, lastMin: 0, pending: true, invitedMin: 0, by: s.me.name, invite: `i-${s.team.length + 1}-${email.split("@")[0]}` });
     s.ui.dialog = null;
@@ -199,6 +240,7 @@
   });
   VC.on("delete-org", () => {
     const s = VC.state;
+    if (!owns(s)) return;
     if (s.ui.orgDraft.trim() !== s.org.name) { VC.toast(`Type ${s.org.name} to close it`); return; }
     const name = s.org.name;
     s.containers.forEach((c) => { if (c.state !== "hibernated") Object.assign(c, { state: "hibernated", rate: 0, asleepMin: 0 }); });
@@ -223,7 +265,7 @@
   VC.on("rename-org", () => {
     const s = VC.state;
     const name = s.ui.orgName.trim();
-    if (mine(s) !== "Owner") return;
+    if (!owns(s)) return;
     if (!name) { VC.toast("Name the organization"); return; }
     if (name === s.org.name) { s.ui.dialog = null; return; }
     if (s.orgs.some((o) => o.org.name === name)) { VC.toast(`${name} is taken`); return; }

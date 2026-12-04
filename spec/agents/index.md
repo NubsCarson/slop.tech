@@ -11,12 +11,14 @@ work uses, is kept for each project, and it is still the person's own. Two
 vendors stand for all of them, and the person
 may hold a second account with the first; one key stands for their keys. Usage
 is a percent of a window; key spend is in cents. The person's agent logins are
-the logins in their cloud box, which VibeCloud deletes when they delete their
-account, leave or are removed; a login on their computer stays theirs, and then
-VibeCloud only forgets the pairing, which this record does not cover. In the
-record, Me is that person, a member who may build (an Owner, an Admin or a
-Developer; a Billing member holds no account here, Identity); Teammate is any
-other member. Why: [PRD, Agents and subscriptions](../product/prd.md#agents-and-subscriptions).
+the logins in their cloud box. When they stop building in an organization
+(moved to Billing, removed, leaving, or deleting their account),
+VibeCloud deletes their agent logins and their keys there, after the running
+turn ends; a login on their computer stays theirs, and then VibeCloud only
+forgets the pairing, which this record does not cover. In the record, Me is
+that person, a member who may build (an Owner, an Admin or a Developer; a
+Billing member holds no account here, Identity) until they stop building in
+the organization; Teammate is any other member. Why: [PRD, Agents and subscriptions](../product/prd.md#agents-and-subscriptions).
 
 ## Story: Bring my own subscriptions
 
@@ -28,7 +30,11 @@ On screen the ways are named your computer (the vendor's harness on a computer
 I paired), your cloud box, and, for the key, your API key or pay as you go; a
 key's cap is shown as its monthly limit. Each key, my own API key or pay as you
 go, has a monthly limit of its own, and pay as you go is offered only for a
-vendor that confirmed it in writing. A key, my own or pay as you go, is added
+vendor that confirmed it in writing. On Agents I see each of my keys' spend
+this month and its monthly limit, pay as you go included, and set that limit,
+whether or not I hold SeeUsage: my own keys are the one place beside a fee
+quoted before I accept it where a builder sees money figures without it. The
+Meter and the organization's other figures still need SeeUsage. A key, my own or pay as you go, is added
 in one organization and is used only for my work there; pay as you go draws on
 that organization's wallet under its caps. Pairing a computer is the your-computer
 path: the computer shows a device code, good for 15 minutes, and I confirm it
@@ -48,21 +54,22 @@ type Reason = Started | Chosen | SignedIn | LoginGone | PayAsYouGoGone | AtLimit
 type Work = { way: Way, account: Account, reason: Reason, loginA: Login, loginB: Login, loginSecond: Login,
   consent: Consent, order: Order, boxA: bool, boxB: bool, meteredA: bool, meteredB: bool, payAsYouGo: bool,
   rotation: bool, usedFirst: int, usedSecond: int, usedOther: int, resetFirst: int, resetSecond: int,
-  resetOther: int, keySpend: int, keyCap: int, turn: bool }
+  resetOther: int, keySpend: int, keyCap: int, turn: bool, builds: bool }
 pure val initial: Work = { way: ByKey, account: FirstA, reason: Started, loginA: SignedOut, loginB: SignedOut,
   loginSecond: SignedOut, consent: NotAsked, order: VendorFirst, boxA: false, boxB: false, meteredA: false,
   meteredB: false, payAsYouGo: false, rotation: false,
   usedFirst: 0, usedSecond: 0, usedOther: 0, resetFirst: 0, resetSecond: 0, resetOther: 0, keySpend: 0,
-  keyCap: 0, turn: false }
+  keyCap: 0, turn: false, builds: true }
 ```
 
 ### Only I sign in, on my computer or in my cloud box, and only I add a second account of the same vendor
 
 I sign in with each vendor separately, and in a cloud box only where VibeCloud
-offers it for that vendor. If the account new work uses is signed out, new work
-moves to the vendor I just signed in with. My second account of a vendor has a
-login of its own, added only while my first is signed in, and it may be on my
-computer or in my cloud box whichever way my first runs.
+offers it for that vendor and only while I build in the organization. If the
+account new work uses is signed out, new work moves to the vendor I just signed
+in with. My second account of a vendor has a login of its own, added only while
+my first is signed in, and it may be on my computer or in my cloud box whichever
+way my first runs.
 
 ```quint
 pure def wayFor(login: Login): Way =
@@ -77,14 +84,14 @@ pure def wayOn(account: Account, w: Work): Way = wayFor(loginOn(account, w))
 pure def signedIn(account: Account, w: Work): bool = loginOn(account, w) != SignedOut
 pure def canSignIn(w: Work, by: Actor, vendor: Vendor, home: Login): bool =
   by == Me and home != SignedOut and loginOf(vendor, w) == SignedOut and not(w.turn) and
-  (home == InBoxVolume implies boxOffered(vendor, w))
+  (home == InBoxVolume implies (boxOffered(vendor, w) and w.builds))
 pure def signIn(w: Work, by: Actor, vendor: Vendor, home: Login): Work =
   val signed = if (vendor == VendorB) { ...w, loginB: home } else { ...w, loginA: home }
   if (signedIn(w.account, w)) signed
   else { ...signed, account: if (vendor == VendorB) OnlyB else FirstA, way: wayFor(home), reason: SignedIn }
 pure def canAddSecondAccount(w: Work, by: Actor, home: Login): bool =
   by == Me and home != SignedOut and w.loginA != SignedOut and not(hasSecond(w)) and not(w.turn) and
-  (home == InBoxVolume implies w.boxA)
+  (home == InBoxVolume implies (w.boxA and w.builds))
 pure def addSecondAccount(w: Work, by: Actor, home: Login): Work = { ...w, loginSecond: home }
 ```
 
@@ -112,7 +119,8 @@ pure def alwaysHarnessRunsWhereTheLoginIs(w: Work): bool =
 
 ### The login goes when I sign out or when its box is deleted, and new work moves to my other vendor or the key
 
-VibeCloud deletes a box's login with the box, or when I leave, am removed or
+VibeCloud deletes a box's login with the box, or when I stop building in the
+organization (below): I am moved to Billing, leave, am removed or
 delete my account; a login on my computer is mine alone to remove. A teammate
 cannot remove either, and nobody removes one under a running turn. Each account's login ends on its
 own, my second account's too, and any question about my second account goes
@@ -171,8 +179,9 @@ pure def alwaysCloudBoxOnlyWhereOffered(w: Work): bool =
 Each vendor has a second switch that only VibeCloud turns, off until the vendor
 confirms metered inference on VibeCloud's key in writing ([PRD, Vendor
 terms](../product/prd.md#vendor-terms)). Only I choose whether my key is my own
-API key or pay as you go, never under a running turn, and I add pay as you go
-only for the vendor of the account new work uses while its switch is on. A turn
+API key or pay as you go, only while I build in the organization and never
+under a running turn, and I add pay as you go only for the vendor of the
+account new work uses while its switch is on. A turn
 by pay as you go starts only while that vendor's switch is on. VibeCloud does not
 turn a switch off under a turn by pay as you go for that vendor; when it turns
 one off, work by pay as you go for that vendor moves as when a login ends: back
@@ -186,7 +195,7 @@ pure def keyUsable(w: Work): bool = not(w.payAsYouGo) or meteredOffered(vendorOf
 pure def onPayAsYouGo(vendor: Vendor, w: Work): bool =
   w.way == ByKey and w.payAsYouGo and vendorOf(w.account) == vendor
 pure def canChooseKey(w: Work, by: Actor, payAsYouGo: bool): bool =
-  by == Me and not(w.turn) and payAsYouGo != w.payAsYouGo and
+  by == Me and w.builds and not(w.turn) and payAsYouGo != w.payAsYouGo and
   (payAsYouGo implies meteredOffered(vendorOf(w.account), w))
 pure def chooseKey(w: Work, by: Actor, payAsYouGo: bool): Work = { ...w, payAsYouGo: payAsYouGo }
 pure def canOfferMetered(w: Work, by: Actor, vendor: Vendor, offered: bool): bool =
@@ -207,12 +216,15 @@ pure val eval_witness_sometimesWorkingPayAsYouGo = (
 
 ### Work by a key spends up to a cap that only I set, and never past it
 
+I set a cap, and work by the key starts, only while I build in the organization.
+
 ```quint
 pure val centsValues = Set(0, 50, 500, 2000)
-pure def canSetKeyCap(w: Work, by: Actor, cents: int): bool = by == Me and cents >= w.keySpend
+pure def canSetKeyCap(w: Work, by: Actor, cents: int): bool = by == Me and w.builds and cents >= w.keySpend
 pure def setKeyCap(w: Work, by: Actor, cents: int): Work = { ...w, keyCap: cents }
 pure def canStartKeyTurn(w: Work, by: Actor, cents: int): bool =
-  by == Me and w.way == ByKey and not(w.turn) and cents > 0 and w.keySpend + cents <= w.keyCap and keyUsable(w)
+  by == Me and w.builds and w.way == ByKey and not(w.turn) and cents > 0 and w.keySpend + cents <= w.keyCap and
+  keyUsable(w)
 pure def startKeyTurn(w: Work, by: Actor, cents: int): Work = { ...w, turn: true, keySpend: w.keySpend + cents }
 pure def alwaysKeySpendIsWithinItsCap(w: Work): bool = 0 <= w.keySpend and w.keySpend <= w.keyCap
 ```
@@ -222,6 +234,36 @@ pure def alwaysKeySpendIsWithinItsCap(w: Work): bool = 0 <= w.keySpend and w.key
 ```quint
 pure def sometimesWorkingInMyCloudBox(w: Work): bool = w.way == InMyCloudBox and w.turn
 pure def sometimesWorkingByMyKey(w: Work): bool = w.way == ByKey and w.turn and w.keySpend > 0
+```
+
+### When I stop building in an organization, VibeCloud deletes my keys and cloud-box logins there, never under a running turn
+
+I stop building in an organization when I am moved to Billing, am
+removed or leave it, or delete my account ([Identity, role
+change](../identity/index.md#a-members-role-can-be-changed-by-someone-who-may-give-the-new-role-and-take-the-old-one),
+[removal](../identity/index.md#story-remove-someone-completely), [account
+deletion](../identity/index.md#story-delete-my-account)). Only VibeCloud records
+it, once the running turn has ended and after it has deleted the logins in my
+cloud box there, as above. It deletes my keys there with it, my own API key and
+pay as you go, so their limits and this month's spend on them go, and any
+question about my second account is withdrawn. From then on I hold no key and
+no cloud-box login there, add none, choose no account there and start no turn
+there. My logins on my computer and my order stay mine, for my other
+organizations. Someone can stop building here.
+
+```quint
+pure def canStopBuilding(w: Work, by: Actor): bool =
+  by == VibeCloud and w.builds and not(w.turn) and not(boxHoldsLogin(VendorA, w)) and
+  not(boxHoldsLogin(VendorB, w))
+pure def stopBuilding(w: Work, by: Actor): Work =
+  { ...w, builds: false, keyCap: 0, keySpend: 0, payAsYouGo: false, consent: NotAsked }
+pure def alwaysNoKeyOrCloudBoxLoginOnceIStopBuilding(w: Work): bool =
+  not(w.builds) implies (w.keyCap == 0 and w.keySpend == 0 and not(w.payAsYouGo) and not(w.turn) and
+    not(boxHoldsLogin(VendorA, w)) and not(boxHoldsLogin(VendorB, w)))
+pure def sometimesStoppedBuildingHere(w: Work): bool = not(w.builds)
+pure val eval_witness_sometimesStoppedBuildingHere = (
+  ("offerMetered", VibeCloud, VendorA, true), ("chooseKey", Me, true), ("setKeyCap", Me, 500),
+  ("stopBuilding", VibeCloud))
 ```
 
 ## Story: See my limits
@@ -264,8 +306,9 @@ pure def stepOnlyTheHarnessMovesTheReset(before: Work, via: str, after: Work): b
 
 ### Only its owner starts a turn on an account, and only while its window has room
 
-An account is never used for a teammate's work, and VibeCloud starts no
-turn of its own. My own work can fill a window to its limit. One turn
+An account is never used for a teammate's work, nor once I stop building in
+the organization, and VibeCloud starts no turn of its own. My own work can
+fill a window to its limit. One turn
 runs at a time; it ends on its own, as VibeCloud records, or I stop it.
 
 ```quint
@@ -273,7 +316,7 @@ pure def atMost(a: int, b: int): int = if (a < b) a else b
 pure def onSubscription(w: Work): bool = w.way == OnMyMachine or w.way == InMyCloudBox
 pure def atLimit(w: Work): bool = usedOf(w.account, w) >= windowFull
 pure def canStartTurn(w: Work, by: Actor, percent: int): bool =
-  by == Me and onSubscription(w) and not(w.turn) and percent > 0 and not(atLimit(w))
+  by == Me and w.builds and onSubscription(w) and not(w.turn) and percent > 0 and not(atLimit(w))
 pure def startTurn(w: Work, by: Actor, percent: int): Work =
   val total = atMost(usedOf(w.account, w) + percent, windowFull)
   if (w.account == FirstA) { ...w, turn: true, usedFirst: total }
@@ -332,8 +375,9 @@ moved.
 ### I choose, for each project, which of my accounts of one vendor new work uses, among those I am signed in to that have room
 
 The choice is between accounts of the vendor new work is on, never another
-vendor's: my order decides when work goes to another vendor. Only I choose, and
-not under a running turn. My choice settles any question
+vendor's: my order decides when work goes to another vendor. Only I choose,
+only while I build in the organization, and not under a running turn. My
+choice settles any question
 about my second account. It is kept for each person in each project: a member
 sees only their own accounts and choice, and changing it changes nothing for
 anyone else. On screen it is "Your <vendor> account for new work", in the
@@ -341,7 +385,7 @@ project's settings.
 
 ```quint
 pure def canChooseAccount(w: Work, by: Actor, account: Account): bool =
-  by == Me and not(w.turn) and account != w.account and vendorOf(account) == vendorOf(w.account) and
+  by == Me and w.builds and not(w.turn) and account != w.account and vendorOf(account) == vendorOf(w.account) and
   signedIn(account, w) and usedOf(account, w) < windowFull
 pure def chooseAccount(w: Work, by: Actor, account: Account): Work =
   { ...w, account: account, way: wayOn(account, w), consent: NotAsked, reason: Chosen }
@@ -423,9 +467,10 @@ pure def stepRunningTurnIsNotMoved(before: Work, after: Work): bool =
 ### Moving to my second account of the same vendor asks first, and each move uses up one yes
 
 Only VibeCloud asks and moves, only I answer, and only while VibeCloud's switch
-for the vendor's terms is on. It asks, and later moves, only while new work is
-at a limit, whichever account it last used; the question stays open only while
-my first account is at its limit and my second has room. A no stands until the
+for the vendor's terms is on; it asks only while I build in the organization.
+It asks, and later moves, only while new work is at a limit, whichever account
+it last used; the question stays open only while my first account is at its
+limit and my second has room. A no stands until the
 first window resets, either account's login ends, or I choose an account. An
 account I choose myself needs no question, and VibeCloud never moves work from
 my second account back to my first while my second is signed in.
@@ -434,7 +479,7 @@ my second account back to my first while my second is signed in.
 pure def canOfferRotation(w: Work, by: Actor, offered: bool): bool = by == VibeCloud and offered != w.rotation
 pure def offerRotation(w: Work, by: Actor, offered: bool): Work = { ...w, rotation: offered, consent: NotAsked }
 pure def canAskForSecond(w: Work, by: Actor): bool =
-  by == VibeCloud and w.rotation and hasSecond(w) and w.account != SecondA and atLimit(w) and
+  by == VibeCloud and w.builds and w.rotation and hasSecond(w) and w.account != SecondA and atLimit(w) and
   w.usedFirst >= windowFull and w.usedSecond < windowFull and w.consent == NotAsked
 pure def askForSecond(w: Work, by: Actor): Work = { ...w, consent: Asked }
 pure def canAnswer(w: Work, by: Actor): bool = by == Me and w.consent == Asked

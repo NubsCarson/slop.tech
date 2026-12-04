@@ -481,7 +481,7 @@ const VC_SEED = {
     channels: [{ id: "push", name: "Phone", on: true }, { id: "telegram", name: "Telegram", on: true }, { id: "email", name: "Email", on: false }],
     phones: [{ name: "iPhone", pairedDays: 38 }], telegram: "@mara_okafor",
     quiet: { on: true, from: "22:00", to: "07:00" },
-    approve: { production: "always", stores: "always", desktop: "ask", deletes: "ask", restores: "always", secrets: "ask", spendCents: 500 },
+    approve: { production: "always", stores: "always", desktop: "ask", deletes: "ask", restores: "always", secrets: "ask", routine: "auto", spendCents: 500 },
     passkeys: [{ name: "MacBook Pro Touch ID", addedDays: 40 }, { name: "iPhone Face ID", addedDays: 38 }],
   },
 
@@ -662,13 +662,13 @@ VC_SEED.records.fieldnotes = {
   deploys: [],
   secrets: [{ name: "PUSH_KEY", env: "Both", setMin: 3000 }],
   targets: [
-    { id: "ios", name: "iOS", icon: "apple", state: "wait", status: "Build 1 waits on the cap", detail: "TestFlight, then the App Store", needs: [["Apple Developer membership", true], ["App Store Connect API key", true], ["App record created", true], ["Privacy answers", true]] },
-    { id: "android", name: "Android", icon: "android", state: "wait", status: "Build 1 waits on the cap", detail: "Play testing, then Google Play", needs: [["Play Console account", true], ["Play API access", true], ["App record created", true]] },
+    { id: "ios", name: "iOS", icon: "apple", state: "wait", status: "Build 1 paused at the cap", detail: "TestFlight, then the App Store", needs: [["Apple Developer membership", true], ["App Store Connect API key", true], ["App record created", true], ["Privacy answers", true]] },
+    { id: "android", name: "Android", icon: "android", state: "wait", status: "Build 1 paused at the cap", detail: "Play testing, then Google Play", needs: [["Play Console account", true], ["Play API access", true], ["App record created", true]] },
   ],
-  /* Builds that would pass the project's cap wait, each with what its phases are expected to cost on its runner (needsCents, derived), and start together once the cap leaves room for all. */
+  /* Builds asked for while the project is paused wait on their target with the pause word, and start together when builds resume. */
   builds: [
-    { id: "b-ios-1", target: "ios", owner: "ios", n: 1, state: "wait", secs: 0, costCents: 0, where: "mac-2", step: "Waits on the cap", phases: [["Archive", 290], ["Sign", 12], ["Upload", 30]], phase: 0, phaseSecs: 0, done: "In TestFlight" },
-    { id: "b-android-1", target: "android", owner: "android", n: 1, state: "wait", secs: 0, costCents: 0, where: "fn-2", step: "Waits on the cap", phases: [["Bundle", 150], ["Sign", 8], ["Upload", 20]], phase: 0, phaseSecs: 0, done: "In Play testing" },
+    { id: "b-ios-1", target: "ios", owner: "ios", n: 1, state: "wait", secs: 0, costCents: 0, where: "mac-2", step: "Paused at the cap", phases: [["Archive", 290], ["Sign", 12], ["Upload", 30]], phase: 0, phaseSecs: 0, done: "In TestFlight" },
+    { id: "b-android-1", target: "android", owner: "android", n: 1, state: "wait", secs: 0, costCents: 0, where: "fn-2", step: "Paused at the cap", phases: [["Bundle", 150], ["Sign", 8], ["Upload", 20]], phase: 0, phaseSecs: 0, done: "In Play testing" },
   ],
   containers: [
     { id: "fn-1", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "hibernated", thread: "f2", idleSecs: 0, billedSecs: 7800, rate: 0, start: "snapshot", startSecs: 4, asleepMin: 1490, day: 1 },
@@ -932,7 +932,6 @@ const VC_DERIVE = (o) => {
     r.builds.filter((x) => !/^(mac|win)-/.test(x.where)).forEach((x) => { x.costCents = x.secs * VC_BUILD_RATE(x.where, r.containers); });
     const runners = r.builds.filter((x) => /^(mac|win)-/.test(x.where)).map((x) => [x, reading(/^win-/.test(x.where) ? "Windows runners" : "Mac runners", id, `${TARGET[x.target]} build ${x.n}`, x.day, x.secs / 60)]);
     runners.forEach(([x, y]) => { x.costCents = y.costCents + y.markupCents; });
-    r.builds.filter((x) => x.state === "wait").forEach((x) => { x.needsCents = Math.ceil(sum(x.phases.map(([, secs]) => secs)) * VC_BUILD_RATE(x.where, r.containers)); });
     const checks = r.runs.filter((x) => x.day);
     const sessions = r.devices.filter((d) => d.secs).map((d) => [d, reading("Devices", id, `${d.name} ${d.kind === "Browser use" ? "browser" : d.kind.replace(/^iOS |^Android /, "").toLowerCase()}`, d.day, d.secs / 60, d.kind === "Browser use" ? "Browser session" : undefined)]);
     sessions.forEach(([d, x]) => { d.costCents = x.costCents + x.markupCents; });
@@ -974,9 +973,8 @@ const VC_DERIVE = (o) => {
   VC_DERIVE(s);
   const fieldnotes = s.projects.find((p) => p.id === "fieldnotes");
   const raise = s.inbox.find((i) => i.id === "i3");
-  const needs = s.records.fieldnotes.builds.filter((b) => b.state === "wait").reduce((n, b) => n + b.needsCents, 0);
-  Object.assign(raise, { cents: raise.capCents - fieldnotes.capCents, spentCents: fieldnotes.spentCents, atCents: fieldnotes.capCents, detail: `The store builds need ${VC.ui.usd(needs)} more` });
-  Object.assign(fieldnotes, { capPaused: { running: 0 }, capAsked: true });
+  Object.assign(raise, { cents: raise.capCents - fieldnotes.capCents, spentCents: fieldnotes.spentCents, atCents: fieldnotes.capCents, detail: "The iOS and Android builds start when builds resume" });
+  Object.assign(fieldnotes, { capPaused: {}, capAsked: true });
 
   /* Mara's own trial, the other organization she belongs to. */
   const tide = { id: "tideclock", short: "tc", name: "Tide clock", client: "Mara Okafor", org: "mara-okafor", running: 0, waiting: 0, spentCents: 0, url: "tide-clock.vibecloud.example", targets: ["web"], autoMerge: false, maxParallel: 8, accounts: {},
@@ -986,7 +984,7 @@ const VC_DERIVE = (o) => {
     projects: [tide], deleted: [], here: tide.id, records: {}, inbox: [], notices: [], ...VC.personal(s),
     team: [{ name: s.me.name, email: s.me.email, role: "Owner", lastMin: 0 }],
     audit: [{ icon: "receipt", what: "Started the trial", by: s.me.name, channel: "web", minutesAgo: 9 * 1440 }],
-    billing: { ...s.billing, spentCents: 0, capCents: 500, card: null, trial: { daysLeft: 21 }, autoTopUp: { ...s.billing.autoTopUp, on: false }, stop: null,
+    billing: { ...s.billing, spentCents: 0, capCents: 5000, card: null, trial: { daysLeft: 21, creditCents: 500 }, autoTopUp: { ...s.billing.autoTopUp, on: false }, stop: null,
       planCents: 0, planIncludedCents: 0, key: null, keyOff: { provider: 0, markup: 0 }, redeemed: [],
       lines: s.billing.lines.map((l) => ({ ...l, costCents: 0, markupCents: 0, qty: l.own ? "" : `0 ${l.unit}` })),
       earlier: [["Containers", tide.id, "tc-1", 1, 696 / 3600], ["Checks", tide.id, "r-1", 1, 96 / 3600]], daily: s.billing.daily.map(() => 0), invoices: [], ledger: [], fixed: [] },

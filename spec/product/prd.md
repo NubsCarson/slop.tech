@@ -136,7 +136,7 @@ prototype by `node prototype/journeys.mjs`, at desktop and phone widths.
 | 4 | **Client review** | Share the prototype → the client opens the link, pins a comment and gives a name → the builder sends the comment to an agent → the client sees what changed and approves | [Review](#prototype-and-client-review) |
 | 5 | **A limit hits** | The 5-hour window fills → the next thread opens on another vendor's agent, or on an API key under its monthly limit, or waits for the reset; a second account of the same vendor asks first | [Agents](#agents-and-subscriptions) |
 | 6 | **Ship to the stores** | Add iOS → do Your part → build, try it on a simulator from Ship, upload to TestFlight → approve the submission | [App builds](#app-builds-and-stores) |
-| 7 | **Out and about** | A push arrives: "Builds paused at the cap" → open, Face ID, raise the cap → reply to a question in Telegram | [Messaging](#messaging-and-approvals) |
+| 7 | **Out and about** | A push arrives: "Priya Raman asked to raise the Fieldnotes cap" → open, Face ID, raise the cap → reply to a question in Telegram | [Messaging](#messaging-and-approvals) |
 | 8 | **The bill** | Open Billing → see each line's provider price and markup → set a cap → builds pause at the cap, production stays up | [Billing](#billing) |
 | 9 | **A deal key** | Apply a deal key at sign-up or in Billing → the markup changes on the next line, and the plan fee from next month | [Deal keys](#deal-keys) |
 | 10 | **Leaving** | In Project settings: sync to GitHub, or export → deploy to my own Cloudflare account → delete the project | [Projects](#projects-and-repositories) |
@@ -183,8 +183,8 @@ Spec: [chat](../chat/). Prototype: `#chat`.
   project chat manages; the user can open and steer any of them.
 - Threads are grouped by state: **Working**, **Waiting on you**, **Ready for
   review**, **Done**, and shown as **Needs you** (waiting on you and ready for
-  review), **Working**, **Waiting on others** and **Done**. A thread waits only for a question it cannot answer or
-  an approval it may not give itself.
+  review), **Working**, **Waiting on others** and **Done**. A thread waits only for a question it cannot answer,
+  an approval it may not give itself, or a try again after its agent stopped twice.
 - **What is running** is one tap from every project screen, on its **N
   running** button: each agent, the
   sub-agents it started, and each command, with where it runs, how long, and
@@ -192,7 +192,9 @@ Spec: [chat](../chat/). Prototype: `#chat`.
   run cannot, since a newer push cancels it.
 - The composer has **Plan** and **Build**. In Build every message is a goal:
   the chat splits it into tasks, runs every ready task in parallel, and keeps
-  working until every task is merged or dropped and the checks pass. `/goal`
+  working until every task is merged or dropped and the checks pass. A project
+  has one goal open at a time: a message sent while one runs is added to it,
+  or starts a new goal after the person confirms stopping the open one. `/goal`
   and `/swarm` are accepted and change nothing. Plan only plans.
 - A thread ready for review shows its summary, diff size, checks and preview.
   Merging it is the user's call unless the project is set to merge when checks
@@ -212,11 +214,11 @@ Spec: [swarm](../swarm/). Prototype: `#chat`, `#settings`.
   default.
 - Each task gets its own thread, branch and container. Two tasks never write
   the same branch.
-- A task's container runs its commands and holds its branch. Its harness runs
-  where the account's way puts it: on the user's computer, in their one cloud
-  box, or, on a key, in the task's container. A subscription login is never
-  copied into a task's container, so a swarm in the cloud runs on a key by
-  default.
+- A task's container runs its commands and holds its branch. Each task
+  starts on the first account or key in the person's order that has room
+  ([Agents](../agents/index.md#story-keep-working-when-a-limit-hits)). A
+  subscription runs on their computer or in their one cloud box and is never
+  copied into a task's container; a key runs in the task's container.
 - A goal is done only when every task is merged or dropped by the user and
   the checks pass on the result. A failed task is retried once, then waits on
   the user. A task ready for review whose checks fail goes back to running
@@ -280,7 +282,8 @@ Spec: [containers](../containers/). Prototype: `#settings` (Machines).
   an install.
 - A container is billed by the second while awake. Idle time is billed up to
   the idle limit, then it sleeps for free; a sleeping container is deleted
-  after the keep period.
+  after the keep period. Seconds a container works after its project is paused
+  are not charged.
 - A warm spare means the next thread starts at once.
 - Cleanup never interrupts a run.
 
@@ -533,7 +536,8 @@ Stories: [Answer from anywhere](../approvals/index.md#story-answer-from-anywhere
 Spec: [identity](../identity/). Prototype: `#signin`, `#team`, `#prefs`.
 
 - Sign in with a passkey, GitHub, Google, Apple or an emailed link. The
-  first sign-in by any of them makes the account. Signing up by GitHub,
+  first sign-in by GitHub, Google, Apple or an emailed link makes the
+  account; a passkey signs in only to an account that holds one. Signing up by GitHub,
   Google, Apple or email adds no passkey; a person without one adds it when a
   step asks for it, and the step goes on. An emailed link works once and
   expires after 15 minutes.
@@ -558,10 +562,13 @@ Spec: [identity](../identity/). Prototype: `#signin`, `#team`, `#prefs`.
 
 - A place a role may not open is hidden, not shown disabled. Team opens for a
   Developer to see who is in it; only Owners and Admins change it. A Billing
-  member sees projects but cannot build in them.
+  member sees projects but cannot build in them or open their previews.
 - Controls follow identity's permissions. The Meter and every money figure
   (project cards, Ship cost, Running cost per hour, Machines rates) need
-  SeeUsage, except the monthly fee quoted before a builder accepts it: a Developer sees N running and the bell, not the Meter. Raising a
+  SeeUsage, with two exceptions: the monthly fee quoted before a builder
+  accepts it, and a builder's own keys on Agents, where they see and set each
+  key's spend and monthly limit, pay as you go included. A Developer sees N
+  running and the bell, not the Meter. Raising a
   cap needs SetCaps, which only Owners and Billing members hold: on a thread
   paused at the cap an Admin or a Developer sees "Ask to raise the cap",
   which sends a request to every Owner and Billing member. The composer, Plan and Build, Stop, Sleep and
@@ -629,7 +636,7 @@ Spec: [billing](../billing/). Prototype: `#usage`, `#pricing`.
   caps and applies a deal key. Top up from $10; automatic top-up of
   $25 when the balance falls under $5, if the user turns it on. A paid balance buys
   only VibeCloud services, cannot be transferred and does not expire; it is
-  refunded within the refund window, when a dormant account is closed, or
+  refunded in full whenever an Owner or a Billing member asks, or
   with the final invoice when an organization is purged.
   Trial and key credit has no cash value and ends on a stated date.
 - **A failed plan charge** pauses builds and previews as at the cap until the
@@ -918,8 +925,7 @@ why store accounts stay the user's.
 | A Durable Object restores in place, not into a copy | The restore-into-a-copy-first promise | Restore a bookmark into a new object by replaying an export, or take the copy step out of the Hosting bullet; decide before release 2 |
 
 Open: the name and address of the product; whether Builder's included usage
-rolls over (assumed not); the length of the refund window and how long an
-account lies dormant before it is closed; regions beyond the EU and US.
+rolls over (assumed not); regions beyond the EU and US.
 
 ## Release order
 
@@ -945,13 +951,14 @@ prototype may already show it.
 |---|---|---|
 | Project snapshots deleted after 14 days unused | [containers](../containers/) | 1 |
 | On a trial, a container's outbound traffic reaches only package registries, GitHub and the agent vendors' APIs; a refused request names the reason in the command's log | [containers](../containers/) | 1 |
-| At a pause, a stage already running finishes within 10 minutes, and nothing new starts | [billing](../billing/), [checks](../checks/) | 2 |
+| At a pause, a stage already running finishes within 10 minutes, and nothing new starts; its seconds are counted on the container and charged nothing ([containers](../containers/index.md#nothing-is-charged-for-a-container-while-its-project-is-stopped)) | [billing](../billing/index.md#a-charge-is-never-more-than-the-providers-price-plus-its-markup-and-is-taken-from-trial-credit-first-then-included-usage-then-the-balance), [checks](../checks/), [containers](../containers/index.md#nothing-starts-for-a-stopped-project) | 2 |
 | Logs deleted after 7 days; logs, requests, errors and cost per resource on one page | [hosting](../hosting/) | 2 |
 | The story for the Staff console's revenue against provider cost per organization, lowest margin first | [billing](../billing/) | 2 |
 | Session recordings and unreleased builds deleted after 30 days | [builds](../builds/) | 3 |
 | Invite and manage TestFlight and Play testers | [builds](../builds/) | 3 |
 | Start and stop a thread from a channel | [approvals](../approvals/) | 3 |
 | Export the activity record | [identity](../identity/) | 4 |
+| Closing a dormant account after notice and refunding its paid balance | [billing](../billing/), [identity](../identity/) | 4 |
 
 ## Measures
 

@@ -32,10 +32,13 @@
 .set-idle { display: flex; align-items: center; gap: 0.5rem; }
 .set-idle > .meter { flex: 1; min-width: 2rem; }
 .set-asleep { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0.75rem; align-items: center; }
-@media (max-width: 40rem) {
+.set-machs { container-type: inline-size; }
+@container (max-width: 47.9rem) {
   .set-mach.head { display: none; }
   .set-mach { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "what thread cost" "state state acts"; row-gap: 0.375rem; }
   .set-mach > .set-what { grid-area: what; } .set-mach > .set-thread { grid-area: thread; } .set-mach > .set-state { grid-area: state; } .set-mach > .set-cost { grid-area: cost; } .set-mach > .set-acts { grid-area: acts; }
+}
+@media (max-width: 40rem) {
   .set-asleep { grid-template-columns: minmax(0, 1fr) auto; }
   .set-asleep > .set-when { grid-column: 1; grid-row: 2; }
   .set-asleep > .set-acts { grid-row: 1 / 3; grid-column: 2; }
@@ -48,7 +51,7 @@
 
   const NAMES = { "Warm spare": "Spare for the next thread" };
   const awake = (c) => c.state === "busy" || c.state === "ready";
-  const approver = () => ["Owner", "Admin"].includes(VC.role());
+  const approver = () => ["Owner", "Admin"].includes(VC.role()) && !VC.state.org.suspended;
   const idx = (s) => s.projects.findIndex((p) => p.id === s.here);
   const nameOf = (c) => NAMES[c.role] || c.role;
 
@@ -65,7 +68,7 @@
       ? `<form class="row wrap" data-submit="settings-name-save"><label class="sr" for="settings-name">Name</label><input class="input" id="settings-name" data-model="ui.settingsName" value="${esc(s.ui.settingsName)}" autocomplete="off">${ui.btn("Cancel", "settings-name-cancel", { kind: "ghost", size: "sm" })}<button type="submit" class="btn primary sm">Save</button></form>`
       : `<span class="set-name">${esc(p.name)}</span>${builds ? ui.btn("Rename", "settings-name-edit", { kind: "ghost", size: "sm", label: `Rename ${p.name}` }) : ""}`;
     const n = p.maxParallel || 8;
-    const parallel = ui.stepper("settings-parallel", `<span class="nowrap" style="min-width:4.5rem;text-align:center">At most <span class="num">${n}</span></span>`, "the number of threads at once", { downDisabled: !builds || n <= 1, upDisabled: !builds || n >= 16 });
+    const parallel = !builds ? `<span class="small quiet">At most <span class="num">${n}</span></span>` : ui.stepper("settings-parallel", `<span class="nowrap" style="min-width:4.5rem;text-align:center">At most <span class="num">${n}</span></span>`, "the number of threads at once", { downDisabled: !builds || n <= 1, upDisabled: !builds || n >= 16 });
     const mine = VC.personal(s).accounts;
     const vendors = builds ? Object.keys(s.vendors).filter((v) => mine.filter((a) => a.vendor === v).length > 1) : [];
     const who = VC.who();
@@ -78,7 +81,7 @@
     };
     return `<div class="card flush list set-rows">
       ${row("<span>Name</span>", name)}
-      ${row(`<label for="settings-merge">Merge when checks pass</label>`, `<input type="checkbox" class="switch" id="settings-merge" data-act="settings-auto-merge"${p.autoMerge && !s.repo.mirror.on ? " checked" : ""}${builds && !s.repo.mirror.on ? "" : " disabled"}>`, { sub: s.repo.mirror.on ? "Off while synced to GitHub. Merge on each pull request." : "" })}
+      ${row(builds ? `<label for="settings-merge">Merge when checks pass</label>` : "<span>Merge when checks pass</span>", !builds ? `<span class="small quiet">${p.autoMerge && !s.repo.mirror.on ? "On" : "Off"}</span>` : `<input type="checkbox" class="switch" id="settings-merge" data-act="settings-auto-merge"${p.autoMerge && !s.repo.mirror.on ? " checked" : ""}${s.repo.mirror.on ? " disabled" : ""}>`, { sub: s.repo.mirror.on ? "Off while synced to GitHub. Merge on each pull request." : "" })}
       ${row(`<span>Threads at once</span>`, parallel)}
       ${vendors.map(choice).join("")}
     </div>`;
@@ -89,7 +92,7 @@
     const may = approver();
     return `${s.secrets.length ? `<div class="card flush list set-rows">${s.secrets.map((x) => `<div class="set-row set-sec"><span class="set-sec-what"><span class="mono small clip">${esc(x.name)}</span><span class="small quiet nowrap">${esc(x.env)} · set <span class="num">${ui.ago(x.setMin)}</span> ago</span></span>
         ${may ? ui.btn("", "open-dialog", { kind: "ghost icon sm", icon: "trash", label: `Remove ${x.name}`, data: { name: "settings-secret-remove", arg: `${x.name}|${x.env}` } }) : ""}</div>`).join("")}</div>` : ""}
-      ${!may ? "" : s.ui.secretAdd ? `<form class="card set-secret" data-submit="settings-secret-save">
+      ${!may ? (s.org.suspended ? ui.readOnly() : "") : s.ui.secretAdd ? `<form class="card set-secret" data-submit="settings-secret-save">
           <label class="field"><span>Name</span><input class="input mono" id="settings-secret-name" data-model="ui.secret.name" value="${esc(d.name)}" placeholder="STRIPE_SECRET_KEY" autocomplete="off" spellcheck="false"></label>
           <label class="field"><span>Value</span><input class="input mono" type="password" data-model="ui.secret.value" value="${esc(d.value)}" autocomplete="off"></label>
           <div class="full row between wrap">${ui.seg("ui.secret.env", [["Production", "Production"], ["Previews", "Previews"], ["Both", "Both"]], { label: "Environment" })}
@@ -117,6 +120,7 @@
     const pol = s.containerPolicy;
     const up = s.containers.filter(awake).sort((a, b) => b.rate - a.rate);
     const asleep = s.containers.filter((c) => c.state === "hibernated");
+    const halt = s.org.suspended ? "Suspended by VibeCloud" : VC.project().capPaused ? VC.pauseWord(s, VC.project()) : "";
     const perHour = VC.hourly(s);
     const snaps = s.containers.filter((c) => c.start === "snapshot").map((c) => c.startSecs).sort((a, b) => a - b);
     const start = snaps.length ? snaps[Math.floor(snaps.length / 2)] : 3;
@@ -125,11 +129,11 @@
     const sweep = (x) => `<div><span class="num small quiet" style="width:2.5rem;flex:none">${ui.ago(x.minutesAgo)}</span><span class="grow small">${esc(x.what)}${x.box ? ` <span class="mono tiny quiet nowrap">${esc(x.box)}</span>` : ""}</span>${x.savedCents && VC.may("usage") ? `<span class="money small tone-ok">${ui.cents(x.savedCents)}</span>` : ""}</div>`;
     return `<div class="row base wrap" style="gap:0.25rem 1.25rem"><span><span class="big">${up.length}</span> <span class="quiet">awake</span></span>${VC.may("usage") ? `<span><span class="big money">${ui.usd(perHour)}</span> <span class="quiet">an hour</span></span>` : ""}
         <span class="small quiet" title="${ui.dur(s.cache.savedMin * 60)} not spent installing">New machines start in about ${start}s (${Math.round(s.cache.hitRate * 100)}% from cache)</span></div>
-      ${up.length ? `<div class="card flush list"><div class="set-mach head" aria-hidden="true"><span>What</span><span>Thread</span><span>State</span><span class="set-cost">${VC.may("usage") ? "Per hour" : ""}</span><span></span></div>${up.map((c) => machineRow(s, c)).join("")}</div>` : ""}
-      ${asleep.length ? ui.disclosure(`settings-asleep-${s.here}`, `Asleep, free (${asleep.length})`, `<div class="card flush list">${asleep.map((c) => `<div class="set-asleep"><span class="stack tight" title="${esc(c.id)}, ${esc(c.size)}"><span class="clip">${esc(nameOf(c))}</span><span class="mono tiny quiet set-id">${esc(c.id)}</span></span>
+      ${up.length ? `<div class="card flush list set-machs"><div class="set-mach head" aria-hidden="true"><span>What</span><span>Thread</span><span>State</span><span class="set-cost">${VC.may("usage") ? "Per hour" : ""}</span><span></span></div>${up.map((c) => machineRow(s, c)).join("")}</div>` : ""}
+      ${asleep.length ? ui.disclosure(`settings-asleep-${s.here}`, `Asleep, free (${asleep.length})`, `${halt ? `<div class="row small wrap">${ui.dot("wait", "nothing starts")}<span class="grow">${esc(halt)}${VC.may("build") ? ". You can wake them once builds resume" : ""}</span>${s.org.suspended ? "" : VC.raiseAction(s, VC.project(), { kind: "ghost", size: "sm" })}</div>` : ""}<div class="card flush list">${asleep.map((c) => `<div class="set-asleep"><span class="stack tight" title="${esc(c.id)}, ${esc(c.size)}"><span class="clip">${esc(nameOf(c))}</span><span class="mono tiny quiet set-id">${esc(c.id)}</span></span>
           <span class="set-when small quiet nowrap">Asleep ${ui.ago(c.asleepMin || 0)} · deleted in ${ui.until(Math.max(0, pol.keepDays * 1440 - (c.asleepMin || 0)))}</span>
-          <span class="set-acts row tight">${!VC.may("build") ? "" : ui.btn("Wake", "settings-wake", { kind: "ghost", size: "sm", data: { id: c.id } })}${!VC.may("build") ? "" : ui.btn("", "open-dialog", { kind: "ghost icon sm", icon: "trash", label: `Delete ${nameOf(c)} ${c.id}`, data: { name: "settings-machine-delete", arg: c.id } })}</span></div>`).join("")}</div>`) : ""}
-      <p class="small quiet">Idle machines sleep after ${pol.idleMin} minutes and are deleted after ${ui.plural(pol.keepDays, "day")} asleep; ${spares || 1} spare kept ready.</p>
+          <span class="set-acts row tight">${!VC.may("build") || halt ? "" : ui.btn("Wake", "settings-wake", { kind: "ghost", size: "sm", data: { id: c.id } })}${!VC.may("build") ? "" : ui.btn("", "open-dialog", { kind: "ghost icon sm", icon: "trash", label: `Delete ${nameOf(c)} ${c.id}`, data: { name: "settings-machine-delete", arg: c.id } })}</span></div>`).join("")}</div>`) : ""}
+      <p class="small quiet">Idle machines sleep after ${pol.idleMin} minutes and are deleted after ${ui.plural(pol.keepDays, "day")} asleep; ${halt ? "no spare is kept while nothing can start" : `${spares || 1} spare kept ready`}.</p>
       ${s.sweeps.length ? `<div class="stack tight"><div class="row between"><strong class="small">Cleaned up</strong>${VC.may("usage") ? `<span class="small quiet">Saved <span class="money">${ui.usd(saved)}</span> this month</span>` : ""}</div>
         <div class="card flush list">${s.sweeps.slice(0, 3).map(sweep).join("")}</div>
         ${s.sweeps.length > 3 ? ui.disclosure(`settings-swept-${s.here}`, "Show more", `<div class="card flush list">${s.sweeps.slice(3).map(sweep).join("")}</div>`) : ""}</div>` : ""}`;
@@ -249,6 +253,7 @@
   VC.on("settings-wake", (el) => {
     const s = VC.state;
     const c = find(s, el.dataset.id);
+    if (!c || s.org.suspended || VC.project().capPaused) return;
     Object.assign(c, { state: "ready", rate: s.rates[c.size], idleSecs: 0, asleepMin: 0, start: "snapshot", startSecs: 3 });
     VC.toast(`${nameOf(c)} is awake`);
   });

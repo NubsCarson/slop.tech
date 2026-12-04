@@ -123,7 +123,7 @@
         <ul><li>30 days</li><li>No card</li></ul>${start}</div>
       <div class="card"><strong>Builder</strong>
         <div class="row base wrap"><span class="huge">${was(fee(builder.price * 100), fee(t.planCents))}</span><span class="quiet">per builder, a month</span></div>
-        <ul><li>${ui.dollars(builder.includedCents)} of usage included</li><li>${was(`+${pct(s.billing.markup)}`, `+${pct(t.rate)}`)} on hosting and builds</li><li>+$0 on your own agent</li></ul>${start}</div>
+        <ul><li>${ui.dollars(builder.includedCents)} of usage included</li><li>${was(`+${pct(s.billing.markup)}`, `+${pct(t.rate)}`)} on hosting and builds</li><li>+$0 on your agent</li></ul>${start}</div>
     </div>`;
   };
 

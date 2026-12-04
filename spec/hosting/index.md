@@ -19,20 +19,22 @@ came from; which version main holds and which threads were merged to it;
 whether the project is mirrored to GitHub and which threads are marked Can't
 merge; whether a production approval is
 pending or given, which role gave it, how many requests were declined and
-how many deploys failed; today; which threads have a preview, and whether each is live and on which
-day it was last deployed; which database it has, how many changes that has
+how many deploys failed; today; which threads have a preview, whether each is live and on which
+day it was last deployed, and how many times a preview was opened; which database it has, how many changes that has
 taken, the restore points taken and a restored copy waiting to be swapped
 in; how often production was rolled back; which fixed fees were accepted and
 where its long-running service stands; the names of the secrets each
-environment receives; its custom domain's name and where it stands; and how
-many entries it added to the organization's record. A new app's database is
-SQLite.
+environment receives; its custom domain's name and where it stands; whether
+its builds are paused and whether production is stopped for an empty wallet;
+and how many entries it added to the organization's record. A new app's
+database is SQLite.
 
 ```quint
+import identity as I from "../identity"
 type Role = Owner | Admin | Developer | Billing | Reviewer
 type Approval = NoApproval | Pending | Given
 type PreviewState = NoPreview | Live | Lapsed
-type Preview = { state: PreviewState, deployed: int }
+type ThreadPreview = { state: PreviewState, deployed: int }
 type Engine = Sqlite | Postgres
 type RestorePoint = { taken: int, changes: int }
 type FixedFee = PostgresFee | DomainFee | ServiceFee
@@ -41,23 +43,25 @@ type Domain = NoDomain | AwaitingRecord | Serving | RenewalDue
 type App = {
   pushed: int, newestThread: int, checked: int, checkedThread: int, production: int, shipped: List[int],
   main: int, merged: List[int], mirrored: bool, cantMerge: List[int], approval: Approval, approver: Role, refusals: int, failedDeploys: int,
-  day: int, threads: List[int], previews: int -> Preview,
+  day: int, threads: List[int], previews: int -> ThreadPreview, previewOpens: int,
   engine: Engine, database: int, points: List[RestorePoint], copy: int, rollbacks: int,
   fees: Set[FixedFee], service: Service,
-  previewSecrets: Set[str], productionSecrets: Set[str], domain: Domain, hostname: str, recorded: int
+  previewSecrets: Set[str], productionSecrets: Set[str], domain: Domain, hostname: str,
+  paused: bool, stopped: bool, recorded: int
 }
 
 pure val initial: App = {
   pushed: 0, newestThread: 0, checked: 0, checkedThread: 0, production: 0, shipped: List(),
   main: 0, merged: List(), mirrored: false, cantMerge: List(), approval: NoApproval, approver: Developer, refusals: 0, failedDeploys: 0,
-  day: 0, threads: List(), previews: Map(),
+  day: 0, threads: List(), previews: Map(), previewOpens: 0,
   engine: Sqlite, database: 0, points: List(), copy: -1, rollbacks: 0,
   fees: Set(), service: NoService,
-  previewSecrets: Set(), productionSecrets: Set(), domain: NoDomain, hostname: "", recorded: 0
+  previewSecrets: Set(), productionSecrets: Set(), domain: NoDomain, hostname: "",
+  paused: false, stopped: false, recorded: 0
 }
 
-pure val noPreview: Preview = { state: NoPreview, deployed: 0 }
-pure def previewOf(thread: int, a: App): Preview = a.previews.getOr(thread, noPreview)
+pure val noPreview: ThreadPreview = { state: NoPreview, deployed: 0 }
+pure def previewOf(thread: int, a: App): ThreadPreview = a.previews.getOr(thread, noPreview)
 ```
 
 ### Every push is a new version from its thread, and the newest push is deployed to that thread's preview when its checks pass
@@ -153,6 +157,34 @@ pure def stepADeployLeavesOtherThreadsAlone(before: App, via: str, after: App): 
     before.threads.every(t => t != before.newestThread implies previewOf(t, after) == previewOf(t, before))
 ```
 
+### A live preview opens only for a signed-in member whose role holds Preview
+
+A preview address is not public. It opens for a person signed in to the
+project's organization whose row of the permission table holds Preview
+([Identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else)),
+and the web app offers a preview link only to them. Anyone else, a
+signed-out visitor, an invited person who has not accepted, a removed
+member, a Reviewer on the share link or staff, is asked to sign in or is
+refused, and an expired preview opens for nobody until its thread deploys
+again. Opening one only counts it.
+
+```quint
+pure def mayOpenPreview(viewer: I::Role): bool = I::may(viewer, I::Preview)
+
+pure def canOpenPreview(a: App, thread: int, viewer: I::Role): bool =
+  a.threads.includes(thread) and isLive(a, thread) and mayOpenPreview(viewer)
+pure def openPreview(a: App, thread: int, viewer: I::Role): App = { ...a, previewOpens: a.previewOpens + 1 }
+```
+
+### A member opens a live preview
+
+```quint
+pure def sometimesAPreviewWasOpened(a: App): bool = a.previewOpens > 0
+
+pure val eval_witness_sometimesAPreviewWasOpened =
+  (("push", 1, Developer), ("passChecks", Developer), ("openPreview", 1, I::Developer, Developer))
+```
+
 ### A preview left seven days is expired
 
 The sweeper does not leave it live: the next thing that happens to it is a
@@ -218,15 +250,15 @@ pure def offered(a: App): bool =
 
 ### An Owner, an Admin or a Developer asks for the checked version to go to production
 
-Only when it is newer than production, it is offered, and no approval is
-already open.
+Only when it is newer than production, it is offered, no approval is
+already open and production is not stopped.
 
 ```quint
 pure def mayBuild(who: Role): bool = who == Owner or who == Admin or who == Developer
 pure def mayApprove(who: Role): bool = who == Owner or who == Admin
 
 pure def canRequestApproval(a: App, by: Role): bool =
-  mayBuild(by) and a.approval == NoApproval and a.checked > a.production and offered(a)
+  mayBuild(by) and a.approval == NoApproval and a.checked > a.production and offered(a) and not(a.stopped)
 pure def requestApproval(a: App, by: Role): App = { ...a, approval: Pending }
 ```
 
@@ -264,12 +296,13 @@ pure def stepApprovalLastsADay(before: App, via: str, after: App): bool =
 
 ### Production takes the checked version once its approval is given
 
-The version joins the ones production has run, and the approval is used up.
+Unless production is stopped for an empty wallet. The version joins the
+ones production has run, and the approval is used up.
 In the same step the version's thread is merged to main, unless it was merged
 already, and main then holds the version production runs.
 
 ```quint
-pure def canPromote(a: App): bool = a.approval == Given
+pure def canPromote(a: App): bool = a.approval == Given and not(a.stopped)
 pure def promote(a: App): App = {
   ...a, production: a.checked, shipped: a.shipped.append(a.checked), approval: NoApproval, recorded: a.recorded + 1,
   main: a.checked, merged: if (a.merged.includes(a.checkedThread)) a.merged else a.merged.append(a.checkedThread)
@@ -295,7 +328,7 @@ main fails the same way
 ([below](#a-deploy-whose-merge-conflicts-with-main-fails-marks-its-thread-cant-merge-and-spends-its-approval)).
 
 ```quint
-pure def canFailPromote(a: App): bool = a.approval == Given
+pure def canFailPromote(a: App): bool = a.approval == Given and not(a.stopped)
 pure def failPromote(a: App): App =
   { ...a, approval: NoApproval, failedDeploys: a.failedDeploys + 1, recorded: a.recorded + 1 }
 
@@ -325,7 +358,7 @@ pure val eval_witness_sometimesShippedAfterAFailedDeploy = (
 Its thread's version is no longer offered until its agent rebases it.
 
 ```quint
-pure def canFailMerge(a: App): bool = a.approval == Given and not(a.merged.includes(a.checkedThread))
+pure def canFailMerge(a: App): bool = a.approval == Given and not(a.stopped) and not(a.merged.includes(a.checkedThread))
 pure def failMerge(a: App): App = {
   ...a, approval: NoApproval, failedDeploys: a.failedDeploys + 1, recorded: a.recorded + 1,
   cantMerge: if (a.cantMerge.includes(a.checkedThread)) a.cantMerge else a.cantMerge.append(a.checkedThread)
@@ -509,6 +542,91 @@ pure val eval_witness_sometimesShipped = (
 )
 ```
 
+### Billing pauses the project's builds at a cap or for an empty wallet, and stops production once the wallet has been empty 72 hours, until a top-up
+
+Hosting follows billing: builds pause when the organization's spend or the
+project's reaches its cap, the wallet is empty or the plan charge was
+declined
+([Billing](../billing/index.md#a-projects-builds-and-previews-are-paused-exactly-when-its-own-spend-has-reached-its-own-cap-or-everyones-are)),
+and production stops after the wallet has been empty 72 hours
+([Billing](../billing/index.md#production-stays-up-until-the-wallet-is-empty-and-for-72-hours-after-then-stops)).
+Only a top-up, or paying the plan, restarts it
+([Billing](../billing/index.md#only-topping-up-paying-the-plan-or-restoring-a-deleted-project-restarts-production)),
+and builds resume only once production is back. Stopped production is
+always paused. Stopping closes an open request or approval for production:
+a deploy is refused while production is stopped, never queued, and after the
+top-up it needs a new request.
+
+```quint
+pure def canPauseBuilds(a: App): bool = not(a.paused)
+pure def pauseBuilds(a: App): App = { ...a, paused: true }
+
+pure def canResumeBuilds(a: App): bool = a.paused and not(a.stopped)
+pure def resumeBuilds(a: App): App = { ...a, paused: false }
+
+pure def canStopProduction(a: App): bool = not(a.stopped)
+pure def stopProduction(a: App): App = { ...a, stopped: true, paused: true, approval: NoApproval }
+
+pure def canRestartProduction(a: App): bool = a.stopped
+pure def restartProduction(a: App): App = { ...a, stopped: false }
+
+pure def alwaysStoppedProductionIsPausedWithNothingToApprove(a: App): bool =
+  a.stopped implies (a.paused and a.approval == NoApproval)
+```
+
+### While production is stopped no deploy, rollback or database restore runs, and while builds are paused nothing with a monthly fee starts
+
+Until a top-up brings production back, it stays on the version it runs,
+nothing joins the versions it has run, no deploy fails, no request for
+production is open, and the database, its restore points and a restored copy
+waiting stay as they are. Ship shows
+production stopped with a top-up instead of these controls. While the
+project's builds are paused, at a cap, for an empty wallet or a declined
+plan charge, no monthly fee is accepted and Postgres, a long-running service and a custom domain do not
+start; what already runs keeps its fee, which billing charges only while
+production is up
+([Billing](../billing/index.md#a-fixed-fee-is-charged-only-after-its-price-was-shown-and-accepted)).
+Merging, rolling back and restoring spend nothing, so a pause alone stops
+none of them.
+
+```quint
+pure def stepNothingStartsWhileStoppedOrPaused(before: App, via: str, after: App): bool =
+  (before.stopped implies
+    (after.production == before.production and after.shipped == before.shipped and
+     after.rollbacks == before.rollbacks and after.failedDeploys == before.failedDeploys and
+     after.database == before.database and after.points == before.points and after.copy == before.copy and
+     after.approval == NoApproval)) and
+  (before.paused implies
+    (after.fees.subseteq(before.fees) and
+     (before.engine == Sqlite implies after.engine == Sqlite) and
+     (before.service == NoService implies after.service == NoService) and
+     (before.domain == NoDomain implies after.domain == NoDomain)))
+```
+
+### Production can be stopped with a version live
+
+```quint
+pure def sometimesStoppedWithAVersionLive(a: App): bool = a.stopped and a.production > 0
+
+pure val eval_witness_sometimesStoppedWithAVersionLive = (
+  ("push", 1, Developer), ("passChecks", Developer), ("requestApproval", Developer), ("approve", Owner),
+  ("promote", Owner), ("stopProduction", Owner)
+)
+```
+
+### Production stays up while the project's builds are paused, and can still be rolled back
+
+```quint
+pure def sometimesRolledBackWhilePaused(a: App): bool =
+  a.paused and not(a.stopped) and a.rollbacks >= 1
+
+pure val eval_witness_sometimesRolledBackWhilePaused = (
+  ("push", 1, Developer), ("passChecks", Developer), ("requestApproval", Developer), ("approve", Owner), ("promote", Owner),
+  ("push", 1, Developer), ("passChecks", Developer), ("pauseBuilds", Owner),
+  ("requestApproval", Developer), ("approve", Admin), ("promote", Admin), ("rollBack", 1, Owner)
+)
+```
+
 ## Story: Take it back
 
 > As an owner, I want to put production back on the version before in one
@@ -518,7 +636,8 @@ pure val eval_witness_sometimesShipped = (
 ### An Owner or an Admin puts production back on any other version it has run, in one step
 
 However many releases ago, and whether its number is lower or higher: a
-rollback can itself be undone. The checked version stays as it is.
+rollback can itself be undone. Not while production is stopped for an empty
+wallet. The checked version stays as it is.
 Restoring the checked version itself closes an approval asked for it,
 because nothing is left to approve.
 
@@ -526,7 +645,7 @@ because nothing is left to approve.
 pure val versionValues = Set(1, 2, 3)
 
 pure def canRollBack(a: App, version: int, by: Role): bool =
-  mayApprove(by) and a.shipped.includes(version) and version != a.production
+  mayApprove(by) and a.shipped.includes(version) and version != a.production and not(a.stopped)
 pure def rollBack(a: App, version: int, by: Role): App = {
   ...a, production: version, rollbacks: a.rollbacks + 1, recorded: a.recorded + 1,
   approval: if (version == a.checked) NoApproval else a.approval
@@ -562,10 +681,10 @@ pure def stepShippedIsKept(before: App, after: App): bool =
 ### The production database takes migrations and writes once a version is live
 
 Each change first keeps the database as it was as a restore point, taken
-that day.
+that day. Production stopped for an empty wallet takes none.
 
 ```quint
-pure def canWriteDatabase(a: App): bool = a.production > 0
+pure def canWriteDatabase(a: App): bool = a.production > 0 and not(a.stopped)
 pure def writeDatabase(a: App): App =
   { ...a, database: a.database + 1, points: a.points.append({ taken: a.day, changes: a.database }) }
 ```
@@ -588,7 +707,8 @@ Owner and Admin as an approval
 ([Approvals](../approvals/index.md#an-agent-raises-a-question-or-an-approval-vibecloud-only-a-question)).
 An Owner or an Admin restores the copy, and an Owner or an Admin swaps it in;
 a Developer, a Billing member or a Reviewer can do neither, nor ask for it.
-Nothing else takes the database back. The swap is recorded
+Neither runs while production is stopped for an empty wallet. Nothing else
+takes the database back. The swap is recorded
 ([below](#every-database-restore-and-every-custom-domain-added-or-removed-is-recorded-once)).
 
 ```quint
@@ -596,10 +716,10 @@ pure val restoreDays = 30
 pure val pointValues = Set(0, 1, 2)
 
 pure def canRestoreToCopy(a: App, point: int, by: Role): bool =
-  mayApprove(by) and a.points.some(p => p.changes == point and a.day - p.taken <= restoreDays)
+  mayApprove(by) and not(a.stopped) and a.points.some(p => p.changes == point and a.day - p.taken <= restoreDays)
 pure def restoreToCopy(a: App, point: int, by: Role): App = { ...a, copy: point }
 
-pure def canSwapIn(a: App, by: Role): bool = mayApprove(by) and a.copy >= 0
+pure def canSwapIn(a: App, by: Role): bool = mayApprove(by) and a.copy >= 0 and not(a.stopped)
 pure def swapIn(a: App, by: Role): App = { ...a, database: a.copy, copy: -1, recorded: a.recorded + 1 }
 
 pure def stepOnlyASwapTakesTheDatabaseBack(before: App, via: str, after: App): bool =
@@ -627,14 +747,15 @@ pure def stepRollbackKeepsTheDatabase(before: App, after: App): bool =
 
 ### The database is SQLite until an Owner, an Admin or a Developer asks for Postgres, after accepting its monthly fee, and the move keeps every change
 
-Nothing but the request provisions Postgres, and it is not undone. It
+Not while the project's builds are paused. Nothing but the request
+provisions Postgres, and it is not undone. It
 starts at the smallest size, 0.025 vCPU, 0.5 GB memory, 1 GB disk and 1 GB
 egress a month, quoted as that size's provider price from the
 [PRD's price rows](../product/prd.md#pricing) plus 20%.
 
 ```quint
 pure def canAskForPostgres(a: App, by: Role): bool =
-  mayBuild(by) and a.engine == Sqlite and a.fees.contains(PostgresFee)
+  mayBuild(by) and a.engine == Sqlite and a.fees.contains(PostgresFee) and not(a.paused)
 pure def askForPostgres(a: App, by: Role): App = { ...a, engine: Postgres }
 
 pure def stepPostgresOnlyWhenAsked(before: App, via: str, after: App): bool =
@@ -694,13 +815,15 @@ pure val eval_witness_sometimesSkippedBack = (
 ### A fixed fee is accepted, once its monthly price was shown, by whoever may start what it pays for
 
 Postgres and a long-running service by an Owner, an Admin or a Developer, a
-custom domain by an Owner or an Admin. Each is accepted once. On screen a fixed fee
-is called a monthly fee.
+custom domain by an Owner or an Admin. Each is accepted once, and none while
+the project's builds are paused. On screen a fixed fee is called a monthly
+fee.
 
 ```quint
 pure def mayStart(fee: FixedFee, by: Role): bool = if (fee == DomainFee) mayApprove(by) else mayBuild(by)
 
-pure def canAcceptFee(a: App, fee: FixedFee, by: Role): bool = mayStart(fee, by) and not(a.fees.contains(fee))
+pure def canAcceptFee(a: App, fee: FixedFee, by: Role): bool =
+  mayStart(fee, by) and not(a.fees.contains(fee)) and not(a.paused)
 pure def acceptFee(a: App, fee: FixedFee, by: Role): App = { ...a, fees: a.fees.union(Set(fee)) }
 ```
 
@@ -718,13 +841,14 @@ pure def alwaysFixedFeesAcceptedFirst(a: App): bool =
 
 ### A backend that declares a long-running process runs as a service only after its monthly fee was accepted, sleeps when idle and wakes on a request
 
-An Owner, an Admin or a Developer starts it. Its size is what the agent
+An Owner, an Admin or a Developer starts it, while the project's builds are
+not paused. Its size is what the agent
 declared for it, quoted the same way as Postgres: that size's provider price
 from the [PRD's price rows](../product/prd.md#pricing) plus 20%.
 
 ```quint
 pure def canStartService(a: App, by: Role): bool =
-  mayBuild(by) and a.service == NoService and a.fees.contains(ServiceFee)
+  mayBuild(by) and a.service == NoService and a.fees.contains(ServiceFee) and not(a.paused)
 pure def startService(a: App, by: Role): App = { ...a, service: Running }
 
 pure def canSleepService(a: App): bool = a.service == Running
@@ -838,9 +962,11 @@ domain reads Live and the card goes away.
 
 ### An Owner or an Admin adds a domain by name, after accepting its monthly fee, and it serves once its one DNS record is seen
 
+Not while the project's builds are paused.
+
 ```quint
 pure def canAddDomain(a: App, hostname: str, by: Role): bool =
-  mayApprove(by) and a.domain == NoDomain and hostname != "" and a.fees.contains(DomainFee)
+  mayApprove(by) and a.domain == NoDomain and hostname != "" and a.fees.contains(DomainFee) and not(a.paused)
 pure def addDomain(a: App, hostname: str, by: Role): App =
   { ...a, domain: AwaitingRecord, hostname: hostname, recorded: a.recorded + 1 }
 

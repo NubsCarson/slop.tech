@@ -78,7 +78,7 @@
     shell: "bare", title: "Review",
     enter: (s) => {
       const v = newest(s);
-      if (!v || !s.design.share.on) return;
+      if (!v || !s.design.share.on || s.design.share.expired) return;
       s.design.share.views += 1;
       s.ui.pin = null;
       const who = me(s);
@@ -89,7 +89,7 @@
       const d = s.design;
       const p = VC.project();
       const v = newest(s);
-      if (!d.share.on || !v) return `<div class="review-page"><div class="review-ended">${ui.icon("link", 28)}<h1>This link has ended</h1></div></div>`;
+      if (!d.share.on || d.share.expired || !v) return `<div class="review-page"><div class="review-ended">${ui.icon("link", 28)}<h1>This link has ended</h1></div></div>`;
       const list = R.commentsOn(s, v.n);
       const commenting = s.ui.reviewMode !== "try" && !previewing(s);
       const drop = commenting ? s.ui.reviewDrop : null;

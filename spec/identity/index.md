@@ -17,18 +17,19 @@ each device with Sign out, and Sign out other devices once there are two.
 An agent on a computer signs in by a device code instead
 ([Handoff](../handoff/index.md#sign-in-from-a-terminal-shows-a-device-code-and-only-the-person-confirms-it)).
 
-### The first sign-in by any door makes the account, and every later one signs in to it
+### The first sign-in by GitHub, Google, Apple or an emailed link makes the account, and every later one signs in to it
 
-The doors are a passkey, GitHub, Google, Apple and an emailed link.
-Whichever the person uses first makes their account. The door that makes the
-account gives it a verified email: the address the emailed link was opened
-from, or the verified address GitHub, Google or Apple gives. A passkey can
-never be the first door. Every later sign-in, by
-any door, opens that same account on one more device and changes nothing
-else: no second account, no passkey, no entry in the record. A passkey signs
-in only to an account that holds one, and a deleted account is never signed
-in to again. Only a person whose account is made holds a seat, a passkey, a
-paired computer or a signed-in device.
+The doors are a passkey, GitHub, Google, Apple and an emailed link. The
+first sign-in by GitHub, Google, Apple or an emailed link makes the person's
+account and gives it a verified email: the address the emailed link was
+opened from, or the verified address GitHub, Google or Apple gives. A passkey
+never makes an account: it signs in only to an account that holds one, and a
+passkey no account holds is refused with "No account uses this passkey. Use
+GitHub, Google, Apple or email". Every later sign-in, by any door, opens that
+same account on one more device and changes nothing else: no second account,
+no passkey, no entry in the record. A deleted account is never signed in to
+again. Only a person whose account is made holds a seat, a passkey, a paired
+computer or a signed-in device.
 
 ```quint
 pure def signedIn(o: Org): bool = o.hasAccount and not(o.accountDeleted) and o.devices > 0
@@ -44,6 +45,8 @@ pure def stepSigningInOpensTheOneAccount(before: Org, via: str, after: Org): boo
 pure def alwaysOnlyAnAccountHoldsAnything(o: Org): bool =
   o.devices >= 0 and
   ((seated(o.watched) or o.passkeys > 0 or o.pairedComputers > 0 or o.devices > 0) implies o.hasAccount)
+
+pure def alwaysAPasskeyNeverMakesTheAccount(o: Org): bool = canSignIn(o, Passkey) implies o.hasAccount
 ```
 
 ### An emailed link signs in once, and only within 15 minutes of being sent
@@ -147,6 +150,29 @@ pure def sometimesFirstPasskeyAdded(o: Org): bool = o.passkeys == 1 and not(o.ac
 pure val eval_witness_sometimesFirstPasskeyAdded = (("signIn", GitHub, Owner), ("addPasskey", Owner))
 ```
 
+### A signed-in person removes one of their passkeys, never the last
+
+On screen each passkey in Your account › Sign-in › Passkeys shows Remove
+while the person holds two or more, confirmed by "It can no longer sign in or
+approve." Removing one changes nothing else and adds no entry to the record.
+It asks for no passkey step: removing one is not on the approval list
+([Approvals](../approvals/)), and the passkeys that remain still sign in and
+approve. Only deleting the account takes away the last passkey.
+
+```quint
+pure def canRemovePasskey(o: Org): bool = signedIn(o) and o.passkeys > 1
+pure def removePasskey(o: Org): Org = { ...o, passkeys: o.passkeys - 1 }
+
+pure def stepRemovingAPasskeyChangesNothingElse(before: Org, via: str, after: Org): bool =
+  via == "removePasskey" implies (before.passkeys > 1 and after == { ...before, passkeys: before.passkeys - 1 })
+
+pure def stepOnlyDeletingTheAccountTakesTheLastPasskey(before: Org, via: str, after: Org): bool =
+  (before.passkeys > 0 and via != "deleteAccount") implies after.passkeys > 0
+
+pure val eval_witness_canRemovePasskey =
+  (("signIn", GitHub, Owner), ("addPasskey", Owner), ("addPasskey", Owner), ("removePasskey", Owner))
+```
+
 ## Story: Work as a team
 
 > As an owner, I want to bring people in with a role that says exactly what
@@ -217,16 +243,25 @@ pure def stepNobodyBecomesAnOutsider(before: Org, after: Org): bool =
 
 ### Each role may do what its row of the permission table says, and nothing else
 
-An Owner may do everything, and only an Owner closes or renames the
-organization. A
-Reviewer only comments. Someone who is not in the table, an invited person
+The permission table is the role table in the
+[PRD, Identity and teams](../product/prd.md#identity-and-teams); `may` below
+is its rows. An Owner may do everything, and only an Owner closes or renames
+the organization. A Reviewer only comments. Someone who is not in the table, an invited person
 who has not accepted, a removed member or staff included, holds none of
 these permissions; staff act only as "Suspend an organization" and "Answer a
-support question" say. An Admin may do everything a Developer may, runs the
+support question" say. A Developer builds, opens previews and asks for
+production. An Admin may do everything a Developer may, runs the
 team (members, secrets, domains, production approvals and deleting a
-project) and sees usage and invoices. A Billing member sees usage and
-invoices and moves money and limits (cards and caps). Comment is the share
-link's power: a Reviewer uses it, and no member's screen offers it.
+project), reads the organization's Activity and sees usage and invoices. A
+Billing member sees usage and
+invoices and moves money and limits (cards and caps), and opens no preview.
+Preview is the power to open a thread's preview, in the web app or from an
+agent, so only an Owner, an Admin or a Developer holds it. Comment is the share
+link's power: a Reviewer uses it, and no member's screen offers it. SeeUsage
+is the power to see what things cost: the Meter and every money figure need
+it, with two exceptions. A builder sees the monthly fee quoted before they
+accept it, and sees their own keys on [Agents](../agents/), where they see and
+set each key's spend and monthly limit, pay as you go included.
 
 ```quint
 pure def may(role: Role, permission: Permission): bool =
@@ -251,6 +286,9 @@ pure def lawAdminMayDoWhatADeveloperMay(permission: Permission): bool =
 pure def lawOnlyAnOwnerDeletesTheOrganization(role: Role): bool =
   may(role, DeleteOrganization) iff (role == Owner)
 
+pure def lawOnlyBuildersOpenPreviews(role: Role): bool =
+  may(role, Preview) iff (role == Owner or role == Admin or role == Developer)
+
 pure def lawReviewerOnlyComments(permission: Permission): bool =
   (may(Reviewer, permission) iff (permission == Comment)) and
   not(may(Outsider, permission)) and not(may(Invited, permission)) and
@@ -262,7 +300,9 @@ pure def lawReviewerOnlyComments(permission: Permission): bool =
 Members, secrets, domains, production approvals and deleting a project need
 an Owner or an Admin. A Developer asks for production and cannot approve it.
 Moving money and limits, a card or a cap, needs an Owner or a Billing
-member; an Admin cannot. Nothing a Developer may do can a Billing member do.
+member; an Admin cannot. A cap here is the organization's or a project's; the
+monthly limit a builder sets on their own key is theirs to set
+([Agents](../agents/)). Nothing a Developer may do can a Billing member do.
 
 ```quint
 pure def runsTheTeam(role: Role): bool = role == Owner or role == Admin

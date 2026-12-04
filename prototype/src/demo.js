@@ -43,6 +43,7 @@
     ["decline-plan", () => "Decline the plan charge", (s) => !!s.billing.card && !s.billing.trial && !s.billing.planDeclined],
     ["store-approve", () => "Store approves", (s, at) => at === "ship" && s.builds.some((b) => b.review)],
     ["store-reject", () => "Store rejects the build", (s, at) => at === "ship" && s.builds.some((b) => b.review)],
+    ["link-expire", () => "Let the client link expire", (s, at) => at === "design" && s.design.share.on && !!s.design.share.endsDay && !s.design.share.expired],
     ["fail-deploy", () => "Fail the next deploy", (s, at) => at === "ship" && !s.ship.failNext],
     ["view-as", (s) => `View as ${nextView(s)}`, (s) => s.me.signedIn && nextView(s) && nextView(s) !== VC.role()],
     ["invite", () => "Open an invite link", (s) => s.me.signedIn],
@@ -82,6 +83,10 @@
   VC.on("demo-push", () => {
     VC.state.ui.newProject.from = "push";
     VC.act("create-project");
+  });
+  VC.on("demo-link-expire", () => {
+    Object.assign(VC.state.design.share, { expired: true, endsDay: VC.state.billing.day });
+    VC.toast("The client link expired");
   });
   VC.on("demo-limit", () => VC.act("agents-simulate"));
   VC.on("demo-sleep", () => VC.act("agents-sleep", { id: macbook(VC.state).id, quiet: "1" }));
@@ -134,7 +139,7 @@
     Object.assign(i, { done: true, expired: true });
     const p = s.projects.find((x) => x.id === i.project);
     if (p) p.waiting = Math.max(0, p.waiting - 1);
-    s.audit.unshift({ icon: "shield", what: `Expired: ${i.title}`, by: "VibeCloud", channel: "web", minutesAgo: 0 });
+    s.audit.unshift({ icon: "shield", what: `Expired: ${i.title}`, by: "VibeCloud", channel: "system", minutesAgo: 0 });
     VC.toast(`Expired: ${i.title}`);
   });
   VC.on("demo-store-approve", () => VC.act("ship-store-answer", { ok: "1" }));

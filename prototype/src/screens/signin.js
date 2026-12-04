@@ -156,7 +156,7 @@
       org: { name, plan: trial ? "Trial" : "No plan yet", seats: 1 }, projects: [], deleted: [], here: null, records: {}, inbox: [], notices: [], ...VC.personal(s),
       team: [{ name: me.name, email: me.email, role: "Owner", lastMin: 0 }],
       audit: trial ? [...(k ? [entry(`Applied the deal key ${k.code} at sign-up: ${VC.keyTerms({ ...s, billing: b }, k)}`)] : []), entry("Started the trial")] : [],
-      billing: { ...b, spentCents: 0, live: {}, liveSecs: {}, capCents: trial ? TRIAL.cents : 0, card: null, trial: trial ? { daysLeft: TRIAL.days } : null, autoTopUp: { ...b.autoTopUp, on: false }, stop: null, ledger: [],
+      billing: { ...b, spentCents: 0, live: {}, liveSecs: {}, capCents: trial ? 5000 : 0, card: null, trial: trial ? { daysLeft: TRIAL.days, creditCents: TRIAL.cents } : null, autoTopUp: { ...b.autoTopUp, on: false }, stop: null, ledger: [],
         planCents: 0, planIncludedCents: 0, paidFor: 1, keyOff: { provider: 0, markup: 0 }, key: k && { code: k.code, kind: k.kind, percent: k.percent, capCents: k.capCents, label: k.label }, redeemed: k ? [k.code] : [],
         lines: b.lines.map((l) => ({ ...l, costCents: 0, markupCents: 0, amount: 0, qty: l.own ? "" : `0 ${l.unit}` })), readings: [], earlier: [], daily: b.daily.map(() => 0), invoices: [], fixed: [] },
     };
@@ -167,7 +167,7 @@
     const me = { name, email, signedIn: true, staff: false };
     Object.assign(s, {
       me, orgs: [], bridges: [], github: { ...s.github, account: email.split("@")[0].replace(/[._]+/g, "-"), installed: false },
-      prefs: { ...s.prefs, phones: [], telegram: "", passkeys: [], sessions: [{ id: "s1", device: "This computer", app: "Chrome", icon: "desktop", lastMin: 0, here: true }] },
+      prefs: { ...s.prefs, quiet: { on: false, from: "22:00", to: "07:00" }, urgent: { wallet: false, cap: false, approval: false, question: false }, phones: [], telegram: "", passkeys: [], sessions: [{ id: "s1", device: "This computer", app: "Chrome", icon: "desktop", lastMin: 0, here: true }] },
       ...newOrg(s, name, me, true),
       accounts: [], failover: { order: [], lastSwitch: null },
     });
@@ -287,6 +287,7 @@
 
   VC.screen("start", {
     shell: "public", title: "Connect your agent",
+    ownPrimary: true,
     enter: (s, r) => {
       if (!s.me.signedIn) { s.ui.signinMode = "join"; history.replaceState(null, "", "#signin?mode=join"); return; }
       pickVendor(s, "start", r.params.agent || vendorIn(s, s.ui.newProject.prompt || ""));
@@ -312,10 +313,11 @@
     title: "Organizations",
     render: (s) => {
       const owner = (o) => o.team.some((m) => m.email === s.me.email && m.role === "Owner");
-      const orgs = [...(s.org.deleted ? [] : [{ ...s.org, here: true, projects: s.projects.length, spent: s.billing.spentCents }]), ...s.orgs.filter((o) => !o.org.deleted).map((o) => ({ ...o.org, projects: o.projects.length, spent: o.billing.spentCents }))];
+      const sees = (team) => VC.MAY.usage.includes((team.find((m) => m.email === s.me.email) || {}).role);
+      const orgs = [...(s.org.deleted ? [] : [{ ...s.org, here: true, projects: s.projects.length, spent: VC.may("usage") && s.billing.spentCents }]), ...s.orgs.filter((o) => !o.org.deleted).map((o) => ({ ...o.org, projects: o.projects.length, spent: sees(o.team) && o.billing.spentCents }))];
       const closed = [s, ...s.orgs].filter((o) => o.org.deleted && owner(o));
       return `<div class="stack"><div class="card flush list">${orgs.map((o) => `<button type="button" data-act="org-open" data-name="${esc(o.name)}" aria-label="${esc(o.name)}"${o.here ? ' aria-current="true"' : ""}>
-          ${ui.dot(o.here ? "ok" : "off", o.here ? "open" : "")}<span class="stack tight grow"><strong class="clip">${esc(o.name)}</strong><span class="small quiet">${esc(o.plan)}, ${ui.plural(o.projects, "project")}</span></span>${ui.money(o.spent)}</button>`).join("")}
+          ${ui.dot(o.here ? "ok" : "off", o.here ? "open" : "")}<span class="stack tight grow"><strong class="clip">${esc(o.name)}</strong><span class="small quiet">${esc(o.plan)}, ${ui.plural(o.projects, "project")}</span></span>${o.spent === false ? "" : ui.money(o.spent)}</button>`).join("")}
           ${closed.map((o) => `<div>${ui.dot("off", "closed")}<span class="stack tight grow"><strong class="clip">${esc(o.org.name)}</strong><span class="small quiet">Closed · ${ui.plural(o.org.deleted.daysLeft, "day")} left</span></span>${ui.btn("Restore", "org-restore", { size: "sm", data: { name: o.org.name } })}</div>`).join("")}</div>
         ${ui.btn("New organization", "org-new", { kind: "ghost", icon: "plus" })}</div>`;
     },

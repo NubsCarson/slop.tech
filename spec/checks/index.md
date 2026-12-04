@@ -161,7 +161,8 @@ pure val eval_witness_sometimesOpenedAtProofs = (
 > replaces it, and unchanged stages reused instead of run again, so that I
 > pay only for checks that still matter.
 
-Only a newer push cancels a run; no one cancels or re-runs one by hand.
+No person cancels or re-runs a run by hand; a newer push, closing its
+thread, deleting its project or suspending the organization cancels it.
 What is running lists a run without a Stop, and stopping the agent that
 pushed leaves it running
 ([Chat](../chat/index.md#anything-running-can-be-stopped-and-stopping-the-agent-stops-what-it-started)).
@@ -178,6 +179,27 @@ pure def supersede(r: Run, spent: int): Run =
   { ...r, result: Cancelled, cutOff: spent > 0, billed: r.billed + spent }
 
 pure val spentValues = Set(0, 1, 30)
+```
+
+### Closing its thread, deleting its project or suspending its organization cancels a run that is still running
+
+Each of them stops the containers the run's stages execute in: closing a
+thread stops everything under it
+([Chat](../chat/index.md#the-person-can-close-a-thread-without-merging-it-and-everything-under-it-stops)),
+deleting a project stops everything it runs
+([Projects](../projects/index.md#an-owner-or-admin-deletes-an-active-project-which-stops-everything-it-runs-at-once-and-keeps-its-repository-its-data-and-its-mirror-setting)),
+closing the organization deletes each of its projects, and suspending it
+stops its containers
+([Identity](../identity/index.md#suspending-an-organization-stops-its-sessions-containers-and-cloud-boxes-and-nothing-new-starts-until-it-is-reinstated)).
+The run ends cancelled and is billed as a run a newer push cancelled: the
+stage cut off is billed for the seconds it had run, nothing after it is,
+and a cancel that lands before a stage has run for a second bills nothing.
+A stage result that arrives after the cancel is not recorded.
+
+```quint
+pure def canStopWithItsWork(r: Run, spent: int): bool = r.result == Running and spent >= 0
+pure def stopWithItsWork(r: Run, spent: int): Run =
+  { ...r, result: Cancelled, cutOff: spent > 0, billed: r.billed + spent }
 ```
 
 ### Only a cancelled run has a stage cut off
@@ -224,8 +246,8 @@ pure def stepBilledExactlyWhenAStageRan(before: Run, after: Run): bool =
 
 ### A finished run never changes, except that a failed one is opened
 
-A passed, failed or cancelled run bills nothing more, and no later push
-touches it. Opening a failed run in its thread changes nothing else about
+A passed, failed or cancelled run bills nothing more, and no later push,
+closed thread, deleted project or suspension touches it. Opening a failed run in its thread changes nothing else about
 it.
 
 ```quint
@@ -236,14 +258,15 @@ pure def stepFinishedOnlyOpens(before: Run, after: Run): bool =
 
 ### Nothing happens to a passed or cancelled run
 
-No stage runs, fails or is reused in it, no push cancels it and it is not
-opened, whatever state it is in.
+No stage runs, fails or is reused in it, no push, closed thread, deleted
+project or suspension cancels it and it is not opened, whatever state it is
+in, so a stage result that arrives late is not recorded.
 
 ```quint
 pure def lawPassedOrCancelledTakesNoEvent(r: Run, seconds: int, spent: int): bool =
   (r.result == Passed or r.result == Cancelled) implies
     not(canRunStage(r, seconds) or canFailStage(r, seconds) or canSupersede(r, spent) or
-      canReuseStage(r) or canOpenInThread(r))
+      canStopWithItsWork(r, spent) or canReuseStage(r) or canOpenInThread(r))
 ```
 
 ### A run can be cancelled part way, with stages still to run

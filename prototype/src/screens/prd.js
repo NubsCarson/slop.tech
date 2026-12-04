@@ -80,8 +80,7 @@
   const incoming = (s, sec) => (sec.sync === "spec" || sec.sync === "both" ? linked(s, sec).flatMap(({ story }) => story.rules.map((r) => r.title)).filter((title) => !sec.body.includes(title)) : []);
   const keyOf = (spec, story) => `${spec.id}:${story.title}`;
 
-  const branched = (s, r) => !!r.thread && (s.threads.find((t) => t.id === r.thread) || {}).state === "review" && (s.runs.find((x) => x.thread === r.thread) || {}).state === "ok";
-  const checks = (s, r) => r.checking && !branched(s, r);
+  const checks = (s, r) => !!r.checking;
   const count = (s, rules) => {
     const ok = rules.filter((r) => r.state === "ok").length;
     const fail = rules.filter((r) => r.state === "fail").length;
@@ -136,6 +135,10 @@
       ${d.edges.map(edge).join("")}${start}${d.states.map((name, i) => box(left(i), TOP, NW, NH, name)).join("")}</svg>`;
   };
 
+  const plate = (x, y, e) => {
+    const w = Math.max(e.label.length, e.guard ? e.guard.length + 2 : 0) * 6.5 + 8, h = e.guard ? 34 : 20;
+    return `<rect x="${n(x - w / 2)}" y="${n(y - 15)}" width="${n(w)}" height="${h}" rx="4" fill="var(--card)"/>`;
+  };
   const tall = (d, colorOf, label) => {
     const W = 372, L = 116, NW = 108, NH = 40, GAP = 76, TOP = 30, R = L + NW, X = L + NW / 2;
     const top = (i) => TOP + i * (NH + GAP);
@@ -152,7 +155,7 @@
       }
       const span = Math.abs(e.to - e.from), k = span > 1 ? 10 : -10, bulge = span > 1 ? 76 : 48;
       const y1 = cy(e.from) + k, y2 = cy(e.to) + k, mid = (y1 + y2) / 2, a = Math.atan2(y2 - mid, 2 * bulge);
-      return [`${line(`M${L} ${y1}Q${L - 2 * bulge} ${n(mid)} ${n(L - 5 * Math.cos(a))} ${n(y2 - 5 * Math.sin(a))}`, c)}${head(L, y2, a, c)}`, words(L - bulge, mid - 3, e, "middle", true, "halo")];
+      return [`${line(`M${L} ${y1}Q${L - 2 * bulge} ${n(mid)} ${n(L - 5 * Math.cos(a))} ${n(y2 - 5 * Math.sin(a))}`, c)}${head(L, y2, a, c)}`, `${plate(L - bulge, mid - 3, e)}${words(L - bulge, mid - 3, e, "middle", true, "halo")}`];
     };
     const start = d.start ? `<circle cx="${R + 22}" cy="${cy(d.start)}" r="4" fill="currentColor"/>${line(`M${R + 18} ${cy(d.start)}H${R + 6}`, "currentColor")}${head(R, cy(d.start), Math.PI, "currentColor")}`
       : `<circle cx="${X}" cy="${TOP - 22}" r="4" fill="currentColor"/>${line(`M${X} ${TOP - 18}V${TOP - 6}`, "currentColor")}${head(X, TOP, Math.PI / 2, "currentColor")}`;
@@ -173,7 +176,7 @@
   const rules = (s, spec, story, at) => `<ul class="prd-rules">${story.rules.map((r, i) => {
     const key = `${spec.id}:${at}:${i}`;
     const open = s.ui.prdRule === key || s.ui.prdRule === r.title;
-    return `<li><button type="button" data-act="prd-rule" data-key="${esc(key)}" aria-expanded="${open}">${branched(s, r) ? ui.dot("ok", "proved in a thread, not yet merged") : checks(s, r) && r.state === "off" ? ui.dot("run", "Checking") : ui.dot(r.state, RULE[r.state])}<span class="grow">${esc(r.title)}</span>${branched(s, r) ? `<span class="small quiet">Proved in a thread · Merge to apply</span>` : checks(s, r) && r.state !== "ok" ? `<span class="small quiet nowrap">Checking</span>` : ""}</button>${open ? `<pre class="code">${esc(r.quint)}</pre>` : ""}</li>`;
+    return `<li><button type="button" data-act="prd-rule" data-key="${esc(key)}" aria-expanded="${open}">${checks(s, r) && r.state === "off" ? ui.dot("run", "Checking") : ui.dot(r.state, RULE[r.state])}<span class="grow">${esc(r.title)}</span>${checks(s, r) && r.state !== "ok" ? `<span class="small quiet nowrap">Checking</span>` : ""}</button>${open ? `<pre class="code">${esc(r.quint)}</pre>` : ""}</li>`;
   }).join("") || `<li class="row small quiet">${ui.dot("run", "being written")}<span>Rules being written</span></li>`}</ul>`;
 
   const storyMenu = (key, title, extra = []) => ui.menu(`prd-story-${key}`, {
@@ -388,10 +391,10 @@
   VC.tick((s) => {
     const due = s.threads.filter((t) => {
       if (!t.prd || t.state !== "working" || !s.activity.some((x) => x.thread === t.id && !x.parent && x.state === "run")) return false;
-      t.left = (t.left ?? HAND_IN) - 1;
-      return t.left <= 0;
+      t.toHandIn = (t.toHandIn ?? HAND_IN) - 1;
+      return t.toHandIn <= 0;
     });
-    due.forEach((t) => { delete t.left; handIn(s, t); });
+    due.forEach((t) => { delete t.toHandIn; handIn(s, t); });
     const moved = reconcile(s);
     if (settle(s) || moved || due.length) VC.render();
   }, { each: true });

@@ -16,31 +16,36 @@ Why: [PRD, Containers](../product/prd.md#containers).
 
 The pool knows how many spares it holds, how long the spare has waited, how
 long ago the project last started a thread, counted up to the idle limit,
-and whether that thread found a spare waiting. A project that has started
-no thread yet is not active.
+whether that thread found a spare waiting, and whether the project is
+stopped, as [Containers](./index.md#stopping-or-resuming-a-project-is-the-platforms-own-step)
+says: while its organization is suspended, while it is paused at a cap, by
+an empty wallet or by a declined plan, and once it is deleted. A project that
+has started no thread yet is not active.
 
 ```quint
 import index as C from "./index"
 
-type Pool = { spares: int, waited: int, quiet: int, startedWarm: bool }
+type Pool = { spares: int, waited: int, quiet: int, startedWarm: bool, stopped: bool }
 
-pure val initial: Pool = { spares: 0, waited: 0, quiet: C::idleLimit, startedWarm: false }
+pure val initial: Pool = { spares: 0, waited: 0, quiet: C::idleLimit, startedWarm: false, stopped: false }
 
 pure def active(p: Pool): bool = p.quiet < C::idleLimit
 ```
 
 ### A thread that starts takes the spare when there is one
 
-Starting a thread makes the project active from that second.
+Starting a thread makes the project active from that second. No thread
+starts while the project is stopped.
 
 ```quint
-pure def startThread(p: Pool): Pool = { spares: 0, waited: 0, quiet: 0, startedWarm: p.spares > 0 }
+pure def canStartThread(p: Pool): bool = not(p.stopped)
+pure def startThread(p: Pool): Pool = { ...p, spares: 0, waited: 0, quiet: 0, startedWarm: p.spares > 0 }
 ```
 
-### Only an active project with no spare is given one
+### Only an active project that is not stopped and has no spare is given one
 
 ```quint
-pure def canWarm(p: Pool): bool = active(p) and p.spares == 0
+pure def canWarm(p: Pool): bool = active(p) and p.spares == 0 and not(p.stopped)
 pure def warm(p: Pool): Pool = { ...p, spares: 1, waited: 0 }
 ```
 
@@ -52,12 +57,13 @@ pure def alwaysAtMostOneSpare(p: Pool): bool = 0 <= p.spares and p.spares <= 1
 
 ### An active project with no spare gets one
 
-Warming is the platform's own step: unless the project goes quiet first, a
-spare is there for the next thread.
+Warming is the platform's own step: unless the project goes quiet or is
+stopped first, a spare is there for the next thread.
 
 ```quint
 pure def leadsToSpare(p: Pool, later: Pool): bool =
-  (active(p) and p.spares == 0) implies (later.spares > 0 or not(active(later)))
+  (active(p) and p.spares == 0 and not(p.stopped)) implies
+    (later.spares > 0 or not(active(later)) or later.stopped)
 
 pure val fair_warm = "weak"
 ```
@@ -123,15 +129,40 @@ A spare is warmed only after the thread that made the project active.
 pure def alwaysSpareYoungerThanQuiet(p: Pool): bool = p.spares > 0 implies p.waited <= p.quiet
 ```
 
-### The spare leaves only for a thread, or once the project is no longer active
+### The spare leaves only for a thread, once the project is no longer active, or when it is stopped
 
 ```quint
 pure def stepSpareIsNotTakenFromAnActiveProject(before: Pool, after: Pool): bool =
-  (before.spares > 0 and after.spares == 0) implies (after.quiet == 0 or not(active(before)))
+  (before.spares > 0 and after.spares == 0) implies (after.quiet == 0 or not(active(before)) or after.stopped)
 ```
 
 ### A project that went quiet can be left with nothing warm
 
 ```quint
 pure def sometimesNothingWarm(p: Pool): bool = not(active(p)) and p.spares == 0 and p.startedWarm
+```
+
+### Stopping a project takes its spare at once
+
+Stopping and resuming are the platform's own step, as in
+[Containers](./index.md#stopping-or-resuming-a-project-is-the-platforms-own-step).
+Resuming gives nothing back: the project is given a spare again only while
+it is active.
+
+```quint
+pure def canSetStopped(p: Pool, stopped: bool): bool = stopped != p.stopped
+pure def setStopped(p: Pool, stopped: bool): Pool =
+  if (stopped) { ...p, stopped: true, spares: 0, waited: 0 } else { ...p, stopped: false }
+```
+
+### A stopped project keeps no spare
+
+```quint
+pure def alwaysStoppedKeepsNoSpare(p: Pool): bool = p.stopped implies p.spares == 0
+```
+
+### A project can be stopped while it is still active
+
+```quint
+pure def sometimesStoppedWhileActive(p: Pool): bool = p.stopped and active(p) and p.startedWarm
 ```

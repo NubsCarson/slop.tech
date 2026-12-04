@@ -19,7 +19,8 @@ is that month's receipt.
 It also holds whether the organization has been made, whether the trial was
 granted and how many of its days are left, the usage left in the month's
 plan, its builders and Billing members, how many builders the month's plan
-was paid for and what it charged to the card, whether the plan charge was
+was paid for and what it charged to the card, whether the plan is due to
+be charged, whether the plan charge was
 declined, the markup's share of the spend, one project's spend and cap,
 whether builds are paused for everyone and for that project, whether production is up, how long it has been empty,
 whether its production was deleted, whether it tops itself up, how many
@@ -33,7 +34,7 @@ import identity as I from "../identity"
 type Fee = Unquoted | Quoted | Accepted | Paid
 type Wallet = {
   balance: int, made: bool, trialGranted: bool, trialCredit: int, trialDays: int, included: int, builders: int, billers: int,
-  paidFor: int, planCharged: int, planDeclined: bool, spent: int, markupSpent: int, cap: int, projectSpent: int, projectCap: int,
+  paidFor: int, planCharged: int, planDue: bool, planDeclined: bool, spent: int, markupSpent: int, cap: int, projectSpent: int, projectCap: int,
   buildsPaused: bool, projectPaused: bool, productionUp: bool, emptyHours: int, productionDeleted: bool,
   autoTopUp: bool, declinedTopUps: int, fee: Fee, feeCost: int, card: int, chargedCard: int, recorded: int
 }
@@ -41,10 +42,14 @@ type Wallet = {
 
 ### A charge is never more than the provider's price plus its markup, and is taken from trial credit first, then included usage, then the balance
 
-Building and metered inference are charged only while builds are not paused,
+Building and pay-as-you-go inference are charged only while builds are not paused,
 for the project too when the usage is its own; production only while it is
-up. What an empty wallet cannot pay is not owed later. Metered inference on
-VibeCloud's key skips the trial credit: it takes included usage, then the
+up. What an empty wallet cannot pay is not owed later. A stage already
+running when its project pauses may finish
+([containers](../containers/index.md#nothing-starts-for-a-stopped-project)):
+the seconds its container stays busy after the pause are counted on the
+container but charged nothing, here or later. Pay-as-you-go
+inference on VibeCloud's key skips the trial credit: it takes included usage, then the
 balance, and is cut short when those are empty.
 
 ```quint
@@ -154,7 +159,12 @@ pure def sometimesPayingAnAcceptedFee(w: Wallet): bool = w.fee == Paid and w.pro
 
 The month's plan is charged to the card on file, in full or not at all, for
 the builders the organization has then, and is not paid without one;
-builders added later in the month are paid for from the next. It leaves the
+builders added later in the month are paid for from the next. It is charged
+at only three moments: on the first day of each month; when a card is first
+added to an organization that has not paid this month's plan, during the
+trial too, for the full $15 a builder then; and, after a declined plan
+charge, when a card replaces the declined one. Each moment allows one
+charge, which is paid or declined. It leaves the
 balance as it was: the wallet pays only usage past what the plan includes.
 Its included usage never exceeds what was paid for, and only runs down until
 the next plan is paid. A reviewer has no account, so holds no seat to price.
@@ -170,10 +180,10 @@ pure def canChangeSeats(w: Wallet, builders: int, billers: int): bool =
   w.made and builders >= 0 and billers >= 0 and (builders != w.builders or billers != w.billers)
 pure def changeSeats(w: Wallet, builders: int, billers: int): Wallet =
   { ...w, builders: builders, billers: billers }
-pure def canPayPlan(w: Wallet): bool = w.builders > 0 and w.paidFor == 0 and w.card > 0
+pure def canPayPlan(w: Wallet): bool = w.planDue and w.builders > 0 and w.paidFor == 0 and w.card > 0
 pure def payPlan(w: Wallet): Wallet =
   reckoned(w.emptyHours, { ...w, included: includedPerBuilder * w.builders, paidFor: w.builders,
-    planCharged: planFee(w.builders), planDeclined: false, chargedCard: w.card })
+    planCharged: planFee(w.builders), planDue: false, planDeclined: false, chargedCard: w.card })
 
 pure def alwaysIncludedUsageWithinWhatWasPaidFor(w: Wallet): bool =
   w.builders >= 0 and w.billers >= 0 and w.paidFor >= 0 and
@@ -182,6 +192,10 @@ pure def stepThePlanIsFifteenDollarsABuilder(before: Wallet, via: str, after: Wa
   (via == "payPlan" implies (after.balance == before.balance and
     after.planCharged == planPrice * before.builders and after.included == includedPerBuilder * before.builders)) and
   (after.included > before.included implies via == "payPlan")
+pure def stepThePlanIsChargedOnlyAtThreeMoments(before: Wallet, via: str, after: Wallet): bool =
+  ((after.planDue and not(before.planDue)) implies
+    (via == "newMonth" or (via == "replaceCard" and (before.card == 0 or before.planDeclined)))) and
+  ((via == "payPlan" or via == "declinePlan") implies not(after.planDue))
 
 pure def sometimesIncludedUsageSpent(w: Wallet): bool = w.paidFor > 0 and w.included < includedPerBuilder * w.paidFor
 pure def sometimesPlanPaidWithBillingMembers(w: Wallet): bool = w.paidFor > 0 and w.billers > 0
@@ -201,7 +215,7 @@ members, an empty wallet says that an Owner or a Billing member tops up, and
 a declined plan charge says that one of them replaces the card. While
 production is stopping or stopped, every screen of the organization says so,
 with a top-up. Billing shows the card on file, with Replace, to whoever may
-manage cards, and a declined top-up offers Replace card.
+manage cards, and a declined top-up offers Use another card.
 
 ### Only an Owner or a Billing member tops up, refunds or changes a cap
 
@@ -260,12 +274,15 @@ That is an Owner or a Billing member, as
 says. A card on file is only ever replaced, never removed. The plan, a
 top-up and an automatic top-up are each charged to the card on file when
 they are made; what was charged before stays on the card it was charged to.
+Adding the first card, or replacing one after a declined plan charge, makes
+the plan due, as the plan's rule above says.
 
 ```quint
 pure val cardValues = Set(4242, 1881)
 pure def canReplaceCard(w: Wallet, card: int, by: I::Role): bool =
   w.made and movesMoney(by) and card > 0 and card != w.card
-pure def replaceCard(w: Wallet, card: int, by: I::Role): Wallet = { ...w, card: card, recorded: w.recorded + 1 }
+pure def replaceCard(w: Wallet, card: int, by: I::Role): Wallet =
+  { ...w, card: card, recorded: w.recorded + 1, planDue: w.planDue or w.card == 0 or w.planDeclined }
 pure def chargesTheCard(via: str): bool = via == "payPlan" or via == "topUp" or via == "topUpAutomatically"
 
 pure def lawOnlyOwnersAndBillingMembersReplaceTheCard(w: Wallet, card: int, by: I::Role): bool =
@@ -285,8 +302,8 @@ pure def sometimesCardReplacedBeforeTheNextCharge(w: Wallet): bool =
 
 Nothing is charged and the wallet stays as it was: its balance, credit,
 spend, pauses, production and the card last charged. A declined top-up keeps
-its dialog open with the reason and offers Replace card, to try again with
-another. A declined automatic top-up turns automatic top-up off, so it is not
+its dialog open with the reason and offers Use another card, to try again
+with another. A declined automatic top-up turns automatic top-up off, so it is not
 tried again on every charge, and alerts the Owners and Billing members, who
 may replace the card, on their channels; turning it back on is a person's
 choice.
@@ -316,14 +333,14 @@ balance, credit, spend, production and the card last charged stay as they
 were; production follows the wallet as always. Builds and previews pause as
 at the cap, for everyone and every project. Billing shows "The <month> plan
 charge was declined" with Use another card, and the alert goes to the Owners
-and Billing members on their channels. Paying the plan, on the card on file
-or one that replaced it, ends the pause, unless the cap or an empty wallet
+and Billing members on their channels. Paying the plan, on the first of the
+month or on a card that replaced the declined one, ends the pause, unless the cap or an empty wallet
 holds it; a new month does not, since the plan is still unpaid. Like a
 declined top-up, it adds no entry to Team › Activity.
 
 ```quint
 pure def canDeclinePlan(w: Wallet): bool = canPayPlan(w)
-pure def declinePlan(w: Wallet): Wallet = reckoned(w.emptyHours, { ...w, planDeclined: true })
+pure def declinePlan(w: Wallet): Wallet = reckoned(w.emptyHours, { ...w, planDue: false, planDeclined: true })
 
 pure def alwaysADeclinedPlanIsUnpaid(w: Wallet): bool = w.planDeclined implies w.paidFor == 0
 pure def stepADeclinedPlanPausesUntilPaid(before: Wallet, via: str, after: Wallet): bool =
@@ -342,8 +359,8 @@ pure def sometimesPausedByADeclinedPlan(w: Wallet): bool =
 
 ### A refund pays back only the paid balance, never trial credit or included usage
 
-The paid balance is refunded within the refund window, or when a dormant
-account is closed, and all of it at once. Purging an organization refunds
+An Owner or a Billing member may have the paid balance refunded at any time
+it holds anything, and all of it is refunded at once. Purging an organization refunds
 its paid balance to the card with the final invoice
 ([Identity](../identity/index.md#a-closed-organization-is-purged-after-30-days-with-a-final-invoice-and-its-paid-balance-refunded)),
 without anyone asking. The final invoice charges no new plan month: it lists
@@ -486,7 +503,9 @@ pure def sometimesProductionDeleted(w: Wallet): bool = w.productionDeleted
 ### A warning is due when the wallet empties and each day after: three before production stops
 
 While the wallet stays empty the warnings due only add up. Each goes to the
-Owners and Billing members on their channels. In quiet hours they are one
+Owners and Billing members on their channels. While the wallet is empty the
+warning also stands in Waiting on you for the Owners and Billing members,
+with Top up, until the wallet holds money again. In quiet hours they are one
 kind, Wallet warnings, which a person may mark urgent.
 
 ```quint
@@ -508,7 +527,7 @@ no plan charge is declined.
 pure def canNewMonth(w: Wallet): bool = w.made
 pure def newMonth(w: Wallet): Wallet =
   reckoned(w.emptyHours, { ...w, spent: 0, markupSpent: 0, projectSpent: 0, included: 0, paidFor: 0, planCharged: 0,
-    fee: if (w.fee == Paid) Accepted else w.fee })
+    planDue: true, fee: if (w.fee == Paid) Accepted else w.fee })
 pure def lawANewMonthResumesBuildsPausedAtACap(w: Wallet): bool =
   val fresh = newMonth(w)
   (w.cap > 0 and w.projectCap > 0 and w.balance + w.trialCredit > 0 and not(w.planDeclined)) implies
@@ -570,7 +589,7 @@ pure def stepAlertsNeverGoQuietWithinAMonth(before: Wallet, via: str, after: Wal
 No card is asked for: none is on file, the balance is zero and automatic
 top-up is off. It has one builder, the person who made it, and no plan paid
 yet. Its maker always has a verified email, from the door that made their
-account ([Identity](../identity/index.md#the-first-sign-in-by-any-door-makes-the-account-and-every-later-one-signs-in-to-it)),
+account ([Identity](../identity/index.md#the-first-sign-in-by-github-google-apple-or-an-emailed-link-makes-the-account-and-every-later-one-signs-in-to-it)),
 so there is no step to verify it: making the organization grants the trial,
 once, to a person who has had no trial before. Until it is made, its wallet
 stays exactly as it starts: nothing is charged, set or paid in.
@@ -580,7 +599,7 @@ pure val trialGrant = 500
 pure val trialLength = 30
 pure val initial: Wallet = {
   balance: 0, made: false, trialGranted: false, trialCredit: 0, trialDays: 0, included: 0, builders: 1, billers: 0, paidFor: 0,
-  planCharged: 0, planDeclined: false, spent: 0, markupSpent: 0, cap: startingCap, projectSpent: 0, projectCap: startingCap,
+  planCharged: 0, planDue: false, planDeclined: false, spent: 0, markupSpent: 0, cap: startingCap, projectSpent: 0, projectCap: startingCap,
   buildsPaused: true, projectPaused: true, productionUp: true, emptyHours: 0, productionDeleted: false,
   autoTopUp: false, declinedTopUps: 0, fee: Unquoted, feeCost: 0, card: 0, chargedCard: 0, recorded: 0
 }

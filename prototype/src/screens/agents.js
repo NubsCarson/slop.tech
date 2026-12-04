@@ -60,7 +60,7 @@
     return c ? c.threads.filter(is).map((t) => ({ p, c, t })) : [];
   });
   const open = (s, a) => threads(s, (t) => t.account === a.id && t.state !== "done").length;
-  const working = (s, a) => threads(s, (t) => t.account === a.id && t.state === "working");
+  const working = (s, a) => threads(s, (t) => t.account === a.id && t.state === "working" && !t.stopped);
   const sign = (c, t, vendor) => (c.messages[t.id] ||= []).forEach((m) => { if (m.from === "agent" && !m.vendor) m.vendor = vendor; });
   const first = (email) => (email || "").split("@")[0].replace(/^./, (x) => x.toUpperCase());
   const name = (s, a) => (s.accounts.filter((x) => x.label === a.label).length > 1 && a.owner ? `${a.label} · ${first(a.owner)}` : a.label);
@@ -94,10 +94,11 @@
 
   const row = (s, a, i, last) => {
     const n = open(s, a);
+    const halted = s.org.suspended;
     const items = [
-      i > 0 && { label: "Move up", act: "agents-move", data: { id: a.id, dir: -1 } },
-      !last && { label: "Move down", act: "agents-move", data: { id: a.id, dir: 1 } },
-      !working(s, a).length && { label: "Remove", act: "open-dialog", data: { name: "agents-remove", arg: a.id } },
+      i > 0 && !halted && { label: "Move up", act: "agents-move", data: { id: a.id, dir: -1 } },
+      !last && !halted && { label: "Move down", act: "agents-move", data: { id: a.id, dir: 1 } },
+      !working(s, a).length && !halted && { label: "Remove", act: "open-dialog", data: { name: "agents-remove", arg: a.id } },
       a.where === "local" && s.bridges.some((b) => b.name === a.device) && { label: "Forget this computer", act: "open-dialog", data: { name: "agents-forget", arg: s.bridges.find((b) => b.name === a.device).id } },
     ].filter(Boolean);
     const move = (dir, icon, word, hide) => `<button type="button" class="btn ghost icon sm" data-act="agents-move" data-id="${a.id}" data-dir="${dir}" aria-label="Move ${esc(a.label)} ${word}"${hide ? " hidden" : ""}>${ui.icon(icon, 14)}</button>`;
@@ -105,7 +106,7 @@
       <div class="stack tight agents-name"><span class="row"><strong class="clip">${esc(name(s, a))}</strong></span>
         <span class="small quiet clip agents-where">${where(s, a)}${n ? `<span class="agents-n"> · ${ui.plural(n, "thread")}</span>` : ""}</span></div>
       <div class="agents-use">${usage(s, a)}</div>
-      <div class="agents-acts"><span class="agents-moves">${move(-1, "up", "up", i === 0)}${move(1, "down", "down", last)}</span>
+      <div class="agents-acts"><span class="agents-moves">${move(-1, "up", "up", halted || i === 0)}${move(1, "down", "down", halted || last)}</span>
         ${items.length ? ui.menu(`agents-${a.id}`, { kind: "btn ghost icon sm", button: ui.icon("more", 16), label: `${a.label} options`, items }) : `<span class="agents-gap"></span>`}</div>
     </li>`;
   };
@@ -136,7 +137,7 @@
       const list = ordered(s);
       const wait = soonest(s);
       return `<div class="page narrow">
-        <div class="agents-head">${lastSwitch(s)}${ui.btn("Add an account", "agents-add", { kind: "primary", icon: "plus" })}</div>
+        <div class="agents-head">${lastSwitch(s)}${s.org.suspended ? ui.readOnly() : ui.btn("Add an account", "agents-add", { kind: "primary", icon: "plus" })}</div>
         ${!list.length ? `<p class="card quiet">No accounts yet</p>` : ""}
         ${list.length ? `<ol class="card agents-list" aria-label="Order when a limit hits">${list.map((a, i) => `${i ? hop(s, a) : ""}${row(s, a, i, i === list.length - 1)}`).join("")}
           <li class="agents-hop" aria-hidden="true"><span class="agents-line"></span></li>
@@ -248,6 +249,7 @@
       sign(c, t, from.vendor);
       c.messages[t.id].push({ from: "system", text: `${from.label} hit its limit. That turn finished there; ${to.label} takes the next one.` });
       t.account = to.id;
+      delete t.waitFor;
       c.activity.filter((x) => x.thread === t.id && x.kind === "agent").forEach((x) => Object.assign(x, { label: v.harness, where: subscription(to) || !t.container ? to.device : t.container }, x.detail === ASKED ? { state: "run", detail: "" } : {}));
     });
     if (VC.syncChat) s.projects.forEach((p) => VC.syncChat(p));
@@ -285,7 +287,9 @@
     list.forEach(({ c, t }) => {
       (c.messages[t.id] ||= []).push(wait ? { from: "agent", text: "Every account is at its limit.", card: { kind: "limit", account: wait.a.id } } : { from: "agent", text: "Every account is at its limit. This thread waits for a reset." });
       c.activity.filter((x) => x.thread === t.id && x.kind === "agent").forEach((x) => Object.assign(x, { state: "wait", detail: "waiting for a reset" }));
+      if (wait) t.waitFor = wait.a.id;
     });
+    if (VC.syncChat) s.projects.forEach((p) => VC.syncChat(p));
     s.failover.lastSwitch = null;
     VC.toast(`Nothing has room${list.length === 1 ? `. “${list[0].t.title}” waits` : list.length ? `. ${list.length} threads wait` : ": new work waits"}${wait ? ` ${ui.until(wait.a.windows[wait.i].resetsMin)}` : ""} for the reset`);
   };
@@ -337,7 +341,7 @@
       if (quiet && x.state === "run") Object.assign(x, { state: "wait", detail: `${b.name} asleep`, stalled: true });
       if (!quiet && x.stalled) { Object.assign(x, { state: "run", detail: "" }); delete x.stalled; }
     }));
-    if (VC.syncChat) s.projects.filter((p) => !p.capPaused).forEach((p) => VC.syncChat(p));
+    if (VC.syncChat) s.projects.forEach((p) => VC.syncChat(p));
   };
 
   VC.tick((s) => {

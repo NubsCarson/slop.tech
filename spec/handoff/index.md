@@ -18,8 +18,8 @@ counted, not kept. Why:
 It also knows where the person has signed a harness in to its vendor,
 whether VibeCloud offers a cloud box for that vendor, whether the person has
 a key for work in the cloud, whether that vendor has its own handoff to its
-own cloud, whether the cloud that drives is the vendor's and whether the
-computer that drives has gone quiet. It counts its commits, its uncommitted
+own cloud, whether the cloud that drives is the vendor's, whether the
+computer that drives has gone quiet and whether the project is paused. It counts its commits, its uncommitted
 changes and how many of those the driver was handed, its history's entries,
 its handoffs, the heavy commands run in the project's container, with how
 many my computer asked for, and what the person's agent asked VibeCloud for,
@@ -38,7 +38,7 @@ type Driver = Nobody | Local | Cloud
 type Actor = Person | LocalHarness | CloudHarness | VibeCloud
 type Work = {
   access: Access, driver: Driver, localLogin: bool, cloudLogin: bool, boxOffered: bool,
-  cloudKey: bool, vendorHandsOff: bool, vendorCloud: bool, machineAway: bool,
+  cloudKey: bool, vendorHandsOff: bool, vendorCloud: bool, machineAway: bool, paused: bool,
   commits: int, uncommitted: int, carried: int,
   entries: int, handoffs: int, containerRuns: int, machineRuns: int,
   agentAsks: int, browserOpens: int, roleRefusals: int
@@ -46,7 +46,7 @@ type Work = {
 
 pure val initial: Work = {
   access: SignedOut, driver: Nobody, localLogin: false, cloudLogin: false, boxOffered: false,
-  cloudKey: false, vendorHandsOff: false, vendorCloud: false, machineAway: false,
+  cloudKey: false, vendorHandsOff: false, vendorCloud: false, machineAway: false, paused: false,
   commits: 0, uncommitted: 0, carried: 0,
   entries: 0, handoffs: 0, containerRuns: 0, machineRuns: 0,
   agentAsks: 0, browserOpens: 0, roleRefusals: 0
@@ -124,13 +124,32 @@ pure def addCloudKey(w: Work, by: Actor): Work = { ...w, cloudKey: true }
 pure def mayDriveAt(place: Driver, w: Work): bool = signedInAt(place, w) or (place == Cloud and w.cloudKey)
 ```
 
+### VibeCloud pauses the project and resumes it as billing says, and while it is paused nothing new starts for a thread
+
+VibeCloud pauses the project when its spend reaches its cap, when the wallet
+is empty or after a declined plan charge, and resumes it when billing says
+([Billing](../billing/index.md#a-projects-builds-and-previews-are-paused-exactly-when-its-own-spend-has-reached-its-own-cap-or-everyones-are)).
+While it is paused no harness is put in charge of a thread, no heavy command
+runs in the project's container
+([Containers](../containers/index.md#nothing-starts-for-a-stopped-project))
+and no handoff goes but a vendor's own
+([below](#while-the-project-is-paused-no-handoff-starts-but-a-vendors-own-handoff-to-its-own-cloud)).
+What already runs may go on.
+
+```quint
+pure def canSetPaused(w: Work, paused: bool, by: Actor): bool = by == VibeCloud and paused != w.paused
+pure def setPaused(w: Work, paused: bool, by: Actor): Work = { ...w, paused: paused }
+```
+
 ### The person puts a harness that can drive in charge of a thread that nobody drives
 
-It takes up the work the thread has; nothing was handed to it.
+It takes up the work the thread has; nothing was handed to it. Not while the
+project is paused.
 
 ```quint
 pure def canStartDriving(w: Work, place: Driver, by: Actor): bool =
-  w.access == SignedIn and by == Person and w.driver == Nobody and mayDriveAt(place, w)
+  w.access == SignedIn and by == Person and w.driver == Nobody and mayDriveAt(place, w) and
+  not(w.paused)
 pure def startDriving(w: Work, place: Driver, by: Actor): Work =
   { ...w, driver: place, carried: 0, machineAway: false }
 ```
@@ -171,7 +190,8 @@ pure val eval_witness_sometimesMyAgentDrives =
 ### A heavy command the driving agent asks for runs in the project's container, wherever the agent is
 
 An install, a check, a build, a test run or a dev server. Only the harness
-that drives the thread asks, and not while its computer has gone quiet. Each
+that drives the thread asks, and not while its computer has gone quiet or
+the project is paused. Each
 is one more run of the container, also when my computer asked for it: a
 laptop is never the limit.
 
@@ -180,7 +200,7 @@ pure def seatOf(who: Actor): Driver =
   if (who == LocalHarness) Local else if (who == CloudHarness) Cloud else Nobody
 
 pure def canRunHeavyCommand(w: Work, by: Actor): bool =
-  w.driver != Nobody and seatOf(by) == w.driver and not(w.machineAway)
+  w.driver != Nobody and seatOf(by) == w.driver and not(w.machineAway) and not(w.paused)
 pure def runHeavyCommand(w: Work, by: Actor): Work =
   { ...w, containerRuns: w.containerRuns + 1,
     machineRuns: if (w.driver == Local) w.machineRuns + 1 else w.machineRuns }
@@ -300,7 +320,9 @@ pure val eval_witness_sometimesTheBrowserOpens =
 When the computer that drives a thread goes quiet, the offer to continue in
 the cloud is the thread's pinned strip and an item in Waiting on you. Its
 confirm lists what moves, the branch, "Uncommitted changes as of" the time of
-the last turn, and a note, and never a login. The thread's ⋯ menu offers the
+the last turn, and a note, and never a login. While the project is paused the
+strip is the pause strip instead, with Billing's one action, unless the
+vendor's own handoff takes the thread. The thread's ⋯ menu offers the
 move back to my computer.
 
 ### Only the thread's one driver takes a turn or commits
@@ -340,6 +362,8 @@ pure def alwaysOfferNeedsMachineLogin(w: Work): bool = w.vendorHandsOff implies 
 The handoff is one more entry in the history: the note of what was being
 done. The new driver is handed every uncommitted change. A vendor's own
 handoff goes from my computer to its cloud and needs no login in my cloud box.
+While the project is paused only a vendor's own handoff goes
+([below](#while-the-project-is-paused-no-handoff-starts-but-a-vendors-own-handoff-to-its-own-cloud)).
 
 ```quint
 pure def vendorTakes(target: Driver, w: Work): bool =
@@ -347,10 +371,33 @@ pure def vendorTakes(target: Driver, w: Work): bool =
 
 pure def canHandOff(w: Work, target: Driver, by: Actor): bool =
   by == Person and w.driver != Nobody and target != w.driver and
-  (mayDriveAt(target, w) or vendorTakes(target, w))
+  (mayDriveAt(target, w) or vendorTakes(target, w)) and
+  (not(w.paused) or vendorTakes(target, w))
 pure def handOff(w: Work, target: Driver, by: Actor): Work =
   { ...w, driver: target, vendorCloud: vendorTakes(target, w), carried: w.uncommitted,
     entries: w.entries + 1, handoffs: w.handoffs + 1, machineAway: false }
+```
+
+### While the project is paused, no handoff starts but a vendor's own handoff to its own cloud
+
+A handoff to the person's cloud box or onto their key in the cloud would
+start an agent in VibeCloud's cloud, and one back to my computer would start
+an agent there, so neither goes until the project resumes. A vendor's own
+handoff takes the thread to the vendor's cloud, which spends nothing at
+VibeCloud, so it still goes. A login going is not a handoff.
+
+```quint
+pure def stepPausedHandsOnlyToTheVendor(before: Work, after: Work): bool =
+  (before.paused and before.driver != Nobody and after.driver != Nobody and
+   after.driver != before.driver) implies
+    (after.vendorCloud and not(before.vendorCloud))
+
+pure def sometimesHandedToTheVendorWhilePaused(w: Work): bool = w.paused and w.vendorCloud
+
+pure val eval_witness_sometimesHandedToTheVendorWhilePaused =
+  (("requestCode", Person), ("confirmCode", Person), ("signInVendor", Local, Person),
+   ("offerVendorHandoff", LocalHarness), ("startDriving", Local, Person),
+   ("setPaused", true, VibeCloud), ("handOff", Cloud, Person))
 ```
 
 ### When the computer that drives a thread goes quiet, the thread offers to continue in the cloud wherever a handoff to the cloud is allowed
@@ -359,7 +406,9 @@ VibeCloud notices when the computer that drives a thread goes quiet: 2 minutes
 pass without a heartbeat from its harness, as when its laptop closes. The
 harness on it clears that when it is back. Only a thread my computer drives
 can have its computer go quiet. On screen a computer that has gone quiet
-shows as asleep.
+shows as asleep. While the project is paused the thread offers the cloud only
+where the vendor's own handoff takes it; otherwise its strip is the pause
+strip instead, even when the person has a cloud box or a key.
 
 ```quint
 pure def canLeaveMachine(w: Work, by: Actor): bool =
@@ -375,6 +424,14 @@ pure def offersTheCloud(w: Work): bool =
 pure def alwaysAwayOnlyWhileMyMachineDrives(w: Work): bool = w.machineAway implies w.driver == Local
 
 pure def sometimesOffersTheCloudWhenTheLaptopCloses(w: Work): bool = offersTheCloud(w)
+
+pure def sometimesQuietWhilePausedWithNoOffer(w: Work): bool =
+  w.paused and w.machineAway and w.cloudKey and not(offersTheCloud(w))
+
+pure val eval_witness_sometimesQuietWhilePausedWithNoOffer =
+  (("requestCode", Person), ("confirmCode", Person), ("signInVendor", Local, Person),
+   ("addCloudKey", Person), ("startDriving", Local, Person), ("leaveMachine", VibeCloud),
+   ("setPaused", true, VibeCloud))
 
 pure val eval_witness_sometimesOffersTheCloudWhenTheLaptopCloses =
   (("requestCode", Person), ("confirmCode", Person), ("signInVendor", Local, Person),

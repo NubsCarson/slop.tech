@@ -23,18 +23,19 @@ A builder is a member whose role may Build in identity's table: an Owner, an
 Admin or a Developer. A Member is any other seated member, such as Billing,
 who may clone but not build. A project also knows
 whether it was made from a prompt, whether its PRD holds that prompt, how
-many stories its first thread wrote there, and the name a builder last gave
-it, if any.
+many stories its first thread wrote there, the name a builder last gave
+it, if any, and whether its organization's wallet holds money, which it does
+from the day the organization is made with its trial credit.
 
 ```quint
 type Phase = Absent | Provisioning | Active | Deleted | Purged
 type Actor = Owner | Admin | Developer | Member | Outsider | Sweeper
 type Origin = Named | Prompted | Imported
 type Export = { repository: bool, data: bool, deployFile: bool, made: bool }
-type Project = { name: str, phase: Phase, provisioned: int, running: int, mirrored: bool, deployed: bool, serving: bool, daysDeleted: int, exported: Export, keptPrompt: bool, fromPrompt: bool, prdHoldsPrompt: bool, prdStories: int }
+type Project = { name: str, phase: Phase, provisioned: int, running: int, mirrored: bool, deployed: bool, serving: bool, funded: bool, daysDeleted: int, exported: Export, keptPrompt: bool, fromPrompt: bool, prdHoldsPrompt: bool, prdStories: int }
 
 pure val initial: Project = {
-  name: "", phase: Absent, provisioned: 0, running: 0, mirrored: false, deployed: false, serving: false, daysDeleted: 0,
+  name: "", phase: Absent, provisioned: 0, running: 0, mirrored: false, deployed: false, serving: false, funded: true, daysDeleted: 0,
   exported: { repository: false, data: false, deployFile: false, made: false }, keptPrompt: false,
   fromPrompt: false, prdHoldsPrompt: false, prdStories: 0
 }
@@ -86,8 +87,9 @@ pure def provision(p: Project): Project =
 
 No provisioning step has a sender or takes an answer: once created, a
 project becomes active on its own, and nothing else can become of it on the
-way. Provisioning, the end of a piece of work and the passing of days are
-the platform's own and have no sender.
+way. Provisioning, the end of a piece of work, the passing of days and the
+wallet emptying, filling and stopping production are the platform's own and
+have no sender.
 
 ```quint
 pure def leadsToActive(p: Project, later: Project): bool = p.phase == Provisioning implies later.phase == Active
@@ -171,11 +173,63 @@ pure val eval_witness_sometimesRenamed =
 
 ### Only an active project that a builder has deployed serves its site
 
+A builder deploys an active project unless its production is stopped for an
+empty wallet
+([Hosting](../hosting/index.md#while-production-is-stopped-no-deploy-rollback-or-database-restore-runs-and-while-builds-are-paused-nothing-with-a-monthly-fee-starts)).
+
 ```quint
-pure def canDeploy(p: Project, by: Actor): bool = builds(by) and p.phase == Active
+pure def productionStopped(p: Project): bool = p.phase == Active and p.deployed and not(p.serving)
+
+pure def canDeploy(p: Project, by: Actor): bool = builds(by) and p.phase == Active and not(productionStopped(p))
 pure def deploy(p: Project, by: Actor): Project = { ...p, deployed: true, serving: true }
 
 pure def alwaysOnlyActiveServes(p: Project): bool = p.serving implies (p.phase == Active and p.deployed)
+```
+
+### The wallet empties and fills again in Billing, production stops after the wallet has been empty 72 hours, and a top-up brings it back
+
+Whether the organization's wallet holds money is
+[Billing](../billing/index.md#production-stays-up-until-the-wallet-is-empty-and-for-72-hours-after-then-stops)'s,
+and so is the timing: production keeps serving through the 72 hours after
+the wallet empties, then stops. When the wallet holds money again, an active
+deployed project serves its site again.
+
+```quint
+pure def canEmptyWallet(p: Project): bool = p.funded and p.phase != Purged
+pure def emptyWallet(p: Project): Project = { ...p, funded: false }
+
+pure def canFillWallet(p: Project): bool = not(p.funded) and p.phase != Purged
+pure def fillWallet(p: Project): Project = { ...p, funded: true, serving: p.phase == Active and p.deployed }
+
+pure def canStopProduction(p: Project): bool = p.phase == Active and p.serving and not(p.funded)
+pure def stopProduction(p: Project): Project = { ...p, serving: false }
+```
+
+### A project is deployed only once it has been active
+
+Discovered by the proof: without it, a project still provisioning could
+count as deployed, and become active with its production stopped while the
+wallet holds money.
+
+```quint
+pure def alwaysDeployedOnlyOnceActive(p: Project): bool =
+  (p.phase == Absent or p.phase == Provisioning) implies not(p.deployed)
+```
+
+### A deployed active project's production is stopped only while the wallet is empty
+
+```quint
+pure def alwaysStoppedOnlyForAnEmptyWallet(p: Project): bool = productionStopped(p) implies not(p.funded)
+```
+
+### Only a top-up brings an active project's stopped production back
+
+A deploy does not, and a project restored with its wallet empty waits for the
+top-up too.
+
+```quint
+pure def stepOnlyATopUpRestartsProduction(before: Project, via: str, after: Project): bool =
+  (productionStopped(before) and after.serving) implies via == "fillWallet"
 ```
 
 ### A project created from a name or a prompt alone can be at work
@@ -194,7 +248,8 @@ On screen, cloning, the mirror and the export are in the project's settings
 under Code, where the mirror is labeled "Sync to GitHub", and deleting is
 under Delete, which only an Owner or Admin sees. An Owner or Admin restores
 a deleted project from the deleted projects listed on the projects page,
-which only they see.
+which only they see, whether a person deleted it or VibeCloud did because its
+production stayed stopped for an empty wallet.
 
 ### A member can clone the repository from the moment it is set up until the project is purged
 
@@ -279,6 +334,28 @@ pure val eval_witness_canRemoveWithOrganization =
    ("removeWithOrganization", Owner))
 ```
 
+### VibeCloud deletes a project whose production stayed stopped for an empty wallet for 30 days, and keeps it 30 days as any deleted project
+
+Billing counts the 30 days from the day production stopped
+([Billing](../billing/index.md#stopped-production-is-kept-for-30-days-a-top-up-in-that-time-brings-it-back-and-after-that-the-project-is-deleted)),
+and the sweeper then deletes the project as a person's deletion would: it
+stops everything the project runs and keeps its repository, its data and its
+mirror setting. After that a top-up alone does not bring it back; an Owner
+or Admin restores it.
+
+```quint
+pure def canDeleteStoppedProduction(p: Project, by: Actor): bool =
+  by == Sweeper and productionStopped(p) and not(p.funded)
+pure def deleteStoppedProduction(p: Project, by: Actor): Project = remove(p, by)
+
+pure def sometimesDeletedForAnEmptyWallet(p: Project): bool = p.phase == Deleted and p.deployed and not(p.funded)
+
+pure val eval_witness_sometimesDeletedForAnEmptyWallet =
+  (("create", Named, Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer),
+   ("provision", Developer), ("deploy", Developer), ("emptyWallet", Sweeper), ("stopProduction", Sweeper),
+   ("deleteStoppedProduction", Sweeper))
+```
+
 ### A deleted project's repository, data and mirror setting are kept for 30 days, unchanged until the purge
 
 Only the purge ever takes a part away.
@@ -304,19 +381,21 @@ pure def stepKeptUntilPurged(before: Project, after: Project): bool =
 ### An Owner or an Admin restores a deleted project within 30 days, and it comes back whole
 
 A Developer cannot restore a project, as they cannot delete one. Whole is
-every part set up, the mirror setting as it was, and a deployed site served
-again. A container that ended in the meantime is made again when work
-arrives.
+every part set up and the mirror setting as it was. A deployed site is
+served again at once if the organization's wallet holds money, else with the
+next top-up
+([Billing](../billing/index.md#stopped-production-is-kept-for-30-days-a-top-up-in-that-time-brings-it-back-and-after-that-the-project-is-deleted)).
+A container that ended in the meantime is made again when work arrives.
 
 ```quint
 pure def canRestore(p: Project, by: Actor): bool =
   (by == Owner or by == Admin) and p.phase == Deleted and p.daysDeleted < retentionDays
-pure def restore(p: Project, by: Actor): Project = { ...p, phase: Active, serving: p.deployed }
+pure def restore(p: Project, by: Actor): Project = { ...p, phase: Active, serving: p.deployed and p.funded }
 
 pure def stepRestoredWhole(before: Project, after: Project): bool =
   (before.phase == Deleted and after.phase == Active) implies
     (before.daysDeleted < retentionDays and whole(after) and after.mirrored == before.mirrored and
-     after.serving == before.deployed)
+     after.serving == (before.deployed and before.funded))
 ```
 
 ### After 30 days the sweeper purges a deleted project, and a purged project is gone for ever
@@ -352,4 +431,15 @@ pure val eval_witness_sometimesRestored =
 pure val eval_witness_sometimesPurged =
   (("create", Named, Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer),
    ("exportProject", Developer), ("remove", Admin), ("elapse", 30, Sweeper), ("purge", Sweeper))
+```
+
+### A project VibeCloud deleted for an empty wallet can be restored, and waits for a top-up to serve again
+
+```quint
+pure def sometimesRestoredAwaitingATopUp(p: Project): bool = productionStopped(p) and p.daysDeleted > 0
+
+pure val eval_witness_sometimesRestoredAwaitingATopUp =
+  (("create", Named, Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer),
+   ("provision", Developer), ("deploy", Developer), ("emptyWallet", Sweeper), ("stopProduction", Sweeper),
+   ("deleteStoppedProduction", Sweeper), ("elapse", 10, Sweeper), ("restore", Owner))
 ```

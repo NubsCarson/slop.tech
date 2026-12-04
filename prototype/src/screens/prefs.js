@@ -9,7 +9,8 @@
 .prefs-group { display: flex; flex-direction: column; gap: 0.375rem; }
 .prefs-sub { padding-left: 2.5rem !important; }
 .prefs-add { margin-left: -0.5rem; }
-.prefs-qr { width: 9.5rem; height: 9.5rem; flex: none; color: var(--foreground); }
+.prefs-qr { width: 9.5rem; height: 9.5rem; flex: none; color: #000; background: #fff; border-radius: 0.5rem; }
+.prefs-always { flex: none; }
 .prefs-code { font: 500 1.75rem/1.1 var(--mono); letter-spacing: 0.08em; }
 .prefs-spend { width: 4.5rem; }
 .prefs > .prefs-leave { margin-top: 1rem; }
@@ -30,10 +31,11 @@
 
   const SECTIONS = [["notifications", "Notifications"], ["approvals", "Approvals"], ["sign-in", "Sign-in"], ["appearance", "Appearance"]];
   const HOURS = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`);
-  const URGENT = [["cap", "Cap alerts"], ["wallet", "Wallet warnings"], ["approval", "An approval is waiting"], ["question", "A question is waiting"]];
-  const ASK = [["desktop", "Desktop releases"], ["deletes", "Deletions"], ["secrets", "Secret changes"]];
+  const URGENT = [["cap", "Spending alerts"], ["wallet", "Wallet warnings"], ["approval", "An approval is waiting"], ["question", "A question is waiting"]];
+  const ASK = [["desktop", "Desktop releases"], ["deletes", "Deletions"], ["secrets", "Secret changes"], ["routine", "Everything else an agent does"]];
   const NEXT_PHONES = ["Pixel 9", "iPad", "Galaxy S25"];
 
+  const funds = (s) => [{ org: s.org, team: s.team }, ...(s.orgs || [])].some((o) => !o.org.deleted && (o.team || []).some((m) => m.email === s.me.email && !m.pending && ["Owner", "Billing"].includes(m.role)));
   const channel = (s, id) => s.prefs.channels.find((c) => c.id === id);
   const linked = (s, c) => (c.id === "push" ? s.prefs.phones.length > 0 : c.id === "telegram" ? !!s.prefs.telegram : true);
   /* The organizations the person is the last owner of: their own open one and any they keep. */
@@ -41,6 +43,12 @@
     const owners = (o.team || []).filter((m) => m.role === "Owner" && !m.pending);
     return owners.length === 1 && owners[0].email === s.me.email;
   }).map((o) => ({ name: o.org.name, solo: (o.team || []).filter((m) => !m.pending).length === 1 }));
+
+  const leavable = (s) => {
+    const seated = s.team.filter((m) => !m.pending);
+    const me = seated.find((m) => m.email === s.me.email);
+    return !!me && !(me.role === "Owner" && seated.filter((m) => m.role === "Owner").length === 1);
+  };
 
   const qr = (text) => {
     const n = 21;
@@ -51,7 +59,7 @@
     let cells = "";
     for (let y = 0; y < n; y += 1) for (let x = 0; x < n; x += 1) if (next() < 0.48 && !inCorner(x, y)) cells += `M${x} ${y}h1v1h-1z`;
     const finders = corners.map(([x, y]) => `M${x} ${y}h7v7h-7zM${x + 1} ${y + 1}v5h5v-5zM${x + 2} ${y + 2}h3v3h-3z`).join("");
-    return `<svg class="prefs-qr" viewBox="-1 -1 ${n + 2} ${n + 2}" role="img" aria-label="Pairing code ${esc(text)} to scan"><path fill="currentColor" fill-rule="evenodd" d="${finders}${cells}"/></svg>`;
+    return `<svg class="prefs-qr" viewBox="-4 -4 ${n + 8} ${n + 8}" role="img" aria-label="Pairing code ${esc(text)} to scan"><path fill="currentColor" fill-rule="evenodd" d="${finders}${cells}"/></svg>`;
   };
 
   const toggle = (path, on, label, extra = "") => `<input type="checkbox" class="switch" data-model="${path}" aria-label="${esc(label)}"${on ? " checked" : ""}${extra}>`;
@@ -72,14 +80,14 @@
         <div class="wrap"><label class="row grow" for="prefs-quiet">Quiet hours</label>
           ${q.on ? `<span class="row tight">${hour("prefs-quiet-from", "prefs.quiet.from", q.from, "Quiet from")}<span class="quiet">to</span>${hour("prefs-quiet-to", "prefs.quiet.to", q.to, "Quiet until")}</span>` : ""}
           ${toggle("prefs.quiet.on", q.on, "Quiet hours", ' id="prefs-quiet"')}</div>
-        ${q.on ? `<div class="small quiet prefs-label">Send during quiet hours</div>${URGENT.map(([id, label]) => `<div class="prefs-sub"><span class="grow">${label}</span>${toggle(`prefs.urgent.${id}`, s.prefs.urgent[id], `${label}, send during quiet hours`)}</div>`).join("")}` : ""}
+        ${q.on ? `<div class="small quiet prefs-label">Send during quiet hours</div>${URGENT.filter(([id]) => funds(s) || !["cap", "wallet"].includes(id)).map(([id, label]) => `<div class="prefs-sub"><span class="grow">${label}</span>${toggle(`prefs.urgent.${id}`, s.prefs.urgent[id], `${label}, send during quiet hours`)}</div>`).join("")}` : ""}
       </div>`;
   };
 
   const approvals = (s) => {
     const a = s.prefs.approve;
     return `<div class="card flush list" aria-label="Ask me first">
-      <div><span class="grow">Production deploys, database restores and store submissions</span><span class="row tight small quiet">${ui.icon("lock", 14)}Always</span></div>
+      <div><span class="grow">Production deploys, database restores and store submissions</span><span class="row tight small quiet nowrap prefs-always">${ui.icon("lock", 14)}Always</span></div>
       ${ASK.map(([id, label]) => `<div><span class="grow">${label}</span><input type="checkbox" class="switch" data-act="prefs-ask" data-id="${id}" aria-label="Ask first for ${label.toLowerCase()}"${a[id] === "auto" ? "" : " checked"}></div>`).join("")}
       <form data-submit="save-spend"><label class="grow" for="prefs-spend">Any spend over</label><span class="row tight"><span class="quiet">$</span><input class="input num prefs-spend" id="prefs-spend" inputmode="decimal" data-model="ui.spendDraft" value="${esc(s.ui.spendDraft)}"></span></form>
     </div>`;
@@ -105,7 +113,7 @@
     enter: (s, r) => { s.ui.reveal = BODY[r.seg] ? `prefs-${r.seg}` : null; },
     render: (s) => `<div class="page narrow prefs">
         ${SECTIONS.map(([id, label]) => `<section id="prefs-${id}" aria-labelledby="prefs-${id}-h"><h2 id="prefs-${id}-h">${id === "approvals" ? "Ask me first" : label}</h2>${BODY[id](s)}</section>`).join("")}
-        <section class="prefs-leave" aria-label="Delete my account"><div>${ui.btn("Delete my account", "open-delete", { kind: "ghost danger", icon: "trash" })}</div></section>
+        <section class="prefs-leave" aria-label="Leave or delete"><div class="row wrap">${leavable(s) ? ui.btn(`Leave ${s.org.name}`, "ask-remove", { kind: "ghost danger", data: { email: s.me.email } }) : ""}${ui.btn("Delete my account", "open-delete", { kind: "ghost danger", icon: "trash" })}</div></section>
       </div>`,
   });
 
@@ -117,7 +125,7 @@
   VC.dialog("pair-phone", {
     title: "Add a phone",
     render: (s) => `<div class="row loose wrap" style="justify-content:center">${qr(s.prefs.pairCode)}
-        <div class="stack grow" style="flex-basis:12rem"><span class="small quiet">Scan it, or open</span>${ui.cmd("vibecloud.example/pair")}<span class="prefs-code">${esc(s.prefs.pairCode)}</span>
+        <div class="stack grow" style="flex-basis:15rem"><span class="small quiet">Scan it, or open</span>${ui.cmd("vibecloud.example/pair", "Copy link")}<span class="prefs-code">${esc(s.prefs.pairCode)}</span>
           <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ui.btn("I scanned it", "pair-phone", { kind: "primary" })}</div></div>
       </div>`,
   });

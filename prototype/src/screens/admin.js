@@ -7,7 +7,7 @@
 .admin-table tr.revoked code, .admin-table tr.revoked .admin-label { text-decoration: line-through; }
 .admin-cards { display: none; }
 @media (max-width: 479px) { .list > .admin-stale { flex-wrap: wrap; } .admin-stale > .grow { flex-basis: 100%; } .admin-stale > .num { flex: 1; } }
-@media (max-width: 767px) {
+@media (max-width: 1179px) {
   .admin-table.cards { display: none; }
   .admin-cards { display: flex; flex-direction: column; }
   .admin-cards > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.25rem 1rem; align-items: center; padding: 0.875rem 1rem; border-top: 1px solid var(--border); }
@@ -109,7 +109,7 @@
       <h2>${esc(t.name)}</h2>
       <div class="card flush list">${facts.map(([k, v]) => `<div><span class="grow quiet">${k}</span>${v}</div>`).join("")}</div>
       ${here ? `<section class="stack tight" aria-label="Projects"><strong class="small">Projects</strong><div class="card flush list">${s.projects.map((p) => `<div><span class="grow clip">${esc(p.name)}</span><span class="money small">${ui.usd(p.spentCents)}</span></div>`).join("")}</div></section>
-        <section class="stack tight" aria-label="Recent activity"><strong class="small">Recent activity</strong><div class="card flush list">${[...s.audit].sort((a, b) => a.minutesAgo - b.minutesAgo).slice(0, 5).map((r) => `<div><span class="grow clip small">${esc(r.what)}</span><span class="small quiet nowrap">${esc(r.by)} · ${ui.ago(r.minutesAgo)}</span></div>`).join("")}</div></section>` : ""}`;
+        <section class="stack tight" aria-label="Recent activity"><strong class="small">Recent activity</strong><div class="card flush list">${VC.record(s).slice(0, 5).map((r) => `<div><span class="grow clip small">${esc(r.what)}</span><span class="small quiet nowrap">${esc(r.by)} · ${ui.ago(r.minutesAgo)}</span></div>`).join("")}</div></section>` : ""}`;
   };
 
   const BODY = { organizations, keys, cleanup, org: support };
@@ -202,7 +202,7 @@
     t.suspended = { machines: awake(s, t) };
     s.platform.activeContainers -= t.suspended.machines;
     if (t.name === s.org.name) { s.org.suspended = true; VC.halt(s); }
-    staffNote(s, t, "Suspended by VibeCloud");
+    staffNote(s, t, `VibeCloud suspended ${t.name}`);
     s.ui.dialog = null;
     VC.toast(`Suspended ${t.name}`);
   });
@@ -212,14 +212,14 @@
     s.platform.activeContainers += t.suspended.machines;
     t.suspended = null;
     if (t.name === s.org.name) delete s.org.suspended;
-    staffNote(s, t, "Reinstated by VibeCloud");
+    staffNote(s, t, `VibeCloud reinstated ${t.name}`);
     VC.toast(`Reinstated ${t.name}`);
   });
 
   VC.on("admin-open", (el) => {
     const s = VC.state;
     const t = s.tenants.find((x) => x.name === el.dataset.name);
-    staffNote(s, t, "Opened read-only by VibeCloud support");
+    staffNote(s, t, `VibeCloud support opened ${t.name} read-only`);
     VC.go(`admin/org/${encodeURIComponent(t.name)}`);
     VC.toast(`Opened ${t.name} read-only · its Owners and Admins see the visit in Activity`);
   });

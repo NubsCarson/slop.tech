@@ -2,7 +2,9 @@
 
 One goal, as the chat works it: the goal is split into tasks, and the tasks
 are counted by where they stand, never listed. A task that is running holds
-one thread, one branch and one container. Why:
+one thread, one branch and one container. Which account or key a task's
+thread runs on is set by the person's order, as for any new thread
+([Agents](../agents/index.md#story-keep-working-when-a-limit-hits)). Why:
 [PRD, Goals and swarm](../product/prd.md#goals-and-swarm).
 
 ## Story: Give a goal and let it run
@@ -18,7 +20,7 @@ A blocked task depends on one that is neither merged nor dropped yet. A goal
 is a draft until it is planned, then runs until it is done or stopped. It
 knows its project's parallel limit, how many places the rest of the project
 holds, whether the project allows auto-merge, whether it is mirrored to
-GitHub and whether it is paused at its cap, how many of its tasks ready for
+GitHub and whether it is paused, how many of its tasks ready for
 review passed their checks, how many are marked Checks failed and how many
 are marked Can't merge, and whether its result passed the checks, and it
 counts the branches its tasks were given.
@@ -77,7 +79,7 @@ pure def alwaysUnplannedIsEmpty(g: Goal): bool =
 A task fails when its agent ends without handing it in. The retry keeps the
 task's place among those running. After its second failure it waits on me,
 shown as Stopped twice · Try again. Sending it back needs a free place under
-the parallel limit and a project that is not paused at its cap.
+the parallel limit and a project that is not paused.
 
 ```quint
 pure def attempting(attempt: Attempt, g: Goal): int =
@@ -112,8 +114,7 @@ pure def handIn(g: Goal, attempt: Attempt): Goal =
 ### Failing checks send a task ready for review back to running when a place is free, and are not a failure
 
 Only the platform's checks say that a task ready for review failed them,
-only of one they have not yet judged, and never while the project is paused
-at its cap. Nobody has to act: the task takes a place under the parallel
+only of one they have not yet judged, and never while the project is paused. Nobody has to act: the task takes a place under the parallel
 limit again, as a running task on its first attempt, so a failure after it
 is still retried once. While no place is free it stays ready for review,
 marked Checks failed, and the checks say nothing more of it until a place is
@@ -157,9 +158,9 @@ in [Chat](../chat/index.md#the-person-merges-a-thread-that-is-ready-for-review-t
 Only I turn auto-merge on or off, in the project's settings, where it is
 called Merge when checks pass. Only the platform's checks say that a task
 ready for review passed them, only of one they have not yet judged, never
-while the project is paused at its cap, and no more tasks passed than are
+while the project is paused, and no more tasks passed than are
 ready for review. I merge a task whether its checks passed, failed or have
-not reported, also while the project is paused at its cap, since merging
+not reported, also while the project is paused, since merging
 spends nothing; the chat merges only one that passed, and waits while the
 project is paused. While the project is mirrored to GitHub I merge on the
 task's pull request there and the chat merges nothing. Nobody merges a task
@@ -228,7 +229,7 @@ When I ask, its agent rebases it on main: the task takes a place under the
 parallel limit again, as a running task on its first attempt, the mark is
 cleared, and it is handed in and checked again like any other. The rebase
 puts an agent to work, so it needs a free place, a project that is not
-paused at its cap and a goal that still runs.
+paused and a goal that still runs.
 
 ```quint
 pure def canConflictWithMain(g: Goal, which: Mine, by: Actor): bool = mayMerge(g, which, by)
@@ -306,7 +307,7 @@ When the checks fail the goal runs on: the chat adds a task to fix what
 they found, and the checks run again on the new result. Only the chat adds
 a task, at any time while the goal runs, and the task is ready at once.
 Only the platform's checks say what they found, and they report nothing
-while the project is paused at its cap.
+while the project is paused.
 
 ```quint
 pure def canRecordChecks(g: Goal, by: Actor): bool =
@@ -398,8 +399,8 @@ pure def projectRuns(g: Goal, elsewhere: int, by: Actor): Goal = { ...g, elsewhe
 
 ### Every ready task starts at once, up to the places that are free
 
-Each task that starts is given a branch. While the project is paused at its
-cap nothing starts.
+Each task that starts is given a branch. While the project is paused nothing
+starts.
 
 ```quint
 pure def atMost(a: int, b: int): int = if (a < b) a else b
@@ -426,11 +427,13 @@ pure def alwaysOneBranchPerStartedTask(g: Goal): bool =
   g.branches == active(g) + g.review + g.waiting + g.stopped + g.merged + g.dropped
 ```
 
-### VibeCloud pauses a project at its cap and resumes it, and what runs goes on
+### VibeCloud pauses and resumes a project, and what runs goes on
 
-The platform pauses the project when its spend reaches its cap and resumes
-it when the cap is raised or the wallet topped up
-([Billing](../billing/index.md#a-projects-builds-and-previews-are-paused-exactly-when-its-own-spend-has-reached-its-own-cap-or-everyones-are)).
+The platform pauses the project when its spend reaches its cap, when the
+wallet is empty or after a declined plan charge, and resumes it when the cap
+is raised, the wallet is funded or the plan is paid
+([Billing](../billing/index.md#builds-and-previews-are-paused-exactly-when-the-months-spend-has-reached-the-cap-the-wallet-is-empty-or-the-plan-charge-was-declined),
+[a project's own cap](../billing/index.md#a-projects-builds-and-previews-are-paused-exactly-when-its-own-spend-has-reached-its-own-cap-or-everyones-are)).
 While it is paused no task starts, is sent back or is rebased, the checks
 report nothing and the chat merges nothing; a task that already runs may still be
 handed in or fail, and I may still merge, drop or stop.

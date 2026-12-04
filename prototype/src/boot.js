@@ -47,10 +47,9 @@ VC.tick((s) => {
     if (c.state !== "busy" && c.state !== "ready") return;
     c.billedSecs += 1;
     if (c.state === "ready") c.idleSecs += 1;
-    VC.charge(c.rate / 3600, VC.lineOf(c), 1);
+    const cents = VC.charge(c.rate / 3600, VC.lineOf(c), 1);
     const t = s.threads.find((x) => x.id === c.thread);
-    if (t) t.costCents += c.rate / 3600;
-    VC.setText(`billed-${c.id}`, VC.ui.dur(c.billedSecs));
+    if (t) t.costCents += cents;
     VC.setText(`idle-${c.id}`, VC.ui.dur(c.idleSecs));
   });
   if (changed) VC.render();

@@ -11,8 +11,9 @@ submits a build, always after their own passkey, and releases a download,
 after their own passkey when their approval setting lists desktop releases. A
 store or desktop build builds the latest checked version of main and writes
 no branch. Each submission to a store, the store's answer and each desktop
-release are recorded once in the organization's Activity. Times are whole
-seconds. Why: [PRD, App
+release are recorded once in the organization's Activity. While billing
+pauses the project's builds, no build or device session starts here. Times
+are whole seconds. Why: [PRD, App
 builds and stores](../product/prd.md#app-builds-and-stores).
 
 ## Story: Build for every screen
@@ -74,14 +75,16 @@ type StoreTarget = {
   todo: int, hasKey: bool, build: Build, keyOut: bool, started: int, tracked: int,
   submission: Submission, approved: bool, submissions: int, sent: int, released: int,
   rejections: int, download: int, recorded: int,
-  device: Device, idle: int, billed: int, opened: int, recordings: int
+  device: Device, idle: int, billed: int, opened: int, recordings: int,
+  paused: bool, waiting: bool, charged: int
 }
 
 pure val initial: StoreTarget = {
   todo: itemsFor(Ios), hasKey: false, build: NotBuilt, keyOut: false, started: 0, tracked: 0,
   submission: NotSubmitted, approved: false, submissions: 0, sent: 0, released: 0,
   rejections: 0, download: 0, recorded: 0,
-  device: NoDevice, idle: 0, billed: 0, opened: 0, recordings: 0
+  device: NoDevice, idle: 0, billed: 0, opened: 0, recordings: 0,
+  paused: false, waiting: false, charged: 0
 }
 ```
 
@@ -109,13 +112,14 @@ pure def stepChecklistOnlyCountsDown(before: StoreTarget, after: StoreTarget): b
 ### A store build cannot start until the checklist is complete and a signing key is present
 
 So a target that has ever built has both. One build runs at a time, and
-builds are numbered from 1 as they start.
+builds are numbered from 1 as they start. No build starts while builds are
+paused, as the rules below say.
 
 ```quint
 pure def underway(t: StoreTarget): bool = t.build == Building or t.build == Signing
 
-pure def canStartBuild(t: StoreTarget): bool = t.todo == 0 and t.hasKey and not(underway(t))
-pure def startBuild(t: StoreTarget): StoreTarget = { ...t, build: Building, started: t.started + 1 }
+pure def canStartBuild(t: StoreTarget): bool = t.todo == 0 and t.hasKey and not(underway(t)) and not(t.paused)
+pure def startBuild(t: StoreTarget): StoreTarget = { ...t, build: Building, started: t.started + 1, waiting: false }
 
 pure def alwaysBuildHadWhatItNeeds(t: StoreTarget): bool =
   t.build != NotBuilt implies (t.todo == 0 and t.hasKey)
@@ -125,6 +129,69 @@ pure def alwaysBuildHadWhatItNeeds(t: StoreTarget): bool =
 
 ```quint
 pure def sometimesBuildStarted(t: StoreTarget): bool = t.build == Building
+```
+
+### While builds are paused no store build, desktop build or device session starts
+
+The project's builds are paused exactly when
+[billing pauses them](../billing/index.md#a-projects-builds-and-previews-are-paused-exactly-when-its-own-spend-has-reached-its-own-cap-or-everyones-are):
+at its own cap or the organization's, when the wallet is empty, or when the
+plan charge was declined. Pausing and resuming are billing's step, never a
+member's here, as
+[nothing starts for a stopped project](../containers/index.md#nothing-starts-for-a-stopped-project).
+While they stay paused no build starts and no device session opens: in place
+of Build, Try on iPhone, Try on Android, Try on Mac, Try on PC and Try again,
+the target offers billing's one action for the pause, raise the cap (Ask to
+raise the cap to a member who may not), top up or Use another card. A build
+or a session already going when builds pause goes on; how long a stage may
+finish is Later in the PRD, and the seconds it works after the pause are
+charged nothing, as
+[containers charge nothing while a project is stopped](../containers/index.md#nothing-is-charged-for-a-container-while-its-project-is-stopped).
+
+```quint
+pure def canSetPaused(t: StoreTarget, paused: bool): bool = paused != t.paused
+pure def setPaused(t: StoreTarget, paused: bool): StoreTarget =
+  if (not(paused) and t.waiting)
+    { ...t, paused: false, waiting: false, build: Building, started: t.started + 1 }
+  else { ...t, paused: paused }
+
+pure def stepNothingStartsWhilePaused(before: StoreTarget, after: StoreTarget): bool =
+  (before.paused and after.paused) implies
+    (after.started == before.started and after.opened == before.opened)
+
+pure def sometimesABuildWentOnWhilePaused(t: StoreTarget): bool = t.paused and underway(t)
+
+pure val eval_witness_sometimesABuildWentOnWhilePaused = (
+  ("completeItem", Person), ("completeItem", Person), ("completeItem", Person),
+  ("completeItem", Person), ("addKey", Person), ("startBuild", Agent), ("setPaused", true, Agent))
+```
+
+### A build asked for while builds are paused waits on its target, and starts when they resume
+
+The agent in a thread may still ask for a build of a target whose checklist
+is complete, which has a signing key and no build underway. The build waits
+on the target as "Build N paused" with why, in billing's words (the cap
+reached, the wallet empty, the trial credit used up or the plan charge
+declined), beside billing's one action for it. One build waits at a time,
+and only while builds are paused: the step that resumes them starts it.
+
+```quint
+pure def canAskToBuild(t: StoreTarget): bool =
+  t.paused and not(t.waiting) and t.todo == 0 and t.hasKey and not(underway(t))
+pure def askToBuild(t: StoreTarget): StoreTarget = { ...t, waiting: true }
+
+pure def alwaysABuildWaitsOnlyWhilePaused(t: StoreTarget): bool =
+  t.waiting implies (t.paused and t.todo == 0 and t.hasKey and not(underway(t)))
+
+pure def stepAWaitingBuildStartsWhenBuildsResume(before: StoreTarget, after: StoreTarget): bool =
+  (before.waiting and not(after.waiting)) implies
+    (not(after.paused) and after.build == Building and after.started == before.started + 1)
+
+pure def sometimesABuildWaitsOnThePause(t: StoreTarget): bool = t.waiting
+
+pure val eval_witness_sometimesABuildWaitsOnThePause = (
+  ("completeItem", Person), ("completeItem", Person), ("completeItem", Person),
+  ("completeItem", Person), ("addKey", Person), ("setPaused", true, Agent), ("askToBuild", Agent))
 ```
 
 ## Story: Reach the store
@@ -450,8 +517,10 @@ pure def lawADeviceRunsWhereItsTargetIsBuilt(target: Platform): bool =
 
 ### A run opens a session, using it starts its idle time again, and it ends when the run ends
 
+No session opens while builds are paused.
+
 ```quint
-pure def canOpenDevice(t: StoreTarget): bool = t.device != Live
+pure def canOpenDevice(t: StoreTarget): bool = t.device != Live and not(t.paused)
 pure def openDevice(t: StoreTarget): StoreTarget = { ...t, device: Live, idle: 0, opened: t.opened + 1 }
 
 pure def canUseDevice(t: StoreTarget): bool = t.device == Live
@@ -463,7 +532,8 @@ pure def endRun(t: StoreTarget): StoreTarget = { ...t, device: Ended, recordings
 
 ### Time passing bills a live session by the second, and closes it after 10 idle minutes
 
-Seconds past the limit are not billed: the session was already gone.
+Seconds past the limit are not billed: the session was already gone. Each
+billed second is charged, except while builds are paused.
 
 ```quint
 pure val idleLimit = 600
@@ -473,11 +543,12 @@ pure def atMost(a: int, b: int): int = if (a < b) a else b
 
 pure def canElapse(t: StoreTarget, seconds: int): bool = seconds > 0 and t.device == Live
 pure def elapse(t: StoreTarget, seconds: int): StoreTarget =
-  val charged = atMost(seconds, idleLimit - t.idle)
-  val total = t.idle + charged
+  val billable = atMost(seconds, idleLimit - t.idle)
+  val total = t.idle + billable
+  val owed = if (t.paused) t.charged else t.charged + billable
   if (total >= idleLimit)
-    { ...t, device: Ended, idle: total, billed: t.billed + charged, recordings: t.recordings + 1 }
-  else { ...t, idle: total, billed: t.billed + charged }
+    { ...t, device: Ended, idle: total, billed: t.billed + billable, charged: owed, recordings: t.recordings + 1 }
+  else { ...t, idle: total, billed: t.billed + billable, charged: owed }
 ```
 
 ### A live session has been idle for less than the limit
@@ -494,6 +565,26 @@ pure def stepOnlyALiveSessionIsBilled(before: StoreTarget, after: StoreTarget): 
   after.billed >= before.billed and
   (before.device != Live implies after.billed == before.billed) and
   (after.billed > before.billed implies after.billed - before.billed == after.idle - before.idle)
+```
+
+### A session open when builds pause goes on, its seconds billed and charged nothing
+
+Seconds billed while builds are not paused are charged, one for one; the
+seconds of a session that goes on after the pause are billed on it and
+charged nothing, and what is not charged then is not owed later.
+
+```quint
+pure def alwaysChargedNoMoreThanBilled(t: StoreTarget): bool = 0 <= t.charged and t.charged <= t.billed
+
+pure def stepNothingIsChargedForASessionWhilePaused(before: StoreTarget, after: StoreTarget): bool =
+  if (before.paused) after.charged == before.charged
+  else after.charged - before.charged == after.billed - before.billed
+
+pure def sometimesASessionWentOnWhilePaused(t: StoreTarget): bool =
+  t.paused and t.device == Live and t.billed > t.charged
+
+pure val eval_witness_sometimesASessionWentOnWhilePaused = (
+  ("openDevice", Agent), ("setPaused", true, Agent), ("elapse", 60, Agent))
 ```
 
 ### A session can end with its run, or be closed for idling
