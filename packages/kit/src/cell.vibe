@@ -1,4 +1,4 @@
-// spec/delivery/index.md, "Story: A message between cells is applied once"; spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"
+// spec/delivery/index.md, "Story: A message between cells is applied once"; spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"; spec/system/index.md, "A box asks its organization for a lease, and the organization answers each ask"
 import type {
   Acting, AskId, CellDef, CellKind, CellRef, CellRuntime, Command, Frame, IdemKey, InstanceKey, Instant, LogPosition,
   Policies, Principal, Reply, ServiceName, Signal, SqlValue, ToolError, Verified,
@@ -37,12 +37,10 @@ interface Cell {
   readonly name: string
   readonly policy: Policies
   readonly wakes: Map<string, number>
-  readonly asked: { at: number }
 }
 
 interface Pending {
   readonly wakes: Map<string, number | undefined>
-  asked?: number
 }
 
 interface Run {
@@ -55,6 +53,10 @@ interface Run {
 interface Stepped { readonly before: unknown; readonly after: unknown; readonly seq: number }
 
 interface Ask { readonly id: AskId; readonly digest: string; readonly at: number }
+
+interface BoxAsk { readonly at: number; readonly reading: number; readonly open: boolean }
+
+type AskBodyOf = Extract<Signal["body"], { kind: "ask" }>
 
 interface Asked { readonly digest: string; readonly shown: unknown }
 
@@ -116,16 +118,19 @@ function wakesOfRun(r: Run): ReadonlyArray<number> {
   return [...kept, ...[...r.pending.wakes.values()].filter((at): at is number => at !== undefined)]
 }
 
-function askedAt(r: Run) {
-  return r.pending.asked ?? r.cell.asked.at
-}
-
 function commit(r: Run) {
   for (const [k, at] of r.pending.wakes) {
     if (at === undefined) r.cell.wakes.delete(k)
     else r.cell.wakes.set(k, at)
   }
-  if (r.pending.asked !== undefined) r.cell.asked.at = r.pending.asked
+}
+
+function orgOf(ref: CellRef): CellRef | undefined {
+  return ref.kind === "container" ? { kind: "org", org: ref.org } : undefined
+}
+
+function numberOf(id: string) {
+  return Number(id.slice(id.lastIndexOf(":") + 1))
 }
 
 function delivered(service: ServiceName, cause: LogPosition): Delivered {
@@ -151,10 +156,17 @@ effect function note(kind: string, id: string, body: unknown) {
   try run("insert into row (area, kind, id, body) values (?, ?, ?, ?) on conflict (area, kind, id) do update set body = excluded.body", kitArea, kind, id, toJson(body))
 }
 
+effect function kept<T>(kind: string, id: string) {
+  const [row] = try rows<{ readonly body: string }>("select body from row where area = ? and kind = ? and id = ?", kitArea, kind, id)
+  return row === undefined ? undefined : fromJson(row.body) as T
+}
+
 effect function signal(r: Run, to: CellRef, key: InstanceKey, body: Signal["body"], cause: LogPosition) {
   const id = try nextId(r.cell)
   const sent: Signal = { id, from: r.cell.ref, to, key, body, cause }
   try run("insert into outbox (id, kind, target, body, due, attempts) values (?, 'signal', ?, ?, ?, 0)", id, cellName(to), toJson(sent), r.now)
+  const org = orgOf(r.cell.ref)
+  if (body.kind === "wire" && org !== undefined && sameCell(to, org)) try note("reading", "last", numberOf(id))
 }
 
 effect function liveLease(r: Run) {
@@ -237,27 +249,48 @@ effect function acceptWire(r: Run, wire: string, msg: unknown, key: InstanceKey,
 
 effect function ask(r: Run) {
   const ref = r.cell.ref
-  if (ref.kind !== "container" || r.now - askedAt(r) < quietMs) return
-  r.pending.asked = r.now
+  if (ref.kind !== "container") return
+  const last = try kept<BoxAsk>("ask", "box")
+  if (last !== undefined && (last.open || r.now - last.at < quietMs)) return
+  try note("ask", "box", { at: r.now, reading: last?.reading ?? 0, open: true } satisfies BoxAsk)
+  try elapseAll(r)
+  const reading = (try kept<number>("reading", "last")) ?? 0
+  try note("ask", "box", { at: r.now, reading, open: true } satisfies BoxAsk)
   const [held] = try rows<{ readonly id: string }>("select id from lease where id like 'lse_%' order by until desc limit 1")
   const lease = held?.id ?? ids.make("LeaseId")
   if (held === undefined) try run("insert into lease (id, holder, until, epoch) values (?, ?, 0, 0)", lease, cellName({ kind: "org", org: ref.org }))
-  try signal(r, { kind: "org", org: ref.org }, ref.project as unknown as InstanceKey, { kind: "ask", lease: lease as never, project: ref.project }, position(r.cell, kitArea, lease, 0))
+  const body: AskBodyOf = { kind: "ask", lease: lease as never, project: ref.project, at: r.now as Instant, reading }
+  try signal(r, { kind: "org", org: ref.org }, ref.project as unknown as InstanceKey, body, position(r.cell, kitArea, lease, reading))
 }
 
-effect function answerAsk(r: Run, s: Signal, lease: string, project: string) {
+effect function answered() {
+  const last = try kept<BoxAsk>("ask", "box")
+  if (last !== undefined) try note("ask", "box", { ...last, open: false } satisfies BoxAsk)
+}
+
+effect function took(r: Run, s: Signal) {
+  if (r.cell.ref.kind !== "org" || s.from.kind !== "container") return
+  const box = cellName(s.from)
+  const taken = (try kept<number>("taken", box)) ?? 0
+  try note("taken", box, Math.max(taken, numberOf(s.id)))
+}
+
+effect function answerAsk(r: Run, s: Signal, asked: AskBodyOf) {
   const store = try CellStore
   const read = (area: string, key: InstanceKey) => {
     const host = hostOf(r.cell, area)
     return host === undefined ? Effect.succeed(undefined as unknown) : Effect.provideService(inArea(area, host.lens.load(key)), CellStore, store)
   }
-  const may = try r.cell.policy.lease.mayWork(read, project as never)
+  const may = try r.cell.policy.lease.mayWork(read, asked.project)
+  if (may && ((try kept<number>("taken", cellName(s.from))) ?? 0) < asked.reading) return "waiting" as const
+  const lease = asked.lease
   const [held] = try rows<{ readonly epoch: number; readonly until: number }>("select epoch, until from lease where id = ?", lease)
   const epoch = (held?.epoch ?? 0) + 1
-  const until = may ? r.now + r.cell.policy.lease.quantumMs : held?.until ?? 0
+  const until = may ? asked.at + r.cell.policy.lease.quantumMs : held?.until ?? 0
   try run("insert into lease (id, holder, until, epoch) values (?, ?, ?, ?) on conflict (id) do update set until = excluded.until, epoch = excluded.epoch", lease, cellName(s.from), until, epoch)
-  const answer: Signal["body"] = may ? { kind: "grant", lease: lease as never, until: until as Instant, epoch } : { kind: "refuse", lease: lease as never, epoch }
+  const answer: Signal["body"] = may ? { kind: "grant", lease, until: until as Instant, epoch } : { kind: "refuse", lease, epoch }
   try signal(r, s.from, s.key, answer, position(r.cell, kitArea, lease, epoch))
+  return "answered" as const
 }
 
 effect function takeGrant(r: Run, lease: string, until: number, epoch: number) {
@@ -291,10 +324,14 @@ effect function onSignal(r: Run, s: Signal) {
       try ask(r)
       return { kind: "refused", why: { kind: "NoLease" } } satisfies Reply
     }
+    try took(r, s)
   } else if (body.kind === "ask") {
-    try answerAsk(r, s, body.lease, body.project)
+    if ((try answerAsk(r, s, body)) === "waiting") return { kind: "refused", why: { kind: "NoLease" } } satisfies Reply
   } else if (body.kind === "grant") {
     try takeGrant(r, body.lease, body.until, body.epoch)
+    try answered()
+  } else if (body.kind === "refuse") {
+    try answered()
   } else if (body.kind === "permit") {
     try answerPermit(r, s, body.bucket, body.job)
   } else if (body.kind === "permitted") {
@@ -341,8 +378,9 @@ effect function dropAsks(r: Run, where: string, ...binds: ReadonlyArray<SqlValue
 
 effect function raise(r: Run, c: ToolCommand, key: string, asked: Asked) {
   const ask = ids.make("AskId")
-  try dropAsks(r, "json_extract(body, '$.key') = ?", key)
-  const body: AskBody = { key, tool: c.tool, digest: asked.digest, input: asked.shown, by: principalKey(c.acting.principal), at: r.now }
+  const by = principalKey(c.acting.principal)
+  try dropAsks(r, "json_extract(body, '$.by') = ? and json_extract(body, '$.tool') = ?", by, c.tool)
+  const body: AskBody = { key, tool: c.tool, digest: asked.digest, input: asked.shown, by, at: r.now }
   try note("stepUp", ask, body)
   return ask
 }
@@ -366,8 +404,8 @@ effect function askedFor(def: AnyDef, c: Command, key: string) {
 }
 
 effect function askKey() {
-  const [kept] = try rows<{ readonly body: string }>("select body from row where area = ? and kind = 'askKey' and id = 'cell'", kitArea)
-  if (kept !== undefined) return fromJson(kept.body) as string
+  const held = try kept<string>("askKey", "cell")
+  if (held !== undefined) return held
   const made = randomKey()
   try note("askKey", "cell", made)
   return made
@@ -402,6 +440,7 @@ effect function onTool(r: Run, c: ToolCommand, asked: Asked | undefined): Reply!
 
 effect function stepUp(r: Run, c: ToolCommand, key: string, asked: Asked | undefined) {
   if (asked === undefined) return try die(new Error(`${c.tool} took an input the cell could not decode before its turn`))
+  if (c.acting.principal.kind !== "person") return { kind: "refused", why: { kind: "NotPermitted", needs: "Passkey" } } satisfies Reply
   const ask = try liveAsk(r, key)
   if (ask !== undefined && ask.digest !== asked.digest) return try fail({ kind: "NotAnInput", issues: `the step-up for this request was asked for another input of ${c.tool}` })
   if (ask !== undefined && steppedUpFor(c.acting, ask, r.now)) return { kind: "approved" as const, ask }
@@ -458,6 +497,14 @@ effect function elapse(r: Run, host: AnyHost, key: InstanceKey, to: number) {
   wake(r, host.module, key, next)
 }
 
+effect function elapseAll(r: Run) {
+  const clocks = try rows<{ readonly area: string; readonly key: InstanceKey }>("select area, key from clock")
+  for (const row of clocks) {
+    const host = hostOf(r.cell, row.area)
+    if (host !== undefined) try elapse(r, host, row.key, r.now)
+  }
+}
+
 effect function awake(r: Run) {
   for (const host of r.cell.def.hosts) {
     if (host.lease === undefined) continue
@@ -494,17 +541,15 @@ effect function renewal(r: Run) {
   if (r.cell.ref.kind !== "container" || !holdsLeases(r.cell)) return undefined
   const held = try liveLease(r)
   if (held === undefined || !(try awake(r))) return undefined
+  const last = try kept<BoxAsk>("ask", "box")
+  if (last?.open === true) return undefined
   const lease = r.cell.policy.lease
-  return Math.max(held.until - lease.quantumMs * lease.renewAtFraction, askedAt(r) + quietMs)
+  return Math.max(held.until - lease.quantumMs * lease.renewAtFraction, (last?.at ?? Number.NEGATIVE_INFINITY) + quietMs)
 }
 
 effect function onAlarm(r: Run) {
   try endLeases(r)
-  const clocks = try rows<{ readonly area: string; readonly key: InstanceKey }>("select area, key from clock")
-  for (const row of clocks) {
-    const host = hostOf(r.cell, row.area)
-    if (host !== undefined) try elapse(r, host, row.key, r.now)
-  }
+  try elapseAll(r)
   const renewAt = try renewal(r)
   if (renewAt !== undefined && r.now >= renewAt) try ask(r)
   try run("delete from inbox where at < ?", r.now - inboxMs)
@@ -610,7 +655,7 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
   const clock = try Clock
   const courier = try Courier
   const inputs = try ProviderInputs
-  const cell: Cell = { def, ref, name: cellName(ref), policy, wakes: new Map(), asked: { at: Number.NEGATIVE_INFINITY } }
+  const cell: Cell = { def, ref, name: cellName(ref), policy, wakes: new Map() }
   const lock = try Semaphore.make(1)
   const frames = try PubSub.unbounded<Published>()
   const sending = new Set<string>()
@@ -716,10 +761,14 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
     else try performJob(row, now)
   }
 
+  const toOrg = orgOf(ref)
+  const queued = toOrg === undefined ? undefined : cellName(toOrg)
+
   const pump = effect {
     const now = try clock.now
+    const [first] = queued === undefined ? [] : try inStore(rows<{ readonly id: string }>("select id from outbox where kind = 'signal' and target = ? order by rowid limit 1", queued))
     const due = (try inStore(rows<OutboxRow>("select id, kind, target, body, due, attempts from outbox where due <= ? order by due", now)))
-      .filter((row) => !sending.has(row.id))
+      .filter((row) => !sending.has(row.id) && (row.kind !== "signal" || row.target !== queued || row.id === first?.id))
     for (const row of due) sending.add(row.id)
     for concurrent (const row of due) {
       try ensuring(deliverRow(row), sync(() => sending.delete(row.id)))

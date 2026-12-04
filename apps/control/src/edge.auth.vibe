@@ -17,7 +17,6 @@ export const agentScope = "mcp"
 
 export const needsNothing = "Nothing"
 
-
 const cliClient = "vibecloud-cli"
 
 const identityArea = "identity"
@@ -107,6 +106,10 @@ export effect function acting(evidence: Evidence, cell: CellRef): Acting!Outside
 export function permits(who: Acting, needs: string): boolean {
   if (needs === needsNothing) return true
   return isPermission(needs) && who.role !== undefined && may(who.role, needs)
+}
+
+export function mayStepUp(who: Acting): boolean {
+  return who.principal.kind === "person"
 }
 
 export function misnamedNeeds(tools: ReadonlyArray<BoundTool>): ReadonlyArray<string> {

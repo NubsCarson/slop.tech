@@ -107,8 +107,9 @@ const notes = defineArea({
       publish: tool("notes_publish", "Build", ["Web"], "Passkey"),
       remark: tool("notes_remark", "Comment", ["Web"]),
       sweep: tool("notes_sweep", needsNothing, []),
+      seal: tool("notes_seal", needsNothing, ["Web", "Cli"], "Passkey"),
     },
-    { add: NoteInput, jot: JotInput, publish: NoteInput, remark: NoteInput, sweep: ProjectInput },
+    { add: NoteInput, jot: JotInput, publish: NoteInput, remark: NoteInput, sweep: ProjectInput, seal: ProjectInput },
     {
       add: { at: projectAt, run: (acting, input, send) => Effect.map(send(notesKey, { type: "add", text: input.text }, acting.principal), ({ after }) => after) },
       jot: {
@@ -118,6 +119,7 @@ const notes = defineArea({
       publish: { at: projectAt, run: (acting, input, send) => Effect.map(send(notesKey, { type: "add", text: input.text }, acting.principal), ({ after }) => after) },
       remark: { at: projectAt, run: (acting, input, send) => Effect.map(send(notesKey, { type: "add", text: input.text }, acting.principal), ({ after }) => after) },
       sweep: { at: projectAt, run: () => succeed({ swept: true }) },
+      seal: { at: projectAt, run: () => succeed({ sealed: true }) },
     },
   ),
   emits: [], accepts: [], listens: [], webhooks: [], secrets: [], providers: () => Layer.empty,

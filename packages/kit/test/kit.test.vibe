@@ -1,9 +1,9 @@
-// spec/delivery/index.md, "Story: A message between cells is applied once"; spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"; spec/identity/index.md, "Story: Work as a team"; spec/cache/index.md, "Story: Keep my cache mine"; spec/approvals/index.md, "Story: Step up for anything risky"
+// spec/delivery/index.md, "Story: A message between cells is applied once"; spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"; spec/identity/index.md, "Story: Work as a team"; spec/cache/index.md, "Story: Keep my cache mine"; spec/approvals/index.md, "Story: Step up for anything risky"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"
 import { assert, it } from "@effect/vitest"
 import { Transport, cellName, ids, parseCellName, remoteMachine, resumeAsk, useTool, verifiedFrom, withInput } from "../src/index.ts"
 import type { Acting, AskId, Frame, InstanceKey, Instant, PersonId, Reply, Signal, TransportShape } from "../src/index.ts"
 import { acting, actingAs, callTool, drain, frame, ledger, makeWorld, peeked, refs, rings, Rotated, rotateTool, rotated, routeTo, serve, state, timer, toy, toySecrets, viewerOf } from "./toy.vibe"
-import type { LedgerEvent, LedgerState, Served, TimerEvent, TimerState, World } from "./toy.vibe"
+import type { BoxState, LedgerEvent, LedgerState, Served, TimerEvent, TimerState, WalletState, World } from "./toy.vibe"
 import { parseJson, scratchDir, visitingWith } from "./sqlite.ts"
 
 const story = `spec/delivery/index.md, "Story: A message between cells is applied once"`
@@ -11,6 +11,8 @@ const kept = `spec/delivery/index.md, "Story: Nothing is lost and nothing is tak
 const team = `spec/identity/index.md, "Story: Work as a team"`
 const cacheMine = `spec/cache/index.md, "Story: Keep my cache mine"`
 const stepUp = `spec/approvals/index.md, "Story: Step up for anything risky"`
+const leases = `spec/system/index.md, "Story: Work runs only while the organization may pay for it"`
+const absorbedPerStop = `spec/system/index.md, "What the platform absorbs during one stop is at most one quantum of work a box"`
 
 function approvalPage(url: string) {
   const at = new URL(url, "https://vibecloud.invalid")
@@ -242,6 +244,62 @@ it.effect(`A message to a machine in the same cell that needs a lease waits in t
   try same(container.db.rows("select id from row where kind in ('stuck', 'dropped')"), [])
 })
 
+function sentBy(served: Served) {
+  return served.db.rows<{ readonly body: string }>("select body from outbox where kind = 'signal' order by rowid").map((row) => parseJson(row.body) as Signal)
+}
+
+function asksOf(served: Served) {
+  return sentBy(served).flatMap((signal) => (signal.body.kind === "ask" ? [{ signal, at: signal.body.at, reading: signal.body.reading }] : []))
+}
+
+function readingsOf(served: Served) {
+  return sentBy(served).flatMap((signal) => (signal.body.kind === "wire" && signal.body.wire === "boxUsed" ? [{ number: Number(signal.id.slice(signal.id.lastIndexOf(":") + 1)), msg: signal.body.msg }] : []))
+}
+
+function leaseUntil(served: Served) {
+  return served.db.rows<{ readonly until: number }>("select until from lease where id like 'lse_%'")[0]?.until
+}
+
+it.effect(`A box asks with the minute it asked and the number of its last reading, its organization grants one quantum from that minute only once it took that reading, and a stop absorbs at most one quantum of the box's work (${leases}; ${absorbedPerStop})`, () => effect {
+  const { made, org, container } = try world()
+  const quantum = 600_000
+  const key = "box"
+  const noLease: Reply = { kind: "refused", why: { kind: "NoLease" } }
+  const start = made.time.now
+  try same(try callTool(container, "run", { key, at: start }), noLease)
+  try same(asksOf(container).map(({ at, reading }) => ({ at, reading })), [{ at: start, reading: 0 }])
+  try drain(made)
+  try same(leaseUntil(container), start + quantum)
+  const ran = try callTool(container, "run", { key, at: start })
+  try check(ran.kind === "done", `run was ${ran.kind}`)
+
+  try same(container.db.alarm(), start + quantum * 3 / 4)
+  const renewal = start + quantum * 3 / 4
+  try alarm(made, container)
+  try container.runtime.command({ kind: "alarm", now: made.time.now as Instant })
+  const [reading] = readingsOf(container)
+  const asks = asksOf(container)
+  try same([reading?.msg, asks.map(({ at, reading }) => ({ at, reading }))], [{ ms: renewal - start }, [{ at: renewal, reading: reading?.number }]])
+  const lease = (asks[0]!.signal.body as { readonly lease: string }).lease
+  try same(try org.runtime.command({ kind: "signal", signal: asks[0]!.signal }), noLease)
+  try same(org.db.rows("select until from lease where id = ?", lease), [{ until: start + quantum }])
+
+  made.time.now += 60_000
+  try drain(made)
+  try same(leaseUntil(container), renewal + quantum)
+  try same(try state<WalletState>(org, "toy__wallet", ""), { paused: false, charged: renewal - start, absorbed: 0 })
+
+  try callTool(org, "pause", { key: "" })
+  try alarm(made, container)
+  try drain(made)
+  try alarm(made, container)
+  try drain(made)
+  try same(made.time.now, renewal + quantum)
+  try same(try state<BoxState>(container, "toy__box", key), { running: false, since: renewal + quantum, worked: renewal + quantum - start })
+  try same(try state<WalletState>(org, "toy__wallet", ""), { paused: true, charged: renewal - start, absorbed: quantum })
+  try same(try callTool(container, "run", { key, at: made.time.now }), noLease)
+})
+
 effect function watched(served: Served, area: string, key: string, viewer: Acting) {
   const frames = served.runtime.watch(area, key as InstanceKey, viewer) |> Stream.take(%, 1) |> Stream.runCollect(%)
   const outcome: string = (frames |> Effect.map(%, () => "streamed")) catch (error) => error.kind
@@ -413,31 +471,45 @@ it.effect(`A web control runs its tool, and a step-up tool runs only the request
 
   session.acting = viewerOf(project.ref)
   const firstAsk = try callTool(project, "rotate", { key: made.project, token: "tok-a", label: "lbl-a", pin: 31337421, route: ["eu", "hop-a"] }, "idem-a")
+  const [a] = asked()
   const secondAsk = try callTool(project, "rotate", { key: made.project, token: "tok-b", label: "lbl-b", pin: 31337421, route: ["eu", "hop-b"] }, "idem-b")
-  const [a, b] = asked()
+  const [b, ...more] = asked()
   const hiddenInput = { key: made.project, token: "<redacted>", label: "<redacted>", pin: "<redacted>", route: ["eu", "<redacted>"] }
-  try same([a?.input, b?.input], [hiddenInput, hiddenInput])
-  try check(a !== undefined && b !== undefined && a.digest !== b.digest, `two requests that differ only in hidden fields kept one digest: ${JSON.stringify(asked())}`)
+  try same([a?.input, b?.input, more], [hiddenInput, hiddenInput, []])
+  try check(a !== undefined && b !== undefined && a.ask !== b.ask && a.digest !== b.digest, `two requests that differ only in hidden fields kept one digest: ${JSON.stringify([a, b])}`)
   try check(["tok-a", "tok-b", "lbl-a", "lbl-b", "31337421", "hop-a", "hop-b"].every((secret) => !kept().includes(secret)), "the cell kept a hidden field")
   made.time.now += 1_000
   const fresh = { ...viewerOf(project.ref), principal: verifiedFrom({ kind: "session", person, via: "web", passkeyAt: made.time.now as Instant }) }
   const swapped = [
-    { key: "elsewhere", token: "tok-a", label: "lbl-a", pin: 31337421, route: ["eu", "hop-a"] },
-    { key: made.project, token: "tok-b", label: "lbl-a", pin: 31337421, route: ["eu", "hop-a"] },
-    { key: made.project, token: "tok-a", label: "lbl-b", pin: 31337421, route: ["eu", "hop-a"] },
-    { key: made.project, token: "tok-a", label: "lbl-a", pin: 31337422, route: ["eu", "hop-a"] },
-    { key: made.project, token: "tok-a", label: "lbl-a", pin: 31337421, route: ["eu", "hop-b"] },
+    { key: "elsewhere", token: "tok-b", label: "lbl-b", pin: 31337421, route: ["eu", "hop-b"] },
+    { key: made.project, token: "tok-a", label: "lbl-b", pin: 31337421, route: ["eu", "hop-b"] },
+    { key: made.project, token: "tok-b", label: "lbl-a", pin: 31337421, route: ["eu", "hop-b"] },
+    { key: made.project, token: "tok-b", label: "lbl-b", pin: 31337422, route: ["eu", "hop-b"] },
+    { key: made.project, token: "tok-b", label: "lbl-b", pin: 31337421, route: ["eu", "hop-a"] },
   ]
   for (const other of swapped) {
-    const moved = try callTool(project, "rotate", other, "idem-a", fresh)
+    const moved = try callTool(project, "rotate", other, "idem-b", fresh)
     try same(moved.kind === "refused" ? moved.why.kind : moved.kind, "NotAnInput")
   }
   try same(try state(project, "toy__ledger", made.project), { count: 1, secrets: 1 })
 
+  for (const n of [1, 2, 3]) try callTool(project, "rotate", { key: made.project, token: `tok-${n}`, label: "lbl", pin: n, route: ["eu"] }, `idem-flood-${n}`)
+  const flooded = asked()
+  try same(flooded.length, 1)
+  const neverSteppedUp: ReadonlyArray<Acting> = [
+    { ...viewerOf(project.ref), principal: verifiedFrom({ kind: "oauth", person, client: "claude-code", scopes: new Set(["mcp"]) }) },
+    { principal: verifiedFrom({ kind: "runToken", org: made.org, project: made.project, container: made.container, lease: ids.make("LeaseId"), trusted: true }) },
+    { principal: verifiedFrom({ kind: "review", link: "link-1" }) },
+  ]
+  for (const who of neverSteppedUp) {
+    try same(try callTool(project, "rotate", { key: made.project, token: "tok-x", label: "lbl", pin: 1, route: ["eu"] }, "idem-never", who), { kind: "refused", why: { kind: "NotPermitted", needs: "Passkey" } } satisfies Reply)
+  }
+  try same(asked(), flooded)
+
   try same(project.db.alarm(), Math.min(...asked().map((row) => row.at)) + 24 * 60 * 60 * 1000)
   const [late] = try visits(1, () => useTool(runtime, withInput(rotateTool, new Rotated({ ...input, token: Redacted.make("tok-late") }))).open())
   const lateAsk = approvalPage(late ?? "")?.ask
-  try alarm(made, project)
+  try same(asked().map((row) => row.ask), [lateAsk])
   try alarm(made, project)
   try same(asked(), [])
   passkeyAt(made.time.now)
