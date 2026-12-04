@@ -57,6 +57,7 @@ export type TimerEvent = typeof TimerEvents.Type
 export const ledger = machine("toy__ledger", { count: 0, secrets: 0 }, Schema.decodeUnknownEffect(Ledger), Schema.decodeUnknownEffect(LedgerEvents), (s, e) =>
   e.type === "Add" ? { ...s, count: s.count + 1 } : { ...s, secrets: s.secrets + 1 })
 const mirror = machine("toy__mirror", { seen: 0 }, Schema.decodeUnknownEffect(Mirror), Schema.decodeUnknownEffect(Seen), (s) => ({ seen: s.seen + 1 }))
+const stash = machine("toy__stash", { total: 0 }, Schema.decodeUnknownEffect(Tally), Schema.decodeUnknownEffect(Count), (s) => ({ total: s.total + 1 }))
 const tally = machine("toy__tally", { total: 0 }, Schema.decodeUnknownEffect(Tally), Schema.decodeUnknownEffect(Count), (s) => ({ total: s.total + 1 }))
 export const timer = machine("toy__timer", { armed: false, at: 0, fired: 0 }, Schema.decodeUnknownEffect(Timer), Schema.decodeUnknownEffect(TimerEvents), (s, e) =>
   e.type === "Arm" ? (s.armed ? undefined : { ...s, armed: true, at: e.at }) : (s.armed ? { ...s, armed: false, fired: s.fired + 1 } : undefined))
@@ -99,6 +100,7 @@ export const toy = defineArea({
     host(ledger, { cell: "project", self, redact: (e) => (e.type === "Secret" ? { ...e, token: "redacted" } : e) }),
     host(mirror, { cell: "project", self }),
     host(tally, { cell: "org", self }),
+    host(stash, { cell: "cache", self }),
     host(timer, {
       cell: "project",
       self,
@@ -221,7 +223,8 @@ export function refs(world: World) {
   const project: CellRef = { kind: "project", org: world.org, project: world.project }
   const container: CellRef = { kind: "container", org: world.org, project: world.project, container: world.container }
   const platform: CellRef = { kind: "platform" }
-  return { org, project, container, platform }
+  const cache: CellRef = { kind: "cache", scope: world.org }
+  return { org, project, container, platform, cache }
 }
 
 export function policyOf(world: World): Policies {

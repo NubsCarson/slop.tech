@@ -33,20 +33,32 @@ export function principalKey(principal: Principal): string {
 export function mayWatch(cell: CellRef, viewer: Acting): boolean {
   const principal = viewer.principal
   if (principal.kind === "service" || principal.kind === "staff") return true
+  if (principal.kind === "run") return runSees(cell, principal)
   switch (cell.kind) {
     case "platform": return false
     case "person": return (principal.kind === "person" || principal.kind === "agent") && principal.person === cell.person
     case "cache": return cell.scope === "public" || member(viewer, cell.scope)
-    case "org": return member(viewer, cell.org)
+    case "org":
     case "project":
-    case "thread": return member(viewer, cell.org) && (principal.kind !== "run" || principal.project === cell.project)
-    case "container": return member(viewer, cell.org) && (principal.kind !== "run" || (principal.project === cell.project && principal.container === cell.container))
+    case "thread":
+    case "container": return member(viewer, cell.org)
+  }
+}
+
+/** @throws {never} */
+function runSees(cell: CellRef, run: Extract<Principal, { kind: "run" }>): boolean {
+  switch (cell.kind) {
+    case "project":
+    case "thread": return cell.org === run.org && cell.project === run.project
+    case "container": return cell.org === run.org && cell.project === run.project && cell.container === run.container
+    case "platform":
+    case "person":
+    case "org":
+    case "cache": return false
   }
 }
 
 /** @throws {never} */
 function member(viewer: Acting, org: string): boolean {
-  const principal = viewer.principal
-  if (principal.kind === "run") return principal.org === org
   return viewer.org === org && viewer.role !== undefined
 }

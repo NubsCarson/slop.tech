@@ -9,6 +9,13 @@ import { parseJson, scratchDir, visitingWith } from "./sqlite.ts"
 const story = `spec/delivery/index.md, "Story: A message between cells is applied once"`
 const kept = `spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"`
 
+function approvalAsk(url: string, tool: string) {
+  const [path = "", query = ""] = url.split("?")
+  const [empty, place, ask, ...rest] = path.split("/")
+  const opens = empty === "" && place === "approve" && rest.length === 0 && new URLSearchParams(query).get("tool") === tool
+  return opens ? ids.parse("AskId", ask) : undefined
+}
+
 effect function check(condition: boolean, message: string) {
   try Effect.try(() => assert.isTrue(condition, message))
 }
@@ -78,7 +85,9 @@ it.effect(`A step commits with its outbox row, and the message is applied once h
   try same((try frame(reopened, "toy__ledger", key)).seq, 2)
 
   const unapproved = try callTool(reopened, "rotate", { key, note: "step up" })
-  try same(unapproved, { kind: "refused", why: { kind: "NeedsBrowser", url: "/approve?tool=toy_rotate" } } satisfies Reply)
+  try check(unapproved.kind === "refused" && unapproved.why.kind === "NeedsBrowser" && approvalAsk(unapproved.why.url, "toy_rotate") !== undefined,
+    `a step-up tool without a fresh passkey answered ${JSON.stringify(unapproved)}, not the approval page for one request`)
+  try same(try state(reopened, "toy__ledger", key), { count: 2, secrets: 0 })
 })
 
 it.effect(`A signal to a cell that cannot be reached stays in the outbox and is sent again later (${story})`, () => effect {
@@ -244,6 +253,29 @@ it.effect(`A cell streams its machines only to viewers of its own tenant (${stor
   try same(try watched(org, "toy__tally", "tally", outsider), "Forbidden")
 })
 
+it.effect(`A run token streams only its own project and container, never its org's members, wallet or cache (${story})`, () => effect {
+  const { made, at, org, project, container } = try world()
+  const cache = try serve(made, at.cache)
+  const otherProject = try serve(made, { kind: "project", org: made.org, project: ids.make("ProjectId") })
+  const otherContainer = try serve(made, { kind: "container", org: made.org, project: made.project, container: ids.make("ContainerId") })
+  const key = made.project as string
+  const member = viewerOf(org.ref)
+  try same(try watched(org, "toy__tally", "tally", member), "streamed")
+  try same(try watched(cache, "toy__stash", "stash", member), "streamed")
+  for (const trusted of [false, true]) {
+    const run: Acting = {
+      principal: verifiedFrom({ kind: "runToken", org: made.org, project: made.project, container: made.container, lease: ids.make("LeaseId"), trusted }),
+    }
+    try same(try watched(project, "toy__ledger", key, run), "streamed")
+    try same(try watched(container, "toy__worker", "worker", run), "streamed")
+    try same(try watched(org, "toy__tally", "tally", run), "Forbidden")
+    try same(try watched(org, "toy__tally", "tally", { ...run, org: made.org, role: "Owner" }), "Forbidden")
+    try same(try watched(cache, "toy__stash", "stash", run), "Forbidden")
+    try same(try watched(otherProject, "toy__ledger", key, run), "Forbidden")
+    try same(try watched(otherContainer, "toy__worker", "worker", run), "Forbidden")
+  }
+})
+
 export service Timed {
   readonly changes: Stream.Stream<TimerState>
   get(): TimerState!!
@@ -294,8 +326,10 @@ it.effect(`A web control runs its tool, and a step-up tool opens the approval pa
   const visited: string[] = []
   const restore = visitingWith((to) => visited.push(to))
   const rotate = useTool(runtime, bound("toy_rotate")) as unknown as { readonly open: () => void }
-  try ensuring(sync(() => rotate.open()), sync(restore))
-  try same(visited, ["/approve?tool=toy_rotate"])
+  try ensuring(sync(() => { rotate.open(); rotate.open() }), sync(restore))
+  const asks = visited.map((to) => approvalAsk(to, "toy_rotate"))
+  try check(asks.length === 2 && asks.every((ask) => ask !== undefined), `the step-up control opened ${JSON.stringify(visited)}, not /approve/<ask>`)
+  try check(asks[0] !== asks[1], "two step-up requests opened the same ask")
   try same(try state(project, "toy__ledger", made.project), { count: 1, secrets: 0 })
   try Effect.promise(() => runtime.dispose())
 })
