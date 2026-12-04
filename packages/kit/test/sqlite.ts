@@ -49,15 +49,10 @@ export function openSqlite(path: string): OpenedSqlite {
 
 /** @throws {never} */
 export function visitingWith(visit: (to: string) => void): () => void {
-  const page = globalThis as { location?: unknown }
-  const before = page.location
-  page.location = { assign: visit }
+  const page = globalThis as { history?: unknown }
+  const before = page.history
+  page.history = { pushState: (_state: unknown, _unused: string, url: string) => visit(url) }
   return () => {
-    page.location = before
+    page.history = before
   }
-}
-
-/** @throws {never} */
-export function pathSegment(segment: string): string {
-  return decodeURIComponent(segment)
 }

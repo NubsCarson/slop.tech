@@ -1,9 +1,12 @@
-import { Layer } from "effect"
-import type { AcceptRule, AnyArea, BoundTool, CellDef, CellKind, EmitRule, Endpoints, GenMachine, Host, NeedsOf, ToolHandler, ToolInstance, WireInstance } from "./kit.ts"
+import { Effect } from "effect"
+import type { Permits } from "./cell.vibe"
+import type { AcceptRule, AreaDraft, AreaModule, BoundTool, CellDef, CellKind, EmitRule, GenMachine, Host, IdemKey, InstanceKey, Job, ToolHandler, ToolInstance, WireInstance } from "./kit.ts"
 import { wholeState } from "./lens.vibe"
+import { ProviderInputs } from "./services.ts"
 
-type AnyHost = AnyArea["hosts"][number]
-type AnyListener = AnyArea["listens"][number]
+type AnyHost = AreaModule<string>["hosts"][number]
+type AnyListener = AreaModule<string>["listens"][number]
+type Performed = Effect.Effect<ReadonlyArray<unknown>, { readonly retryable: boolean }, Permits>
 
 const cellKinds: ReadonlyArray<CellKind> = ["org", "project", "thread", "container", "person", "cache", "platform"]
 
@@ -65,10 +68,23 @@ export function bindTools(
   }))
 }
 
-const ownsHost = (area: AnyArea, kind: CellKind) => area.hosts.some((h: AnyHost) => h.cell === kind)
+/** @throws {never} */
+export function defineArea<Name extends string, R>(area: AreaDraft<Name, R>): AreaModule<Name> {
+  const own = (secrets: Readonly<Record<string, string>>) =>
+    Object.fromEntries(area.secrets.flatMap((name) => (secrets[name] === undefined ? [] : [[name, secrets[name]] as const])))
+  const provided = (job: Job<unknown, unknown, unknown>): Job<unknown, unknown, Permits | ProviderInputs> => ({
+    name: job.name,
+    when: job.when,
+    perform: (key: InstanceKey, accepted: unknown, idem: IdemKey) =>
+      ProviderInputs.use(({ secrets, endpoints }) => Effect.provide(job.perform(key, accepted, idem), area.providers(own(secrets), endpoints)) as Performed),
+  })
+  return { ...area, hosts: area.hosts.map((h) => ({ ...h, jobs: h.jobs.map(provided) })) }
+}
+
+const ownsHost = (area: AreaModule<string>, kind: CellKind) => area.hosts.some((h: AnyHost) => h.cell === kind)
 
 /** @throws {Error} */
-export function cellsOf<const Areas extends ReadonlyArray<AnyArea>>(areas: Areas): { readonly [K in CellKind]: CellDef<K, NeedsOf<Areas[number]>> } {
+export function cellsOf(areas: ReadonlyArray<AreaModule<string>>): { readonly [K in CellKind]: CellDef<K> } {
   const listened = new Map<string, string>()
   for (const area of areas) {
     for (const listener of area.listens) {
@@ -78,7 +94,7 @@ export function cellsOf<const Areas extends ReadonlyArray<AnyArea>>(areas: Areas
       listenerAreas.set(listener, area.name)
     }
   }
-  const defOf = <K extends CellKind>(kind: K): CellDef<K, NeedsOf<Areas[number]>> => {
+  const defOf = <K extends CellKind>(kind: K): CellDef<K> => {
     const here = areas.filter((area) => ownsHost(area, kind))
     const modules = new Set(here.flatMap((area) => area.hosts.filter((h: AnyHost) => h.cell === kind).map((h: AnyHost) => h.module)))
     return {
@@ -90,15 +106,5 @@ export function cellsOf<const Areas extends ReadonlyArray<AnyArea>>(areas: Areas
       listens: here.flatMap((area) => area.listens),
     }
   }
-  return Object.fromEntries(cellKinds.map((kind) => [kind, defOf(kind)])) as { readonly [K in CellKind]: CellDef<K, NeedsOf<Areas[number]>> }
-}
-
-/** @throws {never} */
-export function providersOf<const Areas extends ReadonlyArray<AnyArea>>(
-  areas: Areas,
-  secrets: Readonly<Record<string, string>>,
-  endpoints: Endpoints,
-): Layer.Layer<NeedsOf<Areas[number]>> {
-  const own = (area: AnyArea) => Object.fromEntries(area.secrets.flatMap((name) => (secrets[name] === undefined ? [] : [[name, secrets[name]] as const])))
-  return Layer.mergeAll(Layer.empty, ...areas.map((area) => area.providers(own(area), endpoints))) as Layer.Layer<NeedsOf<Areas[number]>>
+  return Object.fromEntries(cellKinds.map((kind) => [kind, defOf(kind)])) as { readonly [K in CellKind]: CellDef<K> }
 }

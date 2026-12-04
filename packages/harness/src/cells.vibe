@@ -1,6 +1,6 @@
 // spec/delivery/index.md, "Story: A message between cells is applied once"
-import { CellStore, Clock, Courier, cellName, cellsOf, providersOf, serveCell } from "@vc/kit"
-import type { Acting, AnyArea, BoundTool, CellRef, CellRuntime, IdemKey, Instant, Policies, Reply, Signal, ToolError, TransportShape } from "@vc/kit"
+import { CellStore, Clock, Courier, ProviderInputs, cellName, cellsOf, serveCell } from "@vc/kit"
+import type { Acting, AreaModule, BoundTool, CellRef, CellRuntime, IdemKey, Instant, Policies, Reply, Signal, ToolError, TransportShape } from "@vc/kit"
 import { Twins } from "@vc/twins"
 import { openDatabase, scratchDir } from "./sqlite.ts"
 import type { Database } from "./sqlite.ts"
@@ -56,10 +56,9 @@ function fileOf(dir: string, ref: CellRef) {
   return `${dir}/${cellName(ref).replace(/[^A-Za-z0-9]/g, "_")}.db`
 }
 
-export effect function inCells<const Areas extends ReadonlyArray<AnyArea>>(areas: Areas, options: CellsOptions = {}) {
+export effect function inCells(areas: ReadonlyArray<AreaModule<string>>, options: CellsOptions = {}) {
   const { endpoints } = try Twins
   const secrets = Object.fromEntries(areas.flatMap((area) => area.secrets.map((name) => [name, `twin-${name}`] as const)))
-  const providers = try Layer.build(providersOf(areas, secrets, endpoints))
   const manual = options.schedule === "manual"
   const dir = options.dir ?? scratchDir()
   const policy = options.policy ?? defaultPolicy
@@ -95,7 +94,7 @@ export effect function inCells<const Areas extends ReadonlyArray<AnyArea>>(areas
       |> Effect.provideService(%, CellStore, db)
       |> Effect.provideService(%, Courier, courier)
       |> Effect.provideService(%, Clock, clock)
-      |> Effect.provide(%, providers)
+      |> Effect.provideService(%, ProviderInputs, { secrets, endpoints })
     const runtime = try serving
     const opened: Live = { ref, db, runtime, pumps: new Set() }
     live.set(cellName(ref), opened)

@@ -3,14 +3,14 @@ import type {
   Acting, AskId, CellDef, CellKind, CellRef, CellRuntime, Command, Frame, IdemKey, InstanceKey, Instant, LogPosition,
   Policies, Principal, Reply, ServiceName, Signal, SqlValue, ToolError, Verified,
 } from "./kit.ts"
-import { CellStore, Clock, Courier, CurrentArea } from "./services.ts"
+import { CellStore, Clock, Courier, CurrentArea, ProviderInputs } from "./services.ts"
 import type { CellStore as Store } from "./services.ts"
-import { atomically, cellSchema, decodeWith, encodeWith, fromJson, sha256, stepUpUrl, toJson } from "./store.ts"
+import { atomically, cellSchema, decodeWith, fromJson, sha256, stepUpUrl, toJson } from "./store.ts"
 import { cellName, ids, sameCell } from "./ids.ts"
 import { mayWatch, principalKey, verifiedFrom } from "./principal.ts"
 import { listenerArea } from "./compose.ts"
 
-type AnyDef = CellDef<CellKind, unknown>
+type AnyDef = CellDef<CellKind>
 type AnyHost = AnyDef["hosts"][number]
 type Bucket = "boatStart" | "cloudflare"
 type Delivered = Verified<Extract<Principal, { kind: "service" }>>
@@ -54,6 +54,10 @@ interface Run {
 interface Stepped { readonly before: unknown; readonly after: unknown; readonly seq: number }
 
 interface Ask { readonly id: AskId; readonly digest: string; readonly at: number }
+
+interface Asked { readonly digest: string; readonly shown: unknown }
+
+interface AskBody { readonly key: string; readonly tool: string; readonly digest: string; readonly input: unknown; readonly by: string; readonly at: number }
 
 type ToolCommand = Extract<Command, { kind: "tool" }>
 
@@ -321,15 +325,24 @@ effect function liveAsk(r: Run, key: string) {
     kitArea, key, r.now - askMs,
   )
   if (row === undefined) return undefined
-  const { digest, at } = fromJson(row.body) as { readonly digest: string; readonly at: number }
+  const { digest, at } = fromJson(row.body) as AskBody
   const ask: Ask = { id: row.id, digest, at }
   return ask
 }
 
-effect function raise(r: Run, c: ToolCommand, key: string, digest: string, input: unknown) {
+effect function dropAsks(r: Run, where: string, ...binds: ReadonlyArray<SqlValue>) {
+  const gone = try rows<{ readonly id: AskId }>(`select id from row where area = ? and kind = 'stepUp' and ${where}`, kitArea, ...binds)
+  for (const { id } of gone) {
+    try run("delete from row where area = ? and kind = 'stepUp' and id = ?", kitArea, id)
+    r.touched.push({ area: kitArea, key: id as unknown as InstanceKey })
+  }
+}
+
+effect function raise(r: Run, c: ToolCommand, key: string, asked: Asked) {
   const ask = ids.make("AskId")
-  try run("delete from row where area = ? and kind = 'stepUp' and json_extract(body, '$.key') = ?", kitArea, key)
-  try note("stepUp", ask, { key, tool: c.tool, digest, input, by: principalKey(c.acting.principal), at: r.now })
+  try dropAsks(r, "json_extract(body, '$.key') = ?", key)
+  const body: AskBody = { key, tool: c.tool, digest: asked.digest, input: asked.shown, by: principalKey(c.acting.principal), at: r.now }
+  try note("stepUp", ask, body)
   return ask
 }
 
@@ -338,23 +351,25 @@ function steppedUpFor(acting: Acting, ask: Ask, now: number) {
   return principal.kind === "person" && principal.passkeyAt !== undefined && principal.passkeyAt >= ask.at && now - principal.passkeyAt <= passkeyMs
 }
 
-effect function digestOf(def: AnyDef, c: Command) {
+effect function askedFor(def: AnyDef, c: Command) {
   if (c.kind !== "tool") return undefined
   const bound = def.tools.find((t) => t.instance.fullName === c.tool)
   if (bound?.instance.stepUp !== "Passkey") return undefined
-  const encoded = (decodeWith(bound.input, c.input) |> Effect.flatMap(%, (input) => encodeWith(bound.input, input))) catch () => undefined
-  if (encoded === undefined) return undefined
-  return try sha256(`${commandKey(c)}\u0000${toJson(encoded)}`)
+  const decoded = (decodeWith(bound.input, c.input) |> Effect.map(%, (value) => ({ value }))) catch () => undefined
+  if (decoded === undefined) return undefined
+  const shown = toJson(decoded.value)
+  const asked: Asked = { digest: try sha256(`${c.tool}\u0000${shown}`), shown: fromJson(shown) }
+  return asked
 }
 
-effect function onTool(r: Run, c: ToolCommand, digest: string | undefined): Reply!ToolError!Store {
+effect function onTool(r: Run, c: ToolCommand, asked: Asked | undefined): Reply!ToolError!Store {
   const key = commandKey(c)
   const [done] = try rows<{ readonly result: string }>("select result from commands where key = ?", key)
   if (done !== undefined) return fromJson(done.result) as Reply
   const bound = r.cell.def.tools.find((t) => t.instance.fullName === c.tool)
   if (bound === undefined) return try fail({ kind: "NotAnInput", issues: `no tool ${c.tool} in this cell` })
   const input = decodeWith(bound.input, c.input) catch effect (error) => { try fail({ kind: "NotAnInput", issues: String(error) }) }
-  const approval = bound.instance.stepUp === "Passkey" ? try stepUp(r, c, key, digest, input) : undefined
+  const approval = bound.instance.stepUp === "Passkey" ? try stepUp(r, c, key, asked) : undefined
   if (approval !== undefined && approval.kind === "refused") return approval
   const store = try CellStore
   const hosts = hostsOfArea(r.cell, c.tool.split("_")[0] ?? "")
@@ -370,16 +385,16 @@ effect function onTool(r: Run, c: ToolCommand, digest: string | undefined): Repl
   const value = try bound.handler.run(c.acting, input, send)
   const reply: Reply = { kind: "done", value, before: first.stepped?.before, after: first.stepped?.after, seq: first.stepped?.seq ?? 0 }
   try run("insert into commands (key, result, at) values (?, ?, ?)", key, toJson(reply), r.now)
-  if (approval !== undefined) try run("delete from row where area = ? and kind = 'stepUp' and id = ?", kitArea, approval.ask.id)
+  if (approval !== undefined) try dropAsks(r, "id = ?", approval.ask.id)
   return reply
 }
 
-effect function stepUp(r: Run, c: ToolCommand, key: string, digest: string | undefined, input: unknown) {
-  if (digest === undefined) return try die(new Error(`${c.tool} decoded an input it cannot encode again`))
+effect function stepUp(r: Run, c: ToolCommand, key: string, asked: Asked | undefined) {
+  if (asked === undefined) return try die(new Error(`${c.tool} took an input the cell could not decode before its turn`))
   const ask = try liveAsk(r, key)
-  if (ask !== undefined && ask.digest !== digest) return try fail({ kind: "NotAnInput", issues: `the step-up for this request was asked for another input of ${c.tool}` })
+  if (ask !== undefined && ask.digest !== asked.digest) return try fail({ kind: "NotAnInput", issues: `the step-up for this request was asked for another input of ${c.tool}` })
   if (ask !== undefined && steppedUpFor(c.acting, ask, r.now)) return { kind: "approved" as const, ask }
-  const id = ask?.id ?? (try raise(r, c, key, digest, input))
+  const id = ask?.id ?? (try raise(r, c, key, asked))
   return { kind: "refused", why: { kind: "NeedsBrowser", url: stepUpUrl(r.cell.ref, id) } } satisfies Reply
 }
 
@@ -483,7 +498,7 @@ effect function onAlarm(r: Run) {
   if (renewAt !== undefined && r.now >= renewAt) try ask(r)
   try run("delete from inbox where at < ?", r.now - inboxMs)
   try run("delete from commands where at < ?", r.now - commandsMs)
-  try run("delete from row where area = ? and kind = 'stepUp' and json_extract(body, '$.at') <= ?", kitArea, r.now - askMs)
+  try dropAsks(r, "json_extract(body, '$.at') <= ?", r.now - askMs)
   return ack
 }
 
@@ -508,9 +523,9 @@ effect function onJobDone(r: Run, c: Extract<Command, { kind: "jobDone" }>) {
   return ack
 }
 
-effect function dispatch(r: Run, c: Command, digest: string | undefined): Reply!ToolError!Store {
+effect function dispatch(r: Run, c: Command, asked: Asked | undefined): Reply!ToolError!Store {
   return match (c) {
-    when { kind: "tool" }: try onTool(r, c, digest);
+    when { kind: "tool" }: try onTool(r, c, asked);
     when { kind: "signal" }: try onSignal(r, c.signal);
     when { kind: "outside" }: try onOutside(r, c);
     when { kind: "alarm" }: try onAlarm(r);
@@ -528,7 +543,20 @@ effect function wakeAt(r: Run) {
   return times.length === 0 ? undefined : Math.min(...times)
 }
 
+effect function askFrame(key: InstanceKey) {
+  const [row] = try rows<{ readonly body: string }>("select body from row where area = ? and kind = 'stepUp' and id = ?", kitArea, key)
+  if (row === undefined) return { seq: 0, state: undefined } satisfies Frame
+  const { tool, input, at } = fromJson(row.body) as AskBody
+  return { seq: 0, state: { tool, input, at, until: at + askMs } } satisfies Frame
+}
+
+effect function askedBy(key: InstanceKey) {
+  const [row] = try rows<{ readonly by: string }>("select json_extract(body, '$.by') as by from row where area = ? and kind = 'stepUp' and id = ?", kitArea, key)
+  return row?.by
+}
+
 effect function frameOf(cell: Cell, area: string, key: InstanceKey) {
+  if (area === kitArea) return try askFrame(key)
   const host = hostOf(cell, area)
   const [last] = try rows<{ readonly seq: number | null }>("select max(seq) as seq from log where area = ? and key = ?", area, key)
   const state = host === undefined ? undefined : try inArea(area, host.lens.load(key))
@@ -566,11 +594,11 @@ effect function errorOf<E>(cause: Cause.Cause<E>) {
   return try orDie(Effect.failCause(cause))
 }
 
-export effect function serveCell<K extends CellKind, R = never>(def: CellDef<K, R>, ref: Extract<CellRef, { kind: K }>, policy: Policies) {
+export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extract<CellRef, { kind: K }>, policy: Policies) {
   const store = try CellStore
   const clock = try Clock
   const courier = try Courier
-  const served = try Effect.context<Exclude<R, Permits>>()
+  const inputs = try ProviderInputs
   const cell: Cell = { def, ref, name: cellName(ref), policy, wakes: new Map(), asked: { at: Number.NEGATIVE_INFINITY } }
   const lock = try Semaphore.make(1)
   const frames = try PubSub.unbounded<Published>()
@@ -609,8 +637,8 @@ export effect function serveCell<K extends CellKind, R = never>(def: CellDef<K, 
 
   effect function command(c: Command): Reply!! {
     const now = c.kind === "alarm" ? c.now : try clock.now
-    const digest = try digestOf(def, c)
-    const outcome = try exclusive(now, (r) => dispatch(r, c, digest))
+    const asked = try askedFor(def, c)
+    const outcome = try exclusive(now, (r) => dispatch(r, c, asked))
     if (Exit.isSuccess(outcome)) return outcome.value
     const why = try errorOf(outcome.cause)
     if (why.kind === "NoLease") try settle(now, (r) => ask(r))
@@ -658,8 +686,10 @@ export effect function serveCell<K extends CellKind, R = never>(def: CellDef<K, 
     const target = fromJson(row.target) as JobTarget
     const job = def.hosts.find((h) => h.module === target.module)?.jobs.find((j) => j.name === target.job)
     if (job === undefined) return try drop(row, now, { job: target, why: "no such job here" })
-    const performed = job.perform(target.key, fromJson(row.body), row.id as IdemKey) |> Effect.provideService(%, Permits, permitsFor(row.id, now))
-    const outcome = try Effect.promise((signal) => Effect.runPromiseExitWith(served)(performed, { signal }))
+    const performed = job.perform(target.key, fromJson(row.body), row.id as IdemKey)
+      |> Effect.provideService(%, Permits, permitsFor(row.id, now))
+      |> Effect.provideService(%, ProviderInputs, inputs)
+    const outcome = try Effect.promise((signal) => Effect.runPromiseExit(performed, { signal }))
     if (Exit.isSuccess(outcome)) return try command({ kind: "jobDone", job: row.id, events: outcome.value })
     const failure = Cause.findErrorOption(outcome.cause)
     const [current] = try inStore(rows<{ readonly due: number }>("select due from outbox where id = ?", row.id))
@@ -685,11 +715,20 @@ export effect function serveCell<K extends CellKind, R = never>(def: CellDef<K, 
     }
   }
 
+  effect function mayRead(area: string, key: InstanceKey, viewer: Acting) {
+    if (!mayWatch(cell.ref, viewer)) return false
+    if (area !== kitArea) return hostOf(cell, area) !== undefined
+    return (try inStore(askedBy(key))) === principalKey(viewer.principal)
+  }
+
   function watch(area: string, key: InstanceKey, viewer: Acting) {
-    if (hostOf(cell, area) === undefined || !mayWatch(cell.ref, viewer)) return Stream.fail({ kind: "Forbidden" as const })
     return Stream.unwrap(effect {
       const subscription = try PubSub.subscribe(frames)
-      const current = try Semaphore.withPermit(lock, inStore(frameOf(cell, area, key)))
+      const current = try Semaphore.withPermit(lock, effect {
+        if (!(try mayRead(area, key, viewer))) return undefined
+        return try inStore(frameOf(cell, area, key))
+      })
+      if (current === undefined) return Stream.fail({ kind: "Forbidden" as const })
       const later = Stream.fromSubscription(subscription)
         |> Stream.filter(%, (published) => published.area === area && published.key === key)
         |> Stream.map(%, (published) => published.frame)

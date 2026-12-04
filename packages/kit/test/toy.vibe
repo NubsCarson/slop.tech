@@ -1,9 +1,9 @@
 // spec/delivery/index.md, "Story: A message between cells is applied once"
 import {
-  CellStore, Clock, Courier, accept, bindTools, cellName, cellsOf, defineArea, emit, host, ids, Permits, serveCell, verifiedFrom,
+  CellStore, Clock, Courier, ProviderInputs, accept, bindTools, cellName, cellsOf, defineArea, emit, host, ids, Permits, serveCell, verifiedFrom,
 } from "../src/index.ts"
 import type {
-  Acting, CellRef, CellRuntime, ContainerId, CourierShape, GenMachine, Instant, InstanceKey, Job, OrgId, PersonId, Policies, ProjectId, Signal, ToolInstance, WireInstance,
+  Acting, CellRef, CellRuntime, ContainerId, CourierShape, Endpoints, GenMachine, Instant, InstanceKey, Job, OrgId, PersonId, Policies, ProjectId, Signal, ToolInstance, WireInstance,
 } from "../src/index.ts"
 import { openSqlite } from "./sqlite.ts"
 import type { OpenedSqlite } from "./sqlite.ts"
@@ -76,7 +76,7 @@ export service Bell {
   ring(key: InstanceKey): void!!
 }
 
-const silent: Bell.Shape = { ring: () => Effect.void }
+export const rings: Array<{ readonly key: InstanceKey; readonly secrets: Readonly<Record<string, string>> }> = []
 
 const deployJobs: ReadonlyArray<Job<DeployEvents, Deploy, Permits | Bell>> = [{
   name: "boot",
@@ -198,8 +198,8 @@ export const toy = defineArea({
   ],
   listens: [],
   webhooks: [],
-  secrets: [],
-  providers: () => Layer.succeed(Bell, silent),
+  secrets: ["TOY_BELL"],
+  providers: (secrets) => Layer.succeed(Bell, { ring: (key) => sync(() => { rings.push({ key, secrets }) }) }),
 })
 
 const someone = ids.make("PersonId")
@@ -265,14 +265,21 @@ export function routeTo(world: World) {
   }
 }
 
-export effect function serve(world: World, ref: CellRef, courier: CourierShape = routeTo(world), bell?: Bell.Shape) {
+const endpointNames = [
+  "stripe", "boat", "artifacts", "github", "cloudflare", "railway", "telegram", "webpush", "appstore", "play", "runners", "devices", "harness", "oauth", "clock",
+] as const
+const endpoints = Object.fromEntries(endpointNames.map((name) => [name, `https://${name}.invalid`])) as unknown as Endpoints
+
+export const toySecrets = { TOY_BELL: "bell-of-the-toy", OTHER_AREA_KEY: "never-the-toy's" }
+
+export effect function serve(world: World, ref: CellRef, courier: CourierShape = routeTo(world)) {
   const db = openSqlite(fileOf(world, ref))
   const def = (try orDie(Effect.try(() => cellsOf([toy]))))[ref.kind]
   const serving = serveCell(def, ref as never, policyOf(world))
     |> Effect.provideService(%, CellStore, db)
     |> Effect.provideService(%, Courier, courier)
     |> Effect.provideService(%, Clock, { now: sync(() => world.time.now as Instant) })
-    |> Effect.provideService(%, Bell, bell ?? silent)
+    |> Effect.provideService(%, ProviderInputs, { secrets: toySecrets, endpoints })
   const runtime = try serving
   const served: Served = { ref, db, runtime }
   world.cells.set(cellName(ref), served)

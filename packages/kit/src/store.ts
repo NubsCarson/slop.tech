@@ -1,6 +1,6 @@
 import { Effect, Exit, Schema } from "effect"
 import type { AskId, CellRef, SqlDriver } from "./kit.ts"
-import { cellName } from "./ids.ts"
+import { cellName, ids } from "./ids.ts"
 
 export const cellSchema = [
   "create table machine (area text, key text, state text not null, seq integer not null, primary key (area, key))",
@@ -56,7 +56,13 @@ export function sameValue(a: unknown, b: unknown): boolean {
 
 /** @throws {never} */
 export function stepUpUrl(cell: CellRef, ask: AskId): string {
-  return `/approve/${encodeURIComponent(cellName(cell))}/${ask}`
+  return `/approve/${ask}?${new URLSearchParams({ cell: cellName(cell) }).toString()}`
+}
+
+/** @throws {never} */
+export function askIn(url: string): AskId | undefined {
+  const [, place, ask, ...rest] = new URL(url, "https://kit.invalid").pathname.split("/")
+  return place === "approve" && rest.length === 0 ? ids.parse("AskId", ask) : undefined
 }
 
 /** @throws {never} */
@@ -68,15 +74,16 @@ export function sha256(text: string): Effect.Effect<string> {
 
 /** @throws {never} */
 export function navigate(url: string): void {
-  (globalThis as { readonly location?: { readonly assign: (to: string) => void } }).location?.assign(url)
+  const page = globalThis as {
+    readonly history?: { readonly pushState: (state: unknown, unused: string, url: string) => void }
+    readonly dispatchEvent?: (event: Event) => boolean
+    readonly PopStateEvent?: new (type: string) => Event
+  }
+  page.history?.pushState({}, "", url)
+  if (page.PopStateEvent !== undefined) page.dispatchEvent?.(new page.PopStateEvent("popstate"))
 }
 
 /** @throws {never} */
 export function decodeWith(schema: Schema.Schema<unknown>, input: unknown): Effect.Effect<unknown, Schema.SchemaError> {
   return Schema.decodeUnknownEffect(schema as Schema.Codec<unknown, unknown>)(input)
-}
-
-/** @throws {never} */
-export function encodeWith(schema: Schema.Schema<unknown>, value: unknown): Effect.Effect<unknown, Schema.SchemaError> {
-  return Schema.encodeUnknownEffect(schema as Schema.Codec<unknown, unknown>)(value)
 }

@@ -2,12 +2,12 @@
 import type { Context, Effect, Layer, ManagedRuntime, Schema, Stream } from "effect"
 import { serveCell as serving } from "./cell.vibe"
 import type { Permits } from "./cell.vibe"
-import { accept as accepting, bindTools as binding, cellsOf as grouping, emit as emitting, host as hosting, providersOf as providing } from "./compose.ts"
+import { accept as accepting, bindTools as binding, cellsOf as grouping, defineArea as defining, emit as emitting, host as hosting } from "./compose.ts"
 import { cellName as naming, ids as minting, parseCellName as parsing } from "./ids.ts"
 import { lifted as lifting, wholeState as whole } from "./lens.vibe"
 import { verifiedFrom as verifying } from "./principal.ts"
-import { remoteMachine as remote, useTool as using } from "./remote.vibe"
-import { CellStore as storeTag, Clock as clockTag, Courier as courierTag, Transport as transportTag } from "./services.ts"
+import { remoteMachine as remote, resumeAsk as resuming, useTool as using } from "./remote.vibe"
+import { CellStore as storeTag, Clock as clockTag, Courier as courierTag, ProviderInputs as inputsTag, Transport as transportTag } from "./services.ts"
 import { cellSchema as schema } from "./store.ts"
 
 type Brand<T, B extends string> = T & { readonly __brand: B }
@@ -188,7 +188,7 @@ export type ToolError =
   | { readonly kind: "NoLease" }
   | { readonly kind: "NeedsBrowser"; readonly url: string }
 
-export interface Host<S, Ev extends { readonly type: string }, By, Proof, Detail, R = never> {
+export interface Host<S, Ev extends { readonly type: string }, By, Proof, Detail, R = Permits | ProviderInputs> {
   readonly module: string
   readonly cell: CellKind
   readonly lens: Lens<S, Proof, Detail>
@@ -224,22 +224,30 @@ export const host: <S, Ev extends { readonly type: string }, By, Proof, Detail =
   options: Pick<Host<S, Ev, By, Proof, Detail, R>, "cell" | "self"> & Partial<Pick<Host<S, Ev, By, Proof, Detail, R>, "lens" | "clock" | "jobs" | "lease" | "redact">>,
 ) => Host<S, Ev, By, Proof, Detail, R> = hosting
 
-export interface AreaModule<Name extends string, R = never> {
+export interface AreaModule<Name extends string> {
   readonly name: Name
-  readonly hosts: ReadonlyArray<Host<any, any, any, any, any, NoInfer<R> | Permits>>
+  readonly hosts: ReadonlyArray<Host<any, any, any, any, any>>
   readonly tools: ReadonlyArray<BoundTool>
   readonly emits: ReadonlyArray<EmitRule<any, any, any>>
   readonly accepts: ReadonlyArray<AcceptRule<any, any, any, any>>
   readonly listens: ReadonlyArray<Listener<any, any, any, any>>
   readonly webhooks: ReadonlyArray<{ readonly vendor: string; readonly verify: (headers: Headers, body: Uint8Array) => Effect.Effect<ReadonlyArray<{ readonly cell: CellRef; readonly type: string; readonly body: unknown }>, { readonly kind: "Unsigned" }> }>
   readonly secrets: ReadonlyArray<string>
+  readonly providers: (secrets: Readonly<Record<string, string>>, endpoints: Endpoints) => Layer.Any
+}
+export interface AreaDraft<Name extends string, R> extends Omit<AreaModule<Name>, "hosts" | "providers"> {
+  readonly hosts: ReadonlyArray<Host<any, any, any, any, any, NoInfer<R> | Permits>>
   readonly providers: (secrets: Readonly<Record<string, string>>, endpoints: Endpoints) => Layer.Layer<R>
 }
-export const defineArea = <Name extends string, R = never>(area: AreaModule<Name, R>): AreaModule<Name, R> => area
-export type AnyArea = Omit<AreaModule<string, any>, "providers"> & { readonly providers: (secrets: Readonly<Record<string, string>>, endpoints: Endpoints) => Layer.Layer<never> }
-export type NeedsOf<A> = A extends AreaModule<string, infer R> ? R : never
 /** @throws {never} */
-export const providersOf: <const Areas extends ReadonlyArray<AnyArea>>(areas: Areas, secrets: Readonly<Record<string, string>>, endpoints: Endpoints) => Layer.Layer<NeedsOf<Areas[number]>> = providing
+export const defineArea: <Name extends string, R>(area: AreaDraft<Name, R>) => AreaModule<Name> = defining
+
+export interface ProviderInputsShape {
+  readonly secrets: Readonly<Record<string, string>>
+  readonly endpoints: Endpoints
+}
+export const ProviderInputs: Context.Service<"ProviderInputs", ProviderInputsShape> = inputsTag
+export type ProviderInputs = "ProviderInputs"
 
 export interface Endpoints {
   readonly stripe: string; readonly boat: string; readonly artifacts: string; readonly github: string
@@ -248,16 +256,16 @@ export interface Endpoints {
   readonly harness: string; readonly oauth: string; readonly clock: string
 }
 
-export interface CellDef<K extends CellKind, R = never> {
+export interface CellDef<K extends CellKind> {
   readonly kind: K
-  readonly hosts: ReadonlyArray<Host<any, any, any, any, any, R | Permits>>
+  readonly hosts: ReadonlyArray<Host<any, any, any, any, any>>
   readonly tools: ReadonlyArray<BoundTool>
   readonly emits: ReadonlyArray<EmitRule<any, any, any>>
   readonly accepts: ReadonlyArray<AcceptRule<any, any, any, any>>
   readonly listens: ReadonlyArray<Listener<any, any, any, any>>
 }
 /** @throws {Error} */
-export const cellsOf: <const Areas extends ReadonlyArray<AnyArea>>(areas: Areas) => { readonly [K in CellKind]: CellDef<K, NeedsOf<Areas[number]>> } = grouping
+export const cellsOf: (areas: ReadonlyArray<AreaModule<string>>) => { readonly [K in CellKind]: CellDef<K> } = grouping
 
 export type Command =
   | { readonly kind: "tool"; readonly tool: string; readonly acting: Acting; readonly input: unknown; readonly idem: IdemKey }
@@ -300,7 +308,7 @@ export const Courier: Context.Service<"Courier", CourierShape> = courierTag
 export const CellStore: Context.Service<"CellStore", SqlDriver> = storeTag
 export type CellStore = "CellStore"
 
-export const serveCell: <K extends CellKind, R = never>(def: CellDef<K, R>, ref: Extract<CellRef, { kind: K }>, policy: Policies) => Effect.Effect<CellRuntime, never, CellStore | Courier | Clock | Exclude<R, Permits>> = serving
+export const serveCell: <K extends CellKind>(def: CellDef<K>, ref: Extract<CellRef, { kind: K }>, policy: Policies) => Effect.Effect<CellRuntime, never, CellStore | Courier | Clock | ProviderInputs> = serving
 
 export interface Policies {
   readonly lease: {
@@ -339,3 +347,6 @@ export const remoteMachine: <S, Ev extends { readonly type: string }, By, Proof,
 /** @throws {never} */
 export const useTool: <T extends BoundTool>(runtime: ManagedRuntime.ManagedRuntime<"Transport", never>, tool: T) =>
   T["instance"]["stepUp"] extends "Passkey" ? { readonly open: (input: Schema.Schema.Type<T["input"]>) => Promise<Reply> } : { readonly run: (input: Schema.Schema.Type<T["input"]>) => Promise<Reply> } = using
+
+/** @throws {never} */
+export const resumeAsk: (runtime: ManagedRuntime.ManagedRuntime<"Transport", never>, ask: AskId) => Promise<Reply> = resuming
