@@ -1,8 +1,9 @@
-// spec/containers/index.md, "Story: Pay only for seconds that work"; spec/containers/index.md, "Story: Start working in seconds"; spec/billing/index.md, "Story: Never be surprised by a bill"
+// spec/containers/index.md, "Story: Pay only for seconds that work"; spec/containers/index.md, "Story: Start working in seconds"; spec/billing/index.md, "Story: Never be surprised by a bill"; spec/projects/index.md, "Story: Start a project from a prompt"
 import { assert, it } from "@effect/vitest"
 import { Twins, startTwins } from "../src/index.ts"
 import { boatWebhookSecret } from "../src/boat.vibe"
 import { stripeTestCards, stripeWebhookSecret } from "../src/stripe.vibe"
+import { discard, run, scratch, utf8 } from "../src/vendor.vibe"
 
 module node {
   import { createHmac } from "node:crypto"
@@ -84,6 +85,15 @@ effect function waitFor<A>(probe: () => A!unknown, done: (value: A) => boolean) 
     try sleep("20 millis")
   }
   return try probe()
+}
+
+effect function workdir(name: string) {
+  return try acquireRelease(Effect.try(() => scratch(name)), (dir) => sync(() => discard(dir)))
+}
+
+effect function git(cwd: string, args: ReadonlyArray<string>) {
+  const ran = try promise(() => run("git", ["-c", "user.name=Agent", "-c", "user.email=agent@vibecloud.test", "-c", "init.defaultBranch=main", ...args], { cwd, env: { GIT_TERMINAL_PROMPT: "0" } }))
+  return { code: ran.code, out: utf8(ran.stdout).trim(), err: ran.stderr }
 }
 
 effect function same(actual: unknown, expected: unknown) {
@@ -257,6 +267,59 @@ it.live(`The stripe twin tops up through Checkout, charges off-session, declines
           ],
         },
       )
+    })
+  }
+})
+
+it.live(`The artifacts twin keeps real git repositories behind scoped tokens, as Cloudflare Artifacts does (spec/projects/index.md, "Story: Start a project from a prompt")`, () => effect {
+  provide startTwins(["artifacts"]) {
+    try scoped(effect {
+    const { endpoints } = try Twins
+    const api = `${endpoints.artifacts}/client/v4/accounts/acc_1/artifacts/namespaces`
+    const call = (method: string, path: string, body?: unknown, token = "cf_api_token") => promise(() => http(method, `${api}${path}`, { body, headers: { authorization: `Bearer ${token}` } }))
+    const space = try call("POST", "", { namespace: "vc-projects" })
+    const created = try call("POST", "/vc-projects/repos", { name: "prj_1", description: "Recipe box" })
+    const duplicate = try call("POST", "/vc-projects/repos", { name: "prj_1" })
+    const remote: string = created.json.result.remote
+    const write: string = created.json.result.token
+    const read = try call("POST", "/vc-projects/tokens", { repo: "prj_1", scope: "read", ttl: 3600 })
+    const withRepoToken = try call("GET", "/vc-projects/repos/prj_1", undefined, write)
+    try same(
+      { space: space.json.success, created: [created.json.result.name, created.json.result.default_branch, remote.endsWith("/artifacts/git/vc-projects/prj_1.git"), /^art_v1_[0-9a-f]{40}\?expires=\d+$/.test(write)], duplicate: [duplicate.status, duplicate.json.errors[0].code], read: [read.json.result.scope, typeof read.json.result.plaintext], withRepoToken: withRepoToken.status },
+      { space: true, created: ["prj_1", "main", true, true], duplicate: [409, 10201], read: ["read", "string"], withRepoToken: 401 },
+    )
+
+    const work = try workdir("artifacts-test")
+    const header = (token: string) => ["-c", `http.extraHeader=Authorization: Bearer ${token}`]
+    const cloned = try git(work, [...header(write), "clone", remote, "app"])
+    const app = `${work}/app`
+    try promise(() => run("sh", ["-c", "printf '# Recipe box\\n' > README.md"], { cwd: app }))
+    try git(app, ["add", "README.md"])
+    try git(app, ["commit", "-m", "Start the recipe box"])
+    const anonymousPush = try git(app, ["push", "origin", "main"])
+    const readPush = try git(app, [...header(read.json.result.plaintext), "push", "origin", "main"])
+    const pushed = try git(app, [...header(write), "push", "origin", "main"])
+    const basicRemote = remote.replace("http://", `http://x:${write.split("?")[0]}@`)
+    const basicClone = try git(work, ["clone", basicRemote, "again"])
+    const sha = (try git(app, ["rev-parse", "HEAD"])).out
+    const repo = try call("GET", "/vc-projects/repos/prj_1")
+    const file = try promise(() => http("GET", `${api}/vc-projects/repos/prj_1/file?ref=main&path=README.md`, { headers: { authorization: "Bearer cf_api_token" } }))
+    const log = try call("GET", "/vc-projects/repos/prj_1/log?limit=5")
+    try same(
+      { cloned: cloned.code, anonymousPush: anonymousPush.code === 0, readPush: readPush.code === 0, pushed: pushed.code, basicClone: basicClone.code, lastPush: repo.json.result.last_push_at !== null, file: file.text, log: (log.json.result as ReadonlyArray<{ sha: string; message: string }>).map((c) => `${c.sha === sha} ${c.message}`) },
+      { cloned: 0, anonymousPush: false, readPush: false, pushed: 0, basicClone: 0, lastPush: true, file: "# Recipe box\n", log: ["true Start the recipe box"] },
+    )
+
+    const forked = try call("POST", "/vc-projects/repos/prj_1/fork", { name: "prj_1-copy" })
+    const tokens = try call("GET", "/vc-projects/repos/prj_1/tokens")
+    const revoked = try call("DELETE", `/vc-projects/tokens/${(tokens.json.result as ReadonlyArray<{ scope: string; id: string }>).find((t) => t.scope === "read")?.id}`)
+    const afterRevoke = try git(work, [...header(read.json.result.plaintext), "clone", remote, "third"])
+    try promise(() => http("POST", `${endpoints.artifacts}/__twin/fail`, { body: { route: "repos", times: 1, status: 429 } }))
+    const limited = try call("GET", "/vc-projects/repos")
+    try same(
+      { forked: [forked.json.result.name, forked.json.result.objects > 0], tokens: tokens.json.result.length, revoked: revoked.json.success, afterRevoke: afterRevoke.code === 0, limited: [limited.status, limited.json.errors[0].code] },
+      { forked: ["prj_1-copy", true], tokens: 2, revoked: true, afterRevoke: false, limited: [429, 971] },
+    )
     })
   }
 })
