@@ -1,33 +1,32 @@
-import path from "node:path";
-import * as Workers from "@alchemy.run/cloudflare/Workers";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
 import type { HashedAssetDirectory } from "vibestack/alchemy";
-import type * as Cells from "./worker.ts";
+import { areas } from "../src/areas.vibe";
+import { cellClasses } from "../src/cells.vibe";
+import { controlWorker } from "../src/durable.vibe";
+import { nobody } from "../src/edge.auth.vibe";
+import { prebuild } from "./build.ts";
 
-export const cellClasses = ["OrgCell", "ProjectCell", "ThreadCell", "ContainerCell", "PersonCell", "CacheCell", "PlatformCell"] as const;
+export const cellClassNames = Object.values(cellClasses);
 
-export const control = (assets?: HashedAssetDirectory) =>
-  Workers.Worker("Control", {
-    main: path.resolve(import.meta.dirname, "worker.ts"),
-    workersDev: true,
-    ...(assets
-      ? {
-          assets: {
-            directory: assets.directory,
-            hash: assets.hash,
-            notFoundHandling: "single-page-application",
-            runWorkerFirst: ["/api/*", "/mcp", "/auth/*", "/hooks/*", "/.well-known/*"],
-          },
-        }
-      : {}),
-    env: {
-      OrgCell: Workers.DurableObject<Cells.OrgCell>("OrgCell", { className: "OrgCell" }),
-      ProjectCell: Workers.DurableObject<Cells.ProjectCell>("ProjectCell", { className: "ProjectCell" }),
-      ThreadCell: Workers.DurableObject<Cells.ThreadCell>("ThreadCell", { className: "ThreadCell" }),
-      ContainerCell: Workers.DurableObject<Cells.ContainerCell>("ContainerCell", { className: "ContainerCell" }),
-      PersonCell: Workers.DurableObject<Cells.PersonCell>("PersonCell", { className: "PersonCell" }),
-      CacheCell: Workers.DurableObject<Cells.CacheCell>("CacheCell", { className: "CacheCell" }),
-      PlatformCell: Workers.DurableObject<Cells.PlatformCell>("PlatformCell", { className: "PlatformCell" }),
-    },
-  });
-
-export type ControlEnv = Workers.InferEnv<ReturnType<typeof control>>;
+export const control = (assets?: HashedAssetDirectory, options: { readonly standIn: boolean } = { standIn: false }) =>
+  Effect.flatMap(Effect.promise(() => prebuild("worker.ts", options)), (main) =>
+    Cloudflare.Worker(
+      "Control",
+      {
+        main,
+        workersDev: true,
+        ...(assets
+          ? {
+              assets: {
+                directory: assets.directory,
+                hash: assets.hash,
+                notFoundHandling: "single-page-application",
+                runWorkerFirst: ["/api/*", "/mcp", "/auth/*", "/hooks/*", "/.well-known/*"],
+              },
+            }
+          : {}),
+      },
+      controlWorker(areas, nobody),
+    ),
+  );

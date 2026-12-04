@@ -45,7 +45,7 @@ effect function member(principal: Verified, org: OrgId, person: PersonId) {
   return { principal, org, role } satisfies Acting
 }
 
-export effect function acting(evidence: Evidence, org: OrgId | undefined) {
+export effect function acting(evidence: Evidence, org: OrgId | undefined): Acting!NotAMember!Cells {
   const principal = try sure(() => verifiedFrom(evidence))
   if (org === undefined) return { principal } satisfies Acting
   return try match (principal) {
@@ -62,3 +62,5 @@ export function permits(who: Acting, needs: string): boolean {
   if (!isPermission(needs)) return true
   return who.role !== undefined && may(who.role, needs)
 }
+
+export const nobody: Credentials.Shape = { evidence: () => succeed(undefined) }

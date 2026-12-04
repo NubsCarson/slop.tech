@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument -- the stand-in runs the frozen kit's existentially typed hosts until the W1-KIT runtime replaces it */
 import { Context, Effect, PubSub, Schema, Stream } from "effect"
 import type {
   AreaModule, BoundTool, CellDef, CellKind, CellRef, CellRuntime, Command, Evidence, Frame, GenMachine, Host,
@@ -132,6 +133,19 @@ export function serveCell<K extends CellKind>(def: CellDef<K>, _ref: Extract<Cel
     }
     const hostFor = (tool: BoundTool): AnyHost | undefined =>
       def.hosts.find((h) => h.module === tool.instance.fullName.split(".")[0]) ?? def.hosts[0]
+    const inArea = <A, E>(owner: AnyHost, program: Effect.Effect<A, E, any>) =>
+      Effect.provideService(Effect.provideService(program, CurrentArea, owner.module), CellStore, store) as Effect.Effect<A, E>
+    const step = (owner: AnyHost, key: InstanceKey, event: { readonly type: string }, by: unknown) => Effect.gen(function* () {
+      const before = yield* inArea(owner, owner.lens.load(key))
+      const after = yield* Effect.mapError(owner.apply(before, event, by), (): ToolError => ({ kind: "Rejected", event: event.type }))
+      yield* inArea(owner, owner.lens.write(key, after, undefined))
+      const frame = frameOf(owner.module, key)
+      if (frame !== undefined) yield* PubSub.publish(published, { area: owner.module, key, frame })
+      const now = yield* clock.now
+      const next = owner.clock?.(after, now, now).next
+      if (next !== undefined) store.setAlarm(next)
+      return { before, after, seq: frame?.seq ?? 0 }
+    })
     const runTool = (c: Extract<Command, { kind: "tool" }>) => Effect.gen(function* () {
       const [done] = store.rows<{ result: string }>("select result from commands where key = ?", c.idem)
       if (done !== undefined) return JSON.parse(done.result) as Reply
@@ -143,27 +157,31 @@ export function serveCell<K extends CellKind>(def: CellDef<K>, _ref: Extract<Cel
       let seq = 0
       const send: SendIn = (key, event, by) => Effect.gen(function* () {
         if (owner === undefined) return yield* Effect.fail<ToolError>({ kind: "Rejected", event: String(event) })
-        const area = owner.module
-        const before = yield* Effect.provideService(Effect.provideService(owner.lens.load(key), CurrentArea, area), CellStore, store)
-        const after = yield* Effect.mapError(owner.apply(before, event, by), (): ToolError => ({ kind: "Rejected", event: (event as { type: string }).type }))
-        yield* Effect.provideService(Effect.provideService(owner.lens.write(key, after, undefined), CurrentArea, area), CellStore, store)
-        const frame = frameOf(area, key)
-        seq = frame?.seq ?? seq
-        if (frame !== undefined) yield* PubSub.publish(published, { area, key, frame })
-        return { before, after }
-      }) as Effect.Effect<{ before: unknown; after: unknown }, ToolError>
+        const stepped = yield* step(owner, key, event as { readonly type: string }, by)
+        seq = stepped.seq
+        return { before: stepped.before, after: stepped.after }
+      })
       const outcome = yield* Effect.result(tool.handler.run(c.acting, input.success, send))
       const reply: Reply = outcome._tag === "Success" ? { kind: "done", value: outcome.success, seq } : refused(outcome.failure)
       store.run("insert into commands (key, result, at) values (?, ?, ?)", c.idem, JSON.stringify(reply), yield* clock.now)
       return reply
     })
+    const ring = (now: number) => Effect.gen(function* () {
+      for (const owner of def.hosts) {
+        if (owner.clock === undefined) continue
+        for (const { key } of store.rows<{ key: InstanceKey }>("select key from machine where area = ?", owner.module)) {
+          const state = yield* inArea(owner, owner.lens.load(key))
+          const by = yield* owner.self
+          for (const event of owner.clock(state, now as never, now as never).events) yield* Effect.ignore(step(owner, key, event, by))
+        }
+      }
+      store.run("insert into clock (area, key, last) values ('~kit', 'alarm', ?) on conflict (area, key) do update set last = excluded.last", now)
+      return { kind: "ack" } satisfies Reply
+    })
     const command = (c: Command): Effect.Effect<Reply> => {
       switch (c.kind) {
-        case "tool": return runTool(c) as Effect.Effect<Reply>
-        case "alarm": return Effect.sync((): Reply => {
-          store.run("insert into clock (area, key, last) values ('~kit', 'alarm', ?) on conflict (area, key) do update set last = excluded.last", c.now)
-          return { kind: "ack" }
-        })
+        case "tool": return runTool(c)
+        case "alarm": return ring(c.now)
         default: return Effect.succeed({ kind: "ack" })
       }
     }

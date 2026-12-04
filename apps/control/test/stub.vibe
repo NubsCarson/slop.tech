@@ -35,7 +35,11 @@ const notes = host<Notes, NoteEvent, unknown, Notes>({
   },
   decodeEvent: (raw) => fail(raw),
   decodeState: (raw) => Schema.decodeUnknownEffect(Notes)(raw),
-}, { cell: "project", self: succeed("notes") })
+}, {
+  cell: "project",
+  self: succeed("notes"),
+  clock: (state, last) => state.notes.at(-1) === "later" ? { events: [{ type: "add", text: "tick" }], next: last } : { events: [] },
+})
 
 const tool = (fullName: string, does: ToolInstance["does"], needs: string, surfaces: ToolInstance["surfaces"], stepUp: ToolInstance["stepUp"] = "NoStepUp"): ToolInstance => ({
   name: fullName.split(".")[1] ?? fullName, fullName, does, as: [`stub ${fullName}`], needs, surfaces, stepUp,
