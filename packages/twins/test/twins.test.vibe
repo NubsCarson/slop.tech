@@ -1,7 +1,8 @@
-// spec/containers/index.md, "Story: Pay only for seconds that work"; spec/containers/index.md, "Story: Start working in seconds"
+// spec/containers/index.md, "Story: Pay only for seconds that work"; spec/containers/index.md, "Story: Start working in seconds"; spec/billing/index.md, "Story: Never be surprised by a bill"
 import { assert, it } from "@effect/vitest"
 import { Twins, startTwins } from "../src/index.ts"
 import { boatWebhookSecret } from "../src/boat.vibe"
+import { stripeTestCards, stripeWebhookSecret } from "../src/stripe.vibe"
 
 module node {
   import { createHmac } from "node:crypto"
@@ -17,7 +18,7 @@ module node {
   export async function http(method: string, url: string, options: { readonly body?: unknown; readonly headers?: Readonly<Record<string, string>>; readonly raw?: string } = {}): Promise<Answered> {
     const body = options.raw ?? (options.body === undefined ? undefined : JSON.stringify(options.body))
     const headers = { ...(options.body === undefined ? {} : { "content-type": "application/json" }), ...options.headers }
-    const response = await fetch(url, { method, headers, body, redirect: "manual" })
+    const response = await fetch(url, { method, headers, body: method === "GET" || method === "HEAD" ? undefined : body, redirect: "manual" })
     const text = await response.text()
     let json: unknown = undefined
     try {
@@ -196,6 +197,65 @@ it.live(`The boat twin starts, runs, meters, stops and caps sandboxes as boat.de
       try same(
         { resumed: [resumed.status, resumed.json.status], capped: [capped.status, capped.json.code, Number(capped.headers["retry-after"]) > 0], expired: expired.json.sandbox.state, unconfirmed: unconfirmed.status, deleted: [deleted.status, deleted.json.operation.kind], gone: gone.status },
         { resumed: [202, "resuming"], capped: [429, "rate_limited", true], expired: "archived", unconfirmed: 409, deleted: [202, "sandbox"], gone: 404 },
+      )
+    })
+  }
+})
+
+it.live(`The stripe twin tops up through Checkout, charges off-session, declines on cue and refunds with signed webhooks (spec/billing/index.md, "Story: Never be surprised by a bill")`, () => effect {
+  provide startTwins(["stripe"]) {
+    try scoped(effect {
+      const { endpoints, webhookTo } = try Twins
+      const inbox = try hooks()
+      try webhookTo("stripe", inbox.url)
+      const stripe = endpoints.stripe
+      const form = (method: string, path: string, params: Readonly<Record<string, string>>, headers: Readonly<Record<string, string>> = {}) =>
+        promise(() => http(method, `${stripe}${path}`, { raw: new URLSearchParams(params).toString(), headers: { authorization: "Bearer sk_test_twin", "content-type": "application/x-www-form-urlencoded", ...headers } }))
+
+      const unauthorized = try promise(() => http("POST", `${stripe}/v1/customers`, { headers: { authorization: "Bearer sk_live_nope" } }))
+      const person = try form("POST", "/v1/customers", { email: "ada@example.com", "metadata[org]": "org_1" })
+      const params = {
+        mode: "payment", customer: person.json.id, success_url: "https://vibecloud.test/billing?paid={CHECKOUT_SESSION_ID}", cancel_url: "https://vibecloud.test/billing",
+        "line_items[0][price_data][currency]": "usd", "line_items[0][price_data][unit_amount]": "2000", "line_items[0][price_data][product_data][name]": "Top-up", "line_items[0][quantity]": "1",
+        "payment_intent_data[setup_future_usage]": "off_session", "metadata[org]": "org_1",
+      }
+      const session = try form("POST", "/v1/checkout/sessions", params, { "idempotency-key": "topup_1" })
+      const replayed = try form("POST", "/v1/checkout/sessions", params, { "idempotency-key": "topup_1" })
+      const hosted = try promise(() => http("GET", session.json.url))
+      const paid = try promise(() => http("POST", session.json.url, { raw: `card=${stripeTestCards.visa}`, headers: { "content-type": "application/x-www-form-urlencoded" } }))
+      const read = try form("GET", `/v1/checkout/sessions/${session.json.id}?expand[]=payment_intent`, {})
+      try same(
+        { unauthorized: [unauthorized.status, unauthorized.json.error.type], customer: [person.json.object, person.json.metadata], session: [session.json.object, session.json.status, session.json.amount_total, /^cs_test_/.test(session.json.id)], replayed: [replayed.json.id === session.json.id, replayed.headers["idempotent-replayed"]], hosted: hosted.status, paid: [paid.status, paid.headers.location], read: [read.json.status, read.json.payment_status, read.json.payment_intent.status, read.json.payment_intent.amount_received] },
+        { unauthorized: [401, "invalid_request_error"], customer: ["customer", { org: "org_1" }], session: ["checkout.session", "open", 2000, true], replayed: [true, "true"], hosted: 200, paid: [303, `https://vibecloud.test/billing?paid=${session.json.id}`], read: ["complete", "paid", "succeeded", 2000] },
+      )
+
+      const offSession = try form("POST", "/v1/payment_intents", { amount: "500", currency: "usd", customer: person.json.id, off_session: "true", confirm: "true" })
+      try promise(() => http("POST", `${stripe}/__twin/fail`, { body: { route: "payment_intents", times: 1, status: 402, code: "insufficient_funds" } }))
+      const declined = try form("POST", "/v1/payment_intents", { amount: "500", currency: "usd", customer: person.json.id, off_session: "true", confirm: "true" })
+      const refunded = try form("POST", "/v1/refunds", { payment_intent: offSession.json.id, amount: "200" })
+      const tooMuch = try form("POST", "/v1/refunds", { payment_intent: offSession.json.id, amount: "400" })
+      try same(
+        { offSession: [offSession.status, offSession.json.status], declined: [declined.status, declined.json.error.type, declined.json.error.code, declined.json.error.decline_code, declined.json.error.payment_intent.status], refunded: [refunded.json.object, refunded.json.amount, refunded.json.status], tooMuch: [tooMuch.status, tooMuch.json.error.code] },
+        { offSession: [200, "succeeded"], declined: [402, "card_error", "card_declined", "insufficient_funds", "requires_payment_method"], refunded: ["refund", 200, "succeeded"], tooMuch: [400, "amount_too_large"] },
+      )
+
+      const resent = try promise(() => http("POST", `${stripe}/__twin/webhook`, { body: { type: "checkout.session.completed", object: session.json.id } }))
+      const events = try waitFor(() => succeed(inbox.deliveries.length), (n) => n >= 9)
+      const verified = inbox.deliveries.map((d) => {
+        const [t = "", v1 = ""] = d.headers["stripe-signature"].split(",").map((part: string) => part.split("=")[1])
+        const event = jsonOf(d.body)
+        return `${event.type} ${event.data.object.id === session.json.id ? "session" : event.data.object.object} ${v1 === hmac(stripeWebhookSecret, `${t}.${d.body}`)}`
+      })
+      try same(
+        { resent: resent.json.delivered, events, verified },
+        {
+          resent: true, events: 9,
+          verified: [
+            "charge.succeeded charge true", "payment_intent.succeeded payment_intent true", "checkout.session.completed session true",
+            "charge.succeeded charge true", "payment_intent.succeeded payment_intent true", "payment_intent.payment_failed payment_intent true",
+            "refund.created refund true", "charge.refunded charge true", "checkout.session.completed session true",
+          ],
+        },
       )
     })
   }
