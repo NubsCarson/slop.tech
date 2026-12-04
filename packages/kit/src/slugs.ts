@@ -1,0 +1,10 @@
+export const reservedSlugs = [
+  "pricing", "connect", "start", "signin", "r", "approve", "account", "staff",
+  "api", "mcp", "auth", "hooks", ".well-known", "git", "assets",
+] as const
+
+export type ReservedSlug = (typeof reservedSlugs)[number]
+
+const reserved: ReadonlySet<string> = new Set(reservedSlugs)
+
+export const isReservedSlug = (slug: string): slug is ReservedSlug => reserved.has(slug)

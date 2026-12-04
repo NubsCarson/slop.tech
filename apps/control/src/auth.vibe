@@ -5,6 +5,7 @@ import { jwt, magicLink, organization } from "better-auth/plugins"
 import { mcp } from "@better-auth/mcp"
 import { oauthDeviceAuthorization } from "@better-auth/oauth-provider"
 import { passkey } from "@better-auth/passkey"
+import { isReservedSlug } from "@vc/kit"
 
 export interface AuthSetup {
   readonly database: BetterAuthOptions["database"]
@@ -39,8 +40,10 @@ export function isSlug(text: string) {
 }
 
 function slugAllowed(slug: string | undefined) {
-  if (slug === undefined || isSlug(slug)) return Promise.resolve(undefined)
-  return Promise.reject(new APIError("BAD_REQUEST", { message: "a slug is 1 to 40 lowercase letters, digits and single hyphens, and starts and ends with a letter or digit" }))
+  if (slug === undefined) return Promise.resolve(undefined)
+  if (!isSlug(slug)) return Promise.reject(new APIError("BAD_REQUEST", { message: "a slug is 1 to 40 lowercase letters, digits and single hyphens, and starts and ends with a letter or digit" }))
+  if (isReservedSlug(slug)) return Promise.reject(new APIError("BAD_REQUEST", { message: `${slug} is an address VibeCloud uses for its own pages, so no org may take it` }))
+  return Promise.resolve(undefined)
 }
 
 type StoredSlug = (organizationId: string) => Promise<string | undefined>

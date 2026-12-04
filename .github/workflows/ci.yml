@@ -27,9 +27,9 @@ jobs:
           key: vibestack-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: vibestack-tools-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec vibestack doctor --install
+      - run: pnpm exec vibestack doctor --install-dafny
+      - run: pnpm exec spec ci chromium
       - run: pnpm check --frozen
-      - run: pnpm --filter @vc/harness typecheck
-      - run: pnpm --filter @vc/harness test
+      - run: pnpm exec spec tasks typecheck test --filter=@vc/harness --filter=@vc/twins --filter=@vc/web
       - run: pnpm lint
       - run: pnpm test:deploy

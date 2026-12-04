@@ -1,13 +1,13 @@
 // spec/identity/index.md, "Story: Work as a team"; spec/approvals/index.md, "Story: Step up for anything risky"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/system/index.md, "Story: Pay once for what was used"
 import { assert, it } from "@effect/vitest"
-import { cellName } from "@vc/kit"
+import { cellName, isReservedSlug } from "@vc/kit"
 import type { CellRef } from "@vc/kit"
 import { inCells, openDatabase, scratchDir } from "@vc/harness"
 import { Twins, startTwins } from "@vc/twins"
 import { twinClock } from "../src/clock.vibe"
 import { MisnamedNeeds } from "../src/edge.auth.vibe"
 import { serveLocal } from "../src/local.vibe"
-import { SharedVendor } from "../src/worker.vibe"
+import { SharedVendor, routes } from "../src/worker.vibe"
 import { policies } from "../src/policies.vibe"
 import { hmacOf, sendTo, sseEvents } from "./http.ts"
 import { capped, cappedContainer, container, everyCell, ledger, ledgerSecret, ledgerSignature, ledgerVendor, misnamed, org, outsider, owner, project, stripeTwice, stubAreas, stubCredentials } from "./stub.vibe"
@@ -219,6 +219,11 @@ it.live(`Work runs only while the organization may pay for it: a project at its 
       assert.deepStrictEqual([capAsked.status, kindOf(capAsked), capRefused.status, kindOf(capRefused)], [409, "NoLease", 409, "NoLease"])
     })
   }
+})
+
+it(`Work as a team: every address the control Worker answers lies under a name no org may take (spec/identity/index.md, "Story: Work as a team")`, () => {
+  const firstNames = routes.map((route) => /^\^\\\/((?:\\\.|[a-z0-9-])+)(?:\\\/|\$|\(|\[)/.exec(route.path.source)?.[1]?.replaceAll("\\.", "."))
+  assert.deepStrictEqual(firstNames.filter((name) => name === undefined || !isReservedSlug(name)), [])
 })
 
 it.live(`Work as a team: an edge with a tool whose needs names no permission is refused when it is built, and never serves a request (spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else")`, () => effect {
