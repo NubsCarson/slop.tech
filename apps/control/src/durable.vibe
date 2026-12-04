@@ -1,0 +1,225 @@
+// spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/identity/index.md, "Story: Work as a team"
+import * as Cloudflare from "@alchemy.run/cloudflare"
+import type { RawWebSocket } from "@alchemy.run/cloudflare"
+import type { AreaModule, CellDef, CellKind, CellRef, CellRuntime, ClockShape, Command, CourierShape, Endpoints, Frame, InstanceKey, Acting, Reply, Signal } from "@vc/kit"
+import { CellStore, Clock, Courier, cellName, cellsOf, parseCellName, serveCell } from "@vc/kit"
+import { Cells, firstFrame, sure } from "./cells.vibe"
+import { followed, systemClock, twinClock } from "./clock.vibe"
+import type { Watching } from "./durable.platform.ts"
+import { hangUp, messages, remember, say, socketOf, sqlDriver, watchRequest, watching } from "./durable.platform.ts"
+import { Credentials, viewerFromJson, viewerJson } from "./edge.auth.vibe"
+import { policies } from "./policies.vibe"
+import { edge } from "./worker.vibe"
+
+export interface CellShape {
+  readonly command: (name: string, command: Command) => Reply!!
+  readonly read: (name: string, area: string, key: InstanceKey, viewer: Acting) => (Frame | undefined)!!
+}
+
+export class OrgCell extends Cloudflare.DurableObject<OrgCell, CellShape>()("OrgCell") {}
+export class ProjectCell extends Cloudflare.DurableObject<ProjectCell, CellShape>()("ProjectCell") {}
+export class ThreadCell extends Cloudflare.DurableObject<ThreadCell, CellShape>()("ThreadCell") {}
+export class ContainerCell extends Cloudflare.DurableObject<ContainerCell, CellShape>()("ContainerCell") {}
+export class PersonCell extends Cloudflare.DurableObject<PersonCell, CellShape>()("PersonCell") {}
+export class CacheCell extends Cloudflare.DurableObject<CacheCell, CellShape>()("CacheCell") {}
+export class PlatformCell extends Cloudflare.DurableObject<PlatformCell, CellShape>()("PlatformCell") {}
+
+const refusedWatch = 4403
+
+schema Wired {
+  readonly stripe: string; readonly boat: string; readonly artifacts: string; readonly github: string
+  readonly cloudflare: string; readonly railway: string; readonly telegram: string; readonly webpush: string
+  readonly appstore: string; readonly play: string; readonly runners: string; readonly devices: string
+  readonly harness: string; readonly oauth: string; readonly clock: string
+}
+
+const unwired: Endpoints = {
+  stripe: "", boat: "", artifacts: "", github: "", cloudflare: "", railway: "", telegram: "", webpush: "",
+  appstore: "", play: "", runners: "", devices: "", harness: "", oauth: "", clock: "",
+}
+
+interface Wiring {
+  readonly clock: ClockShape
+  readonly providers: Layer.Layer<never>
+}
+
+effect function cellNamespaces() {
+  return {
+    org: try OrgCell, project: try ProjectCell, thread: try ThreadCell, container: try ContainerCell,
+    person: try PersonCell, cache: try CacheCell, platform: try PlatformCell,
+  }
+}
+
+type Namespaces = Effect.Success<ReturnType<typeof cellNamespaces>>
+
+interface Reach { namespaces: Namespaces | undefined }
+
+effect function wiring(areas: ReadonlyArray<AreaModule<string>>) {
+  const configured = try Effect.orDie(Config.option(Config.String("VC_ENDPOINTS")))
+  const endpoints = Option.isNone(configured)
+    ? unwired
+    : try Effect.orDie(Schema.decodeUnknownEffect(Schema.fromJsonString(Wired))(configured.value))
+  const secrets: Record<string, string> = {}
+  for (const name of new Set(areas.flatMap((area) => area.secrets))) {
+    const secret = try Effect.orDie(Config.option(Config.String(name)))
+    if (Option.isSome(secret)) secrets[name] = secret.value
+  }
+  const layers: Array<Layer.Layer<never>> = []
+  for (const area of areas) {
+    const provider = try Effect.orDie(Effect.try(() => area.providers(secrets, endpoints) as Layer.Layer<never, unknown>))
+    layers.push(Layer.orDie(provider))
+  }
+  return {
+    clock: endpoints.clock === "" ? systemClock : twinClock(endpoints.clock),
+    providers: Layer.mergeAll(Layer.empty, ...layers),
+  } satisfies Wiring
+}
+
+effect function stubOf(namespaces: Namespaces, ref: CellRef) {
+  const name = try sure(() => cellName(ref))
+  return { name, stub: try sure(() => namespaces[ref.kind].getByName(name)) }
+}
+
+function courierOver(reach: Reach): CourierShape {
+  return {
+    deliver: (signal: Signal) => effect {
+      const namespaces = reach.namespaces
+      if (namespaces === undefined) throw { kind: "Unreachable" as const }
+      const { name, stub } = try stubOf(namespaces, signal.to)
+      return try Effect.catchCause(stub.command(name, { kind: "signal", signal }), () => fail({ kind: "Unreachable" as const }))
+    },
+  }
+}
+
+effect function forward(runtime: CellRuntime, socket: RawWebSocket, watch: Watching) {
+  const frames = runtime.watch(watch.area, watch.key, watch.viewer)
+  const ended = Stream.runForEach(frames, (frame) => sure(() => say(socket, JSON.stringify(frame)))) catch () => "forbidden" as const
+  hangUp(socket, ended === "forbidden" ? refusedWatch : 1000, ended === "forbidden" ? "forbidden" : "ended")
+}
+
+effect function readWatch(header: string | undefined) {
+  if (header === undefined) return undefined
+  const raw = Effect.try(() => JSON.parse(header) as { readonly area: string; readonly key: InstanceKey; readonly viewer: Parameters<typeof viewerFromJson>[0] }) catch () => undefined
+  if (raw === undefined) return undefined
+  return { area: raw.area, key: raw.key, viewer: viewerFromJson(raw.viewer) } satisfies Watching
+}
+
+export function lower(def: CellDef<CellKind>, wired: Wiring, reach: Reach) {
+  return effect {
+    const state = try Cloudflare.DurableObjectState
+    return effect {
+      const time = followed(wired.clock)
+      const store = sqlDriver(state.raw, time.wall)
+      const provided = try Layer.build(wired.providers)
+      const courier = courierOver(reach)
+      try sure(() => store.run("create table if not exists cell (name text primary key)"))
+      let running: CellRuntime | undefined = undefined
+      const forwarding = new Map<RawWebSocket, Fiber.Fiber<void>>()
+      const follow = (runtime: CellRuntime, socket: RawWebSocket, watch: Watching) => effect {
+        forwarding.set(socket, fork.detached forward(runtime, socket, watch))
+      }
+      effect function runtimeFor(name: string) {
+        if (running !== undefined) return running
+        const ref = try sure(() => parseCellName(name))
+        if (ref === undefined || ref.kind !== def.kind) return try Effect.die(`${name} is not a ${def.kind} cell`)
+        try sure(() => store.run("insert or ignore into cell (name) values (?)", name))
+        provide CellStore = store, Courier = courier, Clock = time.clock {
+          const runtime = try Effect.provideContext(serveCell(def, ref as never, policies), provided)
+          running = runtime
+          for (const { socket, watch } of watching(state.raw)) try follow(runtime, socket, watch)
+          return runtime
+        }
+      }
+      const named = () => sure(() => store.rows<{ readonly name: string }>("select name from cell")[0]?.name)
+      return {
+        command: (name: string, command: Command) => effect {
+          const runtime = try runtimeFor(name)
+          return try runtime.command(command)
+        },
+        read: (name: string, area: string, key: InstanceKey, viewer: Acting) => effect {
+          const runtime = try runtimeFor(name)
+          return try firstFrame(runtime.watch(area, key, viewer))
+        },
+        fetch: effect {
+          const request = try HttpServerRequest.HttpServerRequest
+          const url = Option.getOrUndefined(HttpServerRequest.toURL(request))
+          const name = url?.searchParams.get("cell") ?? undefined
+          const watch = try readWatch(request.headers["x-watch"])
+          if (name === undefined || watch === undefined) return HttpServerResponse.empty({ status: 400 })
+          const runtime = try runtimeFor(name)
+          const opened = try Effect.exit(Stream.runHead(runtime.watch(watch.area, watch.key, watch.viewer)))
+          if (Exit.isFailure(opened)) return HttpServerResponse.empty({ status: 403 })
+          const [response, socket] = try Cloudflare.upgrade({ tags: [`${watch.area}/${watch.key}`] })
+          remember(socket.ws, watch)
+          try follow(runtime, socket.ws, watch)
+          return response
+        },
+        alarm: () => effect {
+          const name = try named()
+          if (name === undefined) return
+          const runtime = try runtimeFor(name)
+          try runtime.command({ kind: "alarm", now: try time.clock.now })
+          try runtime.pump
+        },
+        webSocketMessage: (socket: Cloudflare.WebSocket, message: string | ArrayBuffer) => effect {
+          const name = try named()
+          if (name !== undefined) try runtimeFor(name)
+          if (message === "ping") try socket.send("pong")
+        },
+        webSocketClose: (socket: Cloudflare.WebSocket) => effect {
+          const fiber = forwarding.get(socket.ws)
+          forwarding.delete(socket.ws)
+          if (fiber !== undefined) try Fiber.interrupt(fiber)
+          try socket.close(1000, "closed")
+        },
+      }
+    }
+  }
+}
+
+function cellLayers(areas: ReadonlyArray<AreaModule<string>>, reach: Reach) {
+  return Layer.unwrap(effect {
+    const defs = try Effect.orDie(Effect.try(() => cellsOf(areas)))
+    const wired = try wiring(areas)
+    return Layer.mergeAll(
+      OrgCell.make(lower(defs.org, wired, reach)),
+      ProjectCell.make(lower(defs.project, wired, reach)),
+      ThreadCell.make(lower(defs.thread, wired, reach)),
+      ContainerCell.make(lower(defs.container, wired, reach)),
+      PersonCell.make(lower(defs.person, wired, reach)),
+      CacheCell.make(lower(defs.cache, wired, reach)),
+      PlatformCell.make(lower(defs.platform, wired, reach)),
+    )
+  })
+}
+
+export function controlWorker(areas: ReadonlyArray<AreaModule<string>>, credentials: Credentials.Shape) {
+  const reach: Reach = { namespaces: undefined }
+  return Effect.flatMap(Effect.orDie(Effect.mapError(edge(areas), (refused) => new Error(refused._tag === "MisnamedNeeds" ? refused.tools : refused.vendors))), (app) => Effect.provide(effect {
+    const namespaces = try cellNamespaces()
+    reach.namespaces = namespaces
+    const wired = try wiring(areas)
+    const cells: Cells.Shape = {
+      command: (ref: CellRef, command: Command) => effect {
+        const { name, stub } = try stubOf(namespaces, ref)
+        return try stub.command(name, command)
+      },
+      read: (ref: CellRef, area: string, key: InstanceKey, viewer: Acting) => effect {
+        const { name, stub } = try stubOf(namespaces, ref)
+        return try stub.read(name, area, key, viewer)
+      },
+      watch: (ref: CellRef, area: string, key: InstanceKey, viewer: Acting) => Stream.unwrap(effect {
+        const { name, stub } = try stubOf(namespaces, ref)
+        const header = try sure(() => JSON.stringify({ area, key, viewer: viewerJson(viewer) }))
+        const response = stub.fetch(watchRequest(name, header)) catch () => undefined
+        const socket = response === undefined ? undefined : socketOf(response)
+        if (socket === undefined) return Stream.fail({ kind: "Forbidden" as const })
+        return Stream.fromReadableStream({ evaluate: () => messages(socket, refusedWatch), onError: () => ({ kind: "Forbidden" as const }) }).pipe(
+          Stream.filter((text) => text.startsWith("{")),
+          Stream.mapEffect((text) => Effect.orDie(Effect.try((): Frame => JSON.parse(text)))),
+        )
+      }),
+    }
+    return { fetch: Effect.provideService(Effect.provideService(Effect.provideService(app, Cells, cells), Credentials, credentials), Clock, wired.clock) }
+  }, cellLayers(areas, reach)))
+}

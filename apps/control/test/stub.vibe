@@ -1,0 +1,231 @@
+// spec/identity/index.md, "Story: Work as a team"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/system/index.md, "Story: Pay once for what was used"
+import { Twins, startTwins } from "@vc/twins"
+import type { AgentClient, AreaModule, CellKind, CellRef, ContainerId, Endpoints, Evidence, GenMachine, Instant, InstanceKey, LeaseId, Listener, OrgId, PersonId, ProjectId, ThreadId, ToolInstance } from "@vc/kit"
+import { bindTools, cellName, defineArea, host, ids, parseCellName } from "@vc/kit"
+import { initial as walletInitial } from "../gen/billing.effect.vibe"
+import type { Wallet } from "../gen/billing.effect.vibe"
+import { initial as orgInitial } from "../gen/identity.effect.vibe"
+import type { Org, Role } from "../gen/identity.effect.vibe"
+import type { Credentials } from "../src/edge.auth.vibe"
+import { needsNothing } from "../src/edge.auth.vibe"
+import { hmacOf } from "./http.ts"
+
+const fixed = (prefix: string, n: number) => `${prefix}01JDW${String(n).padStart(21, "0")}`
+
+export const org = fixed("org_", 1) as OrgId
+export const project = fixed("prj_", 1) as ProjectId
+export const capped = fixed("prj_", 2) as ProjectId
+export const thread = fixed("thr_", 1) as ThreadId
+export const container = fixed("ctr_", 1) as ContainerId
+export const cappedContainer = fixed("ctr_", 2) as ContainerId
+export const owner = fixed("per_", 1) as PersonId
+export const outsider = fixed("per_", 2) as PersonId
+export const notesKey = "notes" as InstanceKey
+const jotsKey = "jots" as InstanceKey
+
+const wholeKey = "" as InstanceKey
+const roster: Readonly<Record<string, Role>> = { [owner]: "Owner" }
+const rejected = { kind: "Rejected" as const }
+const never = () => fail(rejected)
+
+export const everyCell: ReadonlyArray<CellRef> = [
+  { kind: "org", org },
+  { kind: "project", org, project },
+  { kind: "thread", org, project, thread },
+  { kind: "container", org, project, container },
+  { kind: "person", person: owner },
+  { kind: "cache", scope: org },
+  { kind: "platform" },
+]
+
+const tool = (fullName: string, needs: string, surfaces: ToolInstance["surfaces"], stepUp: ToolInstance["stepUp"] = "NoStepUp"): ToolInstance => ({
+  name: fullName.split("_")[1] ?? fullName, fullName, does: { tag: "Unmodeled", value: "a stub" }, as: [`stub ${fullName}`], needs, surfaces, stepUp,
+})
+
+const members = host<Org, { readonly type: "none" }, unknown, Org>(
+  { module: "identity", initial: orgInitial, apply: never, decodeEvent: never, decodeState: never },
+  { cell: "org", self: succeed(undefined), lens: { load: (key) => succeed({ ...orgInitial, watched: roster[key] ?? "Outsider" }), write: () => Effect.void } },
+)
+
+const walletOf = (atItsCap: boolean): Wallet => ({
+  ...walletInitial, balance: 1000, spent: 500, buildsPaused: false, projectSpent: atItsCap ? 500 : 0, projectCap: 500, projectPaused: atItsCap,
+})
+
+const wallets = host<Wallet, { readonly type: "none" }, unknown, Wallet>(
+  { module: "billing", initial: walletInitial, apply: never, decodeEvent: never, decodeState: never },
+  { cell: "org", self: succeed(undefined), lens: { load: (key) => succeed(walletOf(key === (capped as string))), write: () => Effect.void } },
+)
+
+schema OrgInput { readonly org: string }
+schema ProjectInput { readonly org: string; readonly project: string }
+schema NoteInput { readonly org: string; readonly project: string; readonly text: string }
+const JotInput = Schema.Struct({ cell: Schema.Literals(everyCell.map(cellName)), text: Schema.String })
+schema BoxInput { readonly org: string; readonly project: string; readonly container: string }
+
+const identity = defineArea({ name: "identity", hosts: [members], tools: [], emits: [], accepts: [], listens: [], webhooks: [], secrets: [], providers: () => Layer.empty })
+
+const billing = defineArea({
+  name: "billing",
+  hosts: [wallets],
+  tools: bindTools(
+    { checkout: tool("billing_checkout", "ManageCards", ["Web"]) },
+    { checkout: OrgInput },
+    { checkout: { at: (input) => ({ cell: { kind: "org", org: input.org as OrgId }, key: wholeKey }), run: () => succeed({ checkout: "/billing/checkout" }) } },
+  ),
+  emits: [], accepts: [], listens: [], webhooks: [], secrets: [], providers: () => Layer.empty,
+})
+
+schema Notes { readonly notes: ReadonlyArray<string> }
+schema Added { readonly type: "add"; readonly text: string }
+
+const noted: GenMachine<Notes, Added, unknown, Notes> = {
+  module: "notes",
+  initial: { notes: [] },
+  apply: (current, event) => event.text === "" ? fail(rejected) : succeed({ notes: [...current.notes, event.text] }),
+  decodeEvent: (raw) => Schema.decodeUnknownEffect(Added)(raw),
+  decodeState: (raw) => Schema.decodeUnknownEffect(Notes)(raw),
+}
+
+const later = (state: Notes, _last: Instant, now: Instant) => match (state.notes.at(-1)) {
+  when "later": { events: [{ type: "add" as const, text: "tick" }], next: now };
+  when "when": { events: [{ type: "add" as const, text: `at ${now}` }], next: now };
+  default: { events: [] };
+}
+
+const kinds: ReadonlyArray<CellKind> = ["org", "project", "thread", "container", "person", "cache", "platform"]
+
+const projectAt = (input: { readonly org: string; readonly project: string }) =>
+  ({ cell: { kind: "project", org: input.org as OrgId, project: input.project as ProjectId }, key: notesKey }) satisfies { readonly cell: CellRef; readonly key: InstanceKey }
+
+const notes = defineArea({
+  name: "notes",
+  hosts: kinds.map((cell) => host(noted, { cell, self: succeed("notes"), ...(cell === "project" ? { clock: later } : {}) })),
+  tools: bindTools(
+    {
+      add: tool("notes_add", "Build", ["Web", "Cli", "Agent"]),
+      jot: tool("notes_jot", needsNothing, ["Web", "Cli"]),
+      publish: tool("notes_publish", "Build", ["Web"], "Passkey"),
+      remark: tool("notes_remark", "Comment", ["Web"]),
+      sweep: tool("notes_sweep", needsNothing, []),
+    },
+    { add: NoteInput, jot: JotInput, publish: NoteInput, remark: NoteInput, sweep: ProjectInput },
+    {
+      add: { at: projectAt, run: (acting, input, send) => Effect.map(send(notesKey, { type: "add", text: input.text }, acting.principal), ({ after }) => after) },
+      jot: {
+        at: (input) => ({ cell: parseCellName(input.cell) ?? { kind: "platform" }, key: jotsKey }),
+        run: (acting, input, send) => Effect.map(send(jotsKey, { type: "add", text: input.text }, acting.principal), ({ after }) => after),
+      },
+      publish: { at: projectAt, run: (acting, input, send) => Effect.map(send(notesKey, { type: "add", text: input.text }, acting.principal), ({ after }) => after) },
+      remark: { at: projectAt, run: (acting, input, send) => Effect.map(send(notesKey, { type: "add", text: input.text }, acting.principal), ({ after }) => after) },
+      sweep: { at: projectAt, run: () => succeed({ swept: true }) },
+    },
+  ),
+  emits: [], accepts: [], listens: [], webhooks: [], secrets: [], providers: () => Layer.empty,
+})
+
+schema Box { readonly running: boolean }
+const BoxEvent = Schema.Union([Schema.Struct({ type: Schema.Literal("start") }), Schema.Struct({ type: Schema.Literal("stop") })])
+
+const boxes = host<Box, typeof BoxEvent.Type, unknown, Box>(
+  {
+    module: "containers",
+    initial: { running: false },
+    apply: (_current, event) => succeed({ running: event.type === "start" }),
+    decodeEvent: (raw) => Schema.decodeUnknownEffect(BoxEvent)(raw),
+    decodeState: (raw) => Schema.decodeUnknownEffect(Box)(raw),
+  },
+  { cell: "container", self: succeed("containers"), lease: { gated: ["start"], onEnd: (state) => state.running ? [{ type: "stop" }] : [] } },
+)
+
+const containers = defineArea({
+  name: "containers",
+  hosts: [boxes],
+  tools: bindTools(
+    { start: tool("containers_start", "Build", ["Web", "Agent"]) },
+    { start: BoxInput },
+    {
+      start: {
+        at: (input) => ({ cell: { kind: "container", org: input.org as OrgId, project: input.project as ProjectId, container: input.container as ContainerId }, key: wholeKey }),
+        run: (acting, _input, send) => Effect.map(send(wholeKey, { type: "start" }, acting.principal), ({ after }) => after),
+      },
+    },
+  ),
+  emits: [], accepts: [], listens: [], webhooks: [], secrets: [], providers: () => Layer.empty,
+})
+
+export const stubAreas: ReadonlyArray<AreaModule<string>> = [identity, billing, notes, containers]
+
+export const misnamed = defineArea({
+  name: "misnamed",
+  hosts: [],
+  tools: bindTools(
+    { build: tool("misnamed_build", "build", ["Web"]) },
+    { build: ProjectInput },
+    { build: { at: projectAt, run: () => succeed({ built: true }) } },
+  ),
+  emits: [], accepts: [], listens: [], webhooks: [], secrets: [], providers: () => Layer.empty,
+})
+
+const unsigned = { vendor: "stripe", verify: () => Effect.fail({ kind: "Unsigned" as const }) }
+
+export const ledgerVendor = "stubpay"
+export const ledgerSecret = "whsec_stub_ledger"
+export const ledgerSignature = "x-stubpay-signature"
+
+schema Paid { readonly paid: ReadonlyArray<string> }
+schema Receipt { readonly text: string }
+
+const notSigned = { kind: "Unsigned" as const }
+
+const receipts: Listener<Added, string, undefined, Receipt> = {
+  type: "stubpay.paid",
+  decode: Receipt,
+  event: (receipt) => [{ event: { type: "add", text: receipt.text }, detail: undefined }],
+  sender: () => succeed(ledgerVendor),
+}
+
+effect function paidIn(headers: Headers, body: Uint8Array) {
+  const expected = try promise(() => hmacOf(ledgerSecret, body))
+  if (headers.get(ledgerSignature) !== expected) throw notSigned
+  const raw = Effect.try(() => JSON.parse(new TextDecoder().decode(body)) as unknown) catch () => undefined
+  const paid = try Effect.mapError(Schema.decodeUnknownEffect(Paid)(raw), () => notSigned)
+  const cell: CellRef = { kind: "project", org, project }
+  return paid.paid.map((text) => ({ cell, type: receipts.type, body: { text } }))
+}
+
+export const ledger = defineArea({
+  name: "ledger",
+  hosts: [host({ ...noted, module: "ledger" }, { cell: "project", self: succeed("ledger") })],
+  tools: [], emits: [], accepts: [], listens: [receipts], webhooks: [{ vendor: ledgerVendor, verify: paidIn }], secrets: [], providers: () => Layer.empty,
+})
+
+export const stripeTwice = ["charges", "refunds"].map((name) => defineArea({
+  name, hosts: [], tools: [], emits: [], accepts: [], listens: [], webhooks: [unsigned], secrets: [], providers: () => Layer.empty,
+}))
+
+const clients: ReadonlyArray<AgentClient> = ["claude-code", "codex", "antigravity", "grok-build", "muse", "vibecloud-cli", "hosted-connector"]
+
+function evidenceOf(credential: string): Evidence | undefined {
+  const [kind = "", ...parts] = credential.split(":")
+  const person = ids.parse("PersonId", parts.at(-1))
+  if (kind === "session" && person !== undefined) return { kind, person, via: "web" }
+  if (kind === "passkey" && person !== undefined) return { kind: "session", person, via: "web", passkeyAt: Number(parts[0]) as Instant }
+  if (kind === "staff" && person !== undefined) return { kind: "access", person }
+  if (kind === "review") return { kind, link: parts.join(":") }
+  const client = clients.find((c) => c === parts[0])
+  if (kind === "agent" && client !== undefined && person !== undefined) return { kind: "oauth", person, client, scopes: new Set((parts[1] ?? "").split(",")) }
+  const [runOrg, runProject, runContainer] = [ids.parse("OrgId", parts[0]), ids.parse("ProjectId", parts[1]), ids.parse("ContainerId", parts[2])]
+  if (kind === "run" && runOrg !== undefined && runProject !== undefined && runContainer !== undefined) {
+    return { kind: "runToken", org: runOrg, project: runProject, container: runContainer, lease: fixed("lse_", 1) as LeaseId, trusted: false }
+  }
+  return undefined
+}
+
+export const stubCredentials: Credentials.Shape = {
+  evidence: (request) => succeed(evidenceOf((request.headers["authorization"] ?? "").replace(/^Bearer /, ""))),
+}
+
+export effect function clockTwin(scope: Scope.Scope): Endpoints!! {
+  const twins = try Effect.orDie(Layer.buildWithScope(startTwins(["clock"]), scope))
+  return Context.get(twins, Twins).endpoints
+}

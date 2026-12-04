@@ -1,21 +1,39 @@
 import path from "node:path";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { Providers } from "@alchemy.run/cloudflare/Providers";
 import * as Test from "@alchemy.run/test/Vitest";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Cause from "effect/Cause";
+import * as Exit from "effect/Exit";
+import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
 import { expect } from "vitest";
 import { resolveStage, workerOnlyProviders } from "vibestack/alchemy";
-import { cellClasses, control } from "./control.ts";
+import { controlWorker } from "../src/durable.vibe";
+import { cellName } from "@vc/kit";
+import { capped, cappedContainer, clockTwin, container, everyCell, misnamed, notesKey, org, owner, project, stubAreas, stubCredentials } from "../test/stub.vibe";
+import { prebuild } from "./build.ts";
+import { control } from "./control.ts";
+
+const twinScope = Effect.runSync(Scope.make());
+const endpoints = await Effect.runPromise(clockTwin(twinScope));
+process.env.VC_ENDPOINTS = JSON.stringify(endpoints);
 
 const stage = resolveStage({ mode: "test", cwd: path.resolve(import.meta.dirname, "..") }).stage;
 const providers = await workerOnlyProviders<Providers>({ from: import.meta.url });
+
+const stub = Effect.flatMap(Effect.promise(() => prebuild("stub.ts")), (main) =>
+  Cloudflare.Worker("ControlStub", { main }, controlWorker(stubAreas, stubCredentials)),
+);
 
 const ControlStack = Alchemy.Stack(
   "ControlWorkerdTest",
   { providers, state: Alchemy.localState() },
   Effect.gen(function* () {
     const worker = yield* control();
-    return { url: worker.url };
+    const stubbed = yield* stub;
+    return { url: worker.url, stub: stubbed.url };
   }),
 );
 
@@ -23,17 +41,142 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers, de
 
 const stack = beforeAll(deploy(ControlStack));
 afterAll(destroy(ControlStack));
+afterAll(Scope.close(twinScope, Exit.void));
 
-test("an empty control Worker boots its seven cells in local workerd and answers its health check", Effect.gen(function* () {
+const urls = Effect.gen(function* () {
   const outputs = yield* stack;
-  const url = outputs?.url;
-  if (!url) throw new Error("Missing local workerd URL");
+  if (!outputs?.url || !outputs.stub) throw new Error("Missing local workerd URL");
+  return { control: outputs.url, stub: outputs.stub };
+});
+
+const as = (credential: string) => ({ authorization: `Bearer ${credential}`, "content-type": "application/json" });
+
+const session = as(`session:${owner}`);
+
+const note = (text: string) => JSON.stringify({ org, project, text });
+
+const call = (url: string, tool: string, body: unknown, headers: Record<string, string> = session) =>
+  Effect.promise(() => fetch(`${url}/api/v1/tools/${tool}`, { method: "POST", headers, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: (await r.json()) as { readonly value?: unknown; readonly why?: { readonly kind: string } } })));
+
+const watchOf = (url: string, ...subs: ReadonlyArray<string>) => {
+  const watched = new URL(`${url}/api/v1/watch`);
+  for (const sub of subs) watched.searchParams.append("sub", sub);
+  return watched;
+};
+
+const projectNotes = `${cellName({ kind: "project", org, project })}/notes/${notesKey}`;
+
+interface Event { readonly event: string; readonly sub: string; readonly frame?: { readonly seq: number; readonly state: { readonly notes: ReadonlyArray<string> } } }
+
+const openWatch = (watched: URL, headers: Record<string, string>, signal: AbortSignal) => Effect.gen(function* () {
+  const sse = yield* Effect.promise(() => fetch(watched, { headers, signal }));
+  expect([sse.status, sse.headers.get("content-type")]).toEqual([200, "text/event-stream"]);
+  const reader = sse.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buffered = "";
+  return () => Effect.promise(async (): Promise<Event | undefined> => {
+    while (!buffered.includes("\n\n")) {
+      const { done, value } = await reader.read();
+      if (done) return undefined;
+      buffered += value;
+    }
+    const [head = "", ...rest] = buffered.split("\n\n");
+    buffered = rest.join("\n\n");
+    const [event = "", data = ""] = head.split("\n").map((line) => line.replace(/^(event|data): /, ""));
+    return { event, ...(JSON.parse(data) as Omit<Event, "event">) };
+  });
+});
+
+test("Work as a team: the control Worker answers its routes in local workerd, and each of the seven cells keeps what a member wrote in its own SQLite (spec/identity/index.md, \"Story: Work as a team\")", Effect.gen(function* () {
+  const { control: url, stub } = yield* urls;
   expect(url).toMatch(/^http:\/\/(?:localhost|127\.0\.0\.1):/);
   const health = yield* Effect.promise(() => fetch(`${url}/api/v1/health`));
-  expect({ status: health.status, body: yield* Effect.promise(() => health.json()) }).toEqual({
-    status: 200,
-    body: { ok: true, cells: [...cellClasses].sort() },
-  });
+  expect({ status: health.status, body: yield* Effect.promise(() => health.json()) }).toEqual({ status: 200, body: { ok: true } });
   const unknown = yield* Effect.promise(() => fetch(`${url}/api/v1/nothing`));
-  expect(unknown.status).toBe(404);
+  const streamed = yield* Effect.promise(() => fetch(`${url}/mcp`));
+  const anonymous = yield* Effect.promise(() => fetch(`${url}/mcp`, { method: "POST", body: "{}" }));
+  expect([unknown.status, streamed.status, streamed.headers.get("allow"), anonymous.status, anonymous.headers.get("www-authenticate")?.includes("oauth-protected-resource")])
+    .toEqual([404, 405, "POST", 401, true]);
+
+  const jotted = [];
+  for (const cell of everyCell) {
+    const headers = cell.kind === "platform" ? as(`staff:${owner}`) : session;
+    const reply = yield* Effect.promise(() => fetch(`${stub}/api/v1/tools/notes_jot`, { method: "POST", headers, body: JSON.stringify({ cell: cellName(cell), text: "booted" }) }).then((r) => r.json()));
+    jotted.push([cell.kind, reply]);
+  }
+  expect(jotted).toEqual(everyCell.map((cell) => [cell.kind, { kind: "done", value: { notes: ["booted"] }, before: { notes: [] }, after: { notes: ["booted"] }, seq: 1 }]));
+}));
+
+test("Work as a team: a member's notes live in a Durable Object cell with SQLite state, a hibernatable WebSocket, an SSE watch and an alarm (spec/identity/index.md, \"Story: Work as a team\")", Effect.gen(function* () {
+  const { stub: url } = yield* urls;
+  const add = (text: string, headers: Record<string, string> = session) =>
+    Effect.promise(() => fetch(`${url}/api/v1/tools/notes_add`, { method: "POST", headers, body: note(text) }).then((r) => r.json()));
+  const added = yield* add("first", { ...session, "idempotency-key": "k1" });
+  expect(added).toEqual({ kind: "done", value: { notes: ["first"] }, before: { notes: [] }, after: { notes: ["first"] }, seq: 1 });
+
+  const controller = new AbortController();
+  const open = (headers: Record<string, string>) =>
+    Effect.map(openWatch(watchOf(url, projectNotes), headers, controller.signal), (next) => () => Effect.map(next(), (event) => event?.frame));
+  const frame = yield* open(session);
+  const agentFrame = yield* open(as(`agent:claude-code:mcp:${owner}`));
+  expect(yield* frame()).toEqual({ seq: 1, state: { notes: ["first"] } });
+  expect(yield* agentFrame()).toEqual({ seq: 1, state: { notes: ["first"] } });
+  yield* add("second");
+  expect(yield* frame()).toEqual({ seq: 2, state: { notes: ["first", "second"] } });
+  expect(yield* agentFrame()).toEqual({ seq: 2, state: { notes: ["first", "second"] } });
+  yield* add("later");
+  expect(yield* frame()).toEqual({ seq: 3, state: { notes: ["first", "second", "later"] } });
+  expect(yield* frame()).toEqual({ seq: 4, state: { notes: ["first", "second", "later", "tick"] } });
+  controller.abort();
+
+  expect(yield* add("first", { ...session, "idempotency-key": "k1" })).toEqual(added);
+}));
+
+test("Work runs only while the organization may pay for it: in workerd a box asks its organization for a lease through the courier, works once granted, and a project at its cap gets none (spec/system/index.md, \"Story: Work runs only while the organization may pay for it\")", Effect.gen(function* () {
+  const { stub: url } = yield* urls;
+  const start = (inProject: string, box: string) => call(url, "containers_start", { org, project: inProject, container: box });
+  const asked = yield* start(project, container);
+  const cappedAsked = yield* start(capped, cappedContainer);
+  expect([asked.status, asked.body.why?.kind, cappedAsked.status, cappedAsked.body.why?.kind]).toEqual([409, "NoLease", 409, "NoLease"]);
+  const working = yield* start(project, container).pipe(
+    Effect.flatMap((answered) => (answered.status === 200 ? Effect.succeed(answered) : Effect.fail(answered))),
+    Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 200 }),
+  );
+  const cappedLater = yield* start(capped, cappedContainer);
+  expect([working.body.value, cappedLater.status, cappedLater.body.why?.kind]).toEqual([{ running: true }, 409, "NoLease"]);
+}));
+
+test("Work as a team: in workerd a watch the cell refuses ends with a forbidden event beside the ones it allows (spec/identity/index.md, \"Story: Work as a team\")", Effect.gen(function* () {
+  const { stub: url } = yield* urls;
+  const unknown = `${cellName({ kind: "project", org, project })}/nothing/${notesKey}`;
+  const controller = new AbortController();
+  const refused = yield* openWatch(watchOf(url, unknown), session, controller.signal);
+  expect([yield* refused(), yield* refused()]).toEqual([{ event: "forbidden", sub: unknown }, undefined]);
+  const mixed = yield* openWatch(watchOf(url, unknown, projectNotes), session, controller.signal);
+  const events = [yield* mixed(), yield* mixed()].map((event) => [event?.event, event?.sub]).sort();
+  expect(events).toEqual([["forbidden", unknown], ["frame", projectNotes]]);
+  controller.abort();
+}));
+
+test("Work runs only while the organization may pay for it: in workerd every cell keeps time by the endpoints' clock, so a clock twin moved a day ahead wakes a cell at that time (spec/system/index.md, \"Time passes a minute at a time, never past a lease a box is still awake on\")", Effect.gen(function* () {
+  const { stub: url } = yield* urls;
+  const day = 24 * 60 * 60 * 1000;
+  const moved = yield* Effect.promise(() =>
+    fetch(endpoints.clock.replace(/\/clock$/, "/__twin/clock"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ advance: day }) }).then((r) => r.json() as Promise<{ readonly now: number }>));
+  yield* call(url, "notes_add", { org, project, text: "when" });
+  const controller = new AbortController();
+  const next = yield* openWatch(watchOf(url, projectNotes), session, controller.signal);
+  const woken = yield* next().pipe(
+    Effect.map((event) => event?.frame?.state.notes.at(-1) ?? ""),
+    Effect.repeat({ until: (last) => last.startsWith("at ") }),
+  );
+  controller.abort();
+  expect(Number(woken.slice("at ".length))).toBeGreaterThanOrEqual(moved.now);
+  expect(moved.now - Date.now()).toBeGreaterThan(day - 60_000);
+}));
+
+test.provider("Work as a team: a deploy with a tool whose needs names no permission is refused while Alchemy plans it, before any Worker is uploaded (spec/identity/index.md, \"Each role may do what its row of the permission table says, and nothing else\")", (scratch) => Effect.gen(function* () {
+  const main = yield* Effect.promise(() => prebuild("stub.ts"));
+  const planned = yield* Effect.exit(scratch.plan(Cloudflare.Worker("ControlMisnamed", { main }, controlWorker([...stubAreas, misnamed], stubCredentials))));
+  expect(Exit.isFailure(planned)).toBe(true);
+  if (Exit.isFailure(planned)) expect(String(Cause.squash(planned.cause))).toMatch(/misnamed_build needs "build"/);
 }));

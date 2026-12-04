@@ -1,0 +1,301 @@
+// spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else"
+import type { AreaModule, BoundTool, CellRef, Clock, Evidence, IdemKey, InstanceKey, Reply, Surface, ToolError } from "@vc/kit"
+import { cellName, ids, parseCellName } from "@vc/kit"
+import { Cells, sure } from "./cells.vibe"
+import { Credentials, MisnamedNeeds, acting, freshPasskey, misnamedNeeds, needsNothing, offers, permits } from "./edge.auth.vibe"
+import { absoluteUrl, digest, sessionTag, webHeaders } from "./edge.web.ts"
+
+type Request = HttpServerRequest.HttpServerRequest
+type Webhook = AreaModule<string>["webhooks"][number]
+type Answer = HttpServerResponse.HttpServerResponse!!(Cells | Credentials | Clock)
+
+interface Edge {
+  readonly tools: ReadonlyArray<BoundTool>
+  readonly hooks: ReadonlyMap<string, Webhook>
+  readonly request: Request
+  readonly url: URL
+}
+
+interface Route {
+  readonly method: string
+  readonly path: RegExp
+  readonly answer: (edge: Edge, matched: ReadonlyArray<string>) => Answer
+}
+
+interface Subscription {
+  readonly sub: string
+  readonly cell: CellRef
+  readonly area: string
+  readonly key: InstanceKey
+}
+
+interface Rpc {
+  readonly id?: string | number | null
+  readonly method: string
+  readonly params?: { readonly name?: string; readonly arguments?: unknown; readonly protocolVersion?: string }
+}
+
+export error SharedVendor { vendors: string }
+
+const listedSurfaces: ReadonlyArray<Surface> = ["Web", "Cli", "Agent"]
+const mcpVersions = ["2025-06-18", "2025-03-26"]
+const mostSubscriptions = 32
+
+const statusOf = (why: ToolError): number => match (why) {
+  when { kind: "NotAnInput" }: 400;
+  when { kind: "NotPermitted" }: 403;
+  when { kind: "NeedsBrowser" }: 403;
+  when { kind: "Rejected" }: 409;
+  when { kind: "NoLease" }: 409;
+}
+
+const refused = (why: ToolError): Reply => ({ kind: "refused", why })
+
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => HttpServerResponse.jsonUnsafe(body, { status, headers })
+
+const originOf = (url: URL) => `${url.protocol}//${url.host}`
+
+const resourceMetadata = (url: URL) => `${originOf(url)}/.well-known/oauth-protected-resource`
+
+const unauthorized = (url: URL) =>
+  json({ error: "unauthorized" }, 401, { "www-authenticate": `Bearer resource_metadata="${resourceMetadata(url)}"` })
+
+const subjectOf = (evidence: Evidence): string => match (evidence) {
+  when { kind: "session", let person }: person;
+  when { kind: "oauth", let person, let client }: `${person}/${client}`;
+  when { kind: "access", let person }: person;
+  when { kind: "review", let link }: link;
+  when { kind: "runToken", let lease }: lease;
+  when { kind: "delivered", let service }: service;
+}
+
+const listed = (tools: ReadonlyArray<BoundTool>) =>
+  tools.filter((tool) => tool.instance.surfaces.some((surface) => listedSurfaces.includes(surface)))
+
+const offeredTo = (tools: ReadonlyArray<BoundTool>, evidence: Evidence) => tools.filter((tool) => offers(evidence, tool))
+
+const onAgentSurface = (tools: ReadonlyArray<BoundTool>) => tools.filter((tool) => tool.instance.surfaces.includes("Agent"))
+
+effect function inputSchema(tool: BoundTool) {
+  const document = try sure(() => Schema.toJsonSchemaDocument(tool.input))
+  return { ...document.schema, $defs: document.definitions }
+}
+
+effect function manifest(tools: ReadonlyArray<BoundTool>) {
+  const entries = []
+  for (const tool of tools) {
+    entries.push({
+      name: tool.instance.fullName,
+      description: tool.instance.as.join(" "),
+      needs: tool.instance.needs,
+      stepUp: tool.instance.stepUp,
+      surfaces: tool.instance.surfaces,
+      inputSchema: try inputSchema(tool),
+    })
+  }
+  return entries
+}
+
+effect function call(tools: ReadonlyArray<BoundTool>, name: string, raw: unknown, evidence: Evidence, idem: IdemKey) {
+  const tool = tools.find((t) => t.instance.fullName === name)
+  if (tool === undefined) return { status: 404, reply: refused({ kind: "NotAnInput", issues: `no tool named ${name}` }) }
+  const input = try Effect.option(Schema.decodeUnknownEffect(tool.input as Schema.Codec<unknown>)(raw))
+  if (Option.isNone(input)) return { status: 400, reply: refused({ kind: "NotAnInput", issues: `not an input of ${name}` }) }
+  const at = try sure(() => tool.handler.at(input.value))
+  const who = try Effect.option(acting(evidence, at.cell))
+  const needs = tool.instance.needs
+  if (Option.isNone(who) || !permits(who.value, needs)) return { status: 403, reply: refused({ kind: "NotPermitted", needs }) }
+  if (tool.instance.stepUp === "Passkey" && !(try freshPasskey(who.value))) {
+    return { status: 403, reply: refused({ kind: "NeedsBrowser", url: `/approve?tool=${encodeURIComponent(name)}` }) }
+  }
+  const reply = try (try Cells).command(at.cell, { kind: "tool", tool: name, acting: who.value, input: raw, idem })
+  return { status: reply.kind === "refused" ? statusOf(reply.why) : 200, reply }
+}
+
+effect function signedIn(edge: Edge) {
+  return try (try Credentials).evidence(edge.request)
+}
+
+effect function body(edge: Edge) {
+  return edge.request.json catch () => undefined
+}
+
+effect function health() {
+  return json({ ok: true })
+}
+
+effect function listTools(edge: Edge) {
+  return json({ tools: try manifest(listed(edge.tools)) })
+}
+
+effect function runTool(edge: Edge, matched: ReadonlyArray<string>) {
+  const evidence = try signedIn(edge)
+  if (evidence === undefined) return unauthorized(edge.url)
+  const header = edge.request.headers["idempotency-key"] ?? try sure(() => ids.make("IdemKey"))
+  const name = Effect.try(() => decodeURIComponent(matched[1] ?? "")) catch () => ""
+  const called = try call(offeredTo(edge.tools, evidence), name, try body(edge), evidence, `api/${subjectOf(evidence)}/${header}` as IdemKey)
+  return json(called.reply, called.status)
+}
+
+const isRpc = (value: unknown): value is Rpc =>
+  typeof value === "object" && value !== null && "method" in value && typeof value.method === "string"
+
+const rpcError = (id: Rpc["id"], code: number, message: string, status = 200) =>
+  json({ jsonrpc: "2.0", id: id ?? null, error: { code, message } }, status)
+
+const isRequestId = (id: Rpc["id"]): id is string | number => typeof id === "string" || Number.isInteger(id)
+
+effect function mcp(edge: Edge) {
+  const evidence = try signedIn(edge)
+  if (evidence === undefined) return unauthorized(edge.url)
+  const rpc = try body(edge)
+  if (!isRpc(rpc)) return rpcError(null, -32700, "not a JSON-RPC request", 400)
+  const notification = rpc.method.startsWith("notifications/")
+  const requestId = rpc.id
+  if (!notification && !isRequestId(requestId)) return rpcError(null, -32600, "a request needs an id, a string or an integer", 400)
+  const subject = subjectOf(evidence)
+  if (rpc.method === "initialize") {
+    const session = try sure(() => ids.make("McpSession"))
+    const asked = rpc.params?.protocolVersion
+    return json({
+      jsonrpc: "2.0",
+      id: rpc.id ?? null,
+      result: {
+        protocolVersion: asked !== undefined && mcpVersions.includes(asked) ? asked : mcpVersions[0],
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: "vibecloud", version: "0.0.0" },
+      },
+    }, 200, { "mcp-session-id": `${session}.${try promise(() => sessionTag(subject, session))}` })
+  }
+  const session = edge.request.headers["mcp-session-id"]
+  if (session === undefined) return rpcError(rpc.id, -32600, "no mcp-session-id: initialize first", 400)
+  const [id = "", tag = ""] = session.split(".")
+  if (ids.parse("McpSession", id) === undefined || tag !== (try promise(() => sessionTag(subject, id)))) {
+    return rpcError(rpc.id, -32001, "no such session", 404)
+  }
+  if (notification) return HttpServerResponse.empty({ status: 202 })
+  const answer = (result: unknown) => json({ jsonrpc: "2.0", id: rpc.id ?? null, result })
+  const tools = onAgentSurface(offeredTo(edge.tools, evidence))
+  if (rpc.method === "ping") return answer({})
+  if (rpc.method === "tools/list") {
+    const entries = try manifest(tools)
+    return answer({ tools: entries.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) })
+  }
+  if (rpc.method === "tools/call") {
+    const idem = `mcp/${subject}/${id}/${typeof requestId}:${String(requestId)}` as IdemKey
+    const called = try call(tools, rpc.params?.name ?? "", rpc.params?.arguments ?? {}, evidence, idem)
+    const text = try sure(() => JSON.stringify(called.reply))
+    return answer({ content: [{ type: "text", text }], structuredContent: called.reply, isError: called.reply.kind === "refused" })
+  }
+  return rpcError(rpc.id, -32601, `no method ${rpc.method}`)
+}
+
+effect function protectedResource(edge: Edge) {
+  const origin = originOf(edge.url)
+  return json({ resource: `${origin}/mcp`, authorization_servers: [`${origin}/auth`], bearer_methods_supported: ["header"] })
+}
+
+function subscriptionOf(sub: string): Subscription | undefined {
+  const parts = sub.split("/")
+  for (let at = 1; at < parts.length - 1; at++) {
+    const name = parts.slice(0, at).join("/")
+    const cell = parseCellName(name)
+    const area = parts[at] ?? ""
+    if (cell !== undefined && cellName(cell) === name && area !== "") return { sub, cell, area, key: parts.slice(at + 1).join("/") as InstanceKey }
+  }
+  return undefined
+}
+
+const sse = (event: string, data: unknown) => sure(() => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+
+const refusedWatch = (sub: string) => Stream.fromEffect(sse("forbidden", { sub }))
+
+effect function watch(edge: Edge) {
+  const evidence = try signedIn(edge)
+  if (evidence === undefined) return unauthorized(edge.url)
+  const asked = [...new Set(edge.url.searchParams.getAll("sub"))]
+  const subscriptions = asked.flatMap((sub) => subscriptionOf(sub) ?? [])
+  if (asked.length === 0 || asked.length > mostSubscriptions || subscriptions.length < asked.length) {
+    return json({ error: `watch needs 1 to ${mostSubscriptions} sub=<cell>/<area>/<key>` }, 400)
+  }
+  const cells = try Cells
+  const streams: Array<Stream.Stream<string>> = []
+  let allowed = 0
+  for (const { sub, cell, area, key } of subscriptions) {
+    const who = try Effect.option(acting(evidence, cell))
+    if (Option.isNone(who)) {
+      streams.push(refusedWatch(sub))
+      continue
+    }
+    allowed += 1
+    streams.push(cells.watch(cell, area, key, who.value).pipe(
+      Stream.mapEffect((frame) => sse("frame", { sub, frame })),
+      Stream.catch(() => refusedWatch(sub)),
+    ))
+  }
+  if (allowed === 0) return json({ error: "forbidden" }, 403)
+  const events = Stream.mergeAll(streams, { concurrency: "unbounded" }).pipe(Stream.encodeText)
+  return HttpServerResponse.stream(events, { contentType: "text/event-stream", headers: { "cache-control": "no-cache" } })
+}
+
+effect function hook(edge: Edge, matched: ReadonlyArray<string>) {
+  const vendor = matched[1] ?? ""
+  const owner = edge.hooks.get(vendor)
+  if (owner === undefined) return json({ error: `no webhook for ${vendor}` }, 404)
+  const bytes = new Uint8Array(edge.request.arrayBuffer catch () => new ArrayBuffer(0))
+  const events = owner.verify(webHeaders(edge.request.headers), bytes) catch () => undefined
+  if (events === undefined) return json({ error: "unsigned" }, 401)
+  const delivery = try promise(() => digest(vendor, bytes))
+  for (const [index, event] of events.entries()) {
+    try (try Cells).command(event.cell, { kind: "outside", type: event.type, body: event.body, id: `${delivery}/${index}` })
+  }
+  return json({ accepted: events.length })
+}
+
+export const routes: ReadonlyArray<Route> = [
+  { method: "GET", path: /^\/api\/v1\/health$/, answer: () => health() },
+  { method: "GET", path: /^\/api\/v1\/tools$/, answer: (edge) => listTools(edge) },
+  { method: "POST", path: /^\/api\/v1\/tools\/([^/]+)$/, answer: (edge, matched) => runTool(edge, matched) },
+  { method: "POST", path: /^\/mcp$/, answer: (edge) => mcp(edge) },
+  { method: "GET", path: /^\/api\/v1\/watch$/, answer: (edge) => watch(edge) },
+  { method: "GET", path: /^\/\.well-known\/oauth-protected-resource(?:\/mcp)?$/, answer: (edge) => protectedResource(edge) },
+  { method: "POST", path: /^\/hooks\/([^/]+)$/, answer: (edge, matched) => hook(edge, matched) },
+]
+
+export effect function edge(areas: ReadonlyArray<AreaModule<string>>) {
+  const tools = areas.flatMap((area) => area.tools)
+  const misnamed = misnamedNeeds(tools)
+  if (misnamed.length > 0) {
+    throw new MisnamedNeeds({ tools: `a tool must need a permission of identity's table or ${JSON.stringify(needsNothing)}: ${misnamed.join("; ")}` })
+  }
+  const shared = sharedVendors(areas)
+  if (shared.length > 0) {
+    throw new SharedVendor({ vendors: `each vendor's webhooks must belong to one area: ${shared.join("; ")}` })
+  }
+  return served(tools, new Map(areas.flatMap((area) => area.webhooks.map((h) => [h.vendor, h] as const))))
+}
+
+function sharedVendors(areas: ReadonlyArray<AreaModule<string>>): ReadonlyArray<string> {
+  const owners = new Map<string, Array<string>>()
+  for (const area of areas) {
+    for (const h of area.webhooks) owners.set(h.vendor, [...(owners.get(h.vendor) ?? []), area.name])
+  }
+  return [...owners].filter(([, names]) => names.length > 1).map(([vendor, names]) => `${vendor} is claimed by ${names.join(", ")}`)
+}
+
+function served(tools: ReadonlyArray<BoundTool>, hooks: ReadonlyMap<string, Webhook>) {
+  return effect {
+    const request = try HttpServerRequest.HttpServerRequest
+    const url = absoluteUrl(request.originalUrl) ?? Option.getOrUndefined(HttpServerRequest.toURL(request))
+    if (url === undefined) return json({ error: "not a URL" }, 400)
+    const allowed: Array<string> = []
+    for (const route of routes) {
+      const matched = route.path.exec(url.pathname)
+      if (matched === null) continue
+      if (route.method === request.method) return try route.answer({ tools, hooks, request, url }, matched)
+      allowed.push(route.method)
+    }
+    if (allowed.length > 0) return json({ error: "method not allowed" }, 405, { allow: allowed.join(", ") })
+    return json({ error: "not found" }, 404)
+  }
+}

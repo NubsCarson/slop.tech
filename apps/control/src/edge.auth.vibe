@@ -1,0 +1,140 @@
+// spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else"
+import type { Acting, BoundTool, CellRef, Evidence, InstanceKey, OrgId, PersonId, Principal, Surface, Verified } from "@vc/kit"
+import { Clock, cellName, verifiedFrom } from "@vc/kit"
+import type { Permission } from "../gen/identity.effect.vibe"
+import { Schemas, may, parseState, seated } from "../gen/identity.effect.vibe"
+import { Cells } from "./cells.vibe"
+
+export service Credentials {
+  readonly evidence: (request: HttpServerRequest.HttpServerRequest) => (Evidence | undefined)!!
+}
+
+export error OutsideTenant { cell: string }
+
+export error MisnamedNeeds { tools: string }
+
+export const agentScope = "mcp"
+
+export const needsNothing = "Nothing"
+
+const stepUpMs = 5 * 60 * 1000
+
+const cliClient = "vibecloud-cli"
+
+const identityArea = "identity"
+
+const edgeViewer: Acting = {
+  principal: verifiedFrom({
+    kind: "delivered",
+    service: "platform",
+    cause: { cell: { kind: "platform" }, area: "control", key: "edge" as InstanceKey, seq: 0 },
+  }),
+}
+
+const isPermission = (needs: string): needs is Permission => Schema.is(Schemas.Permission)(needs)
+
+function surfacesOf(evidence: Evidence): ReadonlyArray<Surface> {
+  return match (evidence) {
+    when { kind: "session" }: ["Web"];
+    when { kind: "review" }: ["Web"];
+    when { kind: "access" }: ["Web"];
+    when { kind: "oauth", let client }: client === cliClient ? ["Cli"] : ["Agent"];
+    when { kind: "runToken" }: ["Cli"];
+    when { kind: "delivered" }: [];
+  }
+}
+
+export function offers(evidence: Evidence, tool: BoundTool): boolean {
+  const surfaces = surfacesOf(evidence)
+  const scoped = evidence.kind !== "oauth" || evidence.scopes.has(agentScope)
+  return scoped && tool.instance.surfaces.some((surface) => surfaces.includes(surface))
+}
+
+function orgOf(cell: CellRef): OrgId | undefined {
+  return match (cell) {
+    when { kind: "org", let org }: org;
+    when { kind: "project", let org }: org;
+    when { kind: "thread", let org }: org;
+    when { kind: "container", let org }: org;
+    when { kind: "cache", let scope }: scope === "public" ? undefined : scope;
+    when { kind: "person" }: undefined;
+    when { kind: "platform" }: undefined;
+  }
+}
+
+function runReaches(run: Extract<Principal, { kind: "run" }>, cell: CellRef): boolean {
+  return match (cell) {
+    when { kind: "org", let org }: org === run.org;
+    when { kind: "cache", let scope }: scope === "public" || scope === run.org;
+    when { kind: "project", let org, let project }: org === run.org && project === run.project;
+    when { kind: "thread", let org, let project }: org === run.org && project === run.project;
+    when { kind: "container", let org, let project, let container }: org === run.org && project === run.project && container === run.container;
+    when { kind: "person" }: false;
+    when { kind: "platform" }: false;
+  }
+}
+
+effect function roleOf(org: OrgId, person: PersonId) {
+  const frame = try (try Cells).read({ kind: "org", org }, identityArea, person as unknown as InstanceKey, edgeViewer)
+  return parseState(frame?.state)?.watched
+}
+
+effect function member(principal: Verified, cell: CellRef, person: PersonId): Acting!OutsideTenant!Cells {
+  if (cell.kind === "person") {
+    if (cell.person !== person) throw new OutsideTenant({ cell: cellName(cell) })
+    return { principal }
+  }
+  if (cell.kind === "cache" && cell.scope === "public") return { principal }
+  const org = orgOf(cell)
+  if (org === undefined) throw new OutsideTenant({ cell: cellName(cell) })
+  const role = try roleOf(org, person)
+  if (role === undefined || !seated(role)) throw new OutsideTenant({ cell: cellName(cell) })
+  return { principal, org, role }
+}
+
+export effect function acting(evidence: Evidence, cell: CellRef): Acting!OutsideTenant!Cells {
+  const principal = verifiedFrom(evidence)
+  const outside = fail(new OutsideTenant({ cell: cellName(cell) }))
+  return try match (principal) {
+    when { kind: "person", let person }: member(principal, cell, person);
+    when { kind: "agent", let person }: member(principal, cell, person);
+    when { kind: "run" }: runReaches(principal, cell) ? succeed({ principal, org: principal.org } satisfies Acting) : outside;
+    when { kind: "reviewer" }: outside;
+    when { kind: "staff" }: cell.kind === "platform" ? succeed({ principal, role: "Staff" } satisfies Acting) : outside;
+    when { kind: "service" }: outside;
+  }
+}
+
+export function permits(who: Acting, needs: string): boolean {
+  if (needs === needsNothing) return true
+  return isPermission(needs) && who.role !== undefined && may(who.role, needs)
+}
+
+export function misnamedNeeds(tools: ReadonlyArray<BoundTool>): ReadonlyArray<string> {
+  return tools.filter((tool) => tool.instance.needs !== needsNothing && !isPermission(tool.instance.needs))
+    .map((tool) => `${tool.instance.fullName} needs ${JSON.stringify(tool.instance.needs)}`)
+}
+
+export effect function freshPasskey(who: Acting) {
+  const principal = who.principal
+  if (principal.kind !== "person" || principal.passkeyAt === undefined) return false
+  return (try (try Clock).now) - principal.passkeyAt <= stepUpMs
+}
+
+export function viewerJson(viewer: Acting): unknown {
+  const principal = viewer.principal
+  return principal.kind === "agent" ? { ...viewer, principal: { ...principal, scopes: [...principal.scopes] } } : viewer
+}
+
+function evidenceOf(principal: Record<string, unknown>): Evidence {
+  const { kind, ...rest } = principal
+  const evidence = { person: "session", agent: "oauth", reviewer: "review", run: "runToken", service: "delivered", staff: "access" }[String(kind)]
+  const scopes = Array.isArray(rest.scopes) ? { scopes: new Set(rest.scopes as ReadonlyArray<string>) } : {}
+  return { ...rest, ...scopes, kind: evidence } as unknown as Evidence
+}
+
+export function viewerFromJson(raw: { readonly principal: Record<string, unknown>; readonly org?: OrgId; readonly role?: Acting["role"] }): Acting {
+  return { ...raw, principal: verifiedFrom(evidenceOf(raw.principal)) }
+}
+
+export const nobody: Credentials.Shape = { evidence: () => succeed(undefined) }

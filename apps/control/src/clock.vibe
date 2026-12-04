@@ -1,0 +1,37 @@
+// spec/system/index.md, "Time passes a minute at a time, never past a lease a box is still awake on"
+import type { ClockShape, Instant } from "@vc/kit"
+
+export const systemClock: ClockShape = {
+  now: Effect.map(Clock.currentTimeMillis, (ms) => ms as Instant),
+}
+
+export function twinClock(clockUrl: string): ClockShape {
+  return {
+    now: Effect.orDie(Effect.provide(effect {
+      const client = try HttpClient.HttpClient
+      const answer = try client.get(`${clockUrl}/now`)
+      const read = try answer.json
+      const now = try Schema.decodeUnknownEffect(Schema.Struct({ now: Schema.Number }))(read)
+      return now.now as Instant
+    }, FetchHttpClient.layer)),
+  }
+}
+
+export interface Followed {
+  readonly clock: ClockShape
+  readonly wall: (at: number) => number
+}
+
+export function followed(source: ClockShape): Followed {
+  let skew = 0
+  return {
+    clock: {
+      now: effect {
+        const at = try source.now
+        skew = at - (try Clock.currentTimeMillis)
+        return at
+      },
+    },
+    wall: (at) => at - skew,
+  }
+}
