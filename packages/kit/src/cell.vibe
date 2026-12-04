@@ -78,6 +78,10 @@ function hostsOfArea(cell: Cell, area: string): ReadonlyArray<AnyHost> {
   return cell.def.hosts.filter((h) => h.module === area || h.module.startsWith(`${area}__`))
 }
 
+function holdsLeases(cell: Cell) {
+  return cell.def.hosts.some((h) => h.lease !== undefined)
+}
+
 function wakeKey(area: string, key: string) {
   return `${area}\u0000${key}`
 }
@@ -235,7 +239,10 @@ effect function onSignal(r: Run, s: Signal) {
   const body = s.body
   if (body.kind === "wire") {
     const outcome = try acceptWire(r, body.wire, body.msg, s.key, s.cause, s.id)
-    if (outcome === "noLease") return { kind: "refused", why: { kind: "NoLease" } } satisfies Reply
+    if (outcome === "noLease") {
+      try ask(r)
+      return { kind: "refused", why: { kind: "NoLease" } } satisfies Reply
+    }
   } else if (body.kind === "ask") {
     try answerAsk(r, s, body.lease, body.project)
   } else if (body.kind === "grant") {
@@ -355,6 +362,7 @@ effect function awake(r: Run) {
 }
 
 effect function endLeases(r: Run) {
+  if (!holdsLeases(r.cell)) return
   const ended = try rows<{ readonly id: string; readonly until: number }>("select id, until from lease where id like 'lse_%' and until > 0 and until <= ?", r.now)
   for (const lease of ended) {
     for (const host of r.cell.def.hosts) {
@@ -375,6 +383,7 @@ effect function endLeases(r: Run) {
 }
 
 effect function renewal(r: Run) {
+  if (!holdsLeases(r.cell)) return undefined
   const held = try liveLease(r)
   if (held === undefined) return undefined
   const lease = r.cell.policy.lease
@@ -428,7 +437,7 @@ effect function dispatch(r: Run, c: Command): Reply!ToolError!Store {
 
 effect function wakeAt(r: Run) {
   const [out] = try rows<{ readonly due: number | null }>("select min(due) as due from outbox")
-  const [ending] = try rows<{ readonly until: number | null }>("select min(until) as until from lease where id like 'lse_%' and until > 0")
+  const [ending] = holdsLeases(r.cell) ? try rows<{ readonly until: number | null }>("select min(until) as until from lease where id like 'lse_%' and until > 0") : []
   const renewAt = try renewal(r)
   const times = [out?.due, ending?.until, renewAt, ...r.cell.wakes.values()].filter((t): t is number => typeof t === "number")
   return times.length === 0 ? undefined : Math.min(...times)
