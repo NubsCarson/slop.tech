@@ -42,6 +42,10 @@ export function lower(def: CellDef<CellKind>) {
       const store = sqlDriver(state.raw)
       try sure(() => store.run("create table if not exists cell (name text primary key)"))
       let running: CellRuntime | undefined = undefined
+      const forwarding = new Map<RawWebSocket, Fiber.Fiber<void>>()
+      const follow = (runtime: CellRuntime, socket: RawWebSocket, watch: Watching) => effect {
+        forwarding.set(socket, fork.detached forward(runtime, socket, watch))
+      }
       effect function runtimeFor(name: string) {
         if (running !== undefined) return running
         const ref = try sure(() => parseCellName(name))
@@ -50,7 +54,7 @@ export function lower(def: CellDef<CellKind>) {
         provide CellStore = store, Courier = unreachable, Clock = systemClock {
           const runtime = try serveCell(def, ref as never, policies)
           running = runtime
-          for (const { socket, watch } of watching(state.raw)) fork.detached forward(runtime, socket, watch)
+          for (const { socket, watch } of watching(state.raw)) try follow(runtime, socket, watch)
           return runtime
         }
       }
@@ -69,7 +73,7 @@ export function lower(def: CellDef<CellKind>) {
           const runtime = try runtimeFor(name)
           const [response, socket] = try Cloudflare.upgrade({ tags: [`${watch.area}/${watch.key}`] })
           remember(socket.ws, watch)
-          fork.detached forward(runtime, socket.ws, watch)
+          try follow(runtime, socket.ws, watch)
           return response
         },
         alarm: () => effect {
@@ -84,7 +88,12 @@ export function lower(def: CellDef<CellKind>) {
           if (name !== undefined) try runtimeFor(name)
           if (message === "ping") try socket.send("pong")
         },
-        webSocketClose: (socket: Cloudflare.WebSocket, code: number, reason: string) => socket.close(code, reason),
+        webSocketClose: (socket: Cloudflare.WebSocket) => effect {
+          const fiber = forwarding.get(socket.ws)
+          forwarding.delete(socket.ws)
+          if (fiber !== undefined) try Fiber.interrupt(fiber)
+          try socket.close(1000, "closed")
+        },
       }
     }
   }

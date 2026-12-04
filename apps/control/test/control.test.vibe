@@ -8,7 +8,7 @@ import { org, outsider, owner, project, stubAreas, stubCredentials } from "./stu
 
 type Handler = (request: Request) => Promise<Response>
 
-interface Answered { readonly status: number; readonly body: unknown; readonly challenge: string | null }
+interface Answered { readonly status: number; readonly body: unknown; readonly challenge: string | null; readonly session: string | null }
 
 const base = "http://control.test"
 
@@ -21,7 +21,7 @@ effect function ask(handler: Handler, path: string, init: { readonly method?: st
     ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
   }))
   const body = Effect.try(() => JSON.parse(received.text) as unknown) catch () => received.text
-  return { status: received.status, body, challenge: received.challenge } satisfies Answered
+  return { status: received.status, body, challenge: received.challenge, session: received.session } satisfies Answered
 }
 
 const rpc = (id: number, method: string, params: unknown = {}) => ({ jsonrpc: "2.0", id, method, params })
@@ -68,7 +68,10 @@ it.live(`An agent works through the API and MCP only as a member (spec/system/in
       assert.strictEqual(hidden.status, 404)
       assert.strictEqual(unsigned.status, 401)
       assert.deepStrictEqual(resource.body, { resource: `${base}/mcp`, authorization_servers: [`${base}/auth`], bearer_methods_supported: ["header"] })
-      assert.strictEqual((initialized.body as { readonly result: { readonly protocolVersion: string } }).result.protocolVersion, "2025-06-18")
+      assert.deepStrictEqual(
+        [(initialized.body as { readonly result: { readonly protocolVersion: string } }).result.protocolVersion, initialized.session?.startsWith("mcpsession_")],
+        ["2025-06-18", true],
+      )
       assert.deepStrictEqual(
         (tools.body as { readonly result: { readonly tools: ReadonlyArray<{ readonly name: string }> } }).result.tools.map((t) => t.name),
         ["notes.add", "notes.publish"],

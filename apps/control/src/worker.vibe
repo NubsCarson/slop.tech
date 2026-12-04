@@ -3,7 +3,7 @@ import type { AreaModule, BoundTool, CellRef, Evidence, IdemKey, InstanceKey, Re
 import { ids, parseCellName } from "@vc/kit"
 import { Cells, cellClasses, sure } from "./cells.vibe"
 import { Credentials, acting, permits } from "./edge.auth.vibe"
-import { absoluteUrl, webHeaders } from "./edge.web.ts"
+import { absoluteUrl, digest, webHeaders } from "./edge.web.ts"
 
 type Request = HttpServerRequest.HttpServerRequest
 type Answer = HttpServerResponse.HttpServerResponse!!(Cells | Credentials)
@@ -137,11 +137,16 @@ effect function mcp(edge: Edge) {
   const answer = (result: unknown) => json({ jsonrpc: "2.0", id: rpc.id ?? null, result })
   const tools = offered(edge.tools, agentSurfaces)
   if (rpc.method === "initialize") {
-    return answer({
-      protocolVersion: rpc.params?.protocolVersion ?? mcpVersion,
-      capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "vibecloud", version: "0.0.0" },
-    })
+    const session = try sure(() => ids.make("McpSession"))
+    return json({
+      jsonrpc: "2.0",
+      id: rpc.id ?? null,
+      result: {
+        protocolVersion: rpc.params?.protocolVersion ?? mcpVersion,
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: "vibecloud", version: "0.0.0" },
+      },
+    }, 200, { "mcp-session-id": session })
   }
   if (rpc.method.startsWith("notifications/")) return HttpServerResponse.empty({ status: 202 })
   if (rpc.method === "ping") return answer({})
@@ -150,8 +155,8 @@ effect function mcp(edge: Edge) {
     return answer({ tools: listed.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) })
   }
   if (rpc.method === "tools/call") {
-    const session = edge.request.headers["mcp-session-id"] ?? "none"
-    const idem = `mcp/${subjectOf(evidence)}/${session}/${String(rpc.id)}` as IdemKey
+    const session = edge.request.headers["mcp-session-id"]
+    const idem = session === undefined ? try sure(() => ids.make("IdemKey")) : `mcp/${subjectOf(evidence)}/${session}/${String(rpc.id)}` as IdemKey
     const called = try call(tools, rpc.params?.name ?? "", rpc.params?.arguments ?? {}, evidence, idem)
     const text = try sure(() => JSON.stringify(called.reply))
     return answer({ content: [{ type: "text", text }], structuredContent: called.reply, isError: called.reply.kind === "refused" })
@@ -189,13 +194,13 @@ effect function hook(edge: Edge, matched: ReadonlyArray<string>) {
   if (hooks.length === 0) return json({ error: `no webhook for ${vendor}` }, 404)
   const bytes = new Uint8Array(edge.request.arrayBuffer catch () => new ArrayBuffer(0))
   const headers = webHeaders(edge.request.headers)
+  const delivery = try sure(() => digest(vendor, bytes))
   let accepted = 0
   for (const h of hooks) {
     const events = h.verify(headers, bytes) catch () => undefined
     if (events === undefined) return json({ error: "unsigned" }, 401)
-    for (const event of events) {
-      const id = try sure(() => ids.make("Hook"))
-      try (try Cells).command(event.cell, { kind: "outside", type: event.type, body: event.body, id })
+    for (const [index, event] of events.entries()) {
+      try (try Cells).command(event.cell, { kind: "outside", type: event.type, body: event.body, id: `${delivery}/${index}` })
       accepted += 1
     }
   }

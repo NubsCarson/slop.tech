@@ -21,10 +21,10 @@ export function memoryStore(_ref: CellRef): SqlDriver {
 
 export interface Sent { readonly method: string; readonly headers: Record<string, string>; readonly body?: string }
 
-export interface Received { readonly status: number; readonly text: string; readonly challenge: string | null }
+export interface Received { readonly status: number; readonly text: string; readonly challenge: string | null; readonly session: string | null }
 
 /** @throws {never} */
 export async function sendTo(handler: (request: Request) => Promise<Response>, url: string, sent: Sent): Promise<Received> {
   const response = await handler(new Request(url, sent))
-  return { status: response.status, text: await response.text(), challenge: response.headers.get("www-authenticate") }
+  return { status: response.status, text: await response.text(), challenge: response.headers.get("www-authenticate"), session: response.headers.get("mcp-session-id") }
 }
