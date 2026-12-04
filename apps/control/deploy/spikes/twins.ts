@@ -120,6 +120,7 @@ export function artifactsTwin() {
         GIT_PROTOCOL: String(request.headers["git-protocol"] ?? ""),
       },
     });
+    cgi.stdin.on("error", () => request.resume());
     request.pipe(cgi.stdin);
     request.on("close", () => {
       if (!request.complete) cgi.kill();
