@@ -37,17 +37,23 @@ const pktLines = (bytes: Uint8Array) => {
 const shallowLine = /^shallow [0-9a-f]{40}$/;
 const commandLine = /^([0-9a-f]{40}) ([0-9a-f]{40}) (\S+)$/;
 
-const commandsOf = (lines: ReadonlyArray<Uint8Array>): ReadonlyArray<Command> | undefined => {
+type Commands = { readonly commands: ReadonlyArray<Command>; readonly reported: boolean };
+
+const reports = new Set(["report-status", "report-status-v2"]);
+
+const commandsOf = (lines: ReadonlyArray<Uint8Array>): Commands | undefined => {
   const commands: Command[] = [];
+  let reported = false;
   for (const line of lines) {
     const text = decoder.decode(line).replace(/\n$/, "");
     if (commands.length === 0 && shallowLine.test(text)) continue;
     const [command = "", capabilities, ...more] = text.split("\0");
     const parsed = commandLine.exec(command);
     if (parsed === null || more.length > 0 || (capabilities !== undefined && commands.length > 0)) return undefined;
+    if (commands.length === 0) reported = (capabilities ?? "").split(" ").some((capability) => reports.has(capability));
     commands.push({ old: parsed[1]!, sha: parsed[2]!, ref: parsed[3]! });
   }
-  return commands;
+  return { commands, reported };
 };
 
 const reportOf = (body: Uint8Array) => {
@@ -99,7 +105,7 @@ const basic = (token: string) => `Basic ${btoa(`x:${token}`)}`;
 
 type Metered = "complete" | "cut" | "tooLarge";
 
-type Head = { readonly reader: ReadableStreamDefaultReader<Uint8Array>; readonly chunks: ReadonlyArray<Uint8Array>; readonly commands: ReadonlyArray<Command> | undefined };
+type Head = { readonly reader: ReadableStreamDefaultReader<Uint8Array>; readonly chunks: ReadonlyArray<Uint8Array>; readonly commands: Commands | undefined };
 
 async function headOf(source: ReadableStream<Uint8Array>): Promise<Head> {
   const reader = source.getReader();
@@ -154,6 +160,15 @@ function meter({ reader, chunks }: Head, limit: number) {
   return { stream, signal: upstream.signal, verdict: verdict.promise };
 }
 
+const refusalOf = (read: Commands | undefined) =>
+  read === undefined
+    ? "the git edge reads only shallow lines and plain ref updates before the pack, in its first 64 KiB; push without a push certificate, or with a repository token from the repoToken tool"
+    : read.commands.length > 0 && !read.reported
+      ? "the git edge records a push from git's report of it; ask for report-status or report-status-v2 on the first command, as git push does"
+      : namesARefTwice(read.commands)
+        ? "this push names a ref more than once; name each ref once"
+        : undefined;
+
 const badPush = (why: string) => new Response(`${why}\n`, { status: 400, headers: { "content-type": "text/plain" } });
 
 const tooLarge = (limit: number) => new Response(`${new PushTooLarge(limit).message}\n`, { status: 413, headers: { "content-type": "text/plain" } });
@@ -192,7 +207,7 @@ export async function proxyGit({ request, host, repo, route, limit, deliver, wai
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (pushing && declared > limit) return tooLarge(limit);
   const head = pushing && !route.advertise ? await headOf(request.body ?? new Blob().stream()) : undefined;
-  const refused = head === undefined ? undefined : head.commands === undefined ? "the git edge reads only shallow lines and plain ref updates before the pack, in its first 64 KiB; push without a push certificate, or with a repository token from the repoToken tool" : namesARefTwice(head.commands) ? "this push names a ref more than once; name each ref once" : undefined;
+  const refused = head === undefined ? undefined : refusalOf(head.commands);
   if (head && refused !== undefined) {
     await head.reader.cancel().catch(() => undefined);
     return badPush(refused);
@@ -219,7 +234,7 @@ export async function proxyGit({ request, host, repo, route, limit, deliver, wai
       return { response: tooLarge(limit), delivered: Promise.resolve() };
     }
     const [toPusher, toLedger] = upstream.body.tee();
-    const delivered = deliverReported(toLedger, head.commands ?? [], (command) => deliver(pushedOf(repo, command.ref, command.sha, "edge")));
+    const delivered = deliverReported(toLedger, head.commands?.commands ?? [], (command) => deliver(pushedOf(repo, command.ref, command.sha, "edge")));
     return { response: new Response(toPusher.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ flush: () => delivered })), { status: upstream.status, headers: upstream.headers }), delivered };
   });
   waitUntil(exchange.then(({ delivered }) => delivered));

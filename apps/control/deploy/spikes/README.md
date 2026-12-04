@@ -219,6 +219,14 @@ link that signs anyone in.
     read as a command could record a sha git never received while the real
     command, split in two, hides from the duplicate check. The journey sends
     exactly that push and gets 400 with nothing upstream.
+  - The first command must ask for `report-status` or `report-status-v2`.
+    `git receive-pack` moves the refs of a push that asks for neither and
+    answers with no report, so the edge would have nothing to pair with its
+    commands and the ref would hold a sha no `repo.pushed` named. `git push`
+    always asks; a push that does not gets 400 before upstream. The journey
+    sends three (capabilities `agent=x`, none at all, and
+    `ofs-delta side-band-64k`) and gets 400 with nothing upstream and no ref
+    moved.
   - It reads `report-status` (inside side-band-64k) from the response. Each
     command has one `ok` or `ng` line, in the order the commands were sent;
     the edge pairs them by position and delivers a command only when its
