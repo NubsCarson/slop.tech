@@ -1,0 +1,44 @@
+// spec/identity/index.md, "Story: Work as a team"; spec/handoff/index.md, "Story: Connect the agent I already use"
+import type { OrgId, PersonId } from "@vc/kit"
+
+export interface OrgLink {
+  readonly id: OrgId
+  readonly name: string
+}
+
+export interface Viewer {
+  readonly id: PersonId
+  readonly name: string
+  readonly email: string
+  readonly staff: boolean
+  readonly orgs: ReadonlyArray<OrgLink>
+}
+
+export type Provider = "GitHub" | "Google" | "Apple"
+
+export type Door =
+  | { readonly kind: "passkey" }
+  | { readonly kind: "provider"; readonly provider: Provider }
+  | { readonly kind: "email"; readonly email: string }
+
+export type Entry = { readonly kind: "signedIn"; readonly viewer: Viewer } | { readonly kind: "linkSent"; readonly email: string }
+
+export error SignInRefused { reason: string }
+
+export service Session {
+  readonly viewer: Stream.Stream<Viewer | undefined>
+  signIn(door: Door, mode: "in" | "join"): Entry!SignInRefused
+  signOut(): void!!
+}
+
+export effect function signIn(door: Door, mode: "in" | "join") {
+  const session = try Session
+  return try session.signIn(door, mode)
+}
+
+export effect function signOut() {
+  const session = try Session
+  try session.signOut()
+}
+
+export const viewer = Stream.unwrap(Session.use((session) => succeed(session.viewer)))

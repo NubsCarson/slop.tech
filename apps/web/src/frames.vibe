@@ -1,0 +1,70 @@
+// spec/chat/index.md, "Story: See what is running"; spec/chat/index.md, "Story: Decide what waits on me"; spec/billing/index.md, "Story: Never be surprised by a bill"
+import { type CellRef, type InstanceKey, Transport } from "@vc/kit"
+
+export schema OrgFrame {
+  readonly name: string
+  readonly role: "Owner" | "Admin" | "Developer" | "Billing"
+}
+
+export schema ProjectRow {
+  readonly id: string
+  readonly name: string
+  readonly running: number
+  readonly waiting: number
+}
+
+export schema ProjectsFrame {
+  readonly projects: ReadonlyArray<ProjectRow>
+}
+
+export schema Stop {
+  readonly stopped: boolean
+  readonly leftMinutes: number
+}
+
+export schema MeterFrame {
+  readonly spentCents: number
+  readonly capCents: number
+  readonly month: string
+  readonly trialDaysLeft?: number
+  readonly stop?: Stop
+}
+
+export schema WaitRow {
+  readonly id: string
+  readonly title: string
+  readonly project?: string
+  readonly minutesAgo: number
+}
+
+export schema WaitingFrame {
+  readonly waiting: ReadonlyArray<WaitRow>
+}
+
+export schema RunningRow {
+  readonly thread: string
+  readonly title: string
+  readonly harness: string
+  readonly where: string
+  readonly minutes: number
+}
+
+export schema RunningFrame {
+  readonly running: ReadonlyArray<RunningRow>
+}
+
+export error Forbidden
+
+export interface Watch<A> {
+  readonly schema: Schema.Codec<A, unknown>
+  readonly cell: CellRef
+  readonly area: string
+  readonly key: InstanceKey
+}
+
+export function watched<A>(watch: Watch<A>) {
+  const decode = Schema.decodeUnknownEffect(watch.schema)
+  return Stream.unwrap(Transport.use((transport) => succeed(transport.watch(watch.cell, watch.area, watch.key))))
+    |> Stream.mapError(%, () => new Forbidden())
+    |> Stream.mapEffect(%, (frame) => decode(frame.state))
+}
