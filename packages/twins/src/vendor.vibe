@@ -136,12 +136,13 @@ module node {
 
   export interface Posted {
     readonly status: number
+    readonly headers: Readonly<Record<string, string>>
     readonly body: string
   }
 
   export async function send(url: string, init: { readonly method: string; readonly headers: Readonly<Record<string, string>>; readonly body?: string }): Promise<Posted> {
     const response = await fetch(url, { method: init.method, headers: init.headers, body: init.body })
-    return { status: response.status, body: await response.text() }
+    return { status: response.status, headers: Object.fromEntries(response.headers.entries()), body: await response.text() }
   }
 
   /** @throws {never} */
@@ -165,9 +166,9 @@ module node {
   }
 }
 import { base64, base64url, discard, formParts, fromBase64, hmacHex, parseJson, randomFrom, randomToken, run, sameText, scratch, segments, send, sha256Base64url, sha256Hex, signingKey, utf8, writeTree } from node
-import type { FormPart, Ran, SigningKey } from node
+import type { FormPart, Posted, Ran, SigningKey } from node
 export { base64, base64url, discard, formParts, fromBase64, hmacHex, parseJson, randomFrom, randomToken, run, sameText, scratch, segments, send, sha256Base64url, sha256Hex, signingKey, utf8, writeTree }
-export type { FormPart, Ran, SigningKey }
+export type { FormPart, Posted, Ran, SigningKey }
 
 export type Json = Readonly<Record<string, unknown>>
 
@@ -253,6 +254,6 @@ export function iso(ms: number): string {
 
 export effect function deliver(url: string | undefined, body: string, headers: Readonly<Record<string, string>>) {
   if (url === undefined) return { delivered: false, status: 0 }
-  const posted = tryPromise(() => send(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body })) catch () => ({ status: 0, body: "" })
+  const posted = tryPromise(() => send(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body })) catch () => ({ status: 0, headers: {}, body: "" })
   return { delivered: posted.status >= 200 && posted.status < 300, status: posted.status }
 }

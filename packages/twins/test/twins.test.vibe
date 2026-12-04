@@ -1,4 +1,4 @@
-// spec/containers/index.md, "Story: Pay only for seconds that work"; spec/containers/index.md, "Story: Start working in seconds"; spec/billing/index.md, "Story: Never be surprised by a bill"; spec/projects/index.md, "Story: Start a project from a prompt"; spec/hosting/index.md, "Story: Preview every change"; spec/identity/index.md, "Story: Work as a team"
+// spec/containers/index.md, "Story: Pay only for seconds that work"; spec/containers/index.md, "Story: Start working in seconds"; spec/billing/index.md, "Story: Never be surprised by a bill"; spec/projects/index.md, "Story: Start a project from a prompt"; spec/hosting/index.md, "Story: Preview every change"; spec/identity/index.md, "Story: Work as a team"; spec/handoff/index.md, "Story: Connect the agent I already use"; spec/agents/index.md, "Story: Keep working when a limit hits"
 import { assert, it } from "@effect/vitest"
 import { Twins, startTwins } from "../src/index.ts"
 import { boatWebhookSecret } from "../src/boat.vibe"
@@ -102,6 +102,52 @@ module node {
     }
   }
 
+  export interface StandIn {
+    readonly url: string
+    readonly approve: () => string
+    readonly seen: Array<string>
+    readonly close: () => Promise<void>
+  }
+
+  export function vibecloudStandIn(): Promise<StandIn> {
+    const seen: Array<string> = []
+    const device = { code: "dev_1", user: "WDJB-MJHT", approved: false, token: "vc_at_1" }
+    const server = createServer((request, response) => {
+      const chunks: Array<Buffer> = []
+      request.on("data", (chunk: Buffer) => chunks.push(chunk))
+      request.on("end", () => {
+        const body = Buffer.concat(chunks).toString("utf8")
+        const json = (status: number, value: unknown, headers: Record<string, string> = {}) => response.writeHead(status, { "content-type": "application/json", ...headers }).end(JSON.stringify(value))
+        if (request.url === "/auth/device/code") {
+          seen.push(`device code ${new URLSearchParams(body).get("client_id")}`)
+          return json(200, { device_code: device.code, user_code: device.user, verification_uri: "https://vibecloud.test/device", verification_uri_complete: `https://vibecloud.test/device?user_code=${device.user}`, expires_in: 900, interval: 5 })
+        }
+        if (request.url === "/auth/device/token") {
+          const form = new URLSearchParams(body)
+          seen.push(`device token ${form.get("grant_type")}`)
+          if (form.get("device_code") !== device.code) return json(400, { error: "invalid_grant" })
+          return device.approved ? json(200, { access_token: device.token, token_type: "Bearer", expires_in: 3600, scope: "openid" }) : json(400, { error: "authorization_pending" })
+        }
+        if (request.url === "/mcp") {
+          if (request.headers.authorization !== `Bearer ${device.token}`) return json(401, { error: "invalid_token" }, { "www-authenticate": 'Bearer resource_metadata="https://vibecloud.test/.well-known/oauth-protected-resource"' })
+          const message = JSON.parse(body)
+          seen.push(`mcp ${message.method} ${request.headers["mcp-session-id"] ?? "-"} ${request.headers["mcp-protocol-version"]}`)
+          if (message.id === undefined) return response.writeHead(202).end()
+          if (message.method === "initialize") return json(200, { jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "vibecloud", version: "0.1.0" } } }, { "mcp-session-id": "sess_1" })
+          if (message.method === "tools/list") return json(200, { jsonrpc: "2.0", id: message.id, result: { tools: [{ name: "projects_create", inputSchema: { type: "object" } }] } })
+          const answer = { jsonrpc: "2.0", id: message.id, result: { content: [{ type: "text", text: `created ${message.params.arguments.prompt}` }] } }
+          return response.writeHead(200, { "content-type": "text/event-stream" }).end(`event: message\ndata: ${JSON.stringify(answer)}\n\n`)
+        }
+        json(404, { error: "not_found" })
+      })
+    })
+    return new Promise((resolve) => server.listen(0, "127.0.0.1", () => {
+      const address = server.address()
+      const port = typeof address === "object" && address !== null ? address.port : 0
+      resolve({ url: `http://127.0.0.1:${port}`, seen, approve: () => { device.approved = true; return device.user }, close: () => new Promise((done) => server.close(() => done())) })
+    }))
+  }
+
   /** @throws {never} */
   export function pkce(verifier: string): string {
     return createHash("sha256").update(verifier).digest("base64url")
@@ -121,7 +167,7 @@ module node {
     return createHmac("sha256", secret).update(text).digest("hex")
   }
 }
-import { assetHash, burst, hmac, http, jsonOf, multipart, pkce, receiver, verifiedClaims } from node
+import { assetHash, burst, hmac, http, jsonOf, multipart, pkce, receiver, verifiedClaims, vibecloudStandIn } from node
 
 effect function hooks() {
   return try acquireRelease(promise(() => receiver()), (r) => promise(() => r.close()))
@@ -503,5 +549,54 @@ it.live(`The oauth twin signs people in through GitHub, Google and Apple with PK
       { posted: [apple.status, field("state"), jsonOf(field("user"))?.email], claims: [appleClaims?.sub, appleClaims?.is_private_email, appleClaims?.aud] },
       { posted: [200, "a-1", "ada@privaterelay.appleid.com"], claims: ["000123.ada0001.0001", true, "app.vibecloud"] },
     )
+  }
+})
+
+it.live(`The harness twin signs in by device code, calls VibeCloud over MCP, pushes to the managed repository and hits its limit on cue (spec/handoff/index.md, "Story: Connect the agent I already use"; spec/agents/index.md, "Story: Keep working when a limit hits")`, () => effect {
+  provide startTwins(["harness", "artifacts", "clock"]) {
+    try scoped(effect {
+      const { endpoints } = try Twins
+      const vibecloud = try acquireRelease(promise(() => vibecloudStandIn()), (s) => promise(() => s.close()))
+      const script = (step: unknown) => promise(() => http("POST", `${endpoints.harness}/__twin/script`, { body: step }))
+      const clock = (advance: number) => promise(() => http("POST", `${endpoints.clock.replace(/\/clock$/, "/__twin")}/clock`, { body: { advance } }))
+
+      const connected = try script({ connect: { vibecloud: vibecloud.url } })
+      const early = try script({ confirmDevice: true })
+      const confirmedCode = try Effect.orDie(Effect.try(() => vibecloud.approve()))
+      const signedIn = try script({ confirmDevice: true })
+      const paired = try script({ pair: true })
+      const created = try script({ call: "projects_create", arguments: { prompt: "a recipe box" } })
+      try same(
+        { code: connected.json.connect.userCode === confirmedCode, early: early.json.confirmDevice, signedIn: signedIn.json.confirmDevice.signedIn, paired: [paired.json.pair.session, paired.json.pair.tools], created: created.json.call.result.content[0].text },
+        { code: true, early: { signedIn: false, error: "authorization_pending" }, signedIn: true, paired: ["sess_1", ["projects_create"]], created: "created a recipe box" },
+      )
+
+      const api = `${endpoints.artifacts}/client/v4/accounts/acc_1/artifacts/namespaces/default`
+      const repo = try promise(() => http("POST", `${api}/repos`, { body: { name: "prj_1" }, headers: { authorization: "Bearer cf_api_token" } }))
+      const pushed = try script({ push: { remote: repo.json.result.remote, token: repo.json.result.token, files: { "src/app.ts": "export const app = 1\n" }, message: "Add the app" } })
+      const log = try promise(() => http("GET", `${api}/repos/prj_1/log`, { headers: { authorization: "Bearer cf_api_token" } }))
+      try same({ pushed: [pushed.json.push.pushed, pushed.json.push.branch], landed: log.json.result[0].sha === pushed.json.push.sha }, { pushed: [true, "main"], landed: true })
+
+      const limited = try script({ limit: { resetMinutes: 30 } })
+      const refused = try script({ call: "projects_create", arguments: { prompt: "another" } })
+      const usage = try promise(() => http("GET", `${endpoints.harness}/claude/api/oauth/usage`))
+      try clock(31 * 60 * 1000)
+      const after = try script({ call: "projects_create", arguments: { prompt: "after the reset" } })
+      const asleep = try script({ computer: "asleep", call: "projects_create", arguments: { prompt: "while asleep" } })
+      try same(
+        {
+          refused: [refused.json.call.refused, String(refused.json.call.message).startsWith("Claude AI usage limit reached|")], usage: [usage.json.five_hour.utilization, usage.json.five_hour.resets_at === limited.json.limit.resetsAt],
+          after: after.json.call.result.content[0].text, asleep: asleep.json.call.refused,
+          seen: vibecloud.seen,
+        },
+        {
+          refused: ["limit", true], usage: [100, true], after: "created after the reset", asleep: "asleep",
+          seen: [
+            "device code claude-code", "device token urn:ietf:params:oauth:grant-type:device_code", "device token urn:ietf:params:oauth:grant-type:device_code",
+            "mcp initialize - 2025-06-18", "mcp notifications/initialized sess_1 2025-06-18", "mcp tools/list sess_1 2025-06-18", "mcp tools/call sess_1 2025-06-18", "mcp tools/call sess_1 2025-06-18",
+          ],
+        },
+      )
+    })
   }
 })
