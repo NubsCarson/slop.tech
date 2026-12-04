@@ -30,6 +30,7 @@ jobs:
       - run: pnpm exec vibestack doctor --install-dafny
       - run: pnpm exec spec ci chromium
       - run: pnpm check --frozen
+      - run: pnpm citations
       - run: pnpm exec spec tasks typecheck test --filter=@vc/harness --filter=@vc/twins --filter=@vc/web
       - run: pnpm lint
       - run: pnpm test:deploy

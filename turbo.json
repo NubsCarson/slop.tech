@@ -210,10 +210,25 @@
         ".cache/test-result-*.json"
       ]
     },
+    "//#citations": {
+      "inputs": [
+        "spec/**/*.md",
+        "apps/*/package.json",
+        "apps/*/test/**",
+        "apps/*/deploy/**/*.test.ts",
+        "packages/*/package.json",
+        "packages/*/test/**",
+        "packages/*/deploy/**/*.test.ts",
+        "packages/cli/src/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**"
+      ],
+      "outputs": []
+    },
     "//#check": {
       "dependsOn": [
         "//#typecheck",
         "//#test",
+        "//#citations",
         "@vc/identity#typecheck",
         "@vc/identity#test",
         "@vc/billing#typecheck",
