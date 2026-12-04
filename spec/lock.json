@@ -2453,7 +2453,7 @@
     },
     "spec/system/index.md": {
       "@document": [
-        "f55ffaec2231"
+        "e4c5f8a0b41c"
       ],
       "## Story: Work runs only while the organization may pay for it": [
         "4376a414124a"
@@ -2546,10 +2546,15 @@
         "aabd0917c4b6",
         "ed24b818b2e7"
       ],
-      "Story: Pay once for what was used / Sometimes: work paused and slept, a repeated reading was ignored, a reading was absorbed, work resumed after a stop": [
+      "Story: Pay once for what was used / Each part keeps its own rules": [
+        "339ea9c39580",
+        "a2cb3a3fc992",
+        "901bbb5af188"
+      ],
+      "Story: Pay once for what was used / Sometimes: work paused and slept, a repeated reading was ignored, a reading was absorbed, work resumed after a stop, time waited for a report": [
         "e3b0c44298fc",
-        "465e66372ef7",
-        "ed24b818b2e7"
+        "ef6ee6c73a46",
+        "7002f48a1a49"
       ]
     }
   },

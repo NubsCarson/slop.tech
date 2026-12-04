@@ -8,6 +8,7 @@ lemma verifyEmail_ensures(s: System)
   ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysAReadingCoversAtMostAQuantum(verifyEmail(s)))
   ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysAStopCostsAtMostThreeQuantaABox(verifyEmail(s)))
   ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysAbsorbedWithinThreeQuantaABox(verifyEmail(s)))
+  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysEachPartKeepsItsRules(verifyEmail(s)))
 {
   if inv(s) && canVerifyEmail(s) {
     StopFollowsTheParts(billing_verifyEmail(s.wallet), s.org, s);
@@ -24,6 +25,7 @@ lemma addCard_ensures(s: System, card: int)
   ensures (inv(s) ==> canAddCard(s, card) ==> alwaysAReadingCoversAtMostAQuantum(addCard(s, card)))
   ensures (inv(s) ==> canAddCard(s, card) ==> alwaysAStopCostsAtMostThreeQuantaABox(addCard(s, card)))
   ensures (inv(s) ==> canAddCard(s, card) ==> alwaysAbsorbedWithinThreeQuantaABox(addCard(s, card)))
+  ensures (inv(s) ==> canAddCard(s, card) ==> alwaysEachPartKeepsItsRules(addCard(s, card)))
 {
   if inv(s) && canAddCard(s, card) {
     StopFollowsTheParts(billing_replaceCard(s.wallet, card, identity_Role.Owner), s.org, s);
@@ -40,6 +42,7 @@ lemma topUp_ensures(s: System, amount: int)
   ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysAReadingCoversAtMostAQuantum(topUp(s, amount)))
   ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysAStopCostsAtMostThreeQuantaABox(topUp(s, amount)))
   ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysAbsorbedWithinThreeQuantaABox(topUp(s, amount)))
+  ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysEachPartKeepsItsRules(topUp(s, amount)))
 {
   if inv(s) && canTopUp(s, amount) {
     StopFollowsTheParts(billing_topUp(s.wallet, amount, identity_Role.Owner), s.org, s);
@@ -56,6 +59,7 @@ lemma changeCap_ensures(s: System, cap: int)
   ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysAReadingCoversAtMostAQuantum(changeCap(s, cap)))
   ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysAStopCostsAtMostThreeQuantaABox(changeCap(s, cap)))
   ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysAbsorbedWithinThreeQuantaABox(changeCap(s, cap)))
+  ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysEachPartKeepsItsRules(changeCap(s, cap)))
 {
   if inv(s) && canChangeCap(s, cap) {
     StopFollowsTheParts(billing_changeCap(s.wallet, cap, identity_Role.Owner), s.org, s);
@@ -72,8 +76,10 @@ lemma spendElsewhere_ensures(s: System, cost: int)
   ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysAReadingCoversAtMostAQuantum(spendElsewhere(s, cost)))
   ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysAStopCostsAtMostThreeQuantaABox(spendElsewhere(s, cost)))
   ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysAbsorbedWithinThreeQuantaABox(spendElsewhere(s, cost)))
+  ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysEachPartKeepsItsRules(spendElsewhere(s, cost)))
 {
   if inv(s) && canSpendElsewhere(s, cost) {
+    ChargeKeepsTheWalletsRules(s.wallet, cost, false);
     StopFollowsTheParts(billing_charge(s.wallet, cost, billing__prices_Meter.Building, false), s.org, s);
   }
 }
@@ -88,6 +94,7 @@ lemma suspend_ensures(s: System)
   ensures (inv(s) ==> canSuspend(s) ==> alwaysAReadingCoversAtMostAQuantum(suspend(s)))
   ensures (inv(s) ==> canSuspend(s) ==> alwaysAStopCostsAtMostThreeQuantaABox(suspend(s)))
   ensures (inv(s) ==> canSuspend(s) ==> alwaysAbsorbedWithinThreeQuantaABox(suspend(s)))
+  ensures (inv(s) ==> canSuspend(s) ==> alwaysEachPartKeepsItsRules(suspend(s)))
 {
   if inv(s) && canSuspend(s) {
     StopFollowsTheParts(s.wallet, identity_suspend(s.org, identity_Role.Staff), s);
@@ -104,6 +111,7 @@ lemma chargeReading_ensures(s: System, j: int)
   ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysAReadingCoversAtMostAQuantum(chargeReading(s, j)))
   ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysAStopCostsAtMostThreeQuantaABox(chargeReading(s, j)))
   ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysAbsorbedWithinThreeQuantaABox(chargeReading(s, j)))
+  ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysEachPartKeepsItsRules(chargeReading(s, j)))
 {
   if inv(s) && canChargeReading(s, j) {
     var m := msgAt(s, j);
@@ -116,6 +124,7 @@ lemma chargeReading_ensures(s: System, j: int)
       }
       assert cost > 0;
       if billing_canCharge(s.wallet, cost, billing__prices_Meter.Building, true) {
+        ChargeKeepsTheWalletsRules(t.wallet, cost, true);
         StopFollowsTheParts(billing_charge(t.wallet, cost, billing__prices_Meter.Building, true), t.org, t.(charged := t.charged + cost));
       } else {
         assert s.wallet.projectPaused;
@@ -134,6 +143,32 @@ lemma initialHolds_ensures()
   InitialLeasesHold();
   InitialReadingsHold();
   InitialStopHolds();
+  InitialPartsHold();
+}
+
+lemma ChargeKeepsTheWalletsRules(w: billing_Wallet, cost: int, inProject: bool)
+  requires cost > 0 && billing_alwaysNothingIsNegative(w) && billing_alwaysIncludedUsageWithinWhatWasPaidFor(w)
+  ensures billing_alwaysNothingIsNegative(billing_charge(w, cost, billing__prices_Meter.Building, inProject))
+  ensures billing_alwaysPausedAtTheCap(billing_charge(w, cost, billing__prices_Meter.Building, inProject))
+  ensures billing_alwaysIncludedUsageWithinWhatWasPaidFor(billing_charge(w, cost, billing__prices_Meter.Building, inProject))
+{
+  var held := billing_funds(w);
+  assert billing__prices_markup(cost, billing__prices_Meter.Building) >= 0;
+  var line := billing__prices_billLine(cost, billing__prices_Meter.Building, held);
+  var paid := line.provider + line.markup;
+  assert 0 <= paid <= held || paid == 0;
+  var fromTrial := billing__prices_atMost(paid, w.trialCredit);
+  assert 0 <= fromTrial <= w.trialCredit;
+  var fromIncluded := billing__prices_atMost(paid - fromTrial, w.included);
+  assert 0 <= fromIncluded <= w.included;
+  assert paid - fromTrial - fromIncluded <= w.balance;
+}
+
+lemma InitialPartsHold()
+  ensures alwaysEachPartKeepsItsRules(initial)
+{
+  assert initial.wallet == billing_initial;
+  assert initial.c0 == containers_initial && initial.c1 == containers_initial;
 }
 
 lemma StopFollowsTheParts(w: billing_Wallet, o: identity_Org, s: System)

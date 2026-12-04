@@ -12,10 +12,14 @@ every lease ends within one quantum. Messages between the cells are
 repeated and reordered, never lost.
 
 The control plane hands two of these definitions to the cell runtime:
-`quantum` is the length of a lease and `mayWork` decides each renewal.
-The containers host ends a run and hibernates its box at the end of a lease
-that was not renewed, which is why time never passes a lease a box is still
-awake on.
+`quantum` is the length of a lease and `mayWork` decides each renewal,
+reading the wallet as the box's project sees it. The containers host ends a
+run and hibernates its box at the end of a lease that was not renewed, which
+is why time never passes a lease a box is still awake on. The containers
+host also sends a reading of the work since its last one with every
+renewal, which the cell runtime asks for halfway through each lease, and
+when the lease ends, which is why time never passes a quantum of work a box
+has not reported.
 
 ## Story: Work runs only while the organization may pay for it
 
@@ -331,7 +335,23 @@ pure def alwaysAStopCostsAtMostThreeQuantaABox(s: System): bool =
 pure def alwaysAbsorbedWithinThreeQuantaABox(s: System): bool = s.absorbedThisStop <= 2 * 3 * quantum * minute
 ```
 
-### Sometimes: work paused and slept, a repeated reading was ignored, a reading was absorbed, work resumed after a stop
+### Each part keeps its own rules
+
+The wallet, the organization and each container change here only by their
+own steps, under their own guards, so what each part's spec promises of
+itself holds here too: no balance, credit or spend is negative, included
+usage stays within what was paid for, builds are paused exactly at the cap
+or with no funds, and a busy box has a run.
+
+```quint
+pure def alwaysEachPartKeepsItsRules(s: System): bool = and {
+  B::alwaysNothingIsNegative(s.wallet), B::alwaysPausedAtTheCap(s.wallet),
+  B::alwaysIncludedUsageWithinWhatWasPaidFor(s.wallet),
+  C::alwaysBusyHasRun(s.c0), C::alwaysBusyHasRun(s.c1),
+}
+```
+
+### Sometimes: work paused and slept, a repeated reading was ignored, a reading was absorbed, work resumed after a stop, time waited for a report
 
 ```quint
 pure def sometimesPausedWorkSlept(s: System): bool =
@@ -339,6 +359,8 @@ pure def sometimesPausedWorkSlept(s: System): bool =
 pure def sometimesARepeatedReadingWasIgnored(s: System): bool = s.repeats >= 1
 pure def sometimesAReadingWasAbsorbed(s: System): bool = s.absorbed > 0
 pure def sometimesWorkResumedAfterAStop(s: System): bool = s.stops >= 2 and s.stoppedSince < 0 and s.c0.phase == C::Busy
+pure def sometimesTimeWaitedForAReport(s: System): bool =
+  awake(s, 0) and s.box0.until > s.now + 1 and not(canPassAMinute(s))
 
 pure val eval_witness_sometimesAReadingWasAbsorbed = ("verifyEmail", ("ask", 0), ("answer", 0), ("take", 0),
   ("provision", 0), ("restore", 0), ("startRun", 0), "passAMinute", ("meter", 0), ("spendElsewhere", 500), ("chargeReading", 0))
@@ -351,4 +373,7 @@ pure val eval_witness_sometimesWorkResumedAfterAStop = ("verifyEmail", ("ask", 0
 pure val eval_witness_sometimesARepeatedReadingWasIgnored = ("verifyEmail", ("ask", 0), ("answer", 0), ("take", 0),
   ("provision", 0), ("restore", 0), ("startRun", 0), "passAMinute", ("meter", 0), ("repeat", 0), ("chargeReading", 0),
   ("chargeReading", 0))
+pure val eval_witness_sometimesTimeWaitedForAReport = ("verifyEmail", ("ask", 0), ("answer", 0), ("take", 0),
+  ("provision", 0), ("restore", 0), ("startRun", 0), "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute",
+  ("ask", 0), ("answer", 0), ("take", 0), "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute")
 ```
