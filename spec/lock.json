@@ -1386,6 +1386,76 @@
         "bde20ff16e74"
       ]
     },
+    "spec/delivery/index.md": {
+      "@document": [
+        "423f81e3ad91"
+      ],
+      "## Story: A message between cells is applied once": [
+        "dedf8612e056"
+      ],
+      "Story: A message between cells is applied once / Delivery is the outbox, the network, the inbox and the replies in flight": [
+        "3f889a5e36ab",
+        "ba8ea804e8a1"
+      ],
+      "Story: A message between cells is applied once / A step commits with its outbox row": [
+        "b77658045fbf",
+        "5f64a1dc91f5",
+        "82fe7f03c9d4"
+      ],
+      "Story: A message between cells is applied once / An outbox row is sent again until it is acknowledged": [
+        "ba71c827141e",
+        "0db756c6961d",
+        "82fe7f03c9d4"
+      ],
+      "Story: A message between cells is applied once / A message is applied only if the inbox has not seen it, and is always acknowledged": [
+        "07d36351a555",
+        "e6f51b5d1108",
+        "82fe7f03c9d4"
+      ],
+      "Story: A message between cells is applied once / An acknowledgement removes the outbox row": [
+        "e3b0c44298fc",
+        "703600bd3673",
+        "82fe7f03c9d4"
+      ],
+      "Story: A message between cells is applied once / The network repeats any message in flight": [
+        "e3b0c44298fc",
+        "2fc862c86a46",
+        "82fe7f03c9d4"
+      ],
+      "Story: A message between cells is applied once / A crash loses what the cells held in memory, never their tables": [
+        "d9614f26f416",
+        "c85731f6780b",
+        "82fe7f03c9d4"
+      ],
+      "## Story: Nothing is lost and nothing is taken twice": [
+        "74083d772dc9"
+      ],
+      "Story: Nothing is lost and nothing is taken twice / A message is applied at most once, however often it arrives": [
+        "e3b0c44298fc",
+        "d1dd55f24c49",
+        "82fe7f03c9d4"
+      ],
+      "Story: Nothing is lost and nothing is taken twice / Only messages that were emitted are kept, sent, applied or acknowledged": [
+        "e3b0c44298fc",
+        "af22293ba031",
+        "82fe7f03c9d4"
+      ],
+      "Story: Nothing is lost and nothing is taken twice / An outbox row goes only after the receiver applied it": [
+        "406059895917",
+        "4fb2c1fef4f1",
+        "82fe7f03c9d4"
+      ],
+      "Story: Nothing is lost and nothing is taken twice / Sometimes a repeated message is dropped by the inbox": [
+        "e3b0c44298fc",
+        "0e0dd8fd324b",
+        "82fe7f03c9d4"
+      ],
+      "Story: Nothing is lost and nothing is taken twice / Sometimes a cell crashes with a message unsent, and the message is still applied once": [
+        "e3b0c44298fc",
+        "819f55b0b2c2",
+        "82fe7f03c9d4"
+      ]
+    },
     "spec/handoff/index.md": {
       "@document": [
         "6254e5380e96"
