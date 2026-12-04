@@ -2,13 +2,14 @@
 import { Deferred, Effect, Fiber } from "effect"
 import type { Driver, Options } from "../../gen/delivery.conformance.ts"
 import type { Delivery } from "../../gen/delivery.ts"
-import type { CourierShape, Reply, Signal } from "../../src/index.ts"
+import type { CellRef, CourierShape, Reply, Signal } from "../../src/index.ts"
 import { callTool, fileOf, makeWorld, refs, serve } from "../toy.vibe"
 import type { Served, World } from "../toy.vibe"
 import { openSqlite, parseJson, scratchDir } from "../sqlite.ts"
 import type { OpenedSqlite } from "../sqlite.ts"
 
 const day = 24 * 60 * 60 * 1000
+const forever = Number.MAX_SAFE_INTEGER
 
 interface Sent {
   readonly signal: Signal
@@ -29,12 +30,13 @@ interface Run {
   readonly fibers: Set<Fiber.Fiber<void>>
   target: { readonly id: number; readonly sent: Deferred.Deferred<Sent> } | undefined
   acking: number | undefined
-  crashed: boolean
   repeats: number
+  refusals: number
   crashedWithPending: boolean
 }
 
-const idOf = (signal: Signal) => Number(signal.id.slice(signal.id.lastIndexOf(":") + 1))
+const numberOf = (id: string) => Number(id.slice(id.lastIndexOf(":") + 1))
+const idOf = (signal: Signal) => numberOf(signal.id)
 
 let current: Run | undefined
 
@@ -58,39 +60,67 @@ function courierFor(run: Run): CourierShape {
   }
 }
 
-async function open(run: Run) {
-  const at = refs(run.world)
-  run.receiver = await Effect.runPromise(serve(run.world, at.org))
-  run.sender = await Effect.runPromise(serve(run.world, at.project, courierFor(run)))
+function leased(receiver: OpenedSqlite, live: boolean) {
+  receiver.run(
+    "insert into lease (id, holder, until, epoch) values ('lse_driver', 'org', ?, 1) on conflict (id) do update set until = excluded.until",
+    live ? forever : 0,
+  )
+}
+
+async function openSender(run: Run) {
+  run.sender = await Effect.runPromise(serve(run.world, refs(run.world).project, courierFor(run)))
+}
+
+async function openReceiver(run: Run) {
+  const receiver = await Effect.runPromise(serve(run.world, refs(run.world).container))
+  leased(receiver.db, true)
+  run.receiver = receiver
 }
 
 function reading<A>(run: Run, use: (sender: OpenedSqlite, receiver: OpenedSqlite) => A): A {
-  if (run.sender !== undefined && run.receiver !== undefined) return use(run.sender.db, run.receiver.db)
   const at = refs(run.world)
-  const files = [openSqlite(fileOf(run.world, at.project)), openSqlite(fileOf(run.world, at.org))] as const
+  const opened: OpenedSqlite[] = []
+  const live = (served: Served | undefined, ref: CellRef) => {
+    if (served !== undefined) return served.db
+    const file = openSqlite(fileOf(run.world, ref))
+    opened.push(file)
+    return file
+  }
   try {
-    return use(files[0], files[1])
+    return use(live(run.sender, at.project), live(run.receiver, at.container))
   } finally {
-    files[0].close()
-    files[1].close()
+    for (const file of opened) file.close()
   }
 }
 
-const outboxOf = (sender: OpenedSqlite) => sender.rows<{ readonly id: string }>("select id from outbox where kind = 'signal'").map((row) => Number(row.id.slice(row.id.lastIndexOf(":") + 1)))
+const outboxOf = (sender: OpenedSqlite) => sender.rows<{ readonly id: string }>("select id from outbox where kind = 'signal'").map((row) => numberOf(row.id))
+const inboxOf = (receiver: OpenedSqlite) => receiver.rows<{ readonly id: string }>("select id from inbox").map((row) => numberOf(row.id))
 
-async function stop(run: Run) {
+function appliedOf(receiver: OpenedSqlite) {
+  const [row] = receiver.rows<{ readonly state: string }>("select state from machine where area = 'toy__incoming' and key = 'incoming'")
+  return row === undefined ? 0 : (parseJson(row.state) as { readonly taken: number }).taken
+}
+
+async function stopSender(run: Run) {
   await Effect.runPromise(Effect.forEach([...run.fibers], (fiber) => Fiber.interrupt(fiber), { discard: true }))
   run.fibers.clear()
   run.waiting.clear()
   run.sender?.db.close()
-  run.receiver?.db.close()
   run.sender = undefined
+}
+
+function stopReceiver(run: Run) {
+  run.receiver?.db.close()
   run.receiver = undefined
+}
+
+function pendingAtCrash(run: Run) {
+  run.crashedWithPending ||= reading(run, (sender) => outboxOf(sender).length > 0)
 }
 
 async function pumpRow(run: Run, id: number) {
   const sender = run.sender
-  if (run.crashed || sender === undefined || !outboxOf(sender.db).includes(id)) return "refused" as const
+  if (sender === undefined || !outboxOf(sender.db).includes(id)) return "refused" as const
   const waiting = run.waiting.get(id)
   if (waiting !== undefined) {
     run.net.push(waiting.signal)
@@ -110,7 +140,7 @@ async function pumpRow(run: Run, id: number) {
 
 async function deliver(run: Run, j: number) {
   const receiver = run.receiver
-  if (run.crashed || receiver === undefined || j < 0 || j >= run.net.length) return "refused" as const
+  if (receiver === undefined || j < 0 || j >= run.net.length) return "refused" as const
   const [signal] = run.net.splice(j, 1)
   const before = appliedOf(receiver.db)
   const reply = await Effect.runPromise(receiver.runtime.command({ kind: "signal", signal: signal }))
@@ -120,9 +150,21 @@ async function deliver(run: Run, j: number) {
   return "accepted" as const
 }
 
+async function refuse(run: Run, j: number) {
+  const receiver = run.receiver
+  if (receiver === undefined || j < 0 || j >= run.net.length || inboxOf(receiver.db).includes(idOf(run.net[j]))) return "refused" as const
+  const [signal] = run.net.splice(j, 1)
+  leased(receiver.db, false)
+  const reply = await Effect.runPromise(receiver.runtime.command({ kind: "signal", signal: signal }))
+  leased(receiver.db, true)
+  if (reply.kind !== "refused" || reply.why.kind !== "NoLease") throw new Error(`the receiver without a lease answered ${JSON.stringify(reply)}`)
+  run.refusals += 1
+  return "accepted" as const
+}
+
 async function takeAck(run: Run, j: number) {
   const sender = run.sender
-  if (run.crashed || sender === undefined || j < 0 || j >= run.acks.length) return "refused" as const
+  if (sender === undefined || j < 0 || j >= run.acks.length) return "refused" as const
   const [id] = run.acks.splice(j, 1)
   const waiting = run.waiting.get(id)
   if (waiting !== undefined) {
@@ -140,14 +182,12 @@ async function takeAck(run: Run, j: number) {
   return "accepted" as const
 }
 
-function appliedOf(receiver: OpenedSqlite) {
-  const [row] = receiver.rows<{ readonly state: string }>("select state from machine where area = 'toy__tally' and key = 'tally'")
-  return row === undefined ? 0 : (parseJson(row.state) as { readonly total: number }).total
-}
-
 export const driver: Driver = {
   async reset() {
-    if (current !== undefined) await stop(current)
+    if (current !== undefined) {
+      await stopSender(current)
+      stopReceiver(current)
+    }
     current = {
       world: makeWorld(scratchDir()),
       sender: undefined,
@@ -158,40 +198,52 @@ export const driver: Driver = {
       fibers: new Set(),
       target: undefined,
       acking: undefined,
-      crashed: false,
       repeats: 0,
+      refusals: 0,
       crashedWithPending: false,
     }
-    await open(current)
+    await openReceiver(current)
+    await openSender(current)
   },
   async dispatch(_key, event) {
     const run = now()
     switch (event.type) {
       case "commitStep": {
-        if (run.crashed || run.sender === undefined) return "refused"
-        const reply = await Effect.runPromise(callTool(run.sender, "add", { key: run.world.project, note: "step" }))
+        if (run.sender === undefined) return "refused"
+        const reply = await Effect.runPromise(callTool(run.sender, "ship", { key: run.world.container }))
         return reply.kind === "done" ? "accepted" : "refused"
       }
       case "pumpRow": return pumpRow(run, event.id)
       case "deliver": return deliver(run, event.j)
+      case "refuse": return refuse(run, event.j)
       case "takeAck": return takeAck(run, event.j)
       case "repeat": {
         if (event.j < 0 || event.j >= run.net.length) return "refused"
         run.net.push(run.net[event.j])
         return "accepted"
       }
-      case "crash": {
-        if (run.crashed) return "refused"
-        run.crashedWithPending ||= reading(run, (sender) => outboxOf(sender).length > 0)
-        await stop(run)
+      case "crashSender": {
+        if (run.sender === undefined) return "refused"
+        pendingAtCrash(run)
+        await stopSender(run)
         run.acks = []
-        run.crashed = true
         return "accepted"
       }
-      case "restart": {
-        if (!run.crashed) return "refused"
-        await open(run)
-        run.crashed = false
+      case "restartSender": {
+        if (run.sender !== undefined) return "refused"
+        await openSender(run)
+        return "accepted"
+      }
+      case "crashReceiver": {
+        if (run.receiver === undefined) return "refused"
+        pendingAtCrash(run)
+        stopReceiver(run)
+        run.acks = []
+        return "accepted"
+      }
+      case "restartReceiver": {
+        if (run.receiver !== undefined) return "refused"
+        await openReceiver(run)
         return "accepted"
       }
     }
@@ -206,11 +258,13 @@ export const driver: Driver = {
         made: Array.from({ length: emitted }, (_, i) => i + 1),
         outbox: outboxOf(sender),
         net: run.net.map(idOf),
-        inbox: receiver.rows<{ readonly id: string }>("select id from inbox").map((row) => Number(row.id.slice(row.id.lastIndexOf(":") + 1))),
+        inbox: inboxOf(receiver),
         applied: appliedOf(receiver),
         acks: [...run.acks],
-        crashed: run.crashed,
+        senderDown: run.sender === undefined,
+        receiverDown: run.receiver === undefined,
         repeats: run.repeats,
+        refusals: run.refusals,
         crashedWithPending: run.crashedWithPending,
       }
     })

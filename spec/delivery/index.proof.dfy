@@ -94,3 +94,17 @@ lemma takeAck_ensures(d: Delivery, j: int)
     assert forall x :: x in takeAck(d, j).acks ==> x in d.acks;
   }
 }
+
+// spec/delivery/index.md, "A message the receiver cannot apply yet is refused, and stays in the outbox"
+lemma refuse_ensures(d: Delivery, j: int)
+  ensures (inv(d) ==> canRefuse(d, j) ==> alwaysAppliedOnce(refuse(d, j)))
+  ensures (inv(d) ==> canRefuse(d, j) ==> alwaysOnlyEmitted(refuse(d, j)))
+  ensures (inv(d) ==> canRefuse(d, j) ==> alwaysKeptUntilApplied(refuse(d, j)))
+{
+  if inv(d) && canRefuse(d, j) {
+    var id := d.net[j];
+    assert d.net == d.net[0..j] + [id] + d.net[(j + 1)..];
+    assert refuse(d, j).net == d.net[0..j] + d.net[(j + 1)..];
+    assert forall x :: x in refuse(d, j).net ==> x in d.net;
+  }
+}

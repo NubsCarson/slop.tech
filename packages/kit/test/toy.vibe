@@ -38,26 +38,33 @@ schema Seen { type: "Seen" }
 schema Mirror { seen: number }
 schema Count { type: "Count" }
 schema Tally { total: number }
-const TimerEvent = Schema.Union([Schema.Struct({ type: Schema.Literal("Arm"), at: Schema.Number }), Schema.Struct({ type: Schema.Literal("Fire") })])
+const TimerEvents = Schema.Union([Schema.Struct({ type: Schema.Literal("Arm"), at: Schema.Number }), Schema.Struct({ type: Schema.Literal("Fire") })])
 schema Timer { armed: boolean; at: number; fired: number }
 const WorkerEvent = Schema.Union([Schema.Struct({ type: Schema.Literal("Work") }), Schema.Struct({ type: Schema.Literal("Stop") })])
 const Worker = Schema.Struct({ busy: Schema.Boolean, done: Schema.Number })
 const DeployEvent = Schema.Union([Schema.Struct({ type: Schema.Literal("Request") }), Schema.Struct({ type: Schema.Literal("Done") })])
 schema Deploy { requested: number; done: number }
 schema Kick { type: "Kick" }
+schema Ship { type: "Ship" }
+schema Outgoing { shipped: number }
+schema Take { type: "Take" }
+schema Incoming { taken: number }
+schema Shipped { container: string }
 schema Kicker { kicks: number }
 export type TimerState = Timer
-export type TimerEvent = typeof TimerEvent.Type
+export type TimerEvent = typeof TimerEvents.Type
 
 export const ledger = machine("toy__ledger", { count: 0, secrets: 0 }, Schema.decodeUnknownEffect(Ledger), Schema.decodeUnknownEffect(LedgerEvents), (s, e) =>
   e.type === "Add" ? { ...s, count: s.count + 1 } : { ...s, secrets: s.secrets + 1 })
 const mirror = machine("toy__mirror", { seen: 0 }, Schema.decodeUnknownEffect(Mirror), Schema.decodeUnknownEffect(Seen), (s) => ({ seen: s.seen + 1 }))
 const tally = machine("toy__tally", { total: 0 }, Schema.decodeUnknownEffect(Tally), Schema.decodeUnknownEffect(Count), (s) => ({ total: s.total + 1 }))
-export const timer = machine("toy__timer", { armed: false, at: 0, fired: 0 }, Schema.decodeUnknownEffect(Timer), Schema.decodeUnknownEffect(TimerEvent), (s, e) =>
+export const timer = machine("toy__timer", { armed: false, at: 0, fired: 0 }, Schema.decodeUnknownEffect(Timer), Schema.decodeUnknownEffect(TimerEvents), (s, e) =>
   e.type === "Arm" ? (s.armed ? undefined : { ...s, armed: true, at: e.at }) : (s.armed ? { ...s, armed: false, fired: s.fired + 1 } : undefined))
 const worker = machine("toy__worker", { busy: false, done: 0 }, Schema.decodeUnknownEffect(Worker), Schema.decodeUnknownEffect(WorkerEvent), (s, e) =>
   e.type === "Work" ? { busy: true, done: s.done + 1 } : (s.busy ? { ...s, busy: false } : undefined))
 const kicker = machine("toy__kicker", { kicks: 0 }, Schema.decodeUnknownEffect(Kicker), Schema.decodeUnknownEffect(Kick), (s) => ({ kicks: s.kicks + 1 }))
+const outgoing = machine("toy__outgoing", { shipped: 0 }, Schema.decodeUnknownEffect(Outgoing), Schema.decodeUnknownEffect(Ship), (s) => ({ shipped: s.shipped + 1 }))
+const incoming = machine("toy__incoming", { taken: 0 }, Schema.decodeUnknownEffect(Incoming), Schema.decodeUnknownEffect(Take), (s) => ({ taken: s.taken + 1 }))
 const deploy = machine("toy__deploy", { requested: 0, done: 0 }, Schema.decodeUnknownEffect(Deploy), Schema.decodeUnknownEffect(DeployEvent), (s, e) =>
   e.type === "Request" ? { ...s, requested: s.requested + 1 } : (s.done < s.requested ? { ...s, done: s.done + 1 } : undefined))
 
@@ -71,6 +78,8 @@ function wire(name: string, from: string, to: string, does: string) {
 const toTally = wire("ledgerToTally", "toy__ledger", "toy__tally", "Count")
 const toMirror = wire("ledgerToMirror", "toy__ledger", "toy__mirror", "Seen")
 const kickBase = { name: "kickToWorker", from: "toy__kicker", after: ["Kick"], to: "toy__worker", does: "Work", as: "platform", onRefused: "Alert" as const }
+const shipBase = { name: "shipToIncoming", from: "toy__outgoing", after: ["Ship"], to: "toy__incoming", does: "Take", as: "platform", onRefused: "Alert" as const }
+const toIncoming = { emit: { ...shipBase, side: "Emit" as const } satisfies WireInstance, accept: { ...shipBase, side: "Accept" as const } satisfies WireInstance }
 const toWorker = { emit: { ...kickBase, side: "Emit" as const } satisfies WireInstance, accept: { ...kickBase, side: "Accept" as const } satisfies WireInstance }
 schema Counted { project: string }
 
@@ -97,6 +106,8 @@ export const toy = defineArea({
     }),
     host(worker, { cell: "container", self, lease: { gated: ["Work"], onEnd: (s) => (s.busy ? [{ type: "Stop" as const }] : []) } }),
     host(kicker, { cell: "container", self }),
+    host(outgoing, { cell: "project", self }),
+    host(incoming, { cell: "container", self, lease: { gated: ["Take"], onEnd: () => [] } }),
     host(deploy, {
       cell: "project",
       self,
@@ -120,10 +131,11 @@ export const toy = defineArea({
       work: tool("work", "Work"),
       rest: tool("rest", "Stop"),
       kick: tool("kick", "Kick"),
+      ship: tool("ship", "Ship"),
       request: tool("request", "Request"),
       rotate: tool("rotate", "Add", "Passkey"),
     },
-    { add: Noted, addThenRefuse: Noted, secret: Noted, arm: At, fireThenRefuse: Keyed, work: Keyed, rest: Keyed, kick: Keyed, request: Keyed, rotate: Noted },
+    { add: Noted, addThenRefuse: Noted, secret: Noted, arm: At, fireThenRefuse: Keyed, work: Keyed, rest: Keyed, kick: Keyed, ship: Keyed, request: Keyed, rotate: Noted },
     {
       add: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Add", note: input.note }, "person") |> Effect.as(%, input.note) },
       addThenRefuse: {
@@ -145,6 +157,7 @@ export const toy = defineArea({
       work: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Work" }, "person") },
       rest: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Stop" }, "person") },
       kick: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Kick" }, "person") },
+      ship: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Ship" }, "person") },
       request: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Request" }, "person") },
       rotate: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Add", note: input.note }, "person") },
     },
@@ -152,11 +165,16 @@ export const toy = defineArea({
   emits: [
     emit(toTally.emit, (_accepted, _before, _detail, key) => ({ project: key as string }), (_msg, from) => ({ cell: { kind: "org", org: (from as Extract<CellRef, { kind: "project" }>).org }, key: "tally" as InstanceKey })),
     emit(toMirror.emit, () => ({ project: "" }), (_msg, from) => ({ cell: from, key: "mirror" as InstanceKey })),
+    emit(toIncoming.emit, (_accepted, _before, _detail, key) => ({ container: key as string }), (msg, from) => {
+      const project = from as Extract<CellRef, { kind: "project" }>
+      return { cell: { kind: "container", org: project.org, project: project.project, container: msg.container as ContainerId }, key: "incoming" as InstanceKey }
+    }),
     emit(toWorker.emit, () => ({ project: "" }), (_msg, from) => ({ cell: from, key: "worker" as InstanceKey })),
   ],
   accepts: [
     accept(toTally.accept, Counted, () => ({ event: { type: "Count" as const }, detail: undefined }), () => self),
     accept(toMirror.accept, Counted, () => ({ event: { type: "Seen" as const }, detail: undefined }), () => self),
+    accept(toIncoming.accept, Shipped, () => ({ event: { type: "Take" as const }, detail: undefined }), () => self),
     accept(toWorker.accept, Counted, () => ({ event: { type: "Work" as const }, detail: undefined }), () => self),
   ],
   listens: [],
@@ -167,14 +185,12 @@ export const toy = defineArea({
 
 const someone = ids.make("PersonId")
 
-/** A member of the cell's organization, signed in on the web. */
 export function actingAs(person: PersonId = someone, org?: OrgId): Acting {
   return { principal: verifiedFrom({ kind: "session", person, via: "web" }), ...(org === undefined ? {} : { org }), role: "Developer" }
 }
 
 export const acting: Acting = actingAs()
 
-/** The default person as a viewer of the cell: a member of its organization where it has one. */
 export function viewerOf(ref: CellRef): Acting {
   return actingAs(someone, "org" in ref ? ref.org : undefined)
 }

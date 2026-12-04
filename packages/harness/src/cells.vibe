@@ -31,12 +31,9 @@ export interface CellsOptions {
 
 const minute = 60_000
 const day = 24 * 60 * minute
-/** The system spec's `quantum`, in minutes. */
 const quantum = 10
-/** A stand-in for the boat plan's daily start cap, which control's policies set from the plan. */
 const boatStartsPerDay = 1_000
 
-/** The system spec's timing: a lease lasts one quantum and is renewed when half of it is left. */
 export const defaultPolicy: Policies = {
   lease: { quantumMs: quantum * minute, renewAtFraction: 0.5, mayWork: () => succeed(true) },
   permits: {

@@ -47,7 +47,7 @@ export function openSqlite(path: string): OpenedSqlite {
   }
 }
 
-/** Points the page's `location` at `visit` until the returned function puts it back. @throws {never} */
+/** @throws {never} */
 export function visitingWith(visit: (to: string) => void): () => void {
   const page = globalThis as { location?: unknown }
   const before = page.location

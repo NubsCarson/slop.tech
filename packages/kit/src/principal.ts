@@ -17,11 +17,7 @@ export function verifiedFrom(evidence: Evidence): Verified {
   return Object.freeze(principalOf(evidence)) as Verified
 }
 
-/**
- * Who a command's replay belongs to: two principals that send the same tool with the same idempotency key get
- * their own results. A person is the same through every channel; an agent is its person through one client.
- * @throws {never}
- */
+/** @throws {never} */
 export function principalKey(principal: Principal): string {
   switch (principal.kind) {
     case "person": return `person:${principal.person}`
@@ -33,13 +29,7 @@ export function principalKey(principal: Principal): string {
   }
 }
 
-/**
- * Whether a viewer may watch any instance in a cell: the cell's tenant only. A person or agent sees their own
- * PersonCell, and the cells of the organization the edge resolved a role in; a run sees its own project and
- * container; the platform's services and staff see every cell. Which areas each role may read within its own
- * tenant is the edge's to decide before it subscribes.
- * @throws {never}
- */
+/** @throws {never} */
 export function mayWatch(cell: CellRef, viewer: Acting): boolean {
   const principal = viewer.principal
   if (principal.kind === "service" || principal.kind === "staff") return true
