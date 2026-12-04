@@ -48,8 +48,10 @@ const reportOf = (body: Uint8Array) => {
   const sideband = lines.length > 0 && lines[0]![0]! <= 3;
   const report = sideband ? pktLines(concat(lines.filter((line) => line[0] === 1).map((line) => line.subarray(1)))).lines : lines;
   const text = report.map((line) => decoder.decode(line).trim());
-  return { unpacked: text.includes("unpack ok"), accepted: new Set(text.filter((line) => line.startsWith("ok ")).map((line) => line.slice(3))) };
+  return { unpacked: text.includes("unpack ok"), statuses: text.filter((line) => line.startsWith("ok ") || line.startsWith("ng ")) };
 };
+
+const namesARefTwice = (commands: ReadonlyArray<Command>) => new Set(commands.map((command) => command.ref)).size !== commands.length;
 
 export const repoName = ({ org, project }: RepoRef) => `${org}--${project}`;
 export const pushId = ({ org, project }: RepoRef, ref: string, sha: string) => `repo:${org}/${project}:${ref}:${sha}`;
@@ -90,18 +92,34 @@ const basic = (token: string) => `Basic ${btoa(`x:${token}`)}`;
 
 type Metered = "complete" | "cut" | "tooLarge";
 
-function meter(source: ReadableStream<Uint8Array>, limit: number) {
+type Head = { readonly reader: ReadableStreamDefaultReader<Uint8Array>; readonly chunks: ReadonlyArray<Uint8Array>; readonly commands: ReadonlyArray<Command> };
+
+async function headOf(source: ReadableStream<Uint8Array>): Promise<Head> {
   const reader = source.getReader();
-  const head: Uint8Array[] = [];
+  const chunks: Uint8Array[] = [];
+  let seen = 0;
+  while (seen < 65_536) {
+    const next = await reader.read().catch(() => undefined);
+    if (next === undefined || next.done) break;
+    chunks.push(next.value);
+    seen += next.value.byteLength;
+    const commands = commandsOf(concat(chunks));
+    if (commands !== undefined) return { reader, chunks, commands };
+  }
+  return { reader, chunks, commands: [] };
+}
+
+function meter({ reader, chunks }: Head, limit: number) {
+  const ahead = [...chunks];
   const verdict = Promise.withResolvers<Metered>();
   const upstream = new AbortController();
   let seen = 0;
-  let commands: ReadonlyArray<Command> | undefined;
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
       let next: ReadableStreamReadResult<Uint8Array>;
       try {
-        next = await reader.read();
+        const buffered = ahead.shift();
+        next = buffered === undefined ? await reader.read() : { done: false, value: buffered };
       } catch (error) {
         verdict.resolve("cut");
         return controller.error(error);
@@ -119,10 +137,6 @@ function meter(source: ReadableStream<Uint8Array>, limit: number) {
         reader.cancel(refused).catch(() => undefined);
         return controller.error(refused);
       }
-      if (commands === undefined && seen - chunk.byteLength < 65_536) {
-        head.push(chunk);
-        commands = commandsOf(concat(head));
-      }
       controller.enqueue(chunk);
     },
     cancel(reason) {
@@ -130,8 +144,10 @@ function meter(source: ReadableStream<Uint8Array>, limit: number) {
       return reader.cancel(reason);
     },
   });
-  return { stream, signal: upstream.signal, verdict: verdict.promise, commands: () => commands ?? [] };
+  return { stream, signal: upstream.signal, verdict: verdict.promise };
 }
+
+const namedTwice = () => new Response("this push names a ref more than once; name each ref once\n", { status: 400, headers: { "content-type": "text/plain" } });
 
 const tooLarge = (limit: number) => new Response(`${new PushTooLarge(limit).message}\n`, { status: 413, headers: { "content-type": "text/plain" } });
 
@@ -152,6 +168,11 @@ export async function proxyGit({ request, host, repo, rest, limit, deliver, wait
   const pushing = isPush(request, rest);
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (pushing && declared > limit) return tooLarge(limit);
+  const head = rest === "/git-receive-pack" && request.method === "POST" && request.body ? await headOf(request.body) : undefined;
+  if (head && namesARefTwice(head.commands)) {
+    await head.reader.cancel().catch(() => undefined);
+    return namedTwice();
+  }
   const { remote, token } = await upstreamOf(host, repo, pushing ? "write" : "read", 60);
   const headers = new Headers({ authorization: basic(token.plaintext) });
   for (const name of ["content-type", "accept", "git-protocol", "content-encoding", "user-agent"]) {
@@ -159,8 +180,8 @@ export async function proxyGit({ request, host, repo, rest, limit, deliver, wait
     if (value !== null) headers.set(name, value);
   }
   const target = `${remote}${rest}${url.search}`;
-  if (rest !== "/git-receive-pack" || request.method !== "POST" || !request.body) return fetch(target, { method: request.method, headers, body: request.method === "POST" ? request.body : undefined });
-  const metered = meter(request.body, limit);
+  if (!head) return fetch(target, { method: request.method, headers, body: request.method === "POST" ? request.body : undefined });
+  const metered = meter(head, limit);
   const sent = fetch(target, { method: "POST", headers, body: metered.stream, signal: metered.signal }).catch((error: unknown) => {
     if (metered.signal.aborted) return "tooLarge" as const;
     throw error;
@@ -174,17 +195,17 @@ export async function proxyGit({ request, host, repo, rest, limit, deliver, wait
       return { response: tooLarge(limit), delivered: Promise.resolve() };
     }
     const [toPusher, toLedger] = upstream.body.tee();
-    const delivered = deliverReported(toLedger, metered.commands, (command) => deliver(pushedOf(repo, command.ref, command.sha, "edge")));
+    const delivered = deliverReported(toLedger, head.commands, (command) => deliver(pushedOf(repo, command.ref, command.sha, "edge")));
     return { response: new Response(toPusher.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ flush: () => delivered })), { status: upstream.status, headers: upstream.headers }), delivered };
   });
   waitUntil(exchange.then(({ delivered }) => delivered));
   return (await exchange).response;
 }
 
-async function deliverReported(report: ReadableStream<Uint8Array>, commands: () => ReadonlyArray<Command>, deliver: (command: Command) => Promise<unknown>) {
-  const { unpacked, accepted } = reportOf(new Uint8Array(await new Response(report).arrayBuffer()));
+async function deliverReported(report: ReadableStream<Uint8Array>, commands: ReadonlyArray<Command>, deliver: (command: Command) => Promise<unknown>) {
+  const { unpacked, statuses } = reportOf(new Uint8Array(await new Response(report).arrayBuffer()));
   if (!unpacked) return;
-  for (const command of commands().filter((command) => command.sha !== zero && accepted.has(command.ref))) await deliver(command);
+  for (const command of commands.filter((command, at) => command.sha !== zero && statuses[at] === `ok ${command.ref}`)) await deliver(command);
 }
 
 export async function repoToken(host: RepoHost, repo: RepoRef) {

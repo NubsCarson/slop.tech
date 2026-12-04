@@ -193,9 +193,19 @@ link that signs anyone in.
   the `remote` the repository record names, not a URL built by hand.
 - **Push detection.**
   - The edge reads the receive-pack commands from the first pkt-lines of the
-    request.
-  - It reads `report-status` (inside side-band-64k) from the response.
-  - For each ref reported `ok`, it delivers
+    request before anything goes upstream. A push whose commands name the
+    same ref twice gets 400 there: `git receive-pack` accepts the first and
+    answers `ng` to the second, so a ledger keyed by ref alone would record
+    a sha the ref never held.
+  - It reads `report-status` (inside side-band-64k) from the response. Each
+    command has one `ok` or `ng` line, in the order the commands were sent;
+    the edge pairs them by position and delivers a command only when its
+    own line is `ok` for its ref.
+  - The journey sends one raw receive-pack naming `t10` twice (400, no
+    receive-pack reaches the twin, no ref moves) and one with a stale `t1`
+    before a new `t10` (`ng` then `ok`), and asserts the ledger holds `t10`
+    alone.
+  - For each command reported `ok`, it delivers
     `repo.pushed {org, project, thread, sha}` to a SQLite DO under the id
     `repo:<org>/<project>:<ref>:<sha>`. `INSERT OR IGNORE` makes the
     delivery happen once. The id carries the org because a project slug is

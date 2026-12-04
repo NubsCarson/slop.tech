@@ -235,7 +235,7 @@ test("Preview every change: the platform uploads a tenant Worker with assets of 
   });
 }), { timeout: journeyTimeout });
 
-test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once, even when the pusher hangs up before the report, or before Artifacts answers as far as local workerd can tell; a new thread branch at a commit already pushed is a push of its own; a push over the body limit gets 413 even when Artifacts answers before reading it, and takes the direct path; a Billing member's agent can clone it but not push, take a repository token or report a push; a token granted without the agent scope can neither push nor take a repository token; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
+test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once, even when the pusher hangs up before the report, or before Artifacts answers as far as local workerd can tell; a new thread branch at a commit already pushed is a push of its own; a push records only the commands its report answers ok, and one naming a ref twice gets 400 before Artifacts sees it; a push over the body limit gets 413 even when Artifacts answers before reading it, and takes the direct path; a Billing member's agent can clone it but not push, take a repository token or report a push; a token granted without the agent scope can neither push nor take a repository token; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const [owner, other] = await Promise.all([memberWithAgent(url, operator, "margaret@example.com", "globex"), memberWithAgent(url, operator, "linus@example.com", "initech")]);
@@ -292,7 +292,7 @@ test("Start a project from a prompt: a member's push through the git edge reache
         await git("commit", "--quiet", "-m", file);
         return (await git("rev-parse", "HEAD")).stdout.trim();
       };
-      const ledger = async () => (await (await call("/spike/pushes", { headers: asOperator })).json()) as Array<{ readonly sha: string }>;
+      const ledger = async () => (await (await call("/spike/pushes", { headers: asOperator })).json()) as Array<{ readonly thread: string; readonly sha: string }>;
       const mid = await commit("mid.bin", randomBytes(pushBodyLimit / 2));
       expect(await git("push", withPassword(edge("globex"), owner.token), "HEAD:refs/heads/t3")).toMatchObject({ status: 0 });
       expect((await ledger()).map((pushed) => pushed.sha)).toContain(mid);
@@ -322,6 +322,22 @@ test("Start a project from a prompt: a member's push through the git edge reache
       answer();
       await eventually(async () => expect((await ledger()).map((pushed) => pushed.sha)).toContain(unanswered));
 
+      const twice = await commit("twice.txt", "one push names refs/heads/t10 twice\n");
+      const rawPush = (commands: ReadonlyArray<string>, revs: ReadonlyArray<string>) =>
+        fetch(`${edge("globex")}/git-receive-pack`, {
+          method: "POST",
+          headers: { ...as(owner.token), "content-type": "application/x-git-receive-pack-request" },
+          body: Buffer.concat([...commands.map((command, at) => pktLine(at === 0 ? `${command}\0report-status side-band-64k\n` : `${command}\n`)), Buffer.from("0000"), pack(revs)]),
+        });
+      const receivePacks = () => artifacts.calls().filter((sent) => sent.path.endsWith("/git-receive-pack")).length;
+      const upstreamBefore = receivePacks();
+      const namedTwice = await rawPush([`${"0".repeat(40)} ${unanswered} refs/heads/t10`, `${"0".repeat(40)} ${twice} refs/heads/t10`], [twice, `^${hungUp}`]);
+      expect({ status: namedTwice.status, upstream: receivePacks() - upstreamBefore, refs: artifacts.refsOf("globex--shop").includes("refs/heads/t10") }).toEqual({ status: 400, upstream: 0, refs: false });
+      const halfRefused = await rawPush([`${twice} ${twice} refs/heads/t1`, `${"0".repeat(40)} ${twice} refs/heads/t10`], [twice, `^${unanswered}`]);
+      const halfReport = Buffer.from(await halfRefused.arrayBuffer()).toString();
+      expect({ status: halfRefused.status, refused: halfReport.includes("ng refs/heads/t1 "), accepted: halfReport.includes("ok refs/heads/t10") }).toEqual({ status: 200, refused: true, accepted: true });
+      expect((await ledger()).filter((pushed) => pushed.sha === twice || pushed.sha === unanswered).map((pushed) => `${pushed.thread} ${pushed.sha}`)).toEqual([`t5 ${unanswered}`, `t10 ${twice}`]);
+
       const big = await commit("big.bin", randomBytes(2 * pushBodyLimit));
       const overLimit = Buffer.concat([pktLine(`${"0".repeat(40)} ${big} refs/heads/t6\0report-status side-band-64k\n`), Buffer.from("0000"), pack([big, `^${unanswered}`])]);
       expect(overLimit.byteLength).toBeGreaterThan(pushBodyLimit);
@@ -330,7 +346,7 @@ test("Start a project from a prompt: a member's push through the git edge reache
       const refused = await git("push", withPassword(edge("globex"), owner.token), "HEAD:refs/heads/t2");
       expect(refused.status).not.toBe(0);
       expect(refused.stderr).toContain("413");
-      expect(artifacts.refsOf("globex--shop")).toBe([`refs/heads/t1 ${first}`, `refs/heads/t3 ${mid}`, `refs/heads/t4 ${hungUp}`, `refs/heads/t5 ${unanswered}`, `refs/heads/t7 ${first}`].join("\n"));
+      expect(artifacts.refsOf("globex--shop")).toBe([`refs/heads/t1 ${first}`, `refs/heads/t10 ${twice}`, `refs/heads/t3 ${mid}`, `refs/heads/t4 ${hungUp}`, `refs/heads/t5 ${unanswered}`, `refs/heads/t7 ${first}`].join("\n"));
 
       const repoToken = (token: string, json: unknown) => call("/spike/repo-token", { json, headers: as(token) });
       expect((await Promise.all([repoToken(other.token, { org: "globex", project: "shop" }), repoToken(biller.token, { org: "globex", project: "shop" }), repoToken(owner.token, { org: "globex", project: "nothing" }), repoToken(owner.token, { org: "..", project: "shop" }), repoToken(owner.token, { org: "globex", project: "x--y" }), repoToken(owner.token, { org: "globex-", project: "-x--y" })])).map((response) => response.status)).toEqual([404, 403, 404, 400, 400, 400]);
@@ -360,6 +376,7 @@ test("Start a project from a prompt: a member's push through the git edge reache
         { id: `repo:globex/shop:refs/heads/t3:${mid}`, org: "globex", project: "shop", thread: "t3", sha: mid, via: "edge" },
         { id: `repo:globex/shop:refs/heads/t4:${hungUp}`, org: "globex", project: "shop", thread: "t4", sha: hungUp, via: "edge" },
         { id: `repo:globex/shop:refs/heads/t5:${unanswered}`, org: "globex", project: "shop", thread: "t5", sha: unanswered, via: "edge" },
+        { id: `repo:globex/shop:refs/heads/t10:${twice}`, org: "globex", project: "shop", thread: "t10", sha: twice, via: "edge" },
         { id: `repo:globex/shop:refs/heads/t2:${big}`, org: "globex", project: "shop", thread: "t2", sha: big, via: "direct" },
       ]);
     });
