@@ -238,7 +238,7 @@ test("Preview every change: the platform uploads a tenant Worker with assets of 
   });
 }), { timeout: journeyTimeout });
 
-test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once, even when the pusher hangs up before the report, or before Artifacts answers as far as local workerd can tell; a new thread branch at a commit already pushed is a push of its own; a push records only the commands its report answers ok, and one naming a ref twice, or carrying any line but a shallow or a plain ref update before its pack, such as a push certificate, or that does not ask for report-status, gets 400 before Artifacts sees it; a request to any path but info/refs and the two git services, such as git-receive-pack with a trailing or doubled slash or an encoded dash, gets 404 before Artifacts sees it; a push over the body limit gets 413 even when Artifacts answers before reading it, and takes the direct path; a Billing member's agent can clone it but not push, take a repository token or report a push; a token granted without the agent scope can neither push nor take a repository token; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed; members' clones reuse the edge's Artifacts token and a member's repository token is reused while it has 5 minutes left, instead of calling Cloudflare each time; once Cloudflare answers 429, every call waits out its Retry-After with 503 and Cloudflare sees none until then; one org, or one person across their orgs, may spend only its share of the account's Cloudflare calls in a window, so another org's calls still go through, and once the account's calls for the window are spent, whatever needs one more gets 503 with Retry-After and Cloudflare sees none (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
+test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once, even when the pusher hangs up before the report, or before Artifacts answers as far as local workerd can tell; a new thread branch at a commit already pushed is a push of its own; a push records only the commands its report answers ok, and one naming a ref twice, or carrying any line but a shallow or a plain ref update before its pack, such as a push certificate, or that does not ask for report-status, gets 400 before Artifacts sees it; a request to any path but info/refs and the two git services, such as git-receive-pack with a trailing or doubled slash or an encoded dash, gets 404 before Artifacts sees it; a push over the body limit gets 413 even when Artifacts answers before reading it, and takes the direct path; a Billing member's agent can clone it but not push, take a repository token or report a push; a token granted without the agent scope can neither push nor take a repository token; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed; members' clones reuse the edge's Artifacts token and a member's repository token is reused while it has 5 minutes left, instead of calling Cloudflare each time; once Cloudflare answers 429, every call waits out its Retry-After with 503 and Cloudflare sees none until then; one org, or one person across their orgs, may spend only its share of the account's Cloudflare calls in a window, so another org's calls still go through, and once the account's calls for the window are spent, whatever needs one more gets 503 with Retry-After and Cloudflare sees none, and a call held back by several allowances at once names the one that frees last, with its Retry-After (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const [owner, other] = await Promise.all([memberWithAgent(url, operator, "margaret@example.com", "globex"), memberWithAgent(url, operator, "linus@example.com", "initech")]);
@@ -461,10 +461,28 @@ test("Start a project from a prompt: a member's push through the git edge reache
       const held = await Promise.all(tokens.map(async (response) => ((await response.json()) as { readonly token: string }).token));
       expect({ tokens: new Set(held).size, rest: restSoFar() - restBeforeTokens }).toEqual({ tokens: 1, rest: 1 });
 
-      const { now } = (await (await fetch(`${clockUrl}/now`)).json()) as { readonly now: number };
+      const clockNow = async () => ((await (await fetch(`${clockUrl}/now`)).json()) as { readonly now: number }).now;
+      const now = await clockNow();
       await advanceClock(cloudflareWindow - (now % cloudflareWindow));
       const restAtWindow = restSoFar();
       const ownerInGlobex = await spendAs(owner.token, "globex");
+      const orgWindowEnd = now - (now % cloudflareWindow) + 2 * cloudflareWindow;
+      const secondsLeftAt = (at: number) => Math.ceil((orgWindowEnd - at) / 1000);
+      const waitOf = async (response: Response) => ({ status: response.status, allowance: await allowanceOf(response), retryAfter: Number(response.headers.get("retry-after")) });
+      artifacts.throttle(30);
+      const restBeforeHold = restSoFar();
+      const holding = await cloneMissing(other.token, "initech");
+      const heldFrom = await clockNow();
+      const spentOrgBehindHold = await cloneMissing(developer.token, "globex");
+      const heldTo = await clockNow();
+      artifacts.throttle(undefined);
+      const behindHold = await waitOf(spentOrgBehindHold);
+      expect({ holding: await waitOf(holding), behindHold: { status: behindHold.status, allowance: behindHold.allowance, untilOrgWindowEnds: behindHold.retryAfter >= secondsLeftAt(heldTo) && behindHold.retryAfter <= secondsLeftAt(heldFrom) }, rest: restSoFar() - restBeforeHold }).toEqual({
+        holding: { status: 503, allowance: "account", retryAfter: 30 },
+        behindHold: { status: 503, allowance: "org", untilOrgWindowEnds: true },
+        rest: 1,
+      });
+      await advanceClock(30_000);
       const developerInGlobex = await spendAs(developer.token, "globex");
       const ownerInAnotherOrg = await spendAs(owner.token, "globex-labs");
       const otherOrgToken = (await repoToken(other.token, { org: "initech", project: "shop" })).status;
@@ -475,7 +493,7 @@ test("Start a project from a prompt: a member's push through the git edge reache
         developerInGlobex: { status: 503, allowance: "org", spent: 0 },
         ownerInAnotherOrg: { status: 503, allowance: "person", spent: 0 },
         otherOrgToken: 200,
-        otherOrg: { status: 503, allowance: "org", spent: cloudflareShare - 1 },
+        otherOrg: { status: 503, allowance: "org", spent: cloudflareShare - 2 },
         thirdOrg: { status: 503, allowance: "account", spent: cloudflareCalls - 2 * cloudflareShare },
         rest: cloudflareCalls,
       });

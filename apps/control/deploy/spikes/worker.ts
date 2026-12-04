@@ -50,11 +50,8 @@ export class CloudflarePermits extends DurableObject {
       ...asks.flatMap(({ allowance, key }) => sql.exec<{ until: number }>("SELECT until FROM permit_holds WHERE key = ?", key).toArray().map(({ until }) => ({ allowance, until }))),
       ...counted.filter((window) => usedIn(window) >= window.limit).map(({ allowance, start, windowMs }) => ({ allowance, until: start + windowMs })),
     ];
-    const [first] = blocked;
-    if (first !== undefined) {
-      const until = Math.max(...blocked.map((block) => block.until));
-      return { deferral: { allowance: first.allowance, until, waitMs: until - now } };
-    }
+    const latest = blocked.reduce<(typeof blocked)[number] | undefined>((last, block) => (last === undefined || block.until > last.until ? block : last), undefined);
+    if (latest !== undefined) return { deferral: { allowance: latest.allowance, until: latest.until, waitMs: latest.until - now } };
     for (const { key, windowMs, start } of counted) sql.exec("INSERT INTO permit_counts (key, window_ms, start, used) VALUES (?, ?, ?, 1) ON CONFLICT (key, window_ms, start) DO UPDATE SET used = used + 1", key, windowMs, start);
     return { deferral: undefined };
   }
