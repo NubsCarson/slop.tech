@@ -169,36 +169,37 @@ module node {
     }
   }
 
-  async function walk(contract: Contract, base: string, key: string, start: Readonly<Record<string, string>>, real: boolean): Promise<ReadonlyArray<{ readonly status: number; readonly body: unknown }>> {
+  async function walk(contract: Contract, probes: ReadonlyArray<Probe>, target: (probe: Probe) => string, key: string, start: Readonly<Record<string, string>>): Promise<ReadonlyArray<{ readonly status: number; readonly body: unknown }>> {
     const slots: Record<string, string> = { ...start }
     const answers: Array<{ readonly status: number; readonly body: unknown }> = []
-    for (const probe of contract.probes(start)) {
-      const answer = await ask(real ? probe.real : `${base}${probe.twin}`, probe, probe.signed ? contract.authorize(key) : {}, slots)
+    for (const probe of probes) {
+      const answer = await ask(target(probe), probe, probe.signed ? contract.authorize(key) : {}, slots)
       if (probe.keep !== undefined && typeof answer.body === "object" && answer.body !== null && "id" in answer.body) slots[probe.keep] = String(answer.body.id)
       answers.push(answer)
     }
     return answers
   }
 
+  const unreal = new Set(["harness", "clock"])
+
   /** @throws {never} */
   export async function check(name: string, base: string, environment: Environment, realBase?: string): Promise<Verdict> {
     const contract = contracts[name]
-    if (contract === undefined) return { twin: name, credentials: false, message: `the ${name} twin has no real service to diff against, shape diff skipped`, agrees: null, probes: [] }
+    if (contract === undefined) return { twin: name, credentials: false, message: unreal.has(name) ? `the ${name} twin has no real service to diff against, shape diff skipped` : `the ${name} twin has no contract probes yet, shape diff skipped`, agrees: null, probes: [] }
     const found = contract.credentials(environment)
-    const twinSide = await walk(contract, base, contract.twinKey, contract.twinSlots, false)
-    const labels = contract.probes(typeof found === "object" ? found.slots : contract.twinSlots).map((probe) => probe.label)
-    const twinOnly = labels.map((label, i) => ({ label, twin: { status: twinSide[i]?.status ?? 0, shape: shapeOf(twinSide[i]?.body) }, diffs: [] }))
+    const probes = contract.probes(typeof found === "object" ? found.slots : contract.twinSlots)
+    const twinSide = await walk(contract, probes, (probe) => `${base}${probe.twin}`, contract.twinKey, contract.twinSlots)
+    const twinOnly = probes.map((probe, i) => ({ label: probe.label, twin: { status: twinSide[i]?.status ?? 0, shape: shapeOf(twinSide[i]?.body) }, diffs: [] }))
     if (found === undefined) return { twin: name, credentials: false, message: "no credentials, shape diff skipped", agrees: null, probes: twinOnly }
     if (typeof found === "string") return { twin: name, credentials: false, message: `${found}, shape diff skipped`, agrees: null, probes: twinOnly }
-    const realContract = realBase === undefined ? contract : { ...contract, probes: (slots: Readonly<Record<string, string>>) => contract.probes(slots).map((probe) => ({ ...probe, real: `${realBase}${probe.twin}` })) }
-    const realSide = await walk(realContract, base, found.key, found.slots, true)
-    const probes = twinOnly.map((probe, i) => {
+    const realSide = await walk(contract, probes, (probe) => realBase === undefined ? probe.real : `${realBase}${probe.twin}`, found.key, found.slots)
+    const checked = twinOnly.map((probe, i) => {
       const real = { status: realSide[i]?.status ?? 0, shape: shapeOf(realSide[i]?.body) }
       const status = real.status === probe.twin.status ? [] : [`status: real ${real.status}, twin ${probe.twin.status}`]
       return { ...probe, real, diffs: [...status, ...diffShapes(real.shape, probe.twin.shape)] }
     })
-    const agrees = probes.every((probe) => probe.diffs.length === 0)
-    return { twin: name, credentials: true, message: agrees ? "the twin's shapes match the real service" : "the twin's shapes differ from the real service", agrees, probes }
+    const agrees = checked.every((probe) => probe.diffs.length === 0)
+    return { twin: name, credentials: true, message: agrees ? "the twin's shapes match the real service" : "the twin's shapes differ from the real service", agrees, probes: checked }
   }
 }
 

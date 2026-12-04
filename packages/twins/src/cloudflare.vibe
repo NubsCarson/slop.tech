@@ -77,6 +77,8 @@ module node {
 import { answers, forward, freePort, halt, serve } from node
 import type { Runtime } from node
 
+const workerName = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}$/
+
 export const cloudflareRateLimit = { requests: 1200, windowMs: 5 * 60 * 1000 } as const
 
 interface Module {
@@ -286,6 +288,7 @@ export const cloudflare: Twin = {
 
     effect function upload(request: HttpServerRequest.HttpServerRequest, namespace: string, name: string) {
       const type = header(request, "content-type") ?? ""
+      if (!workerName.test(name)) return try fail(400, 10021, `Invalid Worker name: ${name}`)
       if (!type.startsWith("multipart/form-data")) return try fail(400, 10021, "Uploads must be multipart/form-data with a metadata part")
       const body = try bodyBytes(request)
       const parts = (tryPromise(() => formParts(body.buffer as ArrayBuffer, type)) catch () => [] as ReadonlyArray<FormPart>)
@@ -302,6 +305,7 @@ export const cloudflare: Twin = {
       const assets = completion ?? (metadata.keep_assets === true ? previous?.assets ?? {} : {})
       if (main === undefined && Object.keys(assets).length === 0) return try fail(400, 10021, "metadata.main_module is required")
       if (main !== undefined && !modules.some((m) => m.name === main)) return try fail(400, 10021, `No such module "${main}"`)
+      if (modules.some((m) => m.name.startsWith("/") || m.name.split("/").includes(".."))) return try fail(400, 10021, "Module names are relative paths without ..")
       const now = try controls.now
       stop(previous)
       const unsupported = (Array.isArray(metadata.bindings) ? metadata.bindings as ReadonlyArray<Json> : []).filter((b) => !["plain_text", "secret_text", "json", "durable_object_namespace", "assets"].includes(String(b.type)))
@@ -402,7 +406,7 @@ export const cloudflare: Twin = {
       const view = (n: string) => ({ namespace_id: namespaces.get(n)?.id, namespace_name: n, created_on: iso(namespaces.get(n)?.createdAt ?? now), modified_on: iso(namespaces.get(n)?.createdAt ?? now), script_count: [...scripts.values()].filter((s) => s.namespace === n).length, trusted_workers: false })
       if (name === undefined && request.method === "POST") {
         const input = try bodyJson(request)
-        if (typeof input.name !== "string") return try fail(400, 10021, "name is required")
+        if (typeof input.name !== "string" || !workerName.test(input.name)) return try fail(400, 10021, "name is required: letters, digits, _ and -")
         if (namespaces.has(input.name)) return try fail(409, 100119, "A dispatch namespace with this name already exists")
         namespaces.set(input.name, { id: randomToken(16), createdAt: now })
         return try ok(view(input.name))

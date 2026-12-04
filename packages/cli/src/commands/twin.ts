@@ -52,12 +52,29 @@ function launch(ctx: CliContext, program: string, args: unknown) {
   });
 }
 
-function firstLine<T>(child: ReturnType<typeof launch>): Promise<T | undefined> {
+function firstLine<T>(child: ReturnType<typeof launch>, ctx: CliContext, marker: keyof T): Promise<T | undefined> {
   return new Promise((resolve) => {
-    const lines = createInterface({ input: child.stdout });
-    lines.once("line", (line) => { resolve(JSON.parse(line) as T); });
+    let answered = false;
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      const parsed = answered ? undefined : parseLine<T>(line, marker);
+      if (parsed === undefined) {
+        ctx.io.writeErr(`${line}\n`);
+        return;
+      }
+      answered = true;
+      resolve(parsed);
+    });
     child.once("exit", () => { resolve(undefined); });
   });
+}
+
+function parseLine<T>(line: string, marker: keyof T): T | undefined {
+  try {
+    const value: unknown = JSON.parse(line);
+    return typeof value === "object" && value !== null && marker in value ? (value as T) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function parseNames(only: string | undefined): readonly TwinName[] | string {
@@ -73,7 +90,7 @@ async function up(ctx: CliContext, only: string | undefined, port: string | unde
   const portNumber = port === undefined ? 0 : Number(port);
   if (!Number.isInteger(portNumber) || portNumber < 0 || portNumber > 65_535) return { ok: false, message: `--port must be a port number, not ${String(port)}.`, exitCode: 2 };
   const child = launch(ctx, UP, [names, portNumber]);
-  const ready = await firstLine<Up>(child);
+  const ready = await firstLine<Up>(child, ctx, "endpoints");
   if (ready === undefined) {
     child.kill();
     return { ok: false, message: "The twins did not start; their output is above.", exitCode: 1 };
@@ -95,7 +112,7 @@ async function up(ctx: CliContext, only: string | undefined, port: string | unde
 async function verify(ctx: CliContext, name: string | undefined): Promise<CommandResult> {
   if (name === undefined || !isTwinName(name)) return { ok: false, message: `Name the twin to verify: ${TWIN_NAMES.join(", ")}.`, exitCode: 2 };
   const child = launch(ctx, VERIFY, [name]);
-  const verdict = await firstLine<Verdict>(child);
+  const verdict = await firstLine<Verdict>(child, ctx, "probes");
   child.kill();
   if (verdict === undefined) return { ok: false, message: `Verifying the ${name} twin failed; its output is above.`, exitCode: 1 };
   const lines = [

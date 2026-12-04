@@ -475,6 +475,16 @@ it.live(`The cloudflare twin takes a Workers for Platforms upload with assets an
       { space: "vc-previews", buckets: [[hash]], uploaded: [201, "string"], script: [200, true, "prj-1-t-1", true] },
     )
 
+    const escaping = try promise(() => multipart("PUT", `${account}/dispatch/namespaces/vc-previews/scripts/..%2F..%2Fescape`, [
+      { name: "metadata", content: JSON.stringify({ main_module: "worker.js" }), type: "application/json" },
+      { name: "worker.js", content: previewWorker, type: "application/javascript+module", filename: "worker.js" },
+    ], auth))
+    const climbing = try promise(() => multipart("PUT", `${account}/dispatch/namespaces/vc-previews/scripts/prj-1-t-2`, [
+      { name: "metadata", content: JSON.stringify({ main_module: "../../worker.js" }), type: "application/json" },
+      { name: "worker.js", content: previewWorker, type: "application/javascript+module", filename: "../../worker.js" },
+    ], auth))
+    try same([escaping.status, escaping.json.errors[0].code, climbing.status, climbing.json.errors[0].code], [400, 10021, 400, 10021])
+
     const serve = `${endpoints.cloudflare}/__twin/serve/vc-previews/prj-1-t-1`
     const page = try promise(() => http("GET", `${serve}/`))
     const hello = try promise(() => http("GET", `${serve}/hello`))
@@ -506,7 +516,7 @@ it.live(`The cloudflare twin takes a Workers for Platforms upload with assets an
     const recovered = try call("GET", `${account}/dispatch/namespaces/vc-previews`)
     try same(
       { allowed: statuses["200"], limited: statuses["429"], refused: [refused.status, refused.json.errors[0].code, Number(refused.headers["retry-after"]) > 0], recovered: recovered.status },
-      { allowed: 1193, limited: 7, refused: [429, 971, true], recovered: 200 },
+      { allowed: 1191, limited: 9, refused: [429, 971, true], recovered: 200 },
     )
   }
 })

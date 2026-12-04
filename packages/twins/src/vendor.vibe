@@ -3,7 +3,7 @@ module node {
   import { createHash, createHmac, generateKeyPairSync, randomBytes, sign as signWith, timingSafeEqual } from "node:crypto"
   import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
   import { tmpdir } from "node:os"
-  import { dirname, join } from "node:path"
+  import { dirname, join, resolve, sep } from "node:path"
 
   export interface Ran {
     readonly code: number
@@ -36,7 +36,8 @@ module node {
 
   export function writeTree(root: string, files: Readonly<Record<string, string | Uint8Array>>): void {
     for (const [path, content] of Object.entries(files)) {
-      const file = join(root, path)
+      const file = resolve(root, path)
+      if (!file.startsWith(resolve(root) + sep)) throw new Error(`${path} is outside ${root}`)
       mkdirSync(dirname(file), { recursive: true })
       writeFileSync(file, content)
     }
