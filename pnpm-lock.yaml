@@ -863,6 +863,9 @@ importers:
       '@vc/kit':
         specifier: workspace:*
         version: link:../kit
+      '@vc/twins':
+        specifier: workspace:*
+        version: link:../twins
       effect:
         specifier: 'catalog:'
         version: 4.1.1

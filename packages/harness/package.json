@@ -14,7 +14,8 @@
     "effect": "catalog:",
     "vibelang-runtime": "catalog:",
     "@vc/kit": "workspace:*",
-    "@effect/platform-node": "catalog:"
+    "@effect/platform-node": "catalog:",
+    "@vc/twins": "workspace:*"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",

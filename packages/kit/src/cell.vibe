@@ -1,0 +1,761 @@
+// spec/delivery/index.md, "Story: A message between cells is applied once"; spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"
+import type {
+  Acting, AskId, CellDef, CellKind, CellRef, CellRuntime, Command, Frame, IdemKey, InstanceKey, Instant, LogPosition,
+  Policies, Principal, Reply, ServiceName, Signal, SqlValue, ToolError, Verified,
+} from "./kit.ts"
+import { CellStore, Clock, Courier, CurrentArea, ProviderInputs } from "./services.ts"
+import type { CellStore as Store } from "./services.ts"
+import { atomically, cellSchema, decodeWith, fromJson, hmac, randomKey, stepUpUrl, toJson } from "./store.ts"
+import { cellName, ids, sameCell } from "./ids.ts"
+import { mayWatch, principalKey, verifiedFrom } from "./principal.ts"
+import { definedByArea, listenerArea } from "./compose.ts"
+import { exactForm, shownForm } from "./shown.ts"
+
+type AnyDef = CellDef<CellKind>
+type AnyHost = AnyDef["hosts"][number]
+type Bucket = "boatStart" | "cloudflare"
+type Delivered = Verified<Extract<Principal, { kind: "service" }>>
+
+export service Permits {
+  take(bucket: Bucket): void!{ readonly retryable: boolean }
+}
+
+export interface OutboxRow {
+  readonly id: string
+  readonly kind: string
+  readonly target: string
+  readonly body: string
+  readonly due: number
+  readonly attempts: number
+}
+
+interface JobTarget { readonly module: string; readonly key: InstanceKey; readonly job: string }
+
+interface Cell {
+  readonly def: AnyDef
+  readonly ref: CellRef
+  readonly name: string
+  readonly policy: Policies
+  readonly wakes: Map<string, number>
+  readonly asked: { at: number }
+}
+
+interface Pending {
+  readonly wakes: Map<string, number | undefined>
+  asked?: number
+}
+
+interface Run {
+  readonly cell: Cell
+  readonly now: number
+  readonly touched: Array<{ readonly area: string; readonly key: InstanceKey }>
+  readonly pending: Pending
+}
+
+interface Stepped { readonly before: unknown; readonly after: unknown; readonly seq: number }
+
+interface Ask { readonly id: AskId; readonly digest: string; readonly at: number }
+
+interface Asked { readonly digest: string; readonly shown: unknown }
+
+interface AskBody { readonly key: string; readonly tool: string; readonly digest: string; readonly input: unknown; readonly by: string; readonly at: number }
+
+type ToolCommand = Extract<Command, { kind: "tool" }>
+
+interface Published { readonly area: string; readonly key: InstanceKey; readonly frame: Frame }
+
+const kitArea = "~kit"
+const quietMs = 5 * 60 * 1000
+const inboxMs = 30 * 24 * 60 * 60 * 1000
+const commandsMs = 24 * 60 * 60 * 1000
+const askMs = 24 * 60 * 60 * 1000
+const passkeyMs = 5 * 60 * 1000
+const maxBackoffMs = 10 * 60 * 1000
+const permitWaitMs = 24 * 60 * 60 * 1000
+const jobAttempts = 8
+const ack: Reply = { kind: "ack" }
+
+effect function rows<R>(sql: string, ...binds: ReadonlyArray<SqlValue>) {
+  return (try CellStore).rows<R>(sql, ...binds)
+}
+
+effect function run(sql: string, ...binds: ReadonlyArray<SqlValue>) {
+  (try CellStore).run(sql, ...binds)
+}
+
+function inArea<A, E, R>(area: string, program: A!E!R) {
+  return Effect.provideService(program, CurrentArea, area)
+}
+
+function hostOf(cell: Cell, module: string): AnyHost | undefined {
+  return cell.def.hosts.find((h) => h.module === module)
+}
+
+function hostsOfArea(cell: Cell, area: string): ReadonlyArray<AnyHost> {
+  return cell.def.hosts.filter((h) => h.module === area || h.module.startsWith(`${area}__`))
+}
+
+function holdsLeases(cell: Cell) {
+  return cell.def.hosts.some((h) => h.lease !== undefined)
+}
+
+function wakeKey(area: string, key: string) {
+  return `${area}\u0000${key}`
+}
+
+function runAt(cell: Cell, now: number): Run {
+  return { cell, now, touched: [], pending: { wakes: new Map() } }
+}
+
+function wake(r: Run, area: string, key: string, next: number | undefined) {
+  r.pending.wakes.set(wakeKey(area, key), next)
+}
+
+function wakesOfRun(r: Run): ReadonlyArray<number> {
+  const kept = [...r.cell.wakes].filter(([k]) => !r.pending.wakes.has(k)).map(([, at]) => at)
+  return [...kept, ...[...r.pending.wakes.values()].filter((at): at is number => at !== undefined)]
+}
+
+function askedAt(r: Run) {
+  return r.pending.asked ?? r.cell.asked.at
+}
+
+function commit(r: Run) {
+  for (const [k, at] of r.pending.wakes) {
+    if (at === undefined) r.cell.wakes.delete(k)
+    else r.cell.wakes.set(k, at)
+  }
+  if (r.pending.asked !== undefined) r.cell.asked.at = r.pending.asked
+}
+
+function delivered(service: ServiceName, cause: LogPosition): Delivered {
+  return verifiedFrom({ kind: "delivered", service, cause }) as Delivered
+}
+
+function position(cell: Cell, area: string, key: string, seq: number): LogPosition {
+  return { cell: cell.ref, area, key: key as InstanceKey, seq }
+}
+
+function fail(error: ToolError) {
+  return Effect.fail(error)
+}
+
+effect function nextId(cell: Cell) {
+  const [row] = try rows<{ readonly body: string }>("select body from row where area = ? and kind = 'counter' and id = 'outbox'", kitArea)
+  const n = (row === undefined ? 0 : Number(row.body)) + 1
+  try run("insert into row (area, kind, id, body) values (?, 'counter', 'outbox', ?) on conflict (area, kind, id) do update set body = excluded.body", kitArea, String(n))
+  return `${cell.name}:${n}`
+}
+
+effect function note(kind: string, id: string, body: unknown) {
+  try run("insert into row (area, kind, id, body) values (?, ?, ?, ?) on conflict (area, kind, id) do update set body = excluded.body", kitArea, kind, id, toJson(body))
+}
+
+effect function signal(r: Run, to: CellRef, key: InstanceKey, body: Signal["body"], cause: LogPosition) {
+  const id = try nextId(r.cell)
+  const sent: Signal = { id, from: r.cell.ref, to, key, body, cause }
+  try run("insert into outbox (id, kind, target, body, due, attempts) values (?, 'signal', ?, ?, ?, 0)", id, cellName(to), toJson(sent), r.now)
+}
+
+effect function liveLease(r: Run) {
+  const [held] = try rows<{ readonly id: string; readonly until: number }>("select id, until from lease where id like 'lse_%' and until > ? order by until desc limit 1", r.now)
+  return held
+}
+
+effect function logged(r: Run, area: string, key: InstanceKey, event: unknown, by: unknown, cause: LogPosition) {
+  const [last] = try rows<{ readonly seq: number | null }>("select max(seq) as seq from log where area = ? and key = ?", area, key)
+  const seq = (last?.seq ?? 0) + 1
+  try run("insert into log (area, key, seq, event, by, at, cause) values (?, ?, ?, ?, ?, ?, ?)", area, key, seq, toJson(event), toJson(by), r.now, toJson(cause))
+  return seq
+}
+
+effect function step(r: Run, host: AnyHost, key: InstanceKey, event: { readonly type: string }, by: unknown, cause: LogPosition, detail: unknown, gated: boolean): Stepped!ToolError!Store {
+  const area = host.module
+  const before = try inArea(area, host.lens.load(key))
+  if (gated && host.lease !== undefined && host.lease.gated.includes(event.type) && (try liveLease(r)) === undefined) {
+    try fail({ kind: "NoLease" })
+  }
+  const after = host.apply(before, event, by) catch effect () => { try fail({ kind: "Rejected", event: event.type }) }
+  try inArea(area, host.lens.write(key, after, detail))
+  const seq = try logged(r, area, key, host.redact(event), by, cause)
+  if (host.clock !== undefined) {
+    try run("insert into clock (area, key, last) values (?, ?, ?) on conflict (area, key) do nothing", area, key, r.now)
+    wake(r, area, key, host.clock(after, r.now as Instant, r.now as Instant).next)
+  }
+  for (const job of host.jobs) {
+    if (!job.when(after, event)) continue
+    const id = try nextId(r.cell)
+    const target: JobTarget = { module: area, key, job: job.name }
+    try run("insert into outbox (id, kind, target, body, due, attempts) values (?, 'job', ?, ?, ?, 0)", id, toJson(target), toJson(after), r.now)
+  }
+  r.touched.push({ area, key })
+  const here = position(r.cell, area, key, seq)
+  for (const rule of r.cell.def.emits) {
+    if (rule.wire.from !== area || !rule.wire.after.includes(event.type)) continue
+    const msg = rule.payload(after, before, detail, key)
+    if (msg === undefined) continue
+    const target = rule.to(msg, r.cell.ref)
+    const body: Signal["body"] = { kind: "wire", wire: rule.wire.name, msg }
+    if (!sameCell(target.cell, r.cell.ref)) {
+      try signal(r, target.cell, target.key, body, here)
+      continue
+    }
+    const outcome = try acceptWire(r, rule.wire.name, msg, target.key, here, `${r.cell.name}:${area}:${key}:${seq}:${rule.wire.name}`)
+    if (outcome === "noLease") {
+      try signal(r, r.cell.ref, target.key, body, here)
+      try ask(r)
+    }
+  }
+  return { before, after, seq }
+}
+
+effect function refused(onRefused: "Drop" | "Absorb" | "Alert", id: string, body: unknown) {
+  const kind = onRefused === "Drop" ? "dropped" : onRefused === "Absorb" ? "absorbed" : "stuck"
+  try note(kind, id, body)
+}
+
+effect function acceptWire(r: Run, wire: string, msg: unknown, key: InstanceKey, cause: LogPosition, id: string): ("applied" | "refused" | "noLease")!never!Store {
+  const rule = r.cell.def.accepts.find((a) => a.wire.name === wire)
+  const host = rule === undefined ? undefined : hostOf(r.cell, rule.wire.to)
+  if (rule === undefined || host === undefined) {
+    try note("stuck", id, { wire, key, msg, why: "no accepting half in this cell" })
+    return "refused"
+  }
+  const decoded = (decodeWith(rule.decode, msg) |> Effect.map(%, (value) => ({ value }))) catch () => undefined
+  if (decoded === undefined) {
+    try refused(rule.wire.onRefused, id, { wire, key, msg, why: "not a message of this wire" })
+    return "refused"
+  }
+  const { event, detail } = rule.event(decoded.value)
+  const by = try rule.sender(delivered("platform", cause))
+  const outcome = (step(r, host, key, event as { readonly type: string }, by, cause, detail, true) |> Effect.map(%, () => undefined)) catch (error) => error
+  if (outcome === undefined) return "applied"
+  if (outcome.kind === "NoLease") return "noLease"
+  try refused(rule.wire.onRefused, id, { wire, key, msg, why: outcome })
+  return "refused"
+}
+
+effect function ask(r: Run) {
+  const ref = r.cell.ref
+  if (ref.kind !== "container" || r.now - askedAt(r) < quietMs) return
+  r.pending.asked = r.now
+  const [held] = try rows<{ readonly id: string }>("select id from lease where id like 'lse_%' order by until desc limit 1")
+  const lease = held?.id ?? ids.make("LeaseId")
+  if (held === undefined) try run("insert into lease (id, holder, until, epoch) values (?, ?, 0, 0)", lease, cellName({ kind: "org", org: ref.org }))
+  try signal(r, { kind: "org", org: ref.org }, ref.project as unknown as InstanceKey, { kind: "ask", lease: lease as never, project: ref.project }, position(r.cell, kitArea, lease, 0))
+}
+
+effect function answerAsk(r: Run, s: Signal, lease: string, project: string) {
+  const store = try CellStore
+  const read = (area: string, key: InstanceKey) => {
+    const host = hostOf(r.cell, area)
+    return host === undefined ? Effect.succeed(undefined as unknown) : Effect.provideService(inArea(area, host.lens.load(key)), CellStore, store)
+  }
+  const may = try r.cell.policy.lease.mayWork(read, project as never)
+  const [held] = try rows<{ readonly epoch: number; readonly until: number }>("select epoch, until from lease where id = ?", lease)
+  const epoch = (held?.epoch ?? 0) + 1
+  const until = may ? r.now + r.cell.policy.lease.quantumMs : held?.until ?? 0
+  try run("insert into lease (id, holder, until, epoch) values (?, ?, ?, ?) on conflict (id) do update set until = excluded.until, epoch = excluded.epoch", lease, cellName(s.from), until, epoch)
+  const answer: Signal["body"] = may ? { kind: "grant", lease: lease as never, until: until as Instant, epoch } : { kind: "refuse", lease: lease as never, epoch }
+  try signal(r, s.from, s.key, answer, position(r.cell, kitArea, lease, epoch))
+}
+
+effect function takeGrant(r: Run, lease: string, until: number, epoch: number) {
+  try run(
+    "insert into lease (id, holder, until, epoch) values (?, '', ?, ?) on conflict (id) do update set until = max(lease.until, excluded.until), epoch = max(lease.epoch, excluded.epoch)",
+    lease, until, epoch,
+  )
+}
+
+effect function answerPermit(r: Run, s: Signal, bucket: Bucket, job: string) {
+  const config = r.cell.policy.permits.buckets[bucket]
+  const id = `bucket:${bucket}`
+  const [held] = try rows<{ readonly until: number; readonly epoch: number }>("select until, epoch from lease where id = ?", id)
+  const before = held === undefined ? config.capacity : Math.min(config.capacity, held.epoch / 1000 + (r.now - held.until) * config.refillPerMs)
+  const granted = before >= 1
+  const left = Math.floor((granted ? before - 1 : before) * 1000) / 1000
+  try run("insert into lease (id, holder, until, epoch) values (?, '', ?, ?) on conflict (id) do update set until = excluded.until, epoch = excluded.epoch", id, r.now, Math.round(left * 1000))
+  const answer: Signal["body"] = granted
+    ? { kind: "permitted", job }
+    : { kind: "deferred", job, until: (r.now + Math.ceil((1 - left) / config.refillPerMs)) as Instant }
+  try signal(r, s.from, s.key, answer, position(r.cell, kitArea, id, Math.round(left * 1000)))
+}
+
+effect function onSignal(r: Run, s: Signal) {
+  const [seen] = try rows<{ readonly id: string }>("select id from inbox where id = ?", s.id)
+  if (seen !== undefined) return ack
+  const body = s.body
+  if (body.kind === "wire") {
+    const outcome = try acceptWire(r, body.wire, body.msg, s.key, s.cause, s.id)
+    if (outcome === "noLease") {
+      try ask(r)
+      return { kind: "refused", why: { kind: "NoLease" } } satisfies Reply
+    }
+  } else if (body.kind === "ask") {
+    try answerAsk(r, s, body.lease, body.project)
+  } else if (body.kind === "grant") {
+    try takeGrant(r, body.lease, body.until, body.epoch)
+  } else if (body.kind === "permit") {
+    try answerPermit(r, s, body.bucket, body.job)
+  } else if (body.kind === "permitted") {
+    try run("update lease set epoch = 1 where id = ?", `permit:${body.job}`)
+    try run("update outbox set due = ? where id = ?", r.now, body.job)
+  } else if (body.kind === "deferred") {
+    try run("delete from lease where id = ?", `permit:${body.job}`)
+    try run("update outbox set due = ? where id = ?", body.until ?? r.now, body.job)
+  }
+  try run("insert into inbox (id, at) values (?, ?)", s.id, r.now)
+  return ack
+}
+
+effect function decodedBy(hosts: ReadonlyArray<AnyHost>, raw: unknown) {
+  for (const host of hosts) {
+    const event = (host.decodeEvent(raw) |> Effect.map(%, (value) => value as { readonly type: string })) catch () => undefined
+    if (event !== undefined) return { host, event }
+  }
+  return undefined
+}
+
+function commandKey(c: ToolCommand) {
+  return `${principalKey(c.acting.principal)}:${c.tool}:${c.idem}`
+}
+
+effect function liveAsk(r: Run, key: string) {
+  const [row] = try rows<{ readonly id: AskId; readonly body: string }>(
+    "select id, body from row where area = ? and kind = 'stepUp' and json_extract(body, '$.key') = ? and json_extract(body, '$.at') > ?",
+    kitArea, key, r.now - askMs,
+  )
+  if (row === undefined) return undefined
+  const { digest, at } = fromJson(row.body) as AskBody
+  const ask: Ask = { id: row.id, digest, at }
+  return ask
+}
+
+effect function dropAsks(r: Run, where: string, ...binds: ReadonlyArray<SqlValue>) {
+  const gone = try rows<{ readonly id: AskId }>(`select id from row where area = ? and kind = 'stepUp' and ${where}`, kitArea, ...binds)
+  for (const { id } of gone) {
+    try run("delete from row where area = ? and kind = 'stepUp' and id = ?", kitArea, id)
+    r.touched.push({ area: kitArea, key: id as unknown as InstanceKey })
+  }
+}
+
+effect function raise(r: Run, c: ToolCommand, key: string, asked: Asked) {
+  const ask = ids.make("AskId")
+  try dropAsks(r, "json_extract(body, '$.key') = ?", key)
+  const body: AskBody = { key, tool: c.tool, digest: asked.digest, input: asked.shown, by: principalKey(c.acting.principal), at: r.now }
+  try note("stepUp", ask, body)
+  return ask
+}
+
+function steppedUpFor(acting: Acting, ask: Ask, now: number) {
+  const principal = acting.principal
+  return principal.kind === "person" && principal.passkeyAt !== undefined && principal.passkeyAt >= ask.at && now - principal.passkeyAt <= passkeyMs
+}
+
+effect function askedFor(def: AnyDef, c: Command, key: string) {
+  if (c.kind !== "tool") return undefined
+  const bound = def.tools.find((t) => t.instance.fullName === c.tool)
+  if (bound?.instance.stepUp !== "Passkey") return undefined
+  const decoded = (decodeWith(bound.input, c.input) |> Effect.map(%, (value) => ({ value }))) catch () => undefined
+  if (decoded === undefined) return undefined
+  const asked: Asked = {
+    digest: try hmac(key, `${c.tool}\u0000${exactForm(decoded.value)}`),
+    shown: fromJson(toJson(shownForm(bound.input, decoded.value))),
+  }
+  return asked
+}
+
+effect function askKey() {
+  const [kept] = try rows<{ readonly body: string }>("select body from row where area = ? and kind = 'askKey' and id = 'cell'", kitArea)
+  if (kept !== undefined) return fromJson(kept.body) as string
+  const made = randomKey()
+  try note("askKey", "cell", made)
+  return made
+}
+
+effect function onTool(r: Run, c: ToolCommand, asked: Asked | undefined): Reply!ToolError!Store {
+  const key = commandKey(c)
+  const [done] = try rows<{ readonly result: string }>("select result from commands where key = ?", key)
+  if (done !== undefined) return fromJson(done.result) as Reply
+  const bound = r.cell.def.tools.find((t) => t.instance.fullName === c.tool)
+  if (bound === undefined) return try fail({ kind: "NotAnInput", issues: `no tool ${c.tool} in this cell` })
+  const input = decodeWith(bound.input, c.input) catch effect (error) => { try fail({ kind: "NotAnInput", issues: String(error) }) }
+  const approval = bound.instance.stepUp === "Passkey" ? try stepUp(r, c, key, asked) : undefined
+  if (approval !== undefined && approval.kind === "refused") return approval
+  const store = try CellStore
+  const hosts = hostsOfArea(r.cell, c.tool.split("_")[0] ?? "")
+  const cause = position(r.cell, "~tool", c.idem, 0)
+  const first: { stepped?: Stepped } = {}
+  const send = (target: InstanceKey, event: unknown, by: unknown, detail?: unknown) => Effect.provideService(effect {
+    const found = try decodedBy(hosts, event)
+    if (found === undefined) return try fail({ kind: "NotAnInput", issues: `${c.tool} sent an event no machine of its area takes here` })
+    const stepped = try step(r, found.host, target, found.event, by, cause, detail, true)
+    first.stepped ??= stepped
+    return { before: stepped.before, after: stepped.after }
+  }, CellStore, store)
+  const value = try bound.handler.run(c.acting, input, send)
+  const reply: Reply = { kind: "done", value, before: first.stepped?.before, after: first.stepped?.after, seq: first.stepped?.seq ?? 0 }
+  try run("insert into commands (key, result, at) values (?, ?, ?)", key, toJson(reply), r.now)
+  if (approval !== undefined) try dropAsks(r, "id = ?", approval.ask.id)
+  return reply
+}
+
+effect function stepUp(r: Run, c: ToolCommand, key: string, asked: Asked | undefined) {
+  if (asked === undefined) return try die(new Error(`${c.tool} took an input the cell could not decode before its turn`))
+  const ask = try liveAsk(r, key)
+  if (ask !== undefined && ask.digest !== asked.digest) return try fail({ kind: "NotAnInput", issues: `the step-up for this request was asked for another input of ${c.tool}` })
+  if (ask !== undefined && steppedUpFor(c.acting, ask, r.now)) return { kind: "approved" as const, ask }
+  const id = ask?.id ?? (try raise(r, c, key, asked))
+  return { kind: "refused", why: { kind: "NeedsBrowser", url: stepUpUrl(r.cell.ref, id) } } satisfies Reply
+}
+
+effect function onOutside(r: Run, c: Extract<Command, { kind: "outside" }>) {
+  const [seen] = try rows<{ readonly id: string }>("select id from inbox where id = ?", c.id)
+  if (seen !== undefined) return ack
+  const listener = r.cell.def.listens.find((l) => l.type === c.type)
+  const cause = position(r.cell, "~outside", c.id, 0)
+  if (listener === undefined) {
+    try note("stuck", c.id, { type: c.type, why: "no listener in this cell" })
+  } else {
+    const decoded = (decodeWith(listener.decode, c.body) |> Effect.map(%, (value) => ({ value }))) catch () => undefined
+    if (decoded === undefined) {
+      try note("refused", c.id, { type: c.type, why: "not this outside event" })
+    } else {
+      const by = try listener.sender(delivered(c.type.startsWith("repo.") ? "repo" : "platform", cause))
+      const area = listenerArea(listener)
+      const hosts = area === undefined ? r.cell.def.hosts : hostsOfArea(r.cell, area)
+      for (const [i, each] of listener.event(decoded.value).entries()) {
+        const found = try decodedBy(hosts, each.event)
+        const why = found === undefined
+          ? "no machine here takes it"
+          : (step(r, found.host, "" as InstanceKey, found.event, by, cause, each.detail, true) |> Effect.map(%, () => undefined)) catch (error) => error
+        if (why !== undefined) try note("refused", `${c.id}:${i}`, { type: c.type, event: each.event, why })
+      }
+    }
+  }
+  try run("insert into inbox (id, at) values (?, ?)", c.id, r.now)
+  return ack
+}
+
+effect function keysOf(area: string) {
+  return (try rows<{ readonly key: InstanceKey }>("select distinct key from log where area = ?", area)).map((row) => row.key)
+}
+
+effect function elapse(r: Run, host: AnyHost, key: InstanceKey, to: number) {
+  const clock = host.clock
+  if (clock === undefined) return
+  const [row] = try rows<{ readonly last: number }>("select last from clock where area = ? and key = ?", host.module, key)
+  if (row === undefined || row.last >= to) return
+  const at: Run = { ...r, now: to }
+  const state = try inArea(host.module, host.lens.load(key))
+  const by = try host.self
+  const cause = position(r.cell, "~clock", key, to)
+  for (const event of clock(state, row.last as Instant, to as Instant).events) {
+    (step(at, host, key, event, by, cause, undefined, true) |> Effect.map(%, () => undefined)) catch () => undefined
+  }
+  try run("update clock set last = ? where area = ? and key = ?", to, host.module, key)
+  const next = clock(try inArea(host.module, host.lens.load(key)), to as Instant, to as Instant).next
+  wake(r, host.module, key, next)
+}
+
+effect function awake(r: Run) {
+  for (const host of r.cell.def.hosts) {
+    if (host.lease === undefined) continue
+    for (const key of try keysOf(host.module)) {
+      const state = try inArea(host.module, host.lens.load(key))
+      if (host.lease.onEnd(state).length > 0) return true
+    }
+  }
+  return false
+}
+
+effect function endLeases(r: Run) {
+  if (!holdsLeases(r.cell)) return
+  const ended = try rows<{ readonly id: string; readonly until: number }>("select id, until from lease where id like 'lse_%' and until > 0 and until <= ?", r.now)
+  for (const lease of ended) {
+    for (const host of r.cell.def.hosts) {
+      const ending = host.lease
+      if (ending === undefined) continue
+      for (const key of try keysOf(host.module)) {
+        try elapse(r, host, key, lease.until)
+        const by = try host.self
+        const cause = position(r.cell, kitArea, lease.id, lease.until)
+        const state = try inArea(host.module, host.lens.load(key))
+        for (const event of ending.onEnd(state)) {
+          (step({ ...r, now: lease.until }, host, key, event, by, cause, undefined, false) |> Effect.map(%, () => undefined)) catch () => undefined
+        }
+      }
+    }
+    try run("delete from lease where id = ?", lease.id)
+  }
+}
+
+effect function renewal(r: Run) {
+  if (r.cell.ref.kind !== "container" || !holdsLeases(r.cell)) return undefined
+  const held = try liveLease(r)
+  if (held === undefined || !(try awake(r))) return undefined
+  const lease = r.cell.policy.lease
+  return Math.max(held.until - lease.quantumMs * lease.renewAtFraction, askedAt(r) + quietMs)
+}
+
+effect function onAlarm(r: Run) {
+  try endLeases(r)
+  const clocks = try rows<{ readonly area: string; readonly key: InstanceKey }>("select area, key from clock")
+  for (const row of clocks) {
+    const host = hostOf(r.cell, row.area)
+    if (host !== undefined) try elapse(r, host, row.key, r.now)
+  }
+  const renewAt = try renewal(r)
+  if (renewAt !== undefined && r.now >= renewAt) try ask(r)
+  try run("delete from inbox where at < ?", r.now - inboxMs)
+  try run("delete from commands where at < ?", r.now - commandsMs)
+  try dropAsks(r, "json_extract(body, '$.at') <= ?", r.now - askMs)
+  return ack
+}
+
+effect function onJobDone(r: Run, c: Extract<Command, { kind: "jobDone" }>) {
+  const [row] = try rows<OutboxRow>("select id, kind, target, body, due, attempts from outbox where id = ?", c.job)
+  if (row === undefined) return ack
+  const target = fromJson(row.target) as JobTarget
+  const host = hostOf(r.cell, target.module)
+  if (host !== undefined) {
+    const by = try host.self
+    const cause = position(r.cell, "~job", row.id, 0)
+    for (const [i, raw] of c.events.entries()) {
+      const event = (host.decodeEvent(raw) |> Effect.map(%, (value) => value as { readonly type: string })) catch () => undefined
+      const why = event === undefined
+        ? "not an event"
+        : (step(r, host, target.key, event, by, cause, undefined, false) |> Effect.map(%, () => undefined)) catch (error) => error
+      if (why !== undefined) try note("refused", `${row.id}:${i}`, { job: target.job, event: raw, why })
+    }
+  }
+  try run("delete from outbox where id = ?", row.id)
+  try run("delete from lease where id = ?", `permit:${row.id}`)
+  return ack
+}
+
+effect function dispatch(r: Run, c: Command, asked: Asked | undefined): Reply!ToolError!Store {
+  return match (c) {
+    when { kind: "tool" }: try onTool(r, c, asked);
+    when { kind: "signal" }: try onSignal(r, c.signal);
+    when { kind: "outside" }: try onOutside(r, c);
+    when { kind: "alarm" }: try onAlarm(r);
+    when { kind: "jobDone" }: try onJobDone(r, c);
+  }
+}
+
+effect function wakeAt(r: Run) {
+  const [out] = try rows<{ readonly due: number | null }>("select min(due) as due from outbox")
+  const [ending] = holdsLeases(r.cell) ? try rows<{ readonly until: number | null }>("select min(until) as until from lease where id like 'lse_%' and until > 0") : []
+  const renewAt = try renewal(r)
+  const [asked] = try rows<{ readonly at: number | null }>("select min(json_extract(body, '$.at')) as at from row where area = ? and kind = 'stepUp'", kitArea)
+  const expires = asked?.at === null || asked?.at === undefined ? undefined : asked.at + askMs
+  const times = [out?.due, ending?.until, renewAt, expires, ...wakesOfRun(r)].filter((t): t is number => typeof t === "number")
+  return times.length === 0 ? undefined : Math.min(...times)
+}
+
+effect function askFrame(key: InstanceKey) {
+  const [row] = try rows<{ readonly body: string }>("select body from row where area = ? and kind = 'stepUp' and id = ?", kitArea, key)
+  if (row === undefined) return { seq: 0, state: undefined } satisfies Frame
+  const { tool, input, at } = fromJson(row.body) as AskBody
+  return { seq: 0, state: { tool, input, at, until: at + askMs } } satisfies Frame
+}
+
+effect function askedBy(key: InstanceKey) {
+  const [row] = try rows<{ readonly by: string }>("select json_extract(body, '$.by') as by from row where area = ? and kind = 'stepUp' and id = ?", kitArea, key)
+  return row?.by
+}
+
+effect function frameOf(cell: Cell, area: string, key: InstanceKey) {
+  if (area === kitArea) return try askFrame(key)
+  const host = hostOf(cell, area)
+  const [last] = try rows<{ readonly seq: number | null }>("select max(seq) as seq from log where area = ? and key = ?", area, key)
+  const state = host === undefined ? undefined : try inArea(area, host.lens.load(key))
+  const listed = host?.lens.rows
+  const frame: Frame = listed === undefined
+    ? { seq: last?.seq ?? 0, state }
+    : { seq: last?.seq ?? 0, state, rows: try inArea(area, listed(key)) }
+  return frame
+}
+
+effect function migrate() {
+  const present = new Set((try rows<{ readonly name: string }>("select name from sqlite_master where type = 'table'")).map((t) => t.name))
+  for (const statement of cellSchema) {
+    if (!present.has(statement.split(" ")[2] ?? "")) try run(statement)
+  }
+}
+
+effect function wakesOf(cell: Cell) {
+  for (const row of try rows<{ readonly area: string; readonly key: InstanceKey; readonly last: number }>("select area, key, last from clock")) {
+    const host = hostOf(cell, row.area)
+    const clock = host?.clock
+    if (host === undefined || clock === undefined) continue
+    const next = clock(try inArea(host.module, host.lens.load(row.key)), row.last as Instant, row.last as Instant).next
+    if (next !== undefined) cell.wakes.set(wakeKey(row.area, row.key), next)
+  }
+}
+
+function backoff(attempts: number) {
+  return Math.min(maxBackoffMs, 1000 * 2 ** attempts)
+}
+
+effect function errorOf<E>(cause: Cause.Cause<E>) {
+  const found = Cause.findErrorOption(cause)
+  if (Option.isSome(found)) return found.value
+  return try orDie(Effect.failCause(cause))
+}
+
+export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extract<CellRef, { kind: K }>, policy: Policies) {
+  const store = try CellStore
+  const clock = try Clock
+  const courier = try Courier
+  const inputs = try ProviderInputs
+  const cell: Cell = { def, ref, name: cellName(ref), policy, wakes: new Map(), asked: { at: Number.NEGATIVE_INFINITY } }
+  const lock = try Semaphore.make(1)
+  const frames = try PubSub.unbounded<Published>()
+  const sending = new Set<string>()
+
+  function inStore<A, E>(program: A!E!Store) {
+    return Effect.provideService(program, CellStore, store)
+  }
+
+  effect function exclusive<A>(now: number, program: (r: Run) => A!ToolError!Store) {
+    return try Semaphore.withPermit(lock, effect {
+      const r = runAt(cell, now)
+      const outcome = atomically(store, inStore(effect {
+        const value = try program(r)
+        store.setAlarm((try wakeAt(r)) as Instant | undefined)
+        return value
+      }))
+      if (Exit.isSuccess(outcome)) {
+        commit(r)
+        const seen = new Set<string>()
+        for (const { area, key } of r.touched) {
+          if (seen.has(wakeKey(area, key))) continue
+          seen.add(wakeKey(area, key))
+          const frame = try inStore(frameOf(cell, area, key))
+          try PubSub.publish(frames, { area, key, frame })
+        }
+      }
+      return outcome
+    })
+  }
+
+  effect function settle<A>(now: number, program: (r: Run) => A!ToolError!Store) {
+    const outcome = try exclusive(now, program)
+    if (Exit.isFailure(outcome)) try orDie(Effect.failCause(outcome.cause))
+  }
+
+  effect function command(c: Command): Reply!! {
+    const now = c.kind === "alarm" ? c.now : try clock.now
+    const asked = try askedFor(def, c, askingKey)
+    const outcome = try exclusive(now, (r) => dispatch(r, c, asked))
+    if (Exit.isSuccess(outcome)) return outcome.value
+    const why = try errorOf(outcome.cause)
+    if (why.kind === "NoLease") try settle(now, (r) => ask(r))
+    return { kind: "refused", why }
+  }
+
+  function permitsFor(job: string, now: number): Permits.Shape {
+    return {
+      take: (bucket) => effect {
+        const [held] = try inStore(rows<{ readonly epoch: number }>("select epoch from lease where id = ?", `permit:${job}`))
+        if (held?.epoch === 1) {
+          try settle(now, () => run("delete from lease where id = ?", `permit:${job}`))
+          return
+        }
+        if (held === undefined) {
+          try settle(now, (r) => effect {
+            try run("insert into lease (id, holder, until, epoch) values (?, 'platform', 0, 0)", `permit:${job}`)
+            try run("update outbox set due = ? where id = ?", now + permitWaitMs, job)
+            try signal(r, { kind: "platform" }, "" as InstanceKey, { kind: "permit", bucket, job }, position(cell, kitArea, job, 0))
+          })
+        }
+        throw { retryable: true }
+      },
+    }
+  }
+
+  effect function retry(row: OutboxRow, now: number) {
+    try settle(now, () => run("update outbox set attempts = attempts + 1, due = max(due, ?) where id = ?", now + backoff(row.attempts), row.id))
+  }
+
+  effect function drop(row: OutboxRow, now: number, why: unknown) {
+    try settle(now, () => effect {
+      if (why !== undefined) try note("stuck", row.id, why)
+      try run("delete from outbox where id = ?", row.id)
+    })
+  }
+
+  effect function deliverSignal(row: OutboxRow, now: number) {
+    const reply = courier.deliver(fromJson(row.body) as Signal) catch () => undefined
+    if (reply === undefined || (reply.kind === "refused" && reply.why.kind === "NoLease")) try retry(row, now)
+    else try drop(row, now, undefined)
+  }
+
+  effect function performJob(row: OutboxRow, now: number) {
+    const target = fromJson(row.target) as JobTarget
+    const job = def.hosts.find((h) => h.module === target.module)?.jobs.find((j) => j.name === target.job)
+    if (job === undefined) return try drop(row, now, { job: target, why: "no such job here" })
+    const performed = job.perform(target.key, fromJson(row.body), row.id as IdemKey)
+      |> Effect.provideService(%, Permits, permitsFor(row.id, now))
+      |> Effect.provideService(%, ProviderInputs, definedByArea(job) ? inputs : { secrets: {}, endpoints: inputs.endpoints })
+    const outcome = try Effect.promise((signal) => Effect.runPromiseExit(performed, { signal }))
+    if (Exit.isSuccess(outcome)) return try command({ kind: "jobDone", job: row.id, events: outcome.value })
+    const failure = Cause.findErrorOption(outcome.cause)
+    const [current] = try inStore(rows<{ readonly due: number }>("select due from outbox where id = ?", row.id))
+    if (current !== undefined && current.due > now) return
+    if (Option.isSome(failure) && failure.value.retryable && row.attempts + 1 < jobAttempts) return try retry(row, now)
+    const died = Option.isSome(failure) ? undefined : Cause.pretty(outcome.cause).split("\n")[0]
+    try drop(row, now, died === undefined ? { job: target, attempts: row.attempts + 1 } : { job: target, attempts: row.attempts + 1, died })
+  }
+
+  effect function deliverRow(row: OutboxRow) {
+    const now = try clock.now
+    if (row.kind === "signal") try deliverSignal(row, now)
+    else try performJob(row, now)
+  }
+
+  const pump = effect {
+    const now = try clock.now
+    const due = (try inStore(rows<OutboxRow>("select id, kind, target, body, due, attempts from outbox where due <= ? order by due", now)))
+      .filter((row) => !sending.has(row.id))
+    for (const row of due) sending.add(row.id)
+    for concurrent (const row of due) {
+      try ensuring(deliverRow(row), sync(() => sending.delete(row.id)))
+    }
+  }
+
+  effect function mayRead(area: string, key: InstanceKey, viewer: Acting) {
+    if (!mayWatch(cell.ref, viewer)) return false
+    if (area !== kitArea) return hostOf(cell, area) !== undefined
+    return (try inStore(askedBy(key))) === principalKey(viewer.principal)
+  }
+
+  function watch(area: string, key: InstanceKey, viewer: Acting) {
+    return Stream.unwrap(effect {
+      const subscription = try PubSub.subscribe(frames)
+      const current = try Semaphore.withPermit(lock, effect {
+        if (!(try mayRead(area, key, viewer))) return undefined
+        return try inStore(frameOf(cell, area, key))
+      })
+      if (current === undefined) return Stream.fail({ kind: "Forbidden" as const })
+      const later = Stream.fromSubscription(subscription)
+        |> Stream.filter(%, (published) => published.area === area && published.key === key)
+        |> Stream.map(%, (published) => published.frame)
+      return Stream.concat(Stream.succeed(current), later)
+    })
+  }
+
+  const opened = atomically(store, inStore(effect {
+    try migrate()
+    try wakesOf(cell)
+    store.setAlarm((try wakeAt(runAt(cell, 0))) as Instant | undefined)
+    return try askKey()
+  }))
+  if (Exit.isFailure(opened)) return try orDie(Effect.failCause(opened.cause))
+  const askingKey = opened.value
+
+  const runtime: CellRuntime = { command, watch, pump }
+  return runtime
+}

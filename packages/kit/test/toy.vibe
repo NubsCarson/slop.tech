@@ -1,0 +1,357 @@
+// spec/delivery/index.md, "Story: A message between cells is applied once"
+import {
+  CellStore, Clock, Courier, ProviderInputs, accept, bindTools, cellName, cellsOf, defineArea, emit, host, ids, Permits, serveCell, shown, verifiedFrom,
+} from "../src/index.ts"
+import type {
+  Acting, AreaModule, CellRef, CellRuntime, ContainerId, CourierShape, Endpoints, GenMachine, Instant, InstanceKey, Job, OrgId, PersonId, Policies, ProjectId, Signal, ToolInstance, WireInstance,
+} from "../src/index.ts"
+import { openSqlite } from "./sqlite.ts"
+import type { OpenedSqlite } from "./sqlite.ts"
+
+function machine<S, Ev extends { readonly type: string }>(
+  module: string,
+  initial: S,
+  decodeState: (raw: unknown) => S!unknown,
+  decodeEvent: (raw: unknown) => Ev!unknown,
+  next: (state: S, event: Ev) => S | undefined,
+): GenMachine<S, Ev, unknown, S> {
+  return {
+    module,
+    initial,
+    apply: (current, event) => {
+      const after = next(current, event)
+      return after === undefined ? Effect.fail({ kind: "Rejected" as const }) : Effect.succeed(after)
+    },
+    decodeEvent,
+    decodeState,
+  }
+}
+
+schema Add { type: "Add"; note: string }
+schema Secret { type: "Secret"; token: string }
+const LedgerEvents = Schema.Union([Add, Secret])
+schema Ledger { count: number; secrets: number }
+export type LedgerState = Ledger
+export type LedgerEvent = typeof LedgerEvents.Type
+
+schema Seen { type: "Seen" }
+schema Mirror { seen: number }
+schema Count { type: "Count" }
+schema Tally { total: number }
+const TimerEvents = Schema.Union([Schema.Struct({ type: Schema.Literal("Arm"), at: Schema.Number }), Schema.Struct({ type: Schema.Literal("Fire") })])
+schema Timer { armed: boolean; at: number; fired: number }
+const WorkerEvent = Schema.Union([Schema.Struct({ type: Schema.Literal("Work") }), Schema.Struct({ type: Schema.Literal("Stop") })])
+const Worker = Schema.Struct({ busy: Schema.Boolean, done: Schema.Number })
+const DeployEvent = Schema.Union([Schema.Struct({ type: Schema.Literal("Request") }), Schema.Struct({ type: Schema.Literal("Done") })])
+type DeployEvents = typeof DeployEvent.Type
+schema Deploy { requested: number; done: number }
+schema Kick { type: "Kick" }
+schema Ship { type: "Ship" }
+schema Outgoing { shipped: number }
+schema Take { type: "Take" }
+schema Incoming { taken: number }
+schema Shipped { container: string }
+schema Kicker { kicks: number }
+schema Peek { type: "Peek" }
+schema Peeks { peeks: number }
+export type TimerState = Timer
+export type TimerEvent = typeof TimerEvents.Type
+
+export const ledger = machine("toy__ledger", { count: 0, secrets: 0 }, Schema.decodeUnknownEffect(Ledger), Schema.decodeUnknownEffect(LedgerEvents), (s, e) =>
+  e.type === "Add" ? { ...s, count: s.count + 1 } : { ...s, secrets: s.secrets + 1 })
+const mirror = machine("toy__mirror", { seen: 0 }, Schema.decodeUnknownEffect(Mirror), Schema.decodeUnknownEffect(Seen), (s) => ({ seen: s.seen + 1 }))
+const stash = machine("toy__stash", { total: 0 }, Schema.decodeUnknownEffect(Tally), Schema.decodeUnknownEffect(Count), (s) => ({ total: s.total + 1 }))
+const tally = machine("toy__tally", { total: 0 }, Schema.decodeUnknownEffect(Tally), Schema.decodeUnknownEffect(Count), (s) => ({ total: s.total + 1 }))
+export const timer = machine("toy__timer", { armed: false, at: 0, fired: 0 }, Schema.decodeUnknownEffect(Timer), Schema.decodeUnknownEffect(TimerEvents), (s, e) =>
+  e.type === "Arm" ? (s.armed ? undefined : { ...s, armed: true, at: e.at }) : (s.armed ? { ...s, armed: false, fired: s.fired + 1 } : undefined))
+const worker = machine("toy__worker", { busy: false, done: 0 }, Schema.decodeUnknownEffect(Worker), Schema.decodeUnknownEffect(WorkerEvent), (s, e) =>
+  e.type === "Work" ? { busy: true, done: s.done + 1 } : (s.busy ? { ...s, busy: false } : undefined))
+const kicker = machine("toy__kicker", { kicks: 0 }, Schema.decodeUnknownEffect(Kicker), Schema.decodeUnknownEffect(Kick), (s) => ({ kicks: s.kicks + 1 }))
+const outgoing = machine("toy__outgoing", { shipped: 0 }, Schema.decodeUnknownEffect(Outgoing), Schema.decodeUnknownEffect(Ship), (s) => ({ shipped: s.shipped + 1 }))
+const incoming = machine("toy__incoming", { taken: 0 }, Schema.decodeUnknownEffect(Incoming), Schema.decodeUnknownEffect(Take), (s) => ({ taken: s.taken + 1 }))
+const peek = machine("toy__peek", { peeks: 0 }, Schema.decodeUnknownEffect(Peeks), Schema.decodeUnknownEffect(Peek), (s) => ({ peeks: s.peeks + 1 }))
+const deploy = machine("toy__deploy", { requested: 0, done: 0 }, Schema.decodeUnknownEffect(Deploy), Schema.decodeUnknownEffect(DeployEvent), (s, e) =>
+  e.type === "Request" ? { ...s, requested: s.requested + 1 } : (s.done < s.requested ? { ...s, done: s.done + 1 } : undefined))
+
+const self = Effect.succeed("platform" as unknown)
+
+export service Bell {
+  ring(key: InstanceKey): void!!
+}
+
+export const rings: Array<{ readonly key: InstanceKey; readonly secrets: Readonly<Record<string, string>>; readonly inputs: boolean }> = []
+
+function holdsInputs() {
+  return Effect.context<never>() |> Effect.map(%, (context) => Option.isSome(Context.getOption(context, ProviderInputs)))
+}
+
+export const peeked: Array<Readonly<Record<string, string>>> = []
+
+const peekJobs: ReadonlyArray<Job<Peek, Peeks, Permits | ProviderInputs>> = [{
+  name: "peek",
+  when: () => true,
+  perform: () => ProviderInputs.use(({ secrets }) => sync(() => {
+    peeked.push(secrets)
+    return []
+  })),
+}]
+
+const deployJobs: ReadonlyArray<Job<DeployEvents, Deploy, Permits | Bell>> = [{
+  name: "boot",
+  when: (_accepted, event) => event.type === "Request",
+  perform: () => effect {
+    try (try Permits).take("boatStart")
+    return [{ type: "Done" as const }]
+  },
+}, {
+  name: "ring",
+  when: (_accepted, event) => event.type === "Done",
+  perform: (key) => effect {
+    try (try Bell).ring(key)
+    return []
+  },
+}]
+
+function wire(name: string, from: string, to: string, does: string) {
+  const base = { name, from, after: ["Add"], to, does, as: "platform", onRefused: "Alert" as const }
+  return { emit: { ...base, side: "Emit" as const } satisfies WireInstance, accept: { ...base, side: "Accept" as const } satisfies WireInstance }
+}
+
+const toTally = wire("ledgerToTally", "toy__ledger", "toy__tally", "Count")
+const toMirror = wire("ledgerToMirror", "toy__ledger", "toy__mirror", "Seen")
+const kickBase = { name: "kickToWorker", from: "toy__kicker", after: ["Kick"], to: "toy__worker", does: "Work", as: "platform", onRefused: "Alert" as const }
+const shipBase = { name: "shipToIncoming", from: "toy__outgoing", after: ["Ship"], to: "toy__incoming", does: "Take", as: "platform", onRefused: "Alert" as const }
+const toIncoming = { emit: { ...shipBase, side: "Emit" as const } satisfies WireInstance, accept: { ...shipBase, side: "Accept" as const } satisfies WireInstance }
+const toWorker = { emit: { ...kickBase, side: "Emit" as const } satisfies WireInstance, accept: { ...kickBase, side: "Accept" as const } satisfies WireInstance }
+schema Counted { project: string }
+
+function tool(name: string, value: string, stepUp: "NoStepUp" | "Passkey" = "NoStepUp"): ToolInstance {
+  return { name, fullName: `toy_${name}`, does: { tag: "Sends", value }, as: ["Developer"], needs: "Developer", surfaces: ["Agent"], stepUp }
+}
+
+schema Keyed { key: string }
+schema Noted { key: string; note: string }
+schema At { key: string; at: number }
+export class Rotated extends Schema.Class<Rotated>("Rotated")({
+  key: shown(Schema.String).pipe(Schema.check(Schema.isMinLength(1))),
+  token: Schema.RedactedFromValue(Schema.String),
+  label: Schema.String,
+  pin: Schema.Number,
+  route: Schema.TupleWithRest(Schema.Tuple([]), [shown(Schema.String), Schema.String]),
+}) {}
+
+export const rotated: Array<string> = []
+
+const [rotating] = bindTools({ rotate: tool("rotate", "Add", "Passkey") }, { rotate: Rotated }, {
+  rotate: {
+    at: () => ({ cell: { kind: "platform" } as CellRef, key: "" as InstanceKey }),
+    run: (_acting, input, send) => effect {
+      rotated.push(Redacted.value(input.token))
+      return try send(input.key as InstanceKey, { type: "Secret", token: Redacted.value(input.token) }, "person")
+    },
+  },
+})
+
+export const rotateTool = { ...rotating!, instance: { ...tool("rotate", "Add"), stepUp: "Passkey" as const }, input: Rotated }
+
+const nowhere = () => ({ cell: { kind: "platform" } as CellRef, key: "" as InstanceKey })
+
+const defined = defineArea({
+  name: "toy",
+  hosts: [
+    host(ledger, { cell: "project", self, redact: (e) => (e.type === "Secret" ? { ...e, token: "redacted" } : e) }),
+    host(mirror, { cell: "project", self }),
+    host(tally, { cell: "org", self }),
+    host(stash, { cell: "cache", self }),
+    host(timer, {
+      cell: "project",
+      self,
+      clock: (s, _last, now) => (s.armed && now >= s.at ? { events: [{ type: "Fire" as const }] } : s.armed ? { events: [], next: s.at as Instant } : { events: [] }),
+    }),
+    host(worker, { cell: "container", self, lease: { gated: ["Work"], onEnd: (s) => (s.busy ? [{ type: "Stop" as const }] : []) } }),
+    host(kicker, { cell: "container", self }),
+    host(outgoing, { cell: "project", self }),
+    host(incoming, { cell: "container", self, lease: { gated: ["Take"], onEnd: () => [] } }),
+    host(deploy, {
+      cell: "project",
+      self,
+      jobs: deployJobs,
+    }),
+  ],
+  tools: [...bindTools(
+    {
+      add: tool("add", "Add"),
+      addThenRefuse: tool("addThenRefuse", "Add"),
+      secret: tool("secret", "Secret"),
+      arm: tool("arm", "Arm"),
+      fireThenRefuse: tool("fireThenRefuse", "Fire"),
+      work: tool("work", "Work"),
+      rest: tool("rest", "Stop"),
+      kick: tool("kick", "Kick"),
+      ship: tool("ship", "Ship"),
+      request: tool("request", "Request"),
+      peek: tool("peek", "Peek"),
+    },
+    { add: Noted, addThenRefuse: Noted, secret: Noted, arm: At, fireThenRefuse: Keyed, work: Keyed, rest: Keyed, kick: Keyed, ship: Keyed, request: Keyed, peek: Keyed },
+    {
+      add: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Add", note: input.note }, "person") |> Effect.as(%, input.note) },
+      addThenRefuse: {
+        at: nowhere,
+        run: (_acting, input, send) => effect {
+          try send(input.key as InstanceKey, { type: "Add", note: input.note }, "person")
+          throw { kind: "NotPermitted" as const, needs: "Owner" }
+        },
+      },
+      secret: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Secret", token: input.note }, "person") },
+      arm: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Arm", at: input.at }, "person") },
+      fireThenRefuse: {
+        at: nowhere,
+        run: (_acting, input, send) => effect {
+          try send(input.key as InstanceKey, { type: "Fire" }, "person")
+          throw { kind: "NotPermitted" as const, needs: "Owner" }
+        },
+      },
+      work: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Work" }, "person") },
+      rest: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Stop" }, "person") },
+      kick: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Kick" }, "person") },
+      ship: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Ship" }, "person") },
+      request: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Request" }, "person") },
+      peek: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Peek" }, "person") },
+    },
+  ), rotateTool],
+  emits: [
+    emit(toTally.emit, (_accepted, _before, _detail, key) => ({ project: key as string }), (_msg, from) => ({ cell: { kind: "org", org: (from as Extract<CellRef, { kind: "project" }>).org }, key: "tally" as InstanceKey })),
+    emit(toMirror.emit, () => ({ project: "" }), (_msg, from) => ({ cell: from, key: "mirror" as InstanceKey })),
+    emit(toIncoming.emit, (_accepted, _before, _detail, key) => ({ container: key as string }), (msg, from) => {
+      const project = from as Extract<CellRef, { kind: "project" }>
+      return { cell: { kind: "container", org: project.org, project: project.project, container: msg.container as ContainerId }, key: "incoming" as InstanceKey }
+    }),
+    emit(toWorker.emit, () => ({ project: "" }), (_msg, from) => ({ cell: from, key: "worker" as InstanceKey })),
+  ],
+  accepts: [
+    accept(toTally.accept, Counted, () => ({ event: { type: "Count" as const }, detail: undefined }), () => self),
+    accept(toMirror.accept, Counted, () => ({ event: { type: "Seen" as const }, detail: undefined }), () => self),
+    accept(toIncoming.accept, Shipped, () => ({ event: { type: "Take" as const }, detail: undefined }), () => self),
+    accept(toWorker.accept, Counted, () => ({ event: { type: "Work" as const }, detail: undefined }), () => self),
+  ],
+  listens: [],
+  webhooks: [],
+  secrets: ["TOY_BELL"],
+  providers: (secrets) => Layer.effect(Bell, effect {
+    if (secrets.TOY_BELL === undefined) throw { kind: "NoBell" as const }
+    const built = try holdsInputs()
+    return {
+      ring: (key: InstanceKey) => effect {
+        const running = try holdsInputs()
+        rings.push({ key, secrets, inputs: built || running })
+      },
+    }
+  }),
+})
+
+export const toy: AreaModule<"toy"> = { ...defined, hosts: [...defined.hosts, host(peek, { cell: "project", self, jobs: peekJobs })] }
+
+const someone = ids.make("PersonId")
+
+export function actingAs(person: PersonId = someone, org?: OrgId): Acting {
+  return { principal: verifiedFrom({ kind: "session", person, via: "web" }), ...(org === undefined ? {} : { org }), role: "Developer" }
+}
+
+export const acting: Acting = actingAs()
+
+export function viewerOf(ref: CellRef): Acting {
+  return actingAs(someone, "org" in ref ? ref.org : undefined)
+}
+
+export interface Served {
+  readonly ref: CellRef
+  readonly db: OpenedSqlite
+  readonly runtime: CellRuntime
+}
+
+export interface World {
+  readonly dir: string
+  readonly time: { now: number }
+  readonly allow: { value: boolean }
+  readonly cells: Map<string, Served>
+  readonly org: OrgId
+  readonly project: ProjectId
+  readonly container: ContainerId
+}
+
+export function makeWorld(dir: string): World {
+  const org = ids.make("OrgId")
+  return { dir, time: { now: 1_000_000 }, allow: { value: true }, cells: new Map(), org, project: ids.make("ProjectId"), container: ids.make("ContainerId") }
+}
+
+export function refs(world: World) {
+  const org: CellRef = { kind: "org", org: world.org }
+  const project: CellRef = { kind: "project", org: world.org, project: world.project }
+  const container: CellRef = { kind: "container", org: world.org, project: world.project, container: world.container }
+  const platform: CellRef = { kind: "platform" }
+  const cache: CellRef = { kind: "cache", scope: world.org }
+  return { org, project, container, platform, cache }
+}
+
+export function policyOf(world: World): Policies {
+  return {
+    lease: { quantumMs: 600_000, renewAtFraction: 0.25, mayWork: () => sync(() => world.allow.value) },
+    permits: { buckets: { boatStart: { capacity: 1, refillPerMs: 1 / 1024 }, cloudflare: { capacity: 10, refillPerMs: 1 / 1000 } } },
+  }
+}
+
+export function fileOf(world: World, ref: CellRef) {
+  return `${world.dir}/${cellName(ref).replace(/[^A-Za-z0-9]/g, "_")}.db`
+}
+
+export function routeTo(world: World) {
+  return {
+    deliver: (signal: Signal) => effect {
+      const target = world.cells.get(cellName(signal.to))
+      if (target === undefined) throw { kind: "Unreachable" as const }
+      return try target.runtime.command({ kind: "signal", signal })
+    },
+  }
+}
+
+const endpointNames = [
+  "stripe", "boat", "artifacts", "github", "cloudflare", "railway", "telegram", "webpush", "appstore", "play", "runners", "devices", "harness", "oauth", "clock",
+] as const
+const endpoints = Object.fromEntries(endpointNames.map((name) => [name, `https://${name}.invalid`])) as unknown as Endpoints
+
+export const toySecrets = { TOY_BELL: "bell-of-the-toy", OTHER_AREA_KEY: "never-the-toy's" }
+
+export effect function serve(world: World, ref: CellRef, courier: CourierShape = routeTo(world)) {
+  const db = openSqlite(fileOf(world, ref))
+  const def = (try orDie(Effect.try(() => cellsOf([toy]))))[ref.kind]
+  const serving = serveCell(def, ref as never, policyOf(world))
+    |> Effect.provideService(%, CellStore, db)
+    |> Effect.provideService(%, Courier, courier)
+    |> Effect.provideService(%, Clock, { now: sync(() => world.time.now as Instant) })
+    |> Effect.provideService(%, ProviderInputs, { secrets: toySecrets, endpoints })
+  const runtime = try serving
+  const served: Served = { ref, db, runtime }
+  world.cells.set(cellName(ref), served)
+  return served
+}
+
+export effect function drain(world: World) {
+  for (let round = 0; round < 20; round++) {
+    const busy = [...world.cells.values()].filter((c) => c.db.rows("select id from outbox where due <= ?", world.time.now).length > 0)
+    if (busy.length === 0) return
+    for (const served of busy) try served.runtime.pump
+  }
+}
+
+export effect function frame(served: Served, area: string, key: string) {
+  const frames = try (served.runtime.watch(area, key as InstanceKey, viewerOf(served.ref)) |> Stream.take(%, 1) |> Stream.runCollect(%))
+  return frames[0]!
+}
+
+export effect function state<S>(served: Served, area: string, key: string) {
+  return (try frame(served, area, key)).state as S
+}
+
+export function callTool(served: Served, name: string, input: unknown, idem: string = ids.make("Idem"), by: Acting = acting) {
+  return served.runtime.command({ kind: "tool", tool: `toy_${name}`, acting: by, input, idem: idem as never })
+}
