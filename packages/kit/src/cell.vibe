@@ -339,10 +339,10 @@ effect function onSignal(r: Run, s: Signal) {
   } else if (body.kind === "permit") {
     try answerPermit(r, s, body.bucket, body.job)
   } else if (body.kind === "permitted") {
-    try run("update lease set epoch = 1 where id = ?", `permit:${body.job}`)
+    try run("update lease set epoch = epoch + 1, until = 0 where id = ? and until = 1", `permit:${body.job}`)
     try run("update outbox set due = ? where id = ?", r.now, body.job)
   } else if (body.kind === "deferred") {
-    try run("delete from lease where id = ?", `permit:${body.job}`)
+    try run("update lease set until = 0 where id = ?", `permit:${body.job}`)
     try run("update outbox set due = ? where id = ?", body.until ?? r.now, body.job)
   }
   try run("insert into inbox (id, at) values (?, ?)", s.id, r.now)
@@ -737,18 +737,21 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
   }
 
   function permitsFor(job: string, now: number): Permits.Shape {
+    let taken = 0
     return {
       take: (bucket) => effect {
-        const [held] = try inStore(rows<{ readonly epoch: number }>("select epoch from lease where id = ?", `permit:${job}`))
-        if (held?.epoch === 1) {
-          try settle(now, () => run("delete from lease where id = ?", `permit:${job}`))
-          return
-        }
-        if (held === undefined) {
+        const index = taken
+        taken += 1
+        const [held] = try inStore(rows<{ readonly until: number; readonly epoch: number }>("select until, epoch from lease where id = ?", `permit:${job}`))
+        if (index < (held?.epoch ?? 0)) return
+        if (held?.until !== 1) {
           try settle(now, (r) => effect {
-            try run("insert into lease (id, holder, until, epoch) values (?, 'platform', 0, 0)", `permit:${job}`)
+            try run(
+              "insert into lease (id, holder, until, epoch) values (?, 'platform', 1, 0) on conflict (id) do update set until = 1",
+              `permit:${job}`,
+            )
             try run("update outbox set due = ? where id = ?", now + permitWaitMs, job)
-            try signal(r, { kind: "platform" }, "" as InstanceKey, { kind: "permit", bucket, job }, position(cell, kitArea, job, 0))
+            try signal(r, { kind: "platform" }, "" as InstanceKey, { kind: "permit", bucket, job }, position(cell, kitArea, job, index))
           })
         }
         throw { retryable: true }
@@ -764,6 +767,7 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
     try settle(now, () => effect {
       if (why !== undefined) try note("stuck", row.id, why)
       try run("delete from outbox where id = ?", row.id)
+      try run("delete from lease where id = ?", `permit:${row.id}`)
     })
   }
 

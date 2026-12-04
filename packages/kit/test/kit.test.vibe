@@ -188,20 +188,23 @@ it.effect(`Work runs only while the organization may pay for it: gated work wait
   try same(third, { kind: "refused", why: { kind: "NoLease" } } satisfies Reply)
 })
 
-it.effect(`Keep secrets in their environment: a job waits for its permit, a deferred one runs when the bucket refills, and a job runs with its own area's providers and secrets and never the Worker's others (${kept}; ${secretsKept})`, () => effect {
-  const { made, project } = try world()
+it.effect(`Keep secrets in their environment: a job waits for each permit it takes and uses each grant once, a deferred one runs when the bucket refills, and a job runs with its own area's providers and secrets and never the Worker's others (${kept}; ${secretsKept})`, () => effect {
+  const { made, project, platform } = try world()
   const rang = rings.length
   const key = "deploy"
+  const tokens = (bucket: string) => platform.db.rows<{ readonly epoch: number }>("select epoch from lease where id = ?", `bucket:${bucket}`).map((row) => row.epoch / 1000)
   try callTool(project, "request", { key })
   try callTool(project, "request", { key })
   try drain(made)
   try same(try state(project, "toy__deploy", key), { requested: 2, done: 1 })
+  try same([tokens("boatStart"), tokens("cloudflare")], [[0], [9]])
   const [waiting] = project.db.rows<{ readonly due: number }>("select due from outbox where kind = 'job' and target like '%boot%'")
   try check(waiting !== undefined && waiting.due > made.time.now, "the second job was not deferred")
   made.time.now = waiting!.due
   try drain(made)
   try same(try state(project, "toy__deploy", key), { requested: 2, done: 2 })
   try same(count(project, "outbox"), 0)
+  try same(project.db.rows("select id from lease where id like 'permit:%'"), [])
   try same(project.db.rows("select id from row where kind = 'stuck'"), [])
   try same(rings.slice(rang), [key, key].map((k) => ({ key: k, secrets: { TOY_BELL: toySecrets.TOY_BELL }, inputs: false })))
   const peeks = peeked.length

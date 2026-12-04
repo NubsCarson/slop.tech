@@ -136,6 +136,7 @@ const deployJobs: ReadonlyArray<Job<DeployEvents, Deploy, Permits | Bell>> = [{
   when: (_accepted, event) => event.type === "Request",
   perform: () => effect {
     try (try Permits).take("boatStart")
+    try (try Permits).take("cloudflare")
     return [{ type: "Done" as const }]
   },
 }, {
