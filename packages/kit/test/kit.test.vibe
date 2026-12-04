@@ -1,10 +1,10 @@
 // spec/delivery/index.md, "Story: A message between cells is applied once"; spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"; spec/identity/index.md, "Story: Work as a team"; spec/cache/index.md, "Story: Keep my cache mine"; spec/approvals/index.md, "Story: Step up for anything risky"
 import { assert, it } from "@effect/vitest"
-import { Transport, ids, remoteMachine, useTool, verifiedFrom } from "../src/index.ts"
+import { Transport, cellName, ids, remoteMachine, useTool, verifiedFrom } from "../src/index.ts"
 import type { Acting, InstanceKey, Instant, PersonId, Reply, Signal, TransportShape } from "../src/index.ts"
 import { acting, actingAs, callTool, drain, frame, ledger, makeWorld, refs, routeTo, serve, state, timer, toy, viewerOf } from "./toy.vibe"
 import type { LedgerEvent, LedgerState, Served, TimerEvent, TimerState, World } from "./toy.vibe"
-import { parseJson, scratchDir, visitingWith } from "./sqlite.ts"
+import { parseJson, pathSegment, scratchDir, visitingWith } from "./sqlite.ts"
 
 const story = `spec/delivery/index.md, "Story: A message between cells is applied once"`
 const kept = `spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"`
@@ -12,9 +12,10 @@ const team = `spec/identity/index.md, "Story: Work as a team"`
 const cacheMine = `spec/cache/index.md, "Story: Keep my cache mine"`
 const stepUp = `spec/approvals/index.md, "Story: Step up for anything risky"`
 
-function approvalAsk(url: string) {
-  const [empty, place, ask, ...rest] = url.split("/")
-  return empty === "" && place === "approve" && rest.length === 0 ? ids.parse("AskId", ask) : undefined
+function approvalPage(url: string) {
+  const [empty, place, cell, ask, ...rest] = url.split("/")
+  const parsed = ids.parse("AskId", ask)
+  return empty === "" && place === "approve" && cell !== undefined && parsed !== undefined && rest.length === 0 ? { cell: pathSegment(cell), ask: parsed } : undefined
 }
 
 effect function check(condition: boolean, message: string) {
@@ -149,9 +150,7 @@ it.effect(`A job waits for its permit, a deferred one runs when the bucket refil
   try drain(made)
   try same(try state(project, "toy__deploy", key), { requested: 2, done: 2 })
   try same(count(project, "outbox"), 0)
-  const unserved = project.db.rows<{ readonly body: string }>("select body from row where kind = 'stuck'").map((row) => parseJson(row.body) as { readonly died?: string })
-  try check(unserved.length === 2 && unserved.every((stuck) => stuck.died?.includes("Bell") === true),
-    `a job whose service its cell was not served with left ${JSON.stringify(unserved)}, not a stuck row naming the service`)
+  try same(project.db.rows("select id from row where kind = 'stuck'"), [])
 
   project.db.close()
   const rung: InstanceKey[] = []
@@ -318,7 +317,7 @@ it.effect(`A page's machine round-trips an accepted event and a refused one thro
   }
 })
 
-it.effect(`A web control runs its tool, and a step-up tool waits on the approval page for that one request (${story}; ${stepUp})`, () => effect {
+it.effect(`A web control runs its tool, and a step-up tool waits on the approval page for that one request, for one day (${story}; ${stepUp})`, () => effect {
   const { made, project } = try world()
   const runtime = ManagedRuntime.make(Layer.succeed(Transport, transportTo(project, viewerOf(project.ref))))
   const bound = (name: string) => toy.tools.find((t) => t.instance.fullName === name)!
@@ -326,30 +325,59 @@ it.effect(`A web control runs its tool, and a step-up tool waits on the approval
   const reply = try Effect.promise(() => add.run({ key: made.project, note: "from the page" }))
   try check(reply.kind === "done" && reply.value === "from the page", `add from the page was ${reply.kind}`)
   try same(try state(project, "toy__ledger", made.project), { count: 1, secrets: 0 })
+  try drain(made)
+
+  const token = "tok-never-stored"
+  const input = { key: made.project, token }
+  const asked = () => project.db.rows<{ readonly id: string; readonly body: string }>("select id, body from row where kind = 'stepUp' order by id")
+    .map((row) => ({ ask: row.id, ...(parseJson(row.body) as { readonly key: string; readonly tool: string; readonly digest: string; readonly input: unknown; readonly by: string; readonly at: number }) }))
+  const person = (acting.principal as { readonly person: PersonId }).person
+  const steppedAt = (at: number): Acting => ({ ...acting, principal: verifiedFrom({ kind: "session", person, via: "web", passkeyAt: at as Instant }) })
+  const kept = () => ["row", "log", "commands", "outbox"].flatMap((table) => project.db.rows<Record<string, unknown>>(`select * from ${table}`)).map((row) => JSON.stringify(row)).join("\n")
 
   const visited: string[] = []
   const restore = visitingWith((to) => visited.push(to))
-  const rotate = useTool(runtime, bound("toy_rotate")) as unknown as { readonly open: () => void }
-  try ensuring(sync(() => { rotate.open(); rotate.open() }), sync(restore))
-  const opened = visited.map((to) => approvalAsk(to))
-  try check(opened.length === 2 && opened.every((ask) => ask !== undefined), `the step-up control opened ${JSON.stringify(visited)}, not /approve/<ask>`)
-  try check(opened[0] !== opened[1], "two step-up requests opened the same ask")
+  const rotate = useTool(runtime, bound("toy_rotate")) as unknown as { readonly open: (input: unknown) => Promise<Reply> }
+  const opened = try ensuring(Effect.promise(() => Promise.all([rotate.open(input), rotate.open(input)])), sync(restore))
+  const pages = visited.map((to) => approvalPage(to))
+  try same(pages.map((page) => page?.cell), [cellName(project.ref), cellName(project.ref)])
+  try same(opened.map((r) => (r.kind === "refused" && r.why.kind === "NeedsBrowser" ? r.why.url : r.kind)), visited)
+  try check(pages[0]?.ask !== pages[1]?.ask, "two step-up requests opened the same ask")
+  try same(asked().map((row) => row.ask).sort(), pages.map((page) => page?.ask as string).sort())
 
-  const input = { key: made.project, note: "step up" }
   const unapproved = try callTool(project, "rotate", input, "idem-rotate")
-  const ask = unapproved.kind === "refused" && unapproved.why.kind === "NeedsBrowser" ? approvalAsk(unapproved.why.url) : undefined
-  try check(ask !== undefined, `a step-up tool without a fresh passkey answered ${JSON.stringify(unapproved)}, not /approve/<ask>`)
-  const asked = () => project.db.rows<{ readonly id: string; readonly body: string }>("select id, body from row where kind = 'stepUp'")
-    .map((row) => ({ ask: row.id, ...(parseJson(row.body) as { readonly tool: string; readonly input: unknown; readonly by: string }) }))
-  try same(asked().map(({ ask, tool, input, by }) => ({ ask, tool, input, by })), [{ ask, tool: "toy_rotate", input, by: `person:${(acting.principal as { readonly person: string }).person}` }])
+  const page = unapproved.kind === "refused" && unapproved.why.kind === "NeedsBrowser" ? approvalPage(unapproved.why.url) : undefined
+  try check(page?.cell === cellName(project.ref), `a step-up tool without a fresh passkey answered ${JSON.stringify(unapproved)}, not its cell's /approve/<cell>/<ask>`)
+  const recorded = asked().find((row) => row.ask === page?.ask)
+  try same(recorded === undefined ? undefined : { tool: recorded.tool, input: recorded.input, by: recorded.by, at: recorded.at },
+    { tool: "toy_rotate", input: { key: made.project, token: "<redacted>" }, by: `person:${person}`, at: made.time.now })
+  try check(recorded !== undefined && /^[0-9a-f]{64}$/.test(recorded.digest), `the ask kept ${JSON.stringify(recorded)}, not a digest of the input`)
+  try check(!kept().includes(token), "the cell kept the step-up tool's raw input")
   try same(try callTool(project, "rotate", input, "idem-rotate"), unapproved)
-  try same(asked().length, 1)
+  try same(asked().length, 3)
+
+  const other = try callTool(project, "rotate", { key: made.project, token: "tok-swapped" }, "idem-rotate", steppedAt(made.time.now))
+  try same(other.kind === "refused" ? other.why.kind : other.kind, "NotAnInput")
+  try same(try callTool(project, "rotate", input, "idem-rotate", steppedAt(made.time.now - 1)), unapproved)
   try same(try state(project, "toy__ledger", made.project), { count: 1, secrets: 0 })
 
-  const stepped: Acting = { ...acting, principal: verifiedFrom({ kind: "session", person: (acting.principal as { readonly person: PersonId }).person, via: "web", passkeyAt: made.time.now as Instant }) }
-  const approved = try callTool(project, "rotate", input, "idem-rotate", stepped)
+  made.time.now += 1_000
+  const approved = try callTool(project, "rotate", input, "idem-rotate", steppedAt(made.time.now))
   try check(approved.kind === "done", `the same request after a fresh passkey was ${JSON.stringify(approved)}`)
-  try same(try state(project, "toy__ledger", made.project), { count: 2, secrets: 0 })
+  try same(try state(project, "toy__ledger", made.project), { count: 1, secrets: 1 })
+  try same(asked().some((row) => row.ask === page?.ask), false)
+  try same(try callTool(project, "rotate", input, "idem-rotate", steppedAt(made.time.now)), approved)
+  try same(try state(project, "toy__ledger", made.project), { count: 1, secrets: 1 })
+  try check(!kept().includes(token), "the cell kept the step-up tool's raw input after running it")
+
+  const left = asked()
+  try same(left.length, 2)
+  try same(project.db.alarm(), Math.min(...left.map((row) => row.at)) + 24 * 60 * 60 * 1000)
+  try alarm(made, project)
   try same(asked(), [])
+  const late = try callTool(project, "rotate", input, "idem-late", steppedAt(made.time.now))
+  const latePage = late.kind === "refused" && late.why.kind === "NeedsBrowser" ? approvalPage(late.why.url) : undefined
+  try check(latePage !== undefined && !pages.some((p) => p?.ask === latePage.ask), `a request after its ask expired answered ${JSON.stringify(late)}, not a new ask`)
+  try same(try state(project, "toy__ledger", made.project), { count: 1, secrets: 1 })
   try Effect.promise(() => runtime.dispose())
 })

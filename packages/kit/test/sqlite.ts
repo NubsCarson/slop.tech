@@ -56,3 +56,8 @@ export function visitingWith(visit: (to: string) => void): () => void {
     page.location = before
   }
 }
+
+/** @throws {never} */
+export function pathSegment(segment: string): string {
+  return decodeURIComponent(segment)
+}

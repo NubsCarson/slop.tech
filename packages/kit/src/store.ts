@@ -1,5 +1,6 @@
 import { Effect, Exit, Schema } from "effect"
-import type { AskId, SqlDriver } from "./kit.ts"
+import type { AskId, CellRef, SqlDriver } from "./kit.ts"
+import { cellName } from "./ids.ts"
 
 export const cellSchema = [
   "create table machine (area text, key text, state text not null, seq integer not null, primary key (area, key))",
@@ -54,8 +55,15 @@ export function sameValue(a: unknown, b: unknown): boolean {
 }
 
 /** @throws {never} */
-export function stepUpUrl(ask: AskId): string {
-  return `/approve/${ask}`
+export function stepUpUrl(cell: CellRef, ask: AskId): string {
+  return `/approve/${encodeURIComponent(cellName(cell))}/${ask}`
+}
+
+/** @throws {never} */
+export function sha256(text: string): Effect.Effect<string> {
+  return Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))).pipe(
+    Effect.map((bytes) => Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("")),
+  )
 }
 
 /** @throws {never} */
@@ -66,4 +74,9 @@ export function navigate(url: string): void {
 /** @throws {never} */
 export function decodeWith(schema: Schema.Schema<unknown>, input: unknown): Effect.Effect<unknown, Schema.SchemaError> {
   return Schema.decodeUnknownEffect(schema as Schema.Codec<unknown, unknown>)(input)
+}
+
+/** @throws {never} */
+export function encodeWith(schema: Schema.Schema<unknown>, value: unknown): Effect.Effect<unknown, Schema.SchemaError> {
+  return Schema.encodeUnknownEffect(schema as Schema.Codec<unknown, unknown>)(value)
 }

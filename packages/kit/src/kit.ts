@@ -1,7 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- the frozen kit interfaces type hosts, rules and tool inputs existentially */
 import type { Context, Effect, Layer, ManagedRuntime, Schema, Stream } from "effect"
 import { serveCell as serving } from "./cell.vibe"
-import { accept as accepting, bindTools as binding, cellsOf as grouping, emit as emitting, host as hosting } from "./compose.ts"
+import type { Permits } from "./cell.vibe"
+import { accept as accepting, bindTools as binding, cellsOf as grouping, emit as emitting, host as hosting, providersOf as providing } from "./compose.ts"
 import { cellName as naming, ids as minting, parseCellName as parsing } from "./ids.ts"
 import { lifted as lifting, wholeState as whole } from "./lens.vibe"
 import { verifiedFrom as verifying } from "./principal.ts"
@@ -187,7 +188,7 @@ export type ToolError =
   | { readonly kind: "NoLease" }
   | { readonly kind: "NeedsBrowser"; readonly url: string }
 
-export interface Host<S, Ev extends { readonly type: string }, By, Proof, Detail> {
+export interface Host<S, Ev extends { readonly type: string }, By, Proof, Detail, R = never> {
   readonly module: string
   readonly cell: CellKind
   readonly lens: Lens<S, Proof, Detail>
@@ -195,16 +196,18 @@ export interface Host<S, Ev extends { readonly type: string }, By, Proof, Detail
   readonly decodeEvent: (raw: unknown) => Effect.Effect<Ev, unknown>
   readonly self: Effect.Effect<By>
   /** @throws {never} */ readonly clock?: (state: S, last: Instant, now: Instant) => { readonly events: ReadonlyArray<Ev>; readonly next?: Instant }
-  readonly jobs: ReadonlyArray<{
-    readonly name: string
-    /** @throws {never} */ readonly when: (accepted: Proof, event: Ev) => boolean
-    readonly perform: (key: InstanceKey, accepted: Proof, idem: IdemKey) => Effect.Effect<ReadonlyArray<Ev>, { readonly retryable: boolean }, any>
-  }>
+  readonly jobs: ReadonlyArray<Job<Ev, Proof, R>>
   readonly lease?: {
     readonly gated: ReadonlyArray<Ev["type"]>
     /** @throws {never} */ readonly onEnd: (state: S) => ReadonlyArray<Ev>
   }
   /** @throws {never} */ readonly redact: (event: Ev) => Ev
+}
+
+export interface Job<Ev, Proof, R = never> {
+  readonly name: string
+  /** @throws {never} */ readonly when: (accepted: Proof, event: Ev) => boolean
+  readonly perform: (key: InstanceKey, accepted: Proof, idem: IdemKey) => Effect.Effect<ReadonlyArray<Ev>, { readonly retryable: boolean }, R>
 }
 
 export interface GenMachine<S, Ev, By, Proof> {
@@ -216,23 +219,27 @@ export interface GenMachine<S, Ev, By, Proof> {
 }
 
 /** @throws {never} */
-export const host: <S, Ev extends { readonly type: string }, By, Proof, Detail = void>(
+export const host: <S, Ev extends { readonly type: string }, By, Proof, Detail = void, R = never>(
   gen: GenMachine<S, Ev, By, Proof>,
-  options: Pick<Host<S, Ev, By, Proof, Detail>, "cell" | "self"> & Partial<Pick<Host<S, Ev, By, Proof, Detail>, "lens" | "clock" | "jobs" | "lease" | "redact">>,
-) => Host<S, Ev, By, Proof, Detail> = hosting
+  options: Pick<Host<S, Ev, By, Proof, Detail, R>, "cell" | "self"> & Partial<Pick<Host<S, Ev, By, Proof, Detail, R>, "lens" | "clock" | "jobs" | "lease" | "redact">>,
+) => Host<S, Ev, By, Proof, Detail, R> = hosting
 
-export interface AreaModule<Name extends string> {
+export interface AreaModule<Name extends string, R = never> {
   readonly name: Name
-  readonly hosts: ReadonlyArray<Host<any, any, any, any, any>>
+  readonly hosts: ReadonlyArray<Host<any, any, any, any, any, NoInfer<R> | Permits>>
   readonly tools: ReadonlyArray<BoundTool>
   readonly emits: ReadonlyArray<EmitRule<any, any, any>>
   readonly accepts: ReadonlyArray<AcceptRule<any, any, any, any>>
   readonly listens: ReadonlyArray<Listener<any, any, any, any>>
   readonly webhooks: ReadonlyArray<{ readonly vendor: string; readonly verify: (headers: Headers, body: Uint8Array) => Effect.Effect<ReadonlyArray<{ readonly cell: CellRef; readonly type: string; readonly body: unknown }>, { readonly kind: "Unsigned" }> }>
   readonly secrets: ReadonlyArray<string>
-  readonly providers: (secrets: Readonly<Record<string, string>>, endpoints: Endpoints) => Layer.Any
+  readonly providers: (secrets: Readonly<Record<string, string>>, endpoints: Endpoints) => Layer.Layer<R>
 }
-export const defineArea = <Name extends string>(area: AreaModule<Name>): AreaModule<Name> => area
+export const defineArea = <Name extends string, R = never>(area: AreaModule<Name, R>): AreaModule<Name, R> => area
+export type AnyArea = Omit<AreaModule<string, any>, "providers"> & { readonly providers: (secrets: Readonly<Record<string, string>>, endpoints: Endpoints) => Layer.Layer<never> }
+export type NeedsOf<A> = A extends AreaModule<string, infer R> ? R : never
+/** @throws {never} */
+export const providersOf: <const Areas extends ReadonlyArray<AnyArea>>(areas: Areas, secrets: Readonly<Record<string, string>>, endpoints: Endpoints) => Layer.Layer<NeedsOf<Areas[number]>> = providing
 
 export interface Endpoints {
   readonly stripe: string; readonly boat: string; readonly artifacts: string; readonly github: string
@@ -241,16 +248,16 @@ export interface Endpoints {
   readonly harness: string; readonly oauth: string; readonly clock: string
 }
 
-export interface CellDef<K extends CellKind> {
+export interface CellDef<K extends CellKind, R = never> {
   readonly kind: K
-  readonly hosts: ReadonlyArray<Host<any, any, any, any, any>>
+  readonly hosts: ReadonlyArray<Host<any, any, any, any, any, R | Permits>>
   readonly tools: ReadonlyArray<BoundTool>
   readonly emits: ReadonlyArray<EmitRule<any, any, any>>
   readonly accepts: ReadonlyArray<AcceptRule<any, any, any, any>>
   readonly listens: ReadonlyArray<Listener<any, any, any, any>>
 }
 /** @throws {Error} */
-export const cellsOf: (areas: ReadonlyArray<AreaModule<string>>) => { readonly [K in CellKind]: CellDef<K> } = grouping
+export const cellsOf: <const Areas extends ReadonlyArray<AnyArea>>(areas: Areas) => { readonly [K in CellKind]: CellDef<K, NeedsOf<Areas[number]>> } = grouping
 
 export type Command =
   | { readonly kind: "tool"; readonly tool: string; readonly acting: Acting; readonly input: unknown; readonly idem: IdemKey }
@@ -293,7 +300,7 @@ export const Courier: Context.Service<"Courier", CourierShape> = courierTag
 export const CellStore: Context.Service<"CellStore", SqlDriver> = storeTag
 export type CellStore = "CellStore"
 
-export const serveCell: <K extends CellKind>(def: CellDef<K>, ref: Extract<CellRef, { kind: K }>, policy: Policies) => Effect.Effect<CellRuntime, never, CellStore | Courier | Clock> = serving
+export const serveCell: <K extends CellKind, R = never>(def: CellDef<K, R>, ref: Extract<CellRef, { kind: K }>, policy: Policies) => Effect.Effect<CellRuntime, never, CellStore | Courier | Clock | Exclude<R, Permits>> = serving
 
 export interface Policies {
   readonly lease: {
@@ -331,4 +338,4 @@ export const remoteMachine: <S, Ev extends { readonly type: string }, By, Proof,
 
 /** @throws {never} */
 export const useTool: <T extends BoundTool>(runtime: ManagedRuntime.ManagedRuntime<"Transport", never>, tool: T) =>
-  T["instance"]["stepUp"] extends "Passkey" ? { readonly open: () => void } : { readonly run: (input: Schema.Schema.Type<T["input"]>) => Promise<Reply> } = using
+  T["instance"]["stepUp"] extends "Passkey" ? { readonly open: (input: Schema.Schema.Type<T["input"]>) => Promise<Reply> } : { readonly run: (input: Schema.Schema.Type<T["input"]>) => Promise<Reply> } = using

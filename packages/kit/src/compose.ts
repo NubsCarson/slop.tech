@@ -1,8 +1,9 @@
-import type { AcceptRule, AreaModule, BoundTool, CellDef, CellKind, EmitRule, GenMachine, Host, ToolHandler, ToolInstance, WireInstance } from "./kit.ts"
+import { Layer } from "effect"
+import type { AcceptRule, AnyArea, BoundTool, CellDef, CellKind, EmitRule, Endpoints, GenMachine, Host, NeedsOf, ToolHandler, ToolInstance, WireInstance } from "./kit.ts"
 import { wholeState } from "./lens.vibe"
 
-type AnyHost = AreaModule<string>["hosts"][number]
-type AnyListener = AreaModule<string>["listens"][number]
+type AnyHost = AnyArea["hosts"][number]
+type AnyListener = AnyArea["listens"][number]
 
 const cellKinds: ReadonlyArray<CellKind> = ["org", "project", "thread", "container", "person", "cache", "platform"]
 
@@ -14,14 +15,14 @@ export function listenerArea(listener: AnyListener): string | undefined {
 }
 
 /** @throws {never} */
-export function host<S, Ev extends { readonly type: string }, By, Proof, Detail = void>(
+export function host<S, Ev extends { readonly type: string }, By, Proof, Detail = void, R = never>(
   gen: GenMachine<S, Ev, By, Proof>,
-  options: Pick<Host<S, Ev, By, Proof, Detail>, "cell" | "self"> & Partial<Pick<Host<S, Ev, By, Proof, Detail>, "lens" | "clock" | "jobs" | "lease" | "redact">>,
-): Host<S, Ev, By, Proof, Detail> {
+  options: Pick<Host<S, Ev, By, Proof, Detail, R>, "cell" | "self"> & Partial<Pick<Host<S, Ev, By, Proof, Detail, R>, "lens" | "clock" | "jobs" | "lease" | "redact">>,
+): Host<S, Ev, By, Proof, Detail, R> {
   return {
     module: gen.module,
     cell: options.cell,
-    lens: options.lens ?? (wholeState<S, Proof>(gen.decodeState, gen.initial) as unknown as Host<S, Ev, By, Proof, Detail>["lens"]),
+    lens: options.lens ?? (wholeState<S, Proof>(gen.decodeState, gen.initial) as unknown as Host<S, Ev, By, Proof, Detail, R>["lens"]),
     apply: gen.apply,
     decodeEvent: gen.decodeEvent,
     self: options.self,
@@ -64,10 +65,10 @@ export function bindTools(
   }))
 }
 
-const ownsHost = (area: AreaModule<string>, kind: CellKind) => area.hosts.some((h: AnyHost) => h.cell === kind)
+const ownsHost = (area: AnyArea, kind: CellKind) => area.hosts.some((h: AnyHost) => h.cell === kind)
 
 /** @throws {Error} */
-export function cellsOf(areas: ReadonlyArray<AreaModule<string>>): { readonly [K in CellKind]: CellDef<K> } {
+export function cellsOf<const Areas extends ReadonlyArray<AnyArea>>(areas: Areas): { readonly [K in CellKind]: CellDef<K, NeedsOf<Areas[number]>> } {
   const listened = new Map<string, string>()
   for (const area of areas) {
     for (const listener of area.listens) {
@@ -77,7 +78,7 @@ export function cellsOf(areas: ReadonlyArray<AreaModule<string>>): { readonly [K
       listenerAreas.set(listener, area.name)
     }
   }
-  const defOf = <K extends CellKind>(kind: K): CellDef<K> => {
+  const defOf = <K extends CellKind>(kind: K): CellDef<K, NeedsOf<Areas[number]>> => {
     const here = areas.filter((area) => ownsHost(area, kind))
     const modules = new Set(here.flatMap((area) => area.hosts.filter((h: AnyHost) => h.cell === kind).map((h: AnyHost) => h.module)))
     return {
@@ -89,5 +90,15 @@ export function cellsOf(areas: ReadonlyArray<AreaModule<string>>): { readonly [K
       listens: here.flatMap((area) => area.listens),
     }
   }
-  return Object.fromEntries(cellKinds.map((kind) => [kind, defOf(kind)])) as { readonly [K in CellKind]: CellDef<K> }
+  return Object.fromEntries(cellKinds.map((kind) => [kind, defOf(kind)])) as { readonly [K in CellKind]: CellDef<K, NeedsOf<Areas[number]>> }
+}
+
+/** @throws {never} */
+export function providersOf<const Areas extends ReadonlyArray<AnyArea>>(
+  areas: Areas,
+  secrets: Readonly<Record<string, string>>,
+  endpoints: Endpoints,
+): Layer.Layer<NeedsOf<Areas[number]>> {
+  const own = (area: AnyArea) => Object.fromEntries(area.secrets.flatMap((name) => (secrets[name] === undefined ? [] : [[name, secrets[name]] as const])))
+  return Layer.mergeAll(Layer.empty, ...areas.map((area) => area.providers(own(area), endpoints))) as Layer.Layer<NeedsOf<Areas[number]>>
 }

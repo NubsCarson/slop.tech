@@ -35,12 +35,28 @@ const echo: GenMachine<EchoState, Heard, unknown, EchoState> = {
   decodeState: Schema.decodeUnknownEffect(EchoState),
 }
 
+export service Chime {
+  ring(key: InstanceKey): void!!
+}
+
+const chimed: InstanceKey[] = []
+
 const wire = { name: "counterToEcho", from: "probe__counter", after: ["Bump"], to: "probe__echo", does: "Heard", as: "platform", onRefused: "Alert" as const }
 const self = Effect.succeed("platform" as unknown)
 
 const probe = defineArea({
   name: "probe",
-  hosts: [host(counter, { cell: "org", self }), host(echo, { cell: "project", self })],
+  hosts: [
+    host(counter, { cell: "org", self }),
+    host(echo, {
+      cell: "project",
+      self,
+      jobs: [{ name: "chime", when: () => true, perform: (key: InstanceKey) => effect {
+        try (try Chime).ring(key)
+        return []
+      } }],
+    }),
+  ],
   tools: bindTools(
     { bump: { name: "bump", fullName: "probe_bump", does: { tag: "Sends", value: "Bump" }, as: ["Developer"], needs: "Developer", surfaces: ["Agent"], stepUp: "NoStepUp" } },
     { bump: Addressed },
@@ -56,7 +72,7 @@ const probe = defineArea({
   listens: [],
   webhooks: [],
   secrets: [],
-  providers: () => Layer.empty,
+  providers: () => Layer.succeed(Chime, { ring: (key) => sync(() => { chimed.push(key) }) }),
 })
 
 export service Counter {
@@ -81,7 +97,7 @@ effect function heard(cells: Effect.Success<ReturnType<typeof inCells>>, ref: Ce
   return (frames[0]?.state as EchoState | undefined)?.heard ?? 0
 }
 
-it.live(`A remote machine round-trips an accepted event and a refused one through the cells (${story})`, () => effect {
+it.live(`A remote machine round-trips an accepted event and a refused one through the cells, whose jobs run with their area's providers (${story})`, () => effect {
   provide startTwins(["clock"]) {
     const cells = try inCells([probe])
     const org = ids.make("OrgId")
@@ -102,6 +118,7 @@ it.live(`A remote machine round-trips an accepted event and a refused one throug
       try same(try counted.send({ type: "Bump" }), { count: 1 })
       try same(try counted.get(), { count: 1 })
       try same(try heard(cells, { kind: "project", org, project }), 1)
+      try same(chimed.filter((key) => key === "echo").length, 1)
       const refused = counted.send({ type: "Bump" }) |> Effect.map(%, () => "accepted") catch (error) => error
       try same(refused, { kind: "Rejected" })
       try same(try counted.get(), { count: 1 })

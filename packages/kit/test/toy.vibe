@@ -3,7 +3,7 @@ import {
   CellStore, Clock, Courier, accept, bindTools, cellName, cellsOf, defineArea, emit, host, ids, Permits, serveCell, verifiedFrom,
 } from "../src/index.ts"
 import type {
-  Acting, CellRef, CellRuntime, ContainerId, CourierShape, GenMachine, Instant, InstanceKey, OrgId, PersonId, Policies, ProjectId, Signal, ToolInstance, WireInstance,
+  Acting, CellRef, CellRuntime, ContainerId, CourierShape, GenMachine, Instant, InstanceKey, Job, OrgId, PersonId, Policies, ProjectId, Signal, ToolInstance, WireInstance,
 } from "../src/index.ts"
 import { openSqlite } from "./sqlite.ts"
 import type { OpenedSqlite } from "./sqlite.ts"
@@ -43,6 +43,7 @@ schema Timer { armed: boolean; at: number; fired: number }
 const WorkerEvent = Schema.Union([Schema.Struct({ type: Schema.Literal("Work") }), Schema.Struct({ type: Schema.Literal("Stop") })])
 const Worker = Schema.Struct({ busy: Schema.Boolean, done: Schema.Number })
 const DeployEvent = Schema.Union([Schema.Struct({ type: Schema.Literal("Request") }), Schema.Struct({ type: Schema.Literal("Done") })])
+type DeployEvents = typeof DeployEvent.Type
 schema Deploy { requested: number; done: number }
 schema Kick { type: "Kick" }
 schema Ship { type: "Ship" }
@@ -75,6 +76,24 @@ export service Bell {
   ring(key: InstanceKey): void!!
 }
 
+const silent: Bell.Shape = { ring: () => Effect.void }
+
+const deployJobs: ReadonlyArray<Job<DeployEvents, Deploy, Permits | Bell>> = [{
+  name: "boot",
+  when: (_accepted, event) => event.type === "Request",
+  perform: () => effect {
+    try (try Permits).take("boatStart")
+    return [{ type: "Done" as const }]
+  },
+}, {
+  name: "ring",
+  when: (_accepted, event) => event.type === "Done",
+  perform: (key) => effect {
+    try (try Bell).ring(key)
+    return []
+  },
+}]
+
 function wire(name: string, from: string, to: string, does: string) {
   const base = { name, from, after: ["Add"], to, does, as: "platform", onRefused: "Alert" as const }
   return { emit: { ...base, side: "Emit" as const } satisfies WireInstance, accept: { ...base, side: "Accept" as const } satisfies WireInstance }
@@ -95,6 +114,7 @@ function tool(name: string, value: string, stepUp: "NoStepUp" | "Passkey" = "NoS
 schema Keyed { key: string }
 schema Noted { key: string; note: string }
 schema At { key: string; at: number }
+const Rotated = Schema.Struct({ key: Schema.String, token: Schema.RedactedFromValue(Schema.String) })
 
 const nowhere = () => ({ cell: { kind: "platform" } as CellRef, key: "" as InstanceKey })
 
@@ -117,21 +137,7 @@ export const toy = defineArea({
     host(deploy, {
       cell: "project",
       self,
-      jobs: [{
-        name: "boot",
-        when: (_accepted, event) => event.type === "Request",
-        perform: () => effect {
-          try (try Permits).take("boatStart")
-          return [{ type: "Done" as const }]
-        },
-      }, {
-        name: "ring",
-        when: (_accepted, event) => event.type === "Done",
-        perform: (key) => effect {
-          try (try Bell).ring(key)
-          return []
-        },
-      }],
+      jobs: deployJobs,
     }),
   ],
   tools: bindTools(
@@ -148,7 +154,7 @@ export const toy = defineArea({
       request: tool("request", "Request"),
       rotate: tool("rotate", "Add", "Passkey"),
     },
-    { add: Noted, addThenRefuse: Noted, secret: Noted, arm: At, fireThenRefuse: Keyed, work: Keyed, rest: Keyed, kick: Keyed, ship: Keyed, request: Keyed, rotate: Noted },
+    { add: Noted, addThenRefuse: Noted, secret: Noted, arm: At, fireThenRefuse: Keyed, work: Keyed, rest: Keyed, kick: Keyed, ship: Keyed, request: Keyed, rotate: Rotated },
     {
       add: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Add", note: input.note }, "person") |> Effect.as(%, input.note) },
       addThenRefuse: {
@@ -172,7 +178,7 @@ export const toy = defineArea({
       kick: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Kick" }, "person") },
       ship: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Ship" }, "person") },
       request: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Request" }, "person") },
-      rotate: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Add", note: input.note }, "person") },
+      rotate: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Secret", token: Redacted.value(input.token) }, "person") },
     },
   ),
   emits: [
@@ -193,7 +199,7 @@ export const toy = defineArea({
   listens: [],
   webhooks: [],
   secrets: [],
-  providers: () => Layer.empty,
+  providers: () => Layer.succeed(Bell, silent),
 })
 
 const someone = ids.make("PersonId")
@@ -266,7 +272,8 @@ export effect function serve(world: World, ref: CellRef, courier: CourierShape =
     |> Effect.provideService(%, CellStore, db)
     |> Effect.provideService(%, Courier, courier)
     |> Effect.provideService(%, Clock, { now: sync(() => world.time.now as Instant) })
-  const runtime = try (bell === undefined ? serving : Effect.provideService(serving, Bell, bell))
+    |> Effect.provideService(%, Bell, bell ?? silent)
+  const runtime = try serving
   const served: Served = { ref, db, runtime }
   world.cells.set(cellName(ref), served)
   return served
