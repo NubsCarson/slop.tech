@@ -71,6 +71,10 @@ const deploy = machine("toy__deploy", { requested: 0, done: 0 }, Schema.decodeUn
 
 const self = Effect.succeed("platform" as unknown)
 
+export service Bell {
+  ring(key: InstanceKey): void!!
+}
+
 function wire(name: string, from: string, to: string, does: string) {
   const base = { name, from, after: ["Add"], to, does, as: "platform", onRefused: "Alert" as const }
   return { emit: { ...base, side: "Emit" as const } satisfies WireInstance, accept: { ...base, side: "Accept" as const } satisfies WireInstance }
@@ -119,6 +123,13 @@ export const toy = defineArea({
         perform: () => effect {
           try (try Permits).take("boatStart")
           return [{ type: "Done" as const }]
+        },
+      }, {
+        name: "ring",
+        when: (_accepted, event) => event.type === "Done",
+        perform: (key) => effect {
+          try (try Bell).ring(key)
+          return []
         },
       }],
     }),
@@ -248,13 +259,14 @@ export function routeTo(world: World) {
   }
 }
 
-export effect function serve(world: World, ref: CellRef, courier: CourierShape = routeTo(world)) {
+export effect function serve(world: World, ref: CellRef, courier: CourierShape = routeTo(world), bell?: Bell.Shape) {
   const db = openSqlite(fileOf(world, ref))
   const def = (try orDie(Effect.try(() => cellsOf([toy]))))[ref.kind]
-  const runtime = try (serveCell(def, ref as never, policyOf(world))
+  const serving = serveCell(def, ref as never, policyOf(world))
     |> Effect.provideService(%, CellStore, db)
     |> Effect.provideService(%, Courier, courier)
-    |> Effect.provideService(%, Clock, { now: sync(() => world.time.now as Instant) }))
+    |> Effect.provideService(%, Clock, { now: sync(() => world.time.now as Instant) })
+  const runtime = try (bell === undefined ? serving : Effect.provideService(serving, Bell, bell))
   const served: Served = { ref, db, runtime }
   world.cells.set(cellName(ref), served)
   return served

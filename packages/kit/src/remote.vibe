@@ -75,7 +75,7 @@ export const useTool: typeof frozenUseTool = <T extends BoundTool>(runtime: Mana
   const call = (input: unknown) => Transport.use((transport) => transport.tool(tool.instance.fullName, input, ids.make("Idem") as unknown as IdemKey))
     |> Effect.catch(%, (why) => Effect.succeed({ kind: "refused", why } satisfies Reply as Reply))
   if (tool.instance.stepUp === "Passkey") {
-    const opener = { open: () => navigate(stepUpUrl(tool.instance.fullName)) }
+    const opener = { open: () => navigate(stepUpUrl(ids.make("AskId"))) }
     return opener as never
   }
   const runner = { run: (input: unknown) => runtime.runPromise(call(input)) }

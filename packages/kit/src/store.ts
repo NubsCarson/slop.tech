@@ -1,6 +1,5 @@
 import { Effect, Exit, Schema } from "effect"
-import type { SqlDriver } from "./kit.ts"
-import { ids } from "./ids.ts"
+import type { AskId, SqlDriver } from "./kit.ts"
 
 export const cellSchema = [
   "create table machine (area text, key text, state text not null, seq integer not null, primary key (area, key))",
@@ -55,8 +54,8 @@ export function sameValue(a: unknown, b: unknown): boolean {
 }
 
 /** @throws {never} */
-export function stepUpUrl(tool: string): string {
-  return `/approve/${ids.make("AskId")}?tool=${encodeURIComponent(tool)}`
+export function stepUpUrl(ask: AskId): string {
+  return `/approve/${ask}`
 }
 
 /** @throws {never} */

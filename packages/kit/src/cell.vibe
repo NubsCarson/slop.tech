@@ -1,6 +1,6 @@
 // spec/delivery/index.md, "Story: A message between cells is applied once"; spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"
 import type {
-  Acting, CellDef, CellKind, CellRef, CellRuntime, Command, Frame, IdemKey, InstanceKey, Instant, LogPosition,
+  Acting, AskId, CellDef, CellKind, CellRef, CellRuntime, Command, Frame, IdemKey, InstanceKey, Instant, LogPosition,
   Policies, Principal, Reply, ServiceName, Signal, SqlValue, ToolError, Verified,
 } from "./kit.ts"
 import { CellStore, Clock, Courier, CurrentArea } from "./services.ts"
@@ -316,10 +316,11 @@ effect function onTool(r: Run, c: Extract<Command, { kind: "tool" }>): Reply!Too
   if (done !== undefined) return fromJson(done.result) as Reply
   const bound = r.cell.def.tools.find((t) => t.instance.fullName === c.tool)
   if (bound === undefined) return try fail({ kind: "NotAnInput", issues: `no tool ${c.tool} in this cell` })
-  if (bound.instance.stepUp === "Passkey" && !(try freshPasskey(c.acting, r.now))) {
-    try fail({ kind: "NeedsBrowser", url: stepUpUrl(c.tool) })
-  }
   const input = decodeWith(bound.input, c.input) catch effect (error) => { try fail({ kind: "NotAnInput", issues: String(error) }) }
+  const stepsUp = bound.instance.stepUp === "Passkey"
+  if (stepsUp && !(try freshPasskey(c.acting, r.now))) {
+    return { kind: "refused", why: { kind: "NeedsBrowser", url: stepUpUrl(try stepUpAsk(r, c, key)) } } satisfies Reply
+  }
   const store = try CellStore
   const hosts = hostsOfArea(r.cell, c.tool.split("_")[0] ?? "")
   const cause = position(r.cell, "~tool", c.idem, 0)
@@ -334,7 +335,16 @@ effect function onTool(r: Run, c: Extract<Command, { kind: "tool" }>): Reply!Too
   const value = try bound.handler.run(c.acting, input, send)
   const reply: Reply = { kind: "done", value, before: first.stepped?.before, after: first.stepped?.after, seq: first.stepped?.seq ?? 0 }
   try run("insert into commands (key, result, at) values (?, ?, ?)", key, toJson(reply), r.now)
+  if (stepsUp) try run("delete from row where area = ? and kind = 'stepUp' and json_extract(body, '$.key') = ?", kitArea, key)
   return reply
+}
+
+effect function stepUpAsk(r: Run, c: Extract<Command, { kind: "tool" }>, key: string) {
+  const [asked] = try rows<{ readonly id: AskId }>("select id from row where area = ? and kind = 'stepUp' and json_extract(body, '$.key') = ?", kitArea, key)
+  if (asked !== undefined) return asked.id
+  const ask = ids.make("AskId")
+  try note("stepUp", ask, { key, tool: c.tool, input: c.input, by: principalKey(c.acting.principal), at: r.now })
+  return ask
 }
 
 effect function onOutside(r: Run, c: Extract<Command, { kind: "outside" }>) {
@@ -437,6 +447,7 @@ effect function onAlarm(r: Run) {
   if (renewAt !== undefined && r.now >= renewAt) try ask(r)
   try run("delete from inbox where at < ?", r.now - inboxMs)
   try run("delete from commands where at < ?", r.now - commandsMs)
+  try run("delete from row where area = ? and kind = 'stepUp' and json_extract(body, '$.at') < ?", kitArea, r.now - commandsMs)
   return ack
 }
 
@@ -521,7 +532,7 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
   const store = try CellStore
   const clock = try Clock
   const courier = try Courier
-  const context = try Effect.context<never>()
+  const served = try Effect.context<any>()
   const cell: Cell = { def, ref, name: cellName(ref), policy, wakes: new Map(), asked: { at: Number.NEGATIVE_INFINITY } }
   const lock = try Semaphore.make(1)
   const frames = try PubSub.unbounded<Published>()
@@ -608,14 +619,15 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
     const target = fromJson(row.target) as JobTarget
     const job = hostOf(cell, target.module)?.jobs.find((j) => j.name === target.job)
     if (job === undefined) return try drop(row, now, { job: target, why: "no such job here" })
-    const performed = job.perform(target.key, fromJson(row.body), row.id as IdemKey) as ReadonlyArray<unknown>!{ readonly retryable: boolean }
-    const outcome = try exit(Effect.provideContext(Effect.provideService(performed, Permits, permitsFor(row.id, now)), context))
+    const performed = job.perform(target.key, fromJson(row.body), row.id as IdemKey) |> Effect.provideService(%, Permits, permitsFor(row.id, now))
+    const outcome = try Effect.promise((signal) => Effect.runPromiseExitWith(served)(performed, { signal }))
     if (Exit.isSuccess(outcome)) return try command({ kind: "jobDone", job: row.id, events: outcome.value })
     const failure = Cause.findErrorOption(outcome.cause)
     const [current] = try inStore(rows<{ readonly due: number }>("select due from outbox where id = ?", row.id))
     if (current !== undefined && current.due > now) return
     if (Option.isSome(failure) && failure.value.retryable && row.attempts + 1 < jobAttempts) return try retry(row, now)
-    try drop(row, now, { job: target, attempts: row.attempts + 1 })
+    const died = Option.isSome(failure) ? undefined : Cause.pretty(outcome.cause).split("\n")[0]
+    try drop(row, now, died === undefined ? { job: target, attempts: row.attempts + 1 } : { job: target, attempts: row.attempts + 1, died })
   }
 
   effect function deliverRow(row: OutboxRow) {
