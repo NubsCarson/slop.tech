@@ -726,8 +726,12 @@ effect function wakesOf(cell: Cell) {
   }
 }
 
-function backoff(attempts: number) {
-  return Math.min(maxBackoffMs, 1000 * 2 ** attempts)
+function backoff(attempts: number, longest: number) {
+  return Math.min(longest, 1000 * 2 ** attempts)
+}
+
+function leaseRetryMs(policy: Policies) {
+  return policy.lease.quantumMs * policy.lease.renewAtFraction / 2
 }
 
 function defectName(cause: Cause.Cause<unknown>) {
@@ -864,9 +868,9 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
     return { permits, attempt }
   }
 
-  effect function retry(row: OutboxRow) {
+  effect function retry(row: OutboxRow, longest: number = maxBackoffMs) {
     const now = try clock.now
-    try settle(now, () => run("update outbox set attempts = attempts + 1, due = max(due, ?) where id = ?", now + backoff(row.attempts), row.id))
+    try settle(now, () => run("update outbox set attempts = attempts + 1, due = max(due, ?) where id = ?", now + backoff(row.attempts, longest), row.id))
   }
 
   effect function drop(row: OutboxRow, why: unknown) {
@@ -878,7 +882,8 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
 
   effect function deliverSignal(row: OutboxRow) {
     const reply = courier.deliver(fromJson(row.body) as Signal) catch () => undefined
-    if (reply === undefined || (reply.kind === "refused" && reply.why.kind === "NoLease")) try retry(row)
+    if (reply === undefined) try retry(row)
+    else if (reply.kind === "refused" && reply.why.kind === "NoLease") try retry(row, leaseRetryMs(policy))
     else try drop(row, undefined)
   }
 

@@ -392,6 +392,24 @@ it.effect(`A message between cells is applied once: a message to a machine in th
   try same(container.db.rows("select id from row where kind in ('stuck', 'dropped')"), [])
 })
 
+it.effect(`Work runs only while the organization may pay for it: a message a box refused for want of a lease is sent again while the lease its refusal asked for is live, so work the organization stopped for longer than a quantum resumes once it may pay again (${leases}; ${story}; ${kept})`, () => effect {
+  const { made, project, container } = try world()
+  const incoming = () => state<{ readonly taken: number }>(container, "toy__incoming", "incoming")
+  const stoppedFor = 30 * 60_000
+  made.allow.value = false
+  const start = made.time.now
+  try check((try callTool(project, "ship", { key: made.container })).kind === "done", "ship was not done")
+  while (made.time.now < start + stoppedFor) try finish(made)
+  try same([try incoming(), count(project, "outbox")], [{ taken: 0 }, 1])
+  try check(project.db.rows<{ readonly attempts: number }>("select attempts from outbox")[0]!.attempts >= 10, "the sender had not yet backed off to its longest wait")
+
+  made.allow.value = true
+  const resumed = made.time.now
+  while ((try incoming()).taken === 0 && made.time.now < resumed + 2 * 60 * 60_000) try finish(made)
+  try same([try incoming(), count(project, "outbox")], [{ taken: 1 }, 0])
+  try check(made.time.now - resumed <= 600_000, `the message waited ${made.time.now - resumed} ms after the organization could pay again`)
+})
+
 function sentBy(served: Served) {
   return served.db.rows<{ readonly body: string }>("select body from outbox where kind = 'signal' order by rowid").map((row) => parseJson(row.body) as Signal)
 }
