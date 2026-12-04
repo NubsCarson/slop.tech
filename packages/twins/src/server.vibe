@@ -105,7 +105,20 @@ effect function vendor(state: State, request: HttpServerRequest.HttpServerReques
   return try running.answer(request, path)
 }
 
+const loopbackHost = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/
+
+const loopbackOrigin = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/
+
+function refusal(request: HttpServerRequest.HttpServerRequest) {
+  if (!loopbackHost.test(request.headers["host"] ?? "")) return { status: 421, error: "this twin answers only requests addressed to 127.0.0.1, localhost or [::1]" }
+  const from = request.headers["origin"]
+  if (from !== undefined && !loopbackOrigin.test(from)) return { status: 403, error: "this twin answers only pages served from 127.0.0.1, localhost or [::1]" }
+  return undefined
+}
+
 effect function route(state: State, request: HttpServerRequest.HttpServerRequest) {
+  const refused = refusal(request)
+  if (refused !== undefined) return try HttpServerResponse.json({ error: refused.error }, { status: refused.status })
   const [pathname] = request.url.split("?")
   const [, first = "", ...rest] = pathname.split("/")
   if (first === "__twin") return try control(state, request, rest.join("/"))

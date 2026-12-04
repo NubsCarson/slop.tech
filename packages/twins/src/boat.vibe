@@ -53,6 +53,13 @@ module node {
     }
   }
 
+  /** @throws {never} */
+  export function inside(dir: string, path: string): string | undefined {
+    const root = resolve(dir)
+    const at = resolve(root, path.replace(/^\/+/, ""))
+    return at === root || at.startsWith(`${root}${sep}`) ? at : undefined
+  }
+
   export function scratch(prefix: string): string {
     sweepOrphans()
     return mkdtempSync(join(tmpdir(), `vc-twin-${process.pid}-${prefix}-`))
@@ -369,7 +376,7 @@ module node {
     return { status: response.status, type: response.headers.get("content-type") ?? "application/octet-stream", body: new Uint8Array(await response.arrayBuffer()) }
   }
 }
-import { base64, base64url, discard, formParts, fromBase64, hmacHex, parseJson, randomFrom, randomToken, run, sameText, scratch, segments, send, sha256Base64url, sha256Hex, signingKey, utf8, writeTree } from node
+import { base64, base64url, discard, formParts, fromBase64, hmacHex, inside, parseJson, randomFrom, randomToken, run, sameText, scratch, segments, send, sha256Base64url, sha256Hex, signingKey, utf8, writeTree } from node
 import type { FormPart, Posted, Ran, SigningKey } from node
 export { base64, base64url, discard, formParts, fromBase64, hmacHex, parseJson, randomFrom, randomToken, run, sameText, scratch, segments, send, sha256Base64url, sha256Hex, signingKey, utf8, writeTree }
 export type { FormPart, Posted, Ran, SigningKey }
@@ -928,7 +935,8 @@ effect function boatRunning(controls: Controls) {
       const refusal = try vendorRefusal(`/sandboxes/${sandbox.id}/commands`)
       if (refusal !== undefined) return refusal
       const commandId = `cmd_${randomToken(8)}`
-      const cwd = typeof input.cwd === "string" ? `${sandbox.dir}/${input.cwd.replace(/^\/+/, "")}` : sandbox.dir
+      const cwd = typeof input.cwd === "string" ? inside(sandbox.dir, input.cwd) : sandbox.dir
+      if (cwd === undefined) return try fail(400, "invalid_cwd", "cwd must stay inside the sandbox")
       const spec: Command = { command: input.command, cwd, env: { ...sandbox.env, ...strings(input.env), HOME: sandbox.dir, BOAT_SANDBOX_ID: sandbox.id }, stdin: typeof input.stdin === "string" ? input.stdin : undefined, timeoutSeconds, jobs: sandbox.jobs }
       const startedAt = iso(try controls.now)
       if (input.detached === true) {

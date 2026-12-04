@@ -291,9 +291,13 @@ environment mode keeps these variables from the task, so there it is always
 skipped (and cached as such) until `turbo.json` lists them for `test:deploy`:
 
 - `VC_SPIKE_PREVIEW=1` and `VC_SPIKE_STAGE=pr-<n>`;
-- `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` with Workers Scripts
-  Edit (dispatch namespaces) and Artifacts write; `CF_DEPLOYER_TOKEN` and
-  `ARTIFACTS_TOKEN` override it for those two calls.
+- `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`, which Alchemy alone
+  uses to deploy the stack;
+- `CF_DEPLOYER_TOKEN` (Workers Scripts Edit on the previews namespace) and
+  `ARTIFACTS_TOKEN` (Artifacts write on the spike namespace), each its own
+  token: the public spike Worker holds these two, never the deploy token
+  (design.md section 11), so the run is skipped when either is missing or
+  is the deploy token itself.
 
 It has not run here:
 

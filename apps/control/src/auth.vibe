@@ -28,7 +28,9 @@ export const memberRoles = { owner: "Owner", admin: "Admin", developer: "Develop
 
 const orgRoles = { owner: ownerAc, admin: adminAc, developer: memberAc, billing: memberAc }
 
-export const agentScopes = ["openid", "profile", "email", "offline_access", "mcp"]
+export const agentScope = "mcp"
+
+export const agentScopes = ["openid", "profile", "email", "offline_access", agentScope]
 
 export function mcpResource(origin: string) {
   return `${origin}${authPaths.mcp}`

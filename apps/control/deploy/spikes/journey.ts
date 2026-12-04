@@ -48,11 +48,11 @@ export const pkce = () => {
   return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
 };
 
-export const deviceToken = async (origin: string, call: Call, jar: Jar) => {
+export const deviceToken = async (origin: string, call: Call, jar: Jar, scope = "openid offline_access mcp") => {
   const metadata = (await (await call("/.well-known/oauth-authorization-server/auth")).json()) as { registration_endpoint: string; token_endpoint: string };
   const resource = `${origin}/mcp`;
   const cli = (await (await call(metadata.registration_endpoint, { json: { client_name: "vibecloud", redirect_uris: ["http://127.0.0.1:33418/callback"], token_endpoint_auth_method: "none", grant_types: ["urn:ietf:params:oauth:grant-type:device_code"], response_types: [] } })).json()) as { client_id: string };
-  const deviceCodeResponse = await call("/auth/device/code", { form: { client_id: cli.client_id, scope: "openid offline_access mcp", resource } });
+  const deviceCodeResponse = await call("/auth/device/code", { form: { client_id: cli.client_id, scope, resource } });
   expect(deviceCodeResponse.status).toBe(200);
   const deviceCode = (await deviceCodeResponse.json()) as { device_code: string; user_code: string; verification_uri_complete: string };
   expect(new URL(deviceCode.verification_uri_complete).pathname).toBe("/signin");

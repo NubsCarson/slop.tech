@@ -26,16 +26,18 @@ export type SpikeSecrets = { readonly authSecret: Redacted.Redacted<string>; rea
 export const freshSecrets = (): SpikeSecrets => ({ authSecret: Redacted.make(randomBytes(32).toString("hex")), operatorToken: Redacted.make(randomBytes(32).toString("hex")) });
 
 export const liveTargets = (env: Readonly<Record<string, string | undefined>>, stage: string): SpikeTargets | undefined => {
-  const apiToken = env.CLOUDFLARE_API_TOKEN;
   const accountId = env.CLOUDFLARE_ACCOUNT_ID;
-  if (env.VC_SPIKE_PREVIEW !== "1" || !apiToken || !accountId) return undefined;
+  const reposToken = env.ARTIFACTS_TOKEN;
+  const deployerToken = env.CF_DEPLOYER_TOKEN;
+  if (env.VC_SPIKE_PREVIEW !== "1" || !env.CLOUDFLARE_API_TOKEN || !accountId || !reposToken || !deployerToken) return undefined;
+  if (reposToken === env.CLOUDFLARE_API_TOKEN || deployerToken === env.CLOUDFLARE_API_TOKEN) return undefined;
   return {
     artifactsUrl: "https://api.cloudflare.com",
     artifactsNamespace: env.VC_SPIKE_ARTIFACTS_NAMESPACE ?? `vc-spike-${stage}`,
-    reposToken: Redacted.make(env.ARTIFACTS_TOKEN ?? apiToken),
+    reposToken: Redacted.make(reposToken),
     cloudflareUrl: "https://api.cloudflare.com",
     accountId,
-    deployerToken: Redacted.make(env.CF_DEPLOYER_TOKEN ?? apiToken),
+    deployerToken: Redacted.make(deployerToken),
     previewsNamespace: `previews-${stage}`,
     pushBodyLimit: 1024 * 1024,
   };

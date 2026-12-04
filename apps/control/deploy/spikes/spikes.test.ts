@@ -162,7 +162,7 @@ test("Preview every change: the platform uploads a tenant Worker with assets of 
   });
 }), { timeout: journeyTimeout });
 
-test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once, even when the pusher hangs up before the report, or before Artifacts answers as far as local workerd can tell; a new thread branch at a commit already pushed is a push of its own; a push over the body limit gets 413 even when Artifacts answers before reading it, and takes the direct path; a Billing member's agent can clone it but not push, take a repository token or report a push; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
+test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once, even when the pusher hangs up before the report, or before Artifacts answers as far as local workerd can tell; a new thread branch at a commit already pushed is a push of its own; a push over the body limit gets 413 even when Artifacts answers before reading it, and takes the direct path; a Billing member's agent can clone it but not push, take a repository token or report a push; a token granted without the agent scope can neither push nor take a repository token; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const [owner, other] = await Promise.all([memberWithAgent(url, operator, "margaret@example.com", "globex"), memberWithAgent(url, operator, "linus@example.com", "initech")]);
@@ -180,6 +180,14 @@ test("Start a project from a prompt: a member's push through the git edge reache
 
       expect((await git("ls-remote", edge("globex"))).status).not.toBe(0);
       expect(await git("push", withPassword(edge("globex"), owner.token), "HEAD:refs/heads/t1")).toMatchObject({ status: 0 });
+      expect(artifacts.refsOf("globex--shop")).toBe(`refs/heads/t1 ${first}`);
+
+      const identityOnly = await deviceToken(url, owner.call, owner.jar, "openid profile");
+      const unscoped = [
+        (await git("push", withPassword(edge("globex"), identityOnly), "HEAD:refs/heads/t8")).status === 0,
+        (await call("/spike/repo-token", { json: { org: "globex", project: "shop" }, headers: as(identityOnly) })).status,
+      ];
+      expect(unscoped).toEqual([false, 403]);
       expect(artifacts.refsOf("globex--shop")).toBe(`refs/heads/t1 ${first}`);
 
       const freeing = [

@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { requireMcpAuth } from "@better-auth/mcp";
 import { getMigrations } from "better-auth/db/migration";
 import { runPromise } from "effect/Effect";
-import { isSlug, makeAuth, mcpResource, memberRoles, type Auth } from "../../src/auth.vibe";
+import { agentScope, isSlug, makeAuth, mcpResource, memberRoles, type Auth } from "../../src/auth.vibe";
 import { may, seated, type Permission, type Role } from "../../gen/identity.ts";
 import { confirmPushed, isPush, proxyGit, RepoMissing, repoToken, type Pushed, type RepoHost, type RepoRef } from "./git.ts";
 import { previewScriptOf, uploadPreview } from "./preview.ts";
@@ -74,7 +74,7 @@ const asAgent = (auth: Auth, origin: string, request: Request, handler: (subject
   const token = credentialOf(request);
   if (!token) return Promise.resolve(signIn());
   const bearer = new Request(request.url, { method: "GET", headers: { authorization: `Bearer ${token}` } });
-  return requireMcpAuth(auth, (_verified, claims) => (typeof claims.sub === "string" && claims.sub !== "" ? handler(claims.sub) : Promise.resolve(signIn())), { resource: mcpResource(origin) })(bearer);
+  return requireMcpAuth(auth, (_verified, claims) => (typeof claims.sub === "string" && claims.sub !== "" ? handler(claims.sub) : Promise.resolve(signIn())), { resource: mcpResource(origin), requiredScopes: [agentScope] })(bearer);
 };
 
 const identityRoles: ReadonlyMap<string, Role> = new Map(Object.entries(memberRoles));

@@ -339,7 +339,7 @@ it.live(`The clock twin moves time and fails on cue for every stage that reads i
   }
 })
 
-it.live(`The boat twin starts, runs, meters, stops and caps sandboxes as boat.dev does (spec/containers/index.md, "Story: Start working in seconds")`, () => effect {
+it.live(`The boat twin starts, runs, meters, stops and caps sandboxes as boat.dev does, and answers no page but this computer's (spec/containers/index.md, "Story: Start working in seconds")`, () => effect {
   provide startTwins(["boat", "clock"]) {
     try scoped(effect {
       const { endpoints, webhookTo } = try Twins
@@ -376,6 +376,15 @@ it.live(`The boat twin starts, runs, meters, stops and caps sandboxes as boat.de
       try same(
         { ran: [ran.json.type, ran.json.exitCode, ran.json.stdout, ran.json.stderr, ran.json.success], frames, type: streamed.headers["content-type"] },
         { ran: ["command.finished", 3, "hello\n", "agent\n", false], frames: ["started", "stdout one", "stderr two", "exit 0"], type: "application/x-ndjson" },
+      )
+
+      const escaped = try call("POST", `/sandboxes/${id}/commands`, { command: "pwd", cwd: "../.." })
+      const rebound = try promise(() => withHost(`${boat}/sandboxes/${id}`, `evil.example:${new URL(boat).port}`))
+      const crossSite = try call("POST", `/sandboxes/${id}/commands`, { command: "echo from another site" }, { origin: "http://evil.example" })
+      const fromTheApp = try call("POST", `/sandboxes/${id}/commands`, { command: "echo from the app" }, { origin: "http://localhost:5173" })
+      try same(
+        { escaped: [escaped.status, escaped.json.code], rebound: rebound.includes("answers only requests addressed to 127.0.0.1"), crossSite: crossSite.status, fromTheApp: fromTheApp.json.stdout },
+        { escaped: [400, "invalid_cwd"], rebound: true, crossSite: 403, fromTheApp: "from the app\n" },
       )
 
       const begun = try Clock.currentTimeMillis
@@ -533,7 +542,7 @@ it.live(`The stripe twin tops up through Checkout, charges off-session, declines
       const crafted = try form("POST", "/v1/checkout/sessions", { ...params, "line_items[0][price_data][currency]": "<script>alert(1)</script>" })
       const hostile = try promise(() => withHost(session.json.url, `${new URL(stripe).host}"><script>alert(1)</script>`))
       try same(
-        { crafted: [crafted.status, crafted.json.error.param], hostile: [hostile.includes("<script>"), hostile.includes("&quot;&gt;&lt;script&gt;")] },
+        { crafted: [crafted.status, crafted.json.error.param], hostile: [hostile.includes("<script>"), hostile.includes("answers only requests addressed to 127.0.0.1")] },
         { crafted: [400, "line_items[0][price_data][currency]"], hostile: [false, true] },
       )
 
