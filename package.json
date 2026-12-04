@@ -14,7 +14,7 @@
     "studio": "spec studio --open",
     "cli": "node packages/cli/src/main.ts",
     "citations": "node packages/cli/src/main.ts citations",
-    "check": "spec check",
+    "check": "spec tasks //#citations @vc/harness#typecheck @vc/harness#test @vc/twins#typecheck @vc/twins#test @vc/web#typecheck @vc/web#test && spec check",
     "gen": "spec gen",
     "accept": "spec accept",
     "new": "spec new",
