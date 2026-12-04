@@ -23,7 +23,7 @@ export function Menu({ label, button, buttonClassName, side, children }: MenuPro
         role="menu"
         aria-label={label}
         className={cn(
-          "fixed inset-auto top-14 m-0 flex max-w-[calc(100vw-1rem)] min-w-52 flex-col rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md",
+          "fixed inset-auto top-14 m-0 hidden max-w-[calc(100vw-1rem)] min-w-52 flex-col rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md open:flex",
           side === "right" ? "right-2" : "left-2",
         )}
       >

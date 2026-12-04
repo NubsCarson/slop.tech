@@ -18,15 +18,15 @@ const navLink = "text-foreground no-underline hover:text-info aria-[current=page
 export function PublicLayout({ place, signinMode, viewer, children }: PublicLayoutProps) {
   const home = viewer?.orgs[0]
   return (
-    <div className="flex min-h-dvh flex-col bg-background">
+    <div className="flex min-h-dvh flex-col bg-background pt-safe-top">
       <header className="flex items-center gap-4 px-4 py-3">
         <Link to="/" aria-label="VibeCloud" className="flex items-center gap-2 px-2 py-0.5 font-semibold tracking-tight text-foreground no-underline">
           <Icon name="cloud" className="size-5.5" />
           <span className="hidden sm:inline">VibeCloud</span>
         </Link>
-        <nav aria-label="Site" className="ml-auto flex items-center gap-3 whitespace-nowrap sm:gap-4">
+        <nav aria-label="Site" className="ml-auto flex items-center gap-3 text-sm whitespace-nowrap sm:gap-4 sm:text-base">
           <Link to="/pricing" className={navLink} aria-current={place === "pricing" ? "page" : undefined}>Pricing</Link>
-          <Link to="/connect" className={navLink} aria-current={place === "connect" ? "page" : undefined}>Use your agent</Link>
+          <Link to="/connect" className={`hidden sm:inline ${navLink}`} aria-current={place === "connect" ? "page" : undefined}>Use your agent</Link>
           {home ? (
             <Button asChild size="sm"><Link to={`/${encodeURIComponent(home.id)}`}>Open app</Link></Button>
           ) : (

@@ -44,7 +44,7 @@ export function Shell({ runtime, viewer, route, org, href, children }: ShellProp
   const toggle = (drawer: "running" | "bell") => (next: boolean) => setOpen(next ? { drawer, at: href } : undefined)
   const missing = orgLive.kind === "failed" || (projects !== undefined && route.params.project !== undefined && where.project === undefined)
   return (
-    <div className="flex h-dvh overflow-hidden">
+    <div className="flex h-dvh overflow-hidden pt-safe-top">
       <aside aria-label="Navigation" className="hidden w-60 shrink-0 border-r border-border lg:flex lg:flex-col">
         <Rail where={where} meter={meter} sheet={false} />
       </aside>

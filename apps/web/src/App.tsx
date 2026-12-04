@@ -68,7 +68,7 @@ function PublicPage({ runtime, viewer, route, here }: { readonly runtime: AppRun
 
 function Bare({ children }: { readonly children: ReactNode }) {
   return (
-    <div className="flex min-h-dvh flex-col bg-background">
+    <div className="flex min-h-dvh flex-col bg-background pt-safe-top">
       <header className="flex items-center px-4 py-3">
         <Link to="/" aria-label="VibeCloud" className="flex items-center gap-2 px-2 py-0.5 font-semibold tracking-tight text-foreground no-underline">
           <Icon name="cloud" className="size-5.5" />
