@@ -46,7 +46,7 @@ function SignInPage({ runtime, viewer, route, kept }: { readonly runtime: AppRun
   const code = route.query.get("code")
   const agent = route.query.get("agent")
   const back = route.query.get("back")
-  if (code !== null) return isCode(code) ? <Device runtime={runtime} viewer={viewer} code={code} agent={agent} back={back} /> : <BadCode />
+  if (code !== null) return isCode(code) ? <Device runtime={runtime} viewer={viewer} code={code} agent={agent} back={back} kept={kept} /> : <BadCode />
   if (route.query.get("device") !== null) return <EnterCode agent={agent} back={back} kept={kept} />
   if (viewer) return <SignedInAlready viewer={viewer} />
   const mode = modeOf(route)

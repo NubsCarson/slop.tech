@@ -43,6 +43,7 @@ function storeOf<A, E, R>(runtime: ManagedRuntime.ManagedRuntime<R, never>, key:
         if (listeners.size > 0) return
         stop?.()
         stop = undefined
+        seen = waiting
       }
     },
   }

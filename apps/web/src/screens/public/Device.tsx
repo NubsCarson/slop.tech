@@ -36,16 +36,17 @@ interface DeviceProps {
   readonly code: string
   readonly agent: string | null
   readonly back: string | null
+  readonly kept: Kept
 }
 
-function Approve({ runtime, viewer, code, agent, back }: DeviceProps & { readonly viewer: Viewer }) {
+function Approve({ runtime, viewer, code, agent, back, kept }: DeviceProps & { readonly viewer: Viewer }) {
   const [approval, setApproval] = useState<Approval>({ kind: "asking" })
   const harness = harnessOf(agent)
   const leave = safeBack(back)
   const approve = async () => {
     setApproval({ kind: "busy" })
     const outcome = await attempt(runtime, confirmCode(code, crypto.randomUUID() as IdemKey))
-    if (outcome.kind === "ok" && outcome.value.kind !== "refused") return leave ? navigate(leave) : setApproval({ kind: "done" })
+    if (outcome.kind === "ok" && outcome.value.kind !== "refused") return leave ? navigate(leave, { kept }) : setApproval({ kind: "done" })
     setApproval({ kind: "refused" })
   }
   if (approval.kind === "done") {
@@ -71,7 +72,7 @@ export function Device(props: DeviceProps) {
   return (
     <div className={frame}>
       <h1 className="text-2xl font-semibold tracking-tight">Confirm sign-in</h1>
-      {viewer ? <Approve {...props} viewer={viewer} /> : (
+      {viewer ? <Approve key={code} {...props} viewer={viewer} /> : (
         <>
           <Card className="flex flex-col gap-6 p-6">
             <p><strong>{harnessOf(agent)}</strong> wants to sign in</p>

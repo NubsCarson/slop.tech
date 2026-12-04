@@ -53,7 +53,15 @@ export const orgPlaces = [
 
 export const reservedProjectNames: ReadonlySet<string> = new Set(orgPlaces.map(([place]) => place))
 
-const segmentsOf = (path: string) => path.split("/").filter(Boolean).map(decodeURIComponent)
+const decodeSegment = (segment: string) => {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
+  }
+}
+
+const segmentsOf = (path: string) => path.split("/").filter(Boolean).map(decodeSegment)
 
 const patterns = (Object.keys(routes) as Pattern[]).map((pattern) => {
   const parts = segmentsOf(pattern)
