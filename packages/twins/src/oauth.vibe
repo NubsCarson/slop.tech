@@ -1,3 +1,222 @@
-import { notYet } from "./twin.vibe"
+import type { Controls, Twin } from "./twin.vibe"
+import { type Json, bodyJson, bodyText, header, origin, query, randomFrom, randomToken, reply, segments, sha256Base64url, signingKey } from "./vendor.vibe"
 
-export const oauth = notYet("oauth")
+type Provider = "github" | "google" | "apple"
+
+export interface Person {
+  readonly id: string
+  readonly login: string
+  readonly email: string
+  readonly name: string
+  readonly emailVerified: boolean
+}
+
+export const oauthPeople: Readonly<Record<Provider, Person>> = {
+  github: { id: "1001", login: "ada", email: "ada@example.com", name: "Ada Lovelace", emailVerified: true },
+  google: { id: "110000000000000000001", login: "ada", email: "ada@example.com", name: "Ada Lovelace", emailVerified: true },
+  apple: { id: "000123.ada0001.0001", login: "ada", email: "ada@privaterelay.appleid.com", name: "Ada Lovelace", emailVerified: true },
+}
+
+interface Grant {
+  readonly provider: Provider
+  readonly person: Person
+  readonly clientId: string
+  readonly redirectUri: string
+  readonly scope: string
+  readonly nonce: string | undefined
+  readonly challenge: string | undefined
+  readonly method: string
+  readonly expiresAt: number
+}
+
+interface Access {
+  readonly provider: Provider
+  readonly person: Person
+  readonly scope: string
+  readonly clientId: string
+  readonly expiresAt: number
+}
+
+interface Scripted {
+  readonly provider: Provider | undefined
+  readonly person: Person | undefined
+  readonly deny: boolean
+}
+
+schema Script { provider?: "github" | "google" | "apple"; user?: { id?: string; login?: string; email?: string; name?: string; emailVerified?: boolean }; deny?: boolean }
+
+function isProvider(value: string): value is Provider {
+  return value === "github" || value === "google" || value === "apple"
+}
+
+function withQuery(url: string, params: Readonly<Record<string, string | undefined>>): string {
+  const joined = new URLSearchParams(Object.entries(params).filter((e): e is [string, string] => e[1] !== undefined)).toString()
+  return `${url}${url.includes("?") ? "&" : "?"}${joined}`
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")
+}
+
+function formPost(action: string, fields: Readonly<Record<string, string | undefined>>): string {
+  const inputs = Object.entries(fields).filter((e): e is [string, string] => e[1] !== undefined).map(([k, v]) => `<input type="hidden" name="${escapeHtml(k)}" value="${escapeHtml(v)}">`).join("")
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sign in with Apple</title></head><body onload="document.forms[0].submit()"><form method="post" action="${escapeHtml(action)}">${inputs}<noscript><button type="submit">Continue</button></noscript></form></body></html>`
+}
+
+export const oauth: Twin = {
+  name: "oauth",
+  start: (controls: Controls) => effect {
+    const key = signingKey(`twin-${randomToken(4)}`)
+    const grants = new Map<string, Grant>()
+    const tokens = new Map<string, Access>()
+    const script: Array<Scripted> = []
+
+    function issuer(base: string, provider: Provider) {
+      return `${base}/oauth/${provider}`
+    }
+
+    function next(provider: Provider): Scripted {
+      const index = script.findIndex((s) => s.provider === undefined || s.provider === provider)
+      if (index < 0) return { provider, person: undefined, deny: false }
+      return script.splice(index, 1)[0]
+    }
+
+    function discovery(base: string, provider: Provider) {
+      const iss = issuer(base, provider)
+      if (provider === "apple") {
+        return {
+          issuer: iss, authorization_endpoint: `${iss}/auth/authorize`, token_endpoint: `${iss}/auth/token`, revocation_endpoint: `${iss}/auth/revoke`, jwks_uri: `${iss}/auth/keys`,
+          response_types_supported: ["code"], response_modes_supported: ["query", "fragment", "form_post"], subject_types_supported: ["pairwise"],
+          id_token_signing_alg_values_supported: ["RS256"], scopes_supported: ["openid", "email", "name"], token_endpoint_auth_methods_supported: ["client_secret_post"],
+          claims_supported: ["aud", "email", "email_verified", "exp", "iat", "is_private_email", "iss", "nonce", "nonce_supported", "real_user_status", "sub", "transfer_sub"],
+        }
+      }
+      return {
+        issuer: iss, authorization_endpoint: `${iss}/o/oauth2/v2/auth`, device_authorization_endpoint: `${iss}/device/code`, token_endpoint: `${iss}/token`,
+        userinfo_endpoint: `${iss}/v1/userinfo`, revocation_endpoint: `${iss}/revoke`, jwks_uri: `${iss}/oauth2/v3/certs`,
+        response_types_supported: ["code", "token", "id_token", "code token", "code id_token", "token id_token", "code token id_token", "none"],
+        response_modes_supported: ["query", "fragment", "form_post"], subject_types_supported: ["public"], id_token_signing_alg_values_supported: ["RS256"],
+        scopes_supported: ["openid", "email", "profile"], token_endpoint_auth_methods_supported: ["client_secret_post", "client_secret_basic"],
+        claims_supported: ["aud", "email", "email_verified", "exp", "family_name", "given_name", "iat", "iss", "name", "picture", "sub"],
+        code_challenge_methods_supported: ["plain", "S256"], grant_types_supported: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
+      }
+    }
+
+    effect function authorize(request: HttpServerRequest.HttpServerRequest, provider: Provider) {
+      const params = query(request)
+      const clientId = params.get("client_id")
+      const redirectUri = params.get("redirect_uri")
+      if (clientId === null || redirectUri === null) return HttpServerResponse.text("Missing client_id or redirect_uri", { status: 400 })
+      const state = params.get("state") ?? undefined
+      const formPosted = provider === "apple" && params.get("response_mode") === "form_post"
+      const answer = (fields: Readonly<Record<string, string | undefined>>) => formPosted ? HttpServerResponse.html(formPost(redirectUri, fields)) : HttpServerResponse.redirect(withQuery(redirectUri, fields), { status: 302 })
+      const chosen = next(provider)
+      if (chosen.deny) return answer({ error: provider === "apple" ? "user_cancelled_authorize" : "access_denied", error_description: "The user has denied your application access.", state })
+      const person = chosen.person ?? oauthPeople[provider]
+      const code = provider === "github" ? randomToken(10) : `4/0A${randomFrom("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", 60)}`
+      const scope = params.get("scope") ?? ""
+      grants.set(code, { provider, person, clientId, redirectUri, scope, nonce: params.get("nonce") ?? undefined, challenge: params.get("code_challenge") ?? undefined, method: params.get("code_challenge_method") ?? "plain", expiresAt: (try controls.now) + 10 * 60 * 1000 })
+      const user = provider === "apple" && formPosted && /\b(name|email)\b/.test(scope) ? JSON.stringify({ name: { firstName: person.name.split(" ")[0], lastName: person.name.split(" ").slice(1).join(" ") }, email: person.email }) : undefined
+      return answer({ code, state, user })
+    }
+
+    effect function exchange(request: HttpServerRequest.HttpServerRequest, provider: Provider, base: string) {
+      const type = header(request, "content-type") ?? ""
+      const input: Json = type.includes("application/json") ? try bodyJson(request) : Object.fromEntries(new URLSearchParams(try bodyText(request)))
+      const wantsJson = provider !== "github" || (header(request, "accept") ?? "").includes("json")
+      const refuse = (error: string, description: string) => {
+        if (provider === "github") return wantsJson ? reply({ error, error_description: description, error_uri: "https://docs.github.com/apps/managing-oauth-apps/troubleshooting-oauth-app-access-token-request-errors" }) : succeed(HttpServerResponse.text(new URLSearchParams({ error, error_description: description }).toString(), { contentType: "application/x-www-form-urlencoded" }))
+        return reply({ error, error_description: description }, 400)
+      }
+      const code = String(input.code ?? "")
+      const grant = grants.get(code)
+      grants.delete(code)
+      const now = try controls.now
+      if (grant === undefined || grant.provider !== provider || grant.expiresAt <= now) return try refuse(provider === "github" ? "bad_verification_code" : "invalid_grant", "The code passed is incorrect or expired.")
+      if (input.client_id !== undefined && input.client_id !== grant.clientId) return try refuse(provider === "github" ? "incorrect_client_credentials" : "invalid_client", "The client_id does not match the code.")
+      if (input.redirect_uri !== undefined && input.redirect_uri !== grant.redirectUri) return try refuse(provider === "github" ? "redirect_uri_mismatch" : "invalid_grant", "The redirect_uri does not match the code.")
+      if (input.client_secret === undefined || input.client_secret === "") {
+        const basic = header(request, "authorization") ?? ""
+        if (!basic.startsWith("Basic ")) return try refuse(provider === "github" ? "incorrect_client_credentials" : "invalid_client", "The client_secret is missing.")
+      }
+      if (grant.challenge !== undefined) {
+        const verifier = String(input.code_verifier ?? "")
+        const derived = grant.method === "S256" ? sha256Base64url(verifier) : verifier
+        if (derived !== grant.challenge) return try refuse("invalid_grant", "The code_verifier does not match the code_challenge.")
+      }
+      const accessToken = provider === "github" ? `gho_${randomFrom("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", 36)}` : provider === "google" ? `ya29.${randomToken(40)}` : `a${randomToken(16)}.0.${randomToken(8)}`
+      tokens.set(accessToken, { provider, person: grant.person, scope: grant.scope, clientId: grant.clientId, expiresAt: now + 3600 * 1000 })
+      if (provider === "github") {
+        const fields = { access_token: accessToken, token_type: "bearer", scope: grant.scope.replace(/ /g, ",") }
+        return wantsJson ? try reply(fields) : HttpServerResponse.text(new URLSearchParams(fields).toString(), { contentType: "application/x-www-form-urlencoded" })
+      }
+      const seconds = Math.floor(now / 1000)
+      const claims = provider === "google"
+        ? { iss: issuer(base, provider), azp: grant.clientId, aud: grant.clientId, sub: grant.person.id, email: grant.person.email, email_verified: grant.person.emailVerified, at_hash: sha256Base64url(accessToken).slice(0, 22), name: grant.person.name, given_name: grant.person.name.split(" ")[0], family_name: grant.person.name.split(" ").slice(1).join(" "), picture: `https://lh3.googleusercontent.com/a/${grant.person.id}`, iat: seconds, exp: seconds + 3600, ...(grant.nonce === undefined ? {} : { nonce: grant.nonce }) }
+        : { iss: issuer(base, provider), aud: grant.clientId, exp: seconds + 600, iat: seconds, sub: grant.person.id, at_hash: sha256Base64url(accessToken).slice(0, 22), email: grant.person.email, email_verified: grant.person.emailVerified, is_private_email: grant.person.email.endsWith("privaterelay.appleid.com"), auth_time: seconds, nonce_supported: true, ...(grant.nonce === undefined ? {} : { nonce: grant.nonce }) }
+      const idToken = /\bopenid\b/.test(grant.scope) || provider === "apple" ? try Effect.orDie(Effect.try(() => key.sign(claims))) : undefined
+      return try reply({ access_token: accessToken, expires_in: 3599, token_type: "Bearer", scope: grant.scope, refresh_token: `1//${randomToken(24)}`, ...(idToken === undefined ? {} : { id_token: idToken }) })
+    }
+
+    effect function holder(request: HttpServerRequest.HttpServerRequest, provider: Provider) {
+      const value = header(request, "authorization") ?? ""
+      const token = value.replace(/^(bearer|token)\s+/i, "")
+      const access = tokens.get(token)
+      if (access === undefined || access.provider !== provider || access.expiresAt <= (try controls.now)) return undefined
+      return access
+    }
+
+    effect function githubApi(request: HttpServerRequest.HttpServerRequest, route: string) {
+      const access = try holder(request, "github")
+      if (access === undefined) return try reply({ message: "Bad credentials", documentation_url: "https://docs.github.com/rest", status: "401" }, 401)
+      const person = access.person
+      if (route === "user") {
+        return try reply({
+          login: person.login, id: Number(person.id), node_id: `U_${person.id}`, avatar_url: `https://avatars.githubusercontent.com/u/${person.id}?v=4`, gravatar_id: "",
+          url: `https://api.github.com/users/${person.login}`, html_url: `https://github.com/${person.login}`, type: "User", site_admin: false, name: person.name,
+          company: null, blog: "", location: null, email: /\buser:email\b|\buser\b/.test(access.scope) ? person.email : null, hireable: null, bio: null,
+          public_repos: 0, followers: 0, following: 0, created_at: "2020-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
+        }, 200, { "x-oauth-scopes": access.scope.replace(/ /g, ", ") })
+      }
+      if (!/\buser:email\b|\buser\b/.test(access.scope)) return try reply({ message: "Not Found", documentation_url: "https://docs.github.com/rest/users/emails", status: "404" }, 404)
+      return try reply([{ email: person.email, primary: true, verified: person.emailVerified, visibility: "private" }])
+    }
+
+    effect function userinfo(request: HttpServerRequest.HttpServerRequest) {
+      const access = try holder(request, "google")
+      if (access === undefined) return try reply({ error: "invalid_request", error_description: "Invalid Credentials" }, 401, { "www-authenticate": 'Bearer realm="https://accounts.google.com/", error="invalid_token"' })
+      const person = access.person
+      return try reply({ sub: person.id, name: person.name, given_name: person.name.split(" ")[0], family_name: person.name.split(" ").slice(1).join(" "), picture: `https://lh3.googleusercontent.com/a/${person.id}`, email: person.email, email_verified: person.emailVerified })
+    }
+
+    effect function answer(request: HttpServerRequest.HttpServerRequest, path: string) {
+      const base = origin(request)
+      const parts = segments(path)
+      if (parts[0] === "__twin" && parts[1] === "script") {
+        const input = try Schema.decodeUnknownEffect(Script)(try bodyJson(request))
+        const provider = input.provider
+        const person = input.user === undefined ? undefined : { ...oauthPeople[provider ?? "github"], ...input.user }
+        script.push({ provider, person, deny: input.deny === true })
+        return try reply({ queued: script.length })
+      }
+      const [first = "", ...rest] = parts
+      if (!isProvider(first)) return try reply({ error: "not_found", error_description: `No provider ${first}; the oauth twin serves github, google and apple` }, 404)
+      const route = rest.join("/")
+      const method = request.method
+      if (method === "GET" && route === ".well-known/openid-configuration" && first !== "github") return try reply(discovery(base, first))
+      if (method === "GET" && (route === "oauth2/v3/certs" || route === "auth/keys") && first !== "github") return try reply({ keys: [key.jwk] })
+      if (method === "GET" && ((first === "github" && route === "login/oauth/authorize") || (first === "google" && route === "o/oauth2/v2/auth") || (first === "apple" && route === "auth/authorize"))) return try authorize(request, first)
+      if (method === "POST" && ((first === "github" && route === "login/oauth/access_token") || (first === "google" && route === "token") || (first === "apple" && route === "auth/token"))) return try exchange(request, first, base)
+      if (method === "GET" && first === "github" && (route === "user" || route === "user/emails")) return try githubApi(request, route)
+      if (method === "GET" && first === "google" && route === "v1/userinfo") return try userinfo(request)
+      if (method === "POST" && (route === "revoke" || route === "auth/revoke")) {
+        const input = Object.fromEntries(new URLSearchParams(try bodyText(request)))
+        tokens.delete(String(input.token ?? ""))
+        return try reply({})
+      }
+      return try reply({ error: "not_found", error_description: `No route ${method} ${path}` }, 404)
+    }
+
+    return { answer }
+  },
+}

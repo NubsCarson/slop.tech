@@ -1,6 +1,6 @@
 module node {
   import { spawn } from "node:child_process"
-  import { createHash, createHmac, createPublicKey, generateKeyPairSync, randomBytes, sign as signWith, timingSafeEqual } from "node:crypto"
+  import { createHash, createHmac, generateKeyPairSync, randomBytes, sign as signWith, timingSafeEqual } from "node:crypto"
   import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
   import { tmpdir } from "node:os"
   import { dirname, join } from "node:path"
@@ -103,7 +103,7 @@ module node {
   /** @throws {never} */
   export function signingKey(kid: string): SigningKey {
     const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
-    const exported = createPublicKey(publicKey).export({ format: "jwk" })
+    const exported = publicKey.export({ format: "jwk" })
     const jwk = { kty: String(exported.kty), n: String(exported.n), e: String(exported.e), kid, alg: "RS256", use: "sig" }
     return {
       kid,
