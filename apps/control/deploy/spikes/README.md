@@ -63,6 +63,12 @@ never hands out sign-in links or push history.
      public PKCE client.
   5. Authorize, then consent, then the token exchange with
      `resource=<origin>/mcp`, gives a token that `/mcp` accepts.
+  6. The stub `/mcp` behind that token follows the Streamable HTTP
+     transport for what it is sent: a JSON-RPC notification (no `id`, such
+     as `notifications/initialized`) or a response gets 202 with no body, a
+     request gets its answer, a body that is not JSON gets `-32700`, and
+     anything else, including a message without `jsonrpc: "2.0"`, gets
+     `-32600`. The tools themselves are W1-CONTROL's.
 - **Device code.** The `vibecloud` client registers for the device grant.
   `/auth/device/code` gives a `user_code` and
   `verification_uri_complete = <origin>/signin?user_code=…`. The confirm page
@@ -165,12 +171,17 @@ never hands out sign-in links or push history.
     happen once. The id carries the org because a project slug is unique only
     within its org: the same commit pushed to `globex/shop` and
     `initech/shop` is two pushes. W2-PROJECTS should key it by project id.
-  - The edge tees the upstream response: one branch goes to the pusher, the
-    other is read to the end under `waitUntil` and delivers. A pusher that
-    hangs up before the report still gets its push delivered; the journey
-    sends a raw receive-pack, cancels the response at its headers and waits
-    for the ledger. The pusher's branch ends only after the delivery, so a
-    finished `git push` means the push was recorded.
+  - The whole receive-pack exchange runs under `waitUntil`, from the
+    upstream request through reading the report to the delivery, so a pusher
+    that hangs up after sending the pack cannot cancel it, whether Artifacts
+    has answered yet or not. The edge tees the upstream response: one branch
+    goes to the pusher, the other is read to the end and delivers. The
+    pusher's branch ends only after the delivery, so a finished `git push`
+    means the push was recorded.
+  - The journey hangs up both ways with a raw receive-pack: once by
+    cancelling the response at its headers, and once before any headers,
+    while the twin holds its answer until the ref has moved. Each time it
+    waits for the ledger.
   - The commands are read from the request's first 64 KiB, however the
     runtime chunks the body.
 - **Body limit.**
@@ -194,7 +205,17 @@ never hands out sign-in links or push history.
   - the REST paths for repositories and tokens (the twin follows the Worker
     binding's shapes; production should mint tokens through the `Artifacts`
     binding);
-  - whether Artifacts has a pack size limit of its own.
+  - whether Artifacts has a pack size limit of its own;
+  - that a hang-up cancels the request's other work. Local workerd does not
+    cancel it: the edge without `waitUntil` over the upstream request also
+    passed the before-headers case, even with three seconds between the
+    hang-up and the twin's answer. The journey proves the delivery in that
+    window, not that `waitUntil` is what saves it. Cloudflare documents that
+    a disconnect cancels everything not under `waitUntil`, and that
+    `waitUntil` work gets 30 seconds after the response. A push whose
+    unpacking outlasts that is not delivered by the edge; W2-PROJECTS should
+    reconcile edge pushes the way the direct path does, through
+    `info/refs`.
 
 ## Building a Worker that imports `.vibe`
 

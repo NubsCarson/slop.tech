@@ -58,7 +58,7 @@ test("Work as a team: a person signs up, registers a passkey and signs back in w
   });
 }), { timeout: journeyTimeout });
 
-test("Connect the agent I already use: an MCP client discovers, registers itself and gets a token for /mcp; the CLI gets one by device code (spec/handoff/index.md, \"Story: Connect the agent I already use\")", Effect.gen(function* () {
+test("Connect the agent I already use: an MCP client discovers, registers itself, gets a token for /mcp and has its notifications accepted; the CLI gets one by device code (spec/handoff/index.md, \"Story: Connect the agent I already use\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const { call, jar } = await signUpWithPasskey(url, operator, "grace@example.com");
@@ -97,11 +97,17 @@ test("Connect the agent I already use: an MCP client discovers, registers itself
 
     const agentToken = await deviceToken(url, call, jar);
     expect((await call("/mcp", { json: listTools, headers: { authorization: `Bearer ${agentToken}` } })).status).toBe(200);
-    const malformed = await Promise.all(["{ not json", JSON.stringify({ jsonrpc: "2.0", method: "tools/list" })].map(async (body) => {
+    const send = async (body: string) => {
       const answer = await call("/mcp", { method: "POST", body, headers: { authorization: `Bearer ${agentToken}`, "content-type": "application/json" } });
-      return { status: answer.status, body: await answer.json() };
+      return { status: answer.status, body: await answer.text() };
+    };
+    const accepted = await Promise.all([{ jsonrpc: "2.0", method: "notifications/initialized" }, { jsonrpc: "2.0", id: "s1", result: {} }].map((message) => send(JSON.stringify(message))));
+    expect(accepted).toEqual([{ status: 202, body: "" }, { status: 202, body: "" }]);
+    const malformed = await Promise.all(["{ not json", JSON.stringify({ jsonrpc: "2.0", id: 2 }), JSON.stringify({ id: 3, method: "tools/list" })].map(async (body) => {
+      const answer = await send(body);
+      return { status: answer.status, body: JSON.parse(answer.body) };
     }));
-    expect(malformed).toMatchObject([{ status: 400, body: { jsonrpc: "2.0", id: null, error: { code: -32700 } } }, { status: 400, body: { jsonrpc: "2.0", id: null, error: { code: -32600 } } }]);
+    expect(malformed).toMatchObject([-32700, -32600, -32600].map((code) => ({ status: 400, body: { jsonrpc: "2.0", id: null, error: { code } } })));
   });
 }), { timeout: journeyTimeout });
 
@@ -149,7 +155,7 @@ test("Preview every change: the platform uploads a tenant Worker with assets of 
   });
 }), { timeout: journeyTimeout });
 
-test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once, even when the pusher hangs up before the report; a push over the body limit takes the direct path; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
+test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once, even when the pusher hangs up before Artifacts answers or before the report; a push over the body limit takes the direct path; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const [owner, other] = await Promise.all([memberWithAgent(url, operator, "margaret@example.com", "globex"), memberWithAgent(url, operator, "linus@example.com", "initech")]);
@@ -207,11 +213,26 @@ test("Start a project from a prompt: a member's push through the git edge reache
       await receivePack.body?.cancel();
       await eventually(async () => expect((await ledger()).map((pushed) => pushed.sha)).toContain(hungUp));
 
+      const unanswered = await commit("unanswered.txt", "the pusher hangs up before Artifacts answers\n");
+      const answer = artifacts.holdNextReceivePack();
+      const hangUp = new AbortController();
+      const abandoned = fetch(`${edge("globex")}/git-receive-pack`, {
+        method: "POST",
+        headers: { ...as(owner.token), "content-type": "application/x-git-receive-pack-request" },
+        body: Buffer.concat([pktLine(`${"0".repeat(40)} ${unanswered} refs/heads/t5\0report-status side-band-64k\n`), Buffer.from("0000"), pack([unanswered, `^${hungUp}`])]),
+        signal: hangUp.signal,
+      }).then(() => "answered", () => "hung up");
+      await eventually(async () => expect(artifacts.refsOf("globex--shop")).toContain(`refs/heads/t5 ${unanswered}`));
+      hangUp.abort();
+      expect(await abandoned).toBe("hung up");
+      answer();
+      await eventually(async () => expect((await ledger()).map((pushed) => pushed.sha)).toContain(unanswered));
+
       const big = await commit("big.bin", randomBytes(2 * pushBodyLimit));
       const refused = await git("push", withPassword(edge("globex"), owner.token), "HEAD:refs/heads/t2");
       expect(refused.status).not.toBe(0);
       expect(refused.stderr).toContain("413");
-      expect(artifacts.refsOf("globex--shop")).toBe([`refs/heads/t1 ${first}`, `refs/heads/t3 ${mid}`, `refs/heads/t4 ${hungUp}`].join("\n"));
+      expect(artifacts.refsOf("globex--shop")).toBe([`refs/heads/t1 ${first}`, `refs/heads/t3 ${mid}`, `refs/heads/t4 ${hungUp}`, `refs/heads/t5 ${unanswered}`].join("\n"));
 
       const repoToken = (token: string, json: unknown) => call("/spike/repo-token", { json, headers: as(token) });
       expect((await Promise.all([repoToken(other.token, { org: "globex", project: "shop" }), repoToken(owner.token, { org: "globex", project: "nothing" }), repoToken(owner.token, { org: "..", project: "shop" }), repoToken(owner.token, { org: "globex", project: "x--y" }), repoToken(owner.token, { org: "globex-", project: "-x--y" })])).map((response) => response.status)).toEqual([404, 404, 400, 400, 400]);
@@ -237,6 +258,7 @@ test("Start a project from a prompt: a member's push through the git edge reache
         { id: `repo:initech/shop:${first}`, org: "initech", project: "shop", thread: "t1", sha: first, via: "edge" },
         { id: `repo:globex/shop:${mid}`, org: "globex", project: "shop", thread: "t3", sha: mid, via: "edge" },
         { id: `repo:globex/shop:${hungUp}`, org: "globex", project: "shop", thread: "t4", sha: hungUp, via: "edge" },
+        { id: `repo:globex/shop:${unanswered}`, org: "globex", project: "shop", thread: "t5", sha: unanswered, via: "edge" },
         { id: `repo:globex/shop:${big}`, org: "globex", project: "shop", thread: "t2", sha: big, via: "direct" },
       ]);
     });

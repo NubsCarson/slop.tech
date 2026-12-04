@@ -113,10 +113,15 @@ const repoRequestOf = async (request: Request) => {
 const rpcRefusal = (code: number, message: string) => Response.json({ jsonrpc: "2.0", id: null, error: { code, message } }, { status: 400 });
 
 const answerMcp = async (request: Request, subject: unknown, scope: unknown) => {
-  const call: unknown = await request.json().catch(() => undefined);
-  if (call === undefined) return rpcRefusal(-32700, "the body is not JSON");
-  const { id, method } = typeof call === "object" && call !== null ? (call as Record<string, unknown>) : {};
-  if ((typeof id !== "number" && typeof id !== "string") || typeof method !== "string") return rpcRefusal(-32600, "send a JSON-RPC request with an id and a method");
+  const message: unknown = await request.json().catch(() => undefined);
+  if (message === undefined) return rpcRefusal(-32700, "the body is not JSON");
+  const fields: Record<string, unknown> = typeof message === "object" && message !== null && !Array.isArray(message) ? (message as Record<string, unknown>) : {};
+  const { jsonrpc, id, method } = fields;
+  const identified = typeof id === "number" || typeof id === "string";
+  const notification = typeof method === "string" && !("id" in fields);
+  const reply = typeof method !== "string" && identified && ("result" in fields || "error" in fields);
+  if (jsonrpc === "2.0" && (notification || reply)) return new Response(null, { status: 202 });
+  if (jsonrpc !== "2.0" || typeof method !== "string" || !identified) return rpcRefusal(-32600, "send a JSON-RPC 2.0 request, notification or response");
   return Response.json({ jsonrpc: "2.0", id, result: method === "tools/list" ? { tools: [] } : { subject, scope } });
 };
 
