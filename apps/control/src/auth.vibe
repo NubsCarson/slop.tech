@@ -1,7 +1,8 @@
-// spec/identity/index.md, "Story: Work as a team"; spec/handoff/index.md, "Story: Connect the agent I already use"
+// spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else"; spec/handoff/index.md, "Story: Connect the agent I already use"
 import { betterAuth, type BetterAuthOptions } from "better-auth"
 import { APIError } from "better-auth/api"
 import { jwt, magicLink, organization } from "better-auth/plugins"
+import { adminAc, memberAc, ownerAc } from "better-auth/plugins/organization/access"
 import { mcp } from "@better-auth/mcp"
 import { oauthDeviceAuthorization } from "@better-auth/oauth-provider"
 import { passkey } from "@better-auth/passkey"
@@ -22,6 +23,10 @@ export const authPaths = {
   consent: "/signin/consent",
   mcp: "/mcp",
 } as const
+
+export const memberRoles = { owner: "Owner", admin: "Admin", developer: "Developer", billing: "Billing" } as const
+
+const orgRoles = { owner: ownerAc, admin: adminAc, developer: memberAc, billing: memberAc }
 
 export const agentScopes = ["openid", "profile", "email", "offline_access", "mcp"]
 
@@ -66,6 +71,7 @@ function options(setup: AuthSetup, storedSlug: StoredSlug) {
       passkey({ rpID: new URL(setup.origin).hostname, rpName: "VibeCloud", origin: setup.origin }),
       magicLink({ sendMagicLink: ({ email, url }) => setup.sendMagicLink({ email, url }) }),
       organization({
+        roles: orgRoles,
         disableOrganizationDeletion: true,
         organizationHooks: {
           beforeCreateOrganization: ({ organization }) => slugAllowed(organization.slug),

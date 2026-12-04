@@ -113,9 +113,10 @@ never hands out sign-in links or push history.
   script's tag and migrated classes and refuses, as Cloudflare does, an
   `old_tag` that is not the current tag and a class created twice. A second
   upload with the same assets gets no buckets and skips the asset upload.
-  The tenant bundle carries a 200 KB asset, so the base64 encoding is
-  proved past the size where spreading every byte into
-  `String.fromCharCode` overflows the stack.
+  The tenant bundle (`tenant.ts`) carries a 200 KB asset, so the base64
+  encoding is proved past the size where spreading every byte into
+  `String.fromCharCode` overflows the stack. The twin decodes what it is
+  sent, and the journey compares every asset's bytes with the bundle's.
 - **Names.** The script is `<org>--<project>--t<thread>`. A slug (org,
   project or thread) is 1 to 40 lowercase letters, digits and single hyphens,
   starting and ending with a letter or digit, so it never contains `--` and
@@ -155,9 +156,18 @@ never hands out sign-in links or push history.
 - **Tenancy.** The token's `sub` must be a member of the org in the path,
   read from Better Auth's `member` and `organization` tables in D1. Anyone
   else gets 404, the same answer as a project with no repository, on the git
-  routes, `repo-token`, `pushed` and `preview`. Every member role may read and
-  push in the spike; W2 replaces this with `may(role, needs)` and the run
-  tokens scoped to one project.
+  routes, `repo-token`, `pushed` and `preview`.
+- **Roles.** `src/auth.vibe` names Better Auth's member roles after
+  identity's seated roles (`owner`, `admin`, `developer`, `billing`), and the
+  edge maps them to identity's `Role` and asks identity's generated
+  `may(role, needs)`. Any seated member may clone (`ls-remote`, fetch).
+  Pushing (either `git-receive-pack` route), a repository token and a pushed
+  report need `Build`; a preview needs `Preview`. A seated member without
+  the permission gets 403: the journeys have a Billing member's agent clone
+  `globex/shop` and be refused the rest, and a Developer's agent push. Any
+  other stored role, Better Auth's default `member` included, is no seat.
+  W2 reads the role from identity's OrgCell instead, and adds the run tokens
+  scoped to one project.
 - **Upstream.** Upstream it uses a 60-second Artifacts token minted for that
   repository and scope (read for fetches, write for `git-receive-pack`), and
   the `remote` the repository record names, not a URL built by hand.
@@ -167,10 +177,13 @@ never hands out sign-in links or push history.
   - It reads `report-status` (inside side-band-64k) from the response.
   - For each ref reported `ok`, it delivers
     `repo.pushed {org, project, thread, sha}` to a SQLite DO under the id
-    `repo:<org>/<project>:<sha>`. `INSERT OR IGNORE` makes the delivery
-    happen once. The id carries the org because a project slug is unique only
-    within its org: the same commit pushed to `globex/shop` and
-    `initech/shop` is two pushes. W2-PROJECTS should key it by project id.
+    `repo:<org>/<project>:<ref>:<sha>`. `INSERT OR IGNORE` makes the
+    delivery happen once. The id carries the org because a project slug is
+    unique only within its org: the same commit pushed to `globex/shop` and
+    `initech/shop` is two pushes. It carries the ref because a new thread
+    branch made at a commit already pushed (`git push origin HEAD:t7`) is a
+    push of its own that its thread's run must see; a ref name never holds
+    `:`, so the id splits one way. W2-PROJECTS should key it by project id.
   - The whole receive-pack exchange runs under `waitUntil`, from the
     upstream request through reading the report to the delivery, so a pusher
     that hangs up after sending the pack cannot cancel it, whether Artifacts

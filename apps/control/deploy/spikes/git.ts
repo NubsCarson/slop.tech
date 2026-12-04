@@ -52,8 +52,8 @@ const reportOf = (body: Uint8Array) => {
 };
 
 export const repoName = ({ org, project }: RepoRef) => `${org}--${project}`;
-export const pushId = ({ org, project }: RepoRef, sha: string) => `repo:${org}/${project}:${sha}`;
-const pushedOf = (repo: RepoRef, ref: string, sha: string, via: Pushed["via"]): Pushed => ({ id: pushId(repo, sha), org: repo.org, project: repo.project, thread: threadOf(ref), sha, via });
+export const pushId = ({ org, project }: RepoRef, ref: string, sha: string) => `repo:${org}/${project}:${ref}:${sha}`;
+const pushedOf = (repo: RepoRef, ref: string, sha: string, via: Pushed["via"]): Pushed => ({ id: pushId(repo, ref, sha), org: repo.org, project: repo.project, thread: threadOf(ref), sha, via });
 const threadOf = (ref: string) => ref.replace(/^refs\/heads\//, "");
 
 export class PushTooLarge extends Error {
@@ -145,9 +145,11 @@ export type GitProxy = {
   readonly waitUntil: (work: Promise<unknown>) => void;
 };
 
+export const isPush = (request: Request, rest: string) => rest === "/git-receive-pack" || new URL(request.url).searchParams.get("service") === "git-receive-pack";
+
 export async function proxyGit({ request, host, repo, rest, limit, deliver, waitUntil }: GitProxy) {
   const url = new URL(request.url);
-  const pushing = rest === "/git-receive-pack" || url.searchParams.get("service") === "git-receive-pack";
+  const pushing = isPush(request, rest);
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (pushing && declared > limit) return tooLarge(limit);
   const { remote, token } = await upstreamOf(host, repo, pushing ? "write" : "read", 60);

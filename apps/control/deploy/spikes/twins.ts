@@ -200,7 +200,7 @@ export type Uploaded = {
   readonly migratedClasses: ReadonlyArray<string>;
   readonly migrationTag: string | undefined;
   readonly bindings: ReadonlyArray<{ readonly type: string; readonly name: string; readonly class_name?: string }>;
-  readonly assets: Record<string, string>;
+  readonly assets: Record<string, Buffer | undefined>;
   readonly tags: ReadonlyArray<string>;
 };
 
@@ -281,7 +281,7 @@ export function cloudflareTwin() {
         migratedClasses: migrated,
         migrationTag: migrations?.new_tag ?? existing?.migrationTag,
         bindings,
-        assets: Object.fromEntries(Object.entries(upload?.manifest ?? {}).map(([file, entry]) => [file, assets.get(entry.hash)?.toString() ?? ""])),
+        assets: Object.fromEntries(Object.entries(upload?.manifest ?? {}).map(([file, entry]) => [file, assets.get(entry.hash)])),
         tags: metadata.tags ?? [],
       };
       scripts.set(`${script[1]}/${script[2]}`, uploaded);

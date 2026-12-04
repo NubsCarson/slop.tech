@@ -9,8 +9,9 @@ import { writeFileSync } from "node:fs";
 import { expect } from "vitest";
 import { resolveStage } from "vibestack/alchemy";
 import { reservedSlugs } from "@vc/kit";
-import { client, deviceToken, eventually, type Jar, memberWithAgent, pkce, pktLine, postInTwoParts, signUpWithPasskey, withPassword, workTree } from "./journey.ts";
+import { client, deviceToken, eventually, invitedAs, type Jar, memberWithAgent, pkce, pktLine, postInTwoParts, signUpWithPasskey, withPassword, workTree } from "./journey.ts";
 import { freshSecrets, spikeStack, type SpikeTargets } from "./stack.ts";
+import { tenant } from "./tenant.ts";
 import { accountId, artifactsNamespace, artifactsTwin, cloudflareTwin, deployerToken, reposToken } from "./twins.ts";
 
 const stage = resolveStage({ mode: "test", cwd: path.resolve(import.meta.dirname, "../..") }).stage;
@@ -115,24 +116,26 @@ test("Connect the agent I already use: an MCP client discovers, registers itself
   });
 }), { timeout: journeyTimeout });
 
-test("Preview every change: the platform uploads a tenant Worker with assets of any size and a Durable Object class to the dispatch namespace, and uploads it again on the next push (spec/hosting/index.md, \"Story: Preview every change\")", Effect.gen(function* () {
+test("Preview every change: the platform uploads a tenant Worker with assets of any size, byte for byte, and a Durable Object class to the dispatch namespace, and uploads it again on the next push; a Billing member's agent may not preview (spec/hosting/index.md, \"Story: Preview every change\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const [hopper, outsider] = await Promise.all([memberWithAgent(url, operator, "hopper@example.com", "hooli"), memberWithAgent(url, operator, "mallory@example.com", "evilcorp")]);
+    const biller = await invitedAs(url, operator, hopper, "bertha@example.com", "billing");
     const preview = (token: string | undefined, json: unknown) => hopper.call("/spike/preview", { json, headers: token ? { authorization: `Bearer ${token}` } : {} });
 
     expect((await preview(undefined, { org: "hooli", project: "shop", thread: "7" })).status).toBe(401);
     expect((await preview(outsider.token, { org: "hooli", project: "shop", thread: "7" })).status).toBe(404);
+    expect((await preview(biller.token, { org: "hooli", project: "shop", thread: "7" })).status).toBe(403);
     expect((await Promise.all([{ org: "hooli", project: "../../x", thread: "7" }, { org: "hooli", project: "shop", thread: "7/../../x" }, { org: "hooli", project: "shop" }, { org: "hooli", project: "shop--x", thread: "7" }, { org: "hooli", project: "p".repeat(40), thread: "7".repeat(40) }].map(async (json) => (await preview(hopper.token, json)).status)))).toEqual([400, 400, 400, 400, 400]);
 
     const first = await preview(hopper.token, { org: "hooli", project: "shop", thread: "7" });
     expect({ status: first.status, body: await first.json() }).toMatchObject({ status: 200, body: { ok: true, result: { id: "hooli--shop--t7", has_assets: true } } });
     const uploaded = cloudflare.script("previews-test", "hooli--shop--t7");
-    expect({ classes: uploaded?.classes, migrationTag: uploaded?.migrationTag, bindings: uploaded?.bindings, assets: Object.keys(uploaded?.assets ?? {}).sort(), tags: uploaded?.tags }).toEqual({
+    expect({ classes: uploaded?.classes, migrationTag: uploaded?.migrationTag, bindings: uploaded?.bindings, assets: uploaded?.assets, tags: uploaded?.tags }).toEqual({
       classes: ["TenantState"],
       migrationTag: "v1",
       bindings: [{ type: "durable_object_namespace", name: "STATE", class_name: "TenantState" }, { type: "assets", name: "ASSETS" }],
-      assets: ["/app.js", "/index.html", "/vendor.js"],
+      assets: Object.fromEntries(Object.entries(tenant.assets).map(([file, body]) => [file, Buffer.from(body)])),
       tags: ["org:hooli", "project:shop", "thread:7"],
     });
     expect((await preview(hopper.token, { org: "hooli", project: "shop", thread: "8" })).status).toBe(200);
@@ -159,10 +162,11 @@ test("Preview every change: the platform uploads a tenant Worker with assets of 
   });
 }), { timeout: journeyTimeout });
 
-test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once, even when the pusher hangs up before the report, or before Artifacts answers as far as local workerd can tell; a push over the body limit gets 413 even when Artifacts answers before reading it, and takes the direct path; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
+test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once, even when the pusher hangs up before the report, or before Artifacts answers as far as local workerd can tell; a new thread branch at a commit already pushed is a push of its own; a push over the body limit gets 413 even when Artifacts answers before reading it, and takes the direct path; a Billing member's agent can clone it but not push, take a repository token or report a push; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const [owner, other] = await Promise.all([memberWithAgent(url, operator, "margaret@example.com", "globex"), memberWithAgent(url, operator, "linus@example.com", "initech")]);
+    const [developer, biller] = await Promise.all([invitedAs(url, operator, owner, "dennis@example.com", "developer"), invitedAs(url, operator, owner, "bill@example.com", "billing")]);
     const call = client(url);
     const as = (token: string) => ({ authorization: `Bearer ${token}` });
     expect([await createRepo("globex--shop"), await createRepo("initech--shop"), await createRepo("globex--x--y")]).toEqual([201, 201, 201]);
@@ -195,6 +199,11 @@ test("Start a project from a prompt: a member's push through the git edge reache
       expect(artifacts.refsOf("globex--x--y")).toBe("");
       expect(artifacts.refsOf("globex--shop")).toBe(`refs/heads/t1 ${first}`);
       expect(await git("push", withPassword(edge("initech"), other.token), "HEAD:refs/heads/t1")).toMatchObject({ status: 0 });
+
+      const billing = [await git("ls-remote", withPassword(edge("globex"), biller.token)), await git("push", withPassword(edge("globex"), biller.token), "HEAD:refs/heads/t9")];
+      expect(billing.map((result) => ({ status: result.status === 0, refs: result.stdout.trim(), forbidden: result.stderr.includes("403") }))).toEqual([{ status: true, refs: `${first}\trefs/heads/t1`, forbidden: false }, { status: false, refs: "", forbidden: true }]);
+      expect(await git("push", withPassword(edge("globex"), developer.token), "HEAD:refs/heads/t7")).toMatchObject({ status: 0 });
+      expect(artifacts.refsOf("globex--shop")).toBe([`refs/heads/t1 ${first}`, `refs/heads/t7 ${first}`].join("\n"));
 
       const commit = async (file: string, body: string | Buffer) => {
         writeFileSync(path.join(dir, file), body);
@@ -240,34 +249,37 @@ test("Start a project from a prompt: a member's push through the git edge reache
       const refused = await git("push", withPassword(edge("globex"), owner.token), "HEAD:refs/heads/t2");
       expect(refused.status).not.toBe(0);
       expect(refused.stderr).toContain("413");
-      expect(artifacts.refsOf("globex--shop")).toBe([`refs/heads/t1 ${first}`, `refs/heads/t3 ${mid}`, `refs/heads/t4 ${hungUp}`, `refs/heads/t5 ${unanswered}`].join("\n"));
+      expect(artifacts.refsOf("globex--shop")).toBe([`refs/heads/t1 ${first}`, `refs/heads/t3 ${mid}`, `refs/heads/t4 ${hungUp}`, `refs/heads/t5 ${unanswered}`, `refs/heads/t7 ${first}`].join("\n"));
 
       const repoToken = (token: string, json: unknown) => call("/spike/repo-token", { json, headers: as(token) });
-      expect((await Promise.all([repoToken(other.token, { org: "globex", project: "shop" }), repoToken(owner.token, { org: "globex", project: "nothing" }), repoToken(owner.token, { org: "..", project: "shop" }), repoToken(owner.token, { org: "globex", project: "x--y" }), repoToken(owner.token, { org: "globex-", project: "-x--y" })])).map((response) => response.status)).toEqual([404, 404, 400, 400, 400]);
+      expect((await Promise.all([repoToken(other.token, { org: "globex", project: "shop" }), repoToken(biller.token, { org: "globex", project: "shop" }), repoToken(owner.token, { org: "globex", project: "nothing" }), repoToken(owner.token, { org: "..", project: "shop" }), repoToken(owner.token, { org: "globex", project: "x--y" }), repoToken(owner.token, { org: "globex-", project: "-x--y" })])).map((response) => response.status)).toEqual([404, 403, 404, 400, 400, 400]);
       const direct = (await (await repoToken(owner.token, { org: "globex", project: "shop" })).json()) as { remote: string; token: string };
       expect((await git("push", withPassword(direct.remote, direct.token), "HEAD:refs/heads/t2")).status).toBe(0);
 
       const report = { org: "globex", project: "shop", ref: "refs/heads/t2", sha: big };
       const reported = await Promise.all([report, report].map(async (json) => (await call("/spike/pushed", { json, headers: as(owner.token) })).json()));
       expect(reported.map((answer) => (answer as { delivered: boolean }).delivered).sort()).toEqual([false, true]);
+      expect(await (await call("/spike/pushed", { json: { org: "globex", project: "shop", ref: "refs/heads/t7", sha: first }, headers: as(developer.token) })).json()).toEqual({ delivered: false });
       const statuses = await Promise.all([
         call("/spike/pushed", { json: { ...report, sha: first }, headers: as(owner.token) }),
         call("/spike/pushed", { json: report, headers: as(other.token) }),
+        call("/spike/pushed", { json: report, headers: as(biller.token) }),
         call("/spike/pushed", { json: report }),
         ...["x:not-a-token", "abcde", "abc==", "x"].map((credential) => call("/spike/pushed", { json: report, headers: { authorization: `Basic ${credential === "x:not-a-token" ? btoa(credential) : credential}` } })),
         call("/spike/pushes"),
         call("/spike/mail?email=margaret%40example.com"),
         call("/spike/pushes", { headers: as(owner.token) }),
       ]);
-      expect(statuses.map((response) => response.status)).toEqual([409, 404, 401, 401, 401, 401, 401, 401, 401, 401]);
+      expect(statuses.map((response) => response.status)).toEqual([409, 404, 403, 401, 401, 401, 401, 401, 401, 401, 401]);
 
       expect(await (await call("/spike/pushes", { headers: asOperator })).json()).toEqual([
-        { id: `repo:globex/shop:${first}`, org: "globex", project: "shop", thread: "t1", sha: first, via: "edge" },
-        { id: `repo:initech/shop:${first}`, org: "initech", project: "shop", thread: "t1", sha: first, via: "edge" },
-        { id: `repo:globex/shop:${mid}`, org: "globex", project: "shop", thread: "t3", sha: mid, via: "edge" },
-        { id: `repo:globex/shop:${hungUp}`, org: "globex", project: "shop", thread: "t4", sha: hungUp, via: "edge" },
-        { id: `repo:globex/shop:${unanswered}`, org: "globex", project: "shop", thread: "t5", sha: unanswered, via: "edge" },
-        { id: `repo:globex/shop:${big}`, org: "globex", project: "shop", thread: "t2", sha: big, via: "direct" },
+        { id: `repo:globex/shop:refs/heads/t1:${first}`, org: "globex", project: "shop", thread: "t1", sha: first, via: "edge" },
+        { id: `repo:initech/shop:refs/heads/t1:${first}`, org: "initech", project: "shop", thread: "t1", sha: first, via: "edge" },
+        { id: `repo:globex/shop:refs/heads/t7:${first}`, org: "globex", project: "shop", thread: "t7", sha: first, via: "edge" },
+        { id: `repo:globex/shop:refs/heads/t3:${mid}`, org: "globex", project: "shop", thread: "t3", sha: mid, via: "edge" },
+        { id: `repo:globex/shop:refs/heads/t4:${hungUp}`, org: "globex", project: "shop", thread: "t4", sha: hungUp, via: "edge" },
+        { id: `repo:globex/shop:refs/heads/t5:${unanswered}`, org: "globex", project: "shop", thread: "t5", sha: unanswered, via: "edge" },
+        { id: `repo:globex/shop:refs/heads/t2:${big}`, org: "globex", project: "shop", thread: "t2", sha: big, via: "direct" },
       ]);
     });
   });
