@@ -249,12 +249,21 @@ the integrator's leave, which covers only `apps/control/package.json`, the
 catalog and the lockfile.
 
 No file this slice owns can stand in for it. That config includes
-`./**/*.ts`, so it types every spike file with its own options. A pattern
-module `declare module "*/src/auth.vibe"` in `deploy/spikes/` can carry the
-generated types only by importing `../../.vibe/declarations`, which the
-lint refuses (`boundaries/no-unknown-dependencies`, and
-`consistent-type-imports` for an `import()` type); one without them leaves
-`worker.ts` untyped.
+`./**/*.ts`, so it types every spike file with its own options. With
+`impl`'s version of the file, `tsc -p deploy/tsconfig.json` fails with
+TS2307 on `worker.ts`'s import of `../../src/auth.vibe`. A pattern module
+`declare module "*/src/auth.vibe"` in `deploy/spikes/` has three forms:
+
+- `export * from "../../.vibe/declarations/src/auth"` fails `tsc` (TS2305):
+  an ambient module may not re-export a relative path.
+- Members typed `typeof import("../../.vibe/declarations/src/auth.d.vibe.ts")`
+  pass `tsc`, and the lint refuses each with
+  `@typescript-eslint/consistent-type-imports` and
+  `boundaries/no-unknown-dependencies`.
+- Members written by hand pass both, but `Auth` is inferred from Better
+  Auth's options inside `auth.vibe`. A copy would only narrow it, so a change
+  to `auth.vibe` would no longer fail the `deploy/` typecheck. That weakens
+  the check.
 
 ## Real-credential runs: not run
 
