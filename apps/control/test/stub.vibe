@@ -6,6 +6,7 @@ import type { Wallet } from "../gen/billing.effect.vibe"
 import { initial as orgInitial } from "../gen/identity.effect.vibe"
 import type { Org, Role } from "../gen/identity.effect.vibe"
 import type { Credentials } from "../src/edge.auth.vibe"
+import { needsNothing } from "../src/edge.auth.vibe"
 
 const fixed = (prefix: string, n: number) => `${prefix}01JDW${String(n).padStart(21, "0")}`
 
@@ -83,7 +84,11 @@ const noted: GenMachine<Notes, Added, unknown, Notes> = {
   decodeState: (raw) => Schema.decodeUnknownEffect(Notes)(raw),
 }
 
-const later = (state: Notes, last: Instant) => state.notes.at(-1) === "later" ? { events: [{ type: "add" as const, text: "tick" }], next: last } : { events: [] }
+const later = (state: Notes, _last: Instant, now: Instant) => match (state.notes.at(-1)) {
+  when "later": { events: [{ type: "add" as const, text: "tick" }], next: now };
+  when "when": { events: [{ type: "add" as const, text: `at ${now}` }], next: now };
+  default: { events: [] };
+}
 
 const kinds: ReadonlyArray<CellKind> = ["org", "project", "thread", "container", "person", "cache", "platform"]
 
@@ -96,11 +101,12 @@ const notes = defineArea({
   tools: bindTools(
     {
       add: tool("notes_add", "Build", ["Web", "Cli", "Agent"]),
-      jot: tool("notes_jot", "", ["Web", "Cli"]),
+      jot: tool("notes_jot", needsNothing, ["Web", "Cli"]),
       publish: tool("notes_publish", "Build", ["Web"], "Passkey"),
-      sweep: tool("notes_sweep", "", []),
+      remark: tool("notes_remark", "Comment", ["Web"]),
+      sweep: tool("notes_sweep", needsNothing, []),
     },
-    { add: NoteInput, jot: JotInput, publish: NoteInput, sweep: ProjectInput },
+    { add: NoteInput, jot: JotInput, publish: NoteInput, remark: NoteInput, sweep: ProjectInput },
     {
       add: { at: projectAt, run: (acting, input, send) => Effect.map(send(notesKey, { type: "add", text: input.text }, acting.principal), ({ after }) => after) },
       jot: {
@@ -108,6 +114,7 @@ const notes = defineArea({
         run: (acting, input, send) => Effect.map(send(jotsKey, { type: "add", text: input.text }, acting.principal), ({ after }) => after),
       },
       publish: { at: projectAt, run: (acting, input, send) => Effect.map(send(notesKey, { type: "add", text: input.text }, acting.principal), ({ after }) => after) },
+      remark: { at: projectAt, run: (acting, input, send) => Effect.map(send(notesKey, { type: "add", text: input.text }, acting.principal), ({ after }) => after) },
       sweep: { at: projectAt, run: () => succeed({ swept: true }) },
     },
   ),
@@ -145,6 +152,17 @@ const containers = defineArea({
 })
 
 export const stubAreas: ReadonlyArray<AreaModule<string>> = [identity, billing, notes, containers]
+
+export const misnamed = defineArea({
+  name: "misnamed",
+  hosts: [],
+  tools: bindTools(
+    { build: tool("misnamed_build", "build", ["Web"]) },
+    { build: ProjectInput },
+    { build: { at: projectAt, run: () => succeed({ built: true }) } },
+  ),
+  emits: [], accepts: [], listens: [], webhooks: [], secrets: [], providers: () => Layer.empty,
+})
 
 const clients: ReadonlyArray<AgentClient> = ["claude-code", "codex", "antigravity", "grok-build", "muse", "vibecloud-cli", "hosted-connector"]
 

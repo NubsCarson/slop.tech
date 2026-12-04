@@ -22,3 +22,4 @@ export async function sessionTag(subject: string, session: string): Promise<stri
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${subject}\n${session}`));
   return [...new Uint8Array(hash).slice(0, 12)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
+

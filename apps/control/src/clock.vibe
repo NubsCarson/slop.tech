@@ -16,3 +16,22 @@ export function twinClock(clockUrl: string): ClockShape {
     }, FetchHttpClient.layer)),
   }
 }
+
+export interface Followed {
+  readonly clock: ClockShape
+  readonly wall: (at: number) => number
+}
+
+export function followed(source: ClockShape): Followed {
+  let skew = 0
+  return {
+    clock: {
+      now: effect {
+        const at = try source.now
+        skew = at - (try Clock.currentTimeMillis)
+        return at
+      },
+    },
+    wall: (at) => at - skew,
+  }
+}

@@ -13,6 +13,8 @@ export error OutsideTenant { cell: string }
 
 export const agentScope = "mcp"
 
+export const needsNothing = "Nothing"
+
 const stepUpMs = 5 * 60 * 1000
 
 const cliClient = "vibecloud-cli"
@@ -95,15 +97,20 @@ export effect function acting(evidence: Evidence, cell: CellRef): Acting!Outside
     when { kind: "person", let person }: member(principal, cell, person);
     when { kind: "agent", let person }: member(principal, cell, person);
     when { kind: "run" }: runReaches(principal, cell) ? succeed({ principal, org: principal.org } satisfies Acting) : outside;
-    when { kind: "reviewer" }: cell.kind === "project" || cell.kind === "thread" ? succeed({ principal, role: "Reviewer" } satisfies Acting) : outside;
+    when { kind: "reviewer" }: outside;
     when { kind: "staff" }: cell.kind === "platform" ? succeed({ principal, role: "Staff" } satisfies Acting) : outside;
     when { kind: "service" }: outside;
   }
 }
 
 export function permits(who: Acting, needs: string): boolean {
-  if (!isPermission(needs)) return true
-  return who.role !== undefined && may(who.role, needs)
+  if (needs === needsNothing) return true
+  return isPermission(needs) && who.role !== undefined && may(who.role, needs)
+}
+
+export function misnamedNeeds(tools: ReadonlyArray<BoundTool>): ReadonlyArray<string> {
+  return tools.filter((tool) => tool.instance.needs !== needsNothing && !isPermission(tool.instance.needs))
+    .map((tool) => `${tool.instance.fullName} needs ${JSON.stringify(tool.instance.needs)}`)
 }
 
 export effect function freshPasskey(who: Acting) {

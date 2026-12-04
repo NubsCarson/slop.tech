@@ -6,7 +6,7 @@ import type * as HttpServerResponse from "effect/http/HttpServerResponse"
 export interface Watching { readonly area: string; readonly key: InstanceKey; readonly viewer: Acting }
 
 /** @throws {never} */
-export function sqlDriver(state: DurableObjectState): SqlDriver {
+export function sqlDriver(state: DurableObjectState, wall: (at: number) => number): SqlDriver {
   const sql = state.storage.sql
   return {
     rows: <R>(query: string, ...binds: ReadonlyArray<SqlValue>) => sql.exec(query, ...binds).toArray() as unknown as ReadonlyArray<R>,
@@ -15,7 +15,7 @@ export function sqlDriver(state: DurableObjectState): SqlDriver {
     },
     transaction: (body) => state.storage.transactionSync(body),
     setAlarm: (at) => {
-      void (at === undefined ? state.storage.deleteAlarm() : state.storage.setAlarm(at))
+      void (at === undefined ? state.storage.deleteAlarm() : state.storage.setAlarm(wall(at)))
     },
   }
 }
@@ -39,6 +39,15 @@ export function say(socket: WebSocket, text: string): void {
 }
 
 /** @throws {never} */
+export function hangUp(socket: WebSocket, code: number, reason: string): void {
+  try {
+    socket.close(code, reason)
+  } catch {
+    return
+  }
+}
+
+/** @throws {never} */
 export function watchRequest(name: string, watch: string): HttpServerRequest.HttpServerRequest {
   const url = new URL("https://cell/watch")
   url.searchParams.set("cell", name)
@@ -46,21 +55,21 @@ export function watchRequest(name: string, watch: string): HttpServerRequest.Htt
 }
 
 /** @throws {never} */
-export function messages(response: HttpServerResponse.HttpServerResponse): ReadableStream<string> {
+export function socketOf(response: HttpServerResponse.HttpServerResponse): WebSocket | undefined {
   const raw = response.body._tag === "Raw" ? (response.body.body as { readonly webSocket?: WebSocket | null }) : undefined
-  const socket = raw?.webSocket ?? undefined
+  return raw?.webSocket ?? undefined
+}
+
+/** @throws {never} */
+export function messages(socket: WebSocket, refusedWith: number): ReadableStream<string> {
   return new ReadableStream<string>({
     start(controller) {
-      if (socket === undefined) {
-        controller.close()
-        return
-      }
       socket.accept()
       socket.addEventListener("message", (event) => controller.enqueue(String(event.data)))
-      socket.addEventListener("close", () => controller.close())
+      socket.addEventListener("close", (event) => (event.code === refusedWith ? controller.error(event.reason) : controller.close()))
     },
     cancel() {
-      socket?.close()
+      socket.close()
     },
   })
 }

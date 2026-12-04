@@ -1,8 +1,8 @@
 // spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else"
-import type { AreaModule, BoundTool, Clock, Evidence, IdemKey, InstanceKey, Reply, Surface, ToolError } from "@vc/kit"
-import { ids, parseCellName } from "@vc/kit"
+import type { AreaModule, BoundTool, CellRef, Clock, Evidence, IdemKey, InstanceKey, Reply, Surface, ToolError } from "@vc/kit"
+import { cellName, ids, parseCellName } from "@vc/kit"
 import { Cells, sure } from "./cells.vibe"
-import { Credentials, acting, freshPasskey, offers, permits } from "./edge.auth.vibe"
+import { Credentials, acting, freshPasskey, misnamedNeeds, offers, permits } from "./edge.auth.vibe"
 import { absoluteUrl, digest, sessionTag, webHeaders } from "./edge.web.ts"
 
 type Request = HttpServerRequest.HttpServerRequest
@@ -21,6 +21,13 @@ interface Route {
   readonly answer: (edge: Edge, matched: ReadonlyArray<string>) => Answer
 }
 
+interface Subscription {
+  readonly sub: string
+  readonly cell: CellRef
+  readonly area: string
+  readonly key: InstanceKey
+}
+
 interface Rpc {
   readonly id?: string | number | null
   readonly method: string
@@ -29,6 +36,7 @@ interface Rpc {
 
 const listedSurfaces: ReadonlyArray<Surface> = ["Web", "Cli", "Agent"]
 const mcpVersions = ["2025-06-18", "2025-03-26"]
+const mostSubscriptions = 32
 
 const statusOf = (why: ToolError): number => match (why) {
   when { kind: "NotAnInput" }: 400;
@@ -132,11 +140,16 @@ const isRpc = (value: unknown): value is Rpc =>
 const rpcError = (id: Rpc["id"], code: number, message: string, status = 200) =>
   json({ jsonrpc: "2.0", id: id ?? null, error: { code, message } }, status)
 
+const isRequestId = (id: Rpc["id"]): id is string | number => typeof id === "string" || Number.isInteger(id)
+
 effect function mcp(edge: Edge) {
   const evidence = try signedIn(edge)
   if (evidence === undefined) return unauthorized(edge.url)
   const rpc = try body(edge)
   if (!isRpc(rpc)) return rpcError(null, -32700, "not a JSON-RPC request", 400)
+  const notification = rpc.method.startsWith("notifications/")
+  const requestId = rpc.id
+  if (!notification && !isRequestId(requestId)) return rpcError(null, -32600, "a request needs an id, a string or an integer", 400)
   const subject = subjectOf(evidence)
   if (rpc.method === "initialize") {
     const session = try sure(() => ids.make("McpSession"))
@@ -157,7 +170,7 @@ effect function mcp(edge: Edge) {
   if (ids.parse("McpSession", id) === undefined || tag !== (try promise(() => sessionTag(subject, id)))) {
     return rpcError(rpc.id, -32001, "no such session", 404)
   }
-  if (rpc.method.startsWith("notifications/")) return HttpServerResponse.empty({ status: 202 })
+  if (notification) return HttpServerResponse.empty({ status: 202 })
   const answer = (result: unknown) => json({ jsonrpc: "2.0", id: rpc.id ?? null, result })
   const tools = onAgentSurface(offeredTo(edge.tools, evidence))
   if (rpc.method === "ping") return answer({})
@@ -166,7 +179,7 @@ effect function mcp(edge: Edge) {
     return answer({ tools: entries.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) })
   }
   if (rpc.method === "tools/call") {
-    const idem = `mcp/${subject}/${id}/${String(rpc.id)}` as IdemKey
+    const idem = `mcp/${subject}/${id}/${typeof requestId}:${String(requestId)}` as IdemKey
     const called = try call(tools, rpc.params?.name ?? "", rpc.params?.arguments ?? {}, evidence, idem)
     const text = try sure(() => JSON.stringify(called.reply))
     return answer({ content: [{ type: "text", text }], structuredContent: called.reply, isError: called.reply.kind === "refused" })
@@ -179,22 +192,46 @@ effect function protectedResource(edge: Edge) {
   return json({ resource: `${origin}/mcp`, authorization_servers: [`${origin}/auth`], bearer_methods_supported: ["header"] })
 }
 
+function subscriptionOf(sub: string): Subscription | undefined {
+  const parts = sub.split("/")
+  for (let at = 1; at < parts.length - 1; at++) {
+    const name = parts.slice(0, at).join("/")
+    const cell = parseCellName(name)
+    const area = parts[at] ?? ""
+    if (cell !== undefined && cellName(cell) === name && area !== "") return { sub, cell, area, key: parts.slice(at + 1).join("/") as InstanceKey }
+  }
+  return undefined
+}
+
+const sse = (event: string, data: unknown) => sure(() => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+
+const refusedWatch = (sub: string) => Stream.fromEffect(sse("forbidden", { sub }))
+
 effect function watch(edge: Edge) {
   const evidence = try signedIn(edge)
   if (evidence === undefined) return unauthorized(edge.url)
-  const query = edge.url.searchParams
-  const cell = try sure(() => parseCellName(query.get("cell") ?? ""))
-  const area = query.get("area")
-  const key = query.get("key")
-  if (cell === undefined || area === null || key === null) return json({ error: "watch needs cell, area and key" }, 400)
-  const who = try Effect.option(acting(evidence, cell))
-  if (Option.isNone(who)) return json({ error: "forbidden" }, 403)
-  const frames = (try Cells).watch(cell, area, key as InstanceKey, who.value)
-  const events = frames.pipe(
-    Stream.mapEffect((frame) => sure(() => `event: frame\ndata: ${JSON.stringify(frame)}\n\n`)),
-    Stream.catch(() => Stream.make("event: forbidden\ndata: {}\n\n")),
-    Stream.encodeText,
-  )
+  const asked = [...new Set(edge.url.searchParams.getAll("sub"))]
+  const subscriptions = asked.flatMap((sub) => subscriptionOf(sub) ?? [])
+  if (asked.length === 0 || asked.length > mostSubscriptions || subscriptions.length < asked.length) {
+    return json({ error: `watch needs 1 to ${mostSubscriptions} sub=<cell>/<area>/<key>` }, 400)
+  }
+  const cells = try Cells
+  const streams: Array<Stream.Stream<string>> = []
+  let allowed = 0
+  for (const { sub, cell, area, key } of subscriptions) {
+    const who = try Effect.option(acting(evidence, cell))
+    if (Option.isNone(who)) {
+      streams.push(refusedWatch(sub))
+      continue
+    }
+    allowed += 1
+    streams.push(cells.watch(cell, area, key, who.value).pipe(
+      Stream.mapEffect((frame) => sse("frame", { sub, frame })),
+      Stream.catch(() => refusedWatch(sub)),
+    ))
+  }
+  if (allowed === 0) return json({ error: "forbidden" }, 403)
+  const events = Stream.mergeAll(streams, { concurrency: "unbounded" }).pipe(Stream.encodeText)
   return HttpServerResponse.stream(events, { contentType: "text/event-stream", headers: { "cache-control": "no-cache" } })
 }
 
@@ -230,7 +267,9 @@ export const routes: ReadonlyArray<Route> = [
 export function edge(areas: ReadonlyArray<AreaModule<string>>) {
   const tools = areas.flatMap((area) => area.tools)
   const hooks = areas.flatMap((area) => area.webhooks)
+  const misnamed = misnamedNeeds(tools)
   return effect {
+    if (misnamed.length > 0) return try Effect.die(new Error(`a tool needs what no role is given: ${misnamed.join("; ")}`))
     const request = try HttpServerRequest.HttpServerRequest
     const url = absoluteUrl(request.originalUrl) ?? Option.getOrUndefined(HttpServerRequest.toURL(request))
     if (url === undefined) return json({ error: "not a URL" }, 400)

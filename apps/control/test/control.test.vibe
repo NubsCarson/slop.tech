@@ -7,12 +7,12 @@ import { Twins, startTwins } from "@vc/twins"
 import { twinClock } from "../src/clock.vibe"
 import { serveLocal } from "../src/local.vibe"
 import { policies } from "../src/policies.vibe"
-import { sendTo } from "./http.ts"
-import { capped, cappedContainer, container, everyCell, org, outsider, owner, project, stubAreas, stubCredentials } from "./stub.vibe"
+import { sendTo, sseEvents } from "./http.ts"
+import { capped, cappedContainer, container, everyCell, misnamed, org, outsider, owner, project, stubAreas, stubCredentials } from "./stub.vibe"
 
 type Handler = (request: Request) => Promise<Response>
 
-interface Asked { readonly method?: string; readonly as?: string; readonly body?: unknown; readonly headers?: Record<string, string> }
+interface Asked { readonly method?: string; readonly as?: string; readonly body?: unknown; readonly headers?: Record<string, string>; readonly events?: number }
 
 const base = "http://control.test"
 
@@ -23,16 +23,16 @@ effect function ask(handler: Handler, path: string, init: Asked = {}) {
     method: init.method ?? (init.body === undefined ? "GET" : "POST"),
     headers,
     ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-  }))
+  }, init.events))
   const body = Effect.try(() => JSON.parse(received.text) as unknown) catch () => received.text
   return { status: received.status, body, headers: received.headers }
 }
 
-effect function served() {
+effect function served(areas = stubAreas) {
   const { endpoints } = try Twins
-  const cells = try inCells(stubAreas, { policy: policies })
+  const cells = try inCells(areas, { policy: policies })
   const clock = twinClock(endpoints.clock)
-  const handler = serveLocal(stubAreas, { at: cells.at, settle: cells.settle(), clock, credentials: stubCredentials })
+  const handler = serveLocal(areas, { at: cells.at, settle: cells.settle(), clock, credentials: stubCredentials })
   return { handler, now: try clock.now }
 }
 
@@ -40,7 +40,15 @@ const rpc = (id: number, method: string, params: unknown = {}) => ({ jsonrpc: "2
 
 const note = (text: string) => ({ org, project, text })
 
-const watchOf = (cell: CellRef) => `/api/v1/watch?cell=${encodeURIComponent(cellName(cell))}&area=notes&key=notes`
+const subOf = (cell: CellRef, area = "notes") => `${cellName(cell)}/${area}/notes`
+
+const watchOf = (...subs: ReadonlyArray<string>) => `/api/v1/watch?${subs.map((sub) => `sub=${encodeURIComponent(sub)}`).join("&")}`
+
+const otherOrg = "org_01JDW000000000000000000009"
+
+effect function eventsOf(answered: { readonly body: unknown }) {
+  return try Effect.orDie(Effect.try(() => sseEvents(String(answered.body))))
+}
 
 const kindOf = (answered: { readonly body: unknown }) => (answered.body as { readonly why?: { readonly kind: string } }).why?.kind
 
@@ -82,13 +90,18 @@ it.live(`Work as a team: each credential reaches only its own tenant and the too
     const borrowed = try ask(handler, "/mcp", { as: `agent:codex:mcp:${owner}`, body: rpc(2, "tools/list"), headers: mcpSession })
     const tools = try ask(handler, "/mcp", { as: claude, body: rpc(2, "tools/list"), headers: mcpSession })
     const called = try ask(handler, "/mcp", { as: claude, body: rpc(3, "tools/call", { name: "notes_add", arguments: note("from mcp") }), headers: mcpSession })
+    const idless = try ask(handler, "/mcp", { as: claude, body: { jsonrpc: "2.0", method: "tools/call", params: { name: "notes_add", arguments: note("no id") } }, headers: mcpSession })
+    const textId = try ask(handler, "/mcp", { as: claude, body: { ...rpc(3, "tools/call", { name: "notes_add", arguments: note("text id") }), id: "3" }, headers: mcpSession })
     const paidOverMcp = try ask(handler, "/mcp", { as: claude, body: rpc(4, "tools/call", { name: "billing_checkout", arguments: { org } }), headers: mcpSession })
     const unscopedSession = try ask(handler, "/mcp", { as: `agent:claude-code:openid:${owner}`, body: rpc(1, "initialize") })
     const unscoped = try ask(handler, "/mcp", { as: `agent:claude-code:openid:${owner}`, body: rpc(2, "tools/list"), headers: { "mcp-session-id": unscopedSession.headers["mcp-session-id"] ?? "" } })
     const streamed = try ask(handler, "/mcp", { as: claude })
 
     const reviewed = try ask(handler, "/api/v1/tools/notes_add", { as: "review:link-1", body: note("looks good") })
-    const reviewerWatch = try ask(handler, watchOf({ kind: "org", org }), { as: "review:link-1" })
+    const reviewerWatch = try ask(handler, watchOf(subOf({ kind: "org", org })), { as: "review:link-1" })
+    const reviewerRemark = try ask(handler, "/api/v1/tools/notes_remark", { as: "review:link-1", body: note("nice") })
+    const reviewerElsewhere = try ask(handler, "/api/v1/tools/notes_remark", { as: "review:link-1", body: { org: otherOrg, project, text: "nice" } })
+    const ownerRemark = try ask(handler, "/api/v1/tools/notes_remark", { as: session, body: note("remarked") })
     const ownRun = try ask(handler, "/api/v1/tools/notes_jot", { as: `run:${org}:${project}:${container}`, body: { cell: cellName({ kind: "project", org, project }), text: "from the box" } })
     const otherRun = try ask(handler, "/api/v1/tools/notes_jot", { as: `run:${org}:${capped}:${cappedContainer}`, body: { cell: cellName({ kind: "project", org, project }), text: "from another project" } })
 
@@ -105,12 +118,20 @@ it.live(`Work as a team: each credential reaches only its own tenant and the too
       [`session:${outsider}`, { kind: "cache", scope: org }],
       [session, { kind: "cache", scope: org }],
       [session, { kind: "platform" }],
-    ] as const) watches.push((try ask(handler, watchOf(cell), { as: who })).status)
+    ] as const) watches.push((try ask(handler, watchOf(subOf(cell)), { as: who })).status)
+    const unknownArea = try ask(handler, watchOf(subOf({ kind: "project", org, project }, "nothing")), { as: session, events: 1 })
+    const ownProject = subOf({ kind: "project", org, project })
+    const elsewhere = subOf({ kind: "person", person: outsider })
+    const multiplexed = try ask(handler, watchOf(ownProject, elsewhere), { as: session, events: 2 })
+    const unparsed = try ask(handler, watchOf("project:nowhere"), { as: session })
+    const bare = try ask(handler, "/api/v1/watch", { as: session })
+    const unknownEvents = try eventsOf(unknownArea)
+    const multiplexedEvents = try eventsOf(multiplexed)
 
     try Effect.try(() => {
       assert.deepStrictEqual(
         (manifest.body as { readonly tools: ReadonlyArray<{ readonly name: string }> }).tools.map((t) => t.name),
-        ["billing_checkout", "notes_add", "notes_jot", "notes_publish", "containers_start"],
+        ["billing_checkout", "notes_add", "notes_jot", "notes_publish", "notes_remark", "containers_start"],
       )
       assert.deepStrictEqual([anonymous.status, anonymous.headers["www-authenticate"]?.includes("/.well-known/oauth-protected-resource")], [401, true])
       assert.deepStrictEqual([added.status, added.body], [200, { kind: "done", value: { notes: ["hello"] }, before: { notes: [] }, after: { notes: ["hello"] }, seq: 1 }])
@@ -130,12 +151,23 @@ it.live(`Work as a team: each credential reaches only its own tenant and the too
       assert.deepStrictEqual([sessionless.status, forged.status, borrowed.status], [400, 404, 404])
       assert.deepStrictEqual(namesOf(tools), ["notes_add", "containers_start"])
       assert.deepStrictEqual(resultOf(called), { ...resultOf(called), isError: false, structuredContent: { ...(resultOf(called).structuredContent as object), value: { notes: ["hello", "ship", "from the cli", "from mcp"] } } })
+      assert.deepStrictEqual([idless.status, (idless.body as { readonly error: { readonly code: number } }).error.code], [400, -32600])
+      assert.deepStrictEqual((resultOf(textId).structuredContent as { readonly value: unknown }).value, { notes: ["hello", "ship", "from the cli", "from mcp", "text id"] })
       assert.deepStrictEqual(resultOf(paidOverMcp).isError, true)
       assert.deepStrictEqual(namesOf(unscoped), [])
       assert.deepStrictEqual([streamed.status, streamed.headers["allow"]], [405, "POST"])
-      assert.deepStrictEqual([reviewed.status, reviewerWatch.status, ownRun.status, otherRun.status], [403, 403, 200, 403])
+      assert.deepStrictEqual(
+        [reviewed.status, reviewerWatch.status, reviewerRemark.status, reviewerElsewhere.status, ownerRemark.status, ownRun.status, otherRun.status],
+        [403, 403, 403, 403, 200, 200, 403],
+      )
       assert.deepStrictEqual(jotted, everyCell.map((cell) => [cell.kind, 200]))
       assert.deepStrictEqual([staffInOrg.status, watches], [403, [200, 403, 403, 200, 403]])
+      assert.deepStrictEqual([unknownArea.status, unknownEvents], [200, [["forbidden", { sub: subOf({ kind: "project", org, project }, "nothing") }]]])
+      assert.deepStrictEqual(
+        [multiplexed.status, multiplexedEvents.map(([name, data]) => [name, data.sub, data.frame?.state]).sort()],
+        [200, [["forbidden", elsewhere, undefined], ["frame", ownProject, { notes: ["hello", "ship", "from the cli", "from mcp", "text id", "remarked"] }]]],
+      )
+      assert.deepStrictEqual([unparsed.status, bare.status], [400, 400])
     })
   }
 })
@@ -154,5 +186,14 @@ it.live(`Work runs only while the organization may pay for it: a project at its 
       assert.deepStrictEqual([working.status, (working.body as { readonly value: unknown }).value], [200, { running: true }])
       assert.deepStrictEqual([capAsked.status, kindOf(capAsked), capRefused.status, kindOf(capRefused)], [409, "NoLease", 409, "NoLease"])
     })
+  }
+})
+
+it.live(`Work as a team: a tool whose needs names no permission is never served (spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else")`, () => effect {
+  provide startTwins(["clock"]) {
+    const { handler } = try served([...stubAreas, misnamed])
+    const health = try ask(handler, "/api/v1/health")
+    const built = try ask(handler, "/api/v1/tools/misnamed_build", { as: `session:${owner}`, body: { org, project } })
+    try Effect.try(() => assert.deepStrictEqual([health.status, built.status], [500, 500]))
   }
 })
