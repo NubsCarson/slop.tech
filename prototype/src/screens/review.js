@@ -3,6 +3,7 @@
   const R = VC.review;
   VC.css(`
 .review-page { max-width: 72rem; min-height: 100%; margin-inline: auto; display: flex; flex-direction: column; gap: 1.5rem; padding-block: 1.25rem 2.5rem; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.review-builder { display: flex; align-items: center; gap: 1rem; padding: 0.5rem max(16px, env(safe-area-inset-left, 0px)); background: var(--muted); border-bottom: 1px solid var(--border); }
 .review-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1rem; }
 .review-page .seg { align-self: flex-start; }
 .review-head h1 { font-size: 1.125rem; }
@@ -96,7 +97,8 @@
       const overlay = commenting ? `<button type="button" class="review-drop" data-act="review-drop" aria-label="Pin a comment on the prototype"></button>` : "";
       const put = (panel) => (commenting ? `${R.pins(s, v.n, panel)}${drop && drop.panel === panel ? `<span class="pin review-new" style="left:${drop.x}%;top:${drop.y}%">${next}</span>` : ""}` : "");
       const foot = (c) => (c.state === "resolved" ? "" : reply(s));
-      return `<div class="review-page">
+      const builder = s.ui.previewing && s.me.signedIn && VC.may("build");
+      return `${builder ? `<div class="review-builder small"><span class="grow">You're previewing as a client</span><a href="#design" data-act="review-back">Back to Design</a></div>` : ""}<div class="review-page">
         <header class="review-head"><div class="row"><h1 class="clip">${esc(p.name)}</h1><span class="num quiet">v${v.n}</span></div>
           <div class="row wrap">${verdict(s, v)}${who ? `<button type="button" class="btn ghost icon" data-act="review-leave" title="Not ${esc(who.name.split(" ")[0])}? Change name" aria-label="${esc(who.name)}. Change name">${ui.avatar(who.name)}</button>` : ""}</div></header>
         ${since(s)}
@@ -111,6 +113,7 @@
     },
   });
 
+  VC.on("review-back", () => { VC.state.ui.previewing = false; VC.go("design"); });
   VC.on("review-leave", () => { Object.assign(VC.state.ui, { reviewName: "", reviewSince: null, reviewAsk: null, reviewEmailAsk: false }); });
 
   VC.on("review-drop", (el, ev) => {

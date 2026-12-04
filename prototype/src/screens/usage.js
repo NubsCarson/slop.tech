@@ -55,6 +55,7 @@
   ];
   const FEES = { Hosting: (f) => /^App, /.test(f.what), "Custom domains": (f) => /^Custom domain, /.test(f.what) };
   const PAUSED = "paused at the cap";
+  const record = (s, what, by = s.me.name) => s.audit.unshift({ icon: "receipt", what, by, channel: "web", minutesAgo: 0 });
   const cents = (text) => Math.round(parseFloat(String(text).replace(/[$,\s]/g, "")) * 100) || 0;
   const total = (list) => list.reduce((n, x) => n + x, 0);
   const tone = (ratio) => (ratio >= 1 ? "fail" : ratio >= 0.8 ? "warn" : "");
@@ -297,7 +298,7 @@
     return `<section class="card flush usage-receipt-card" aria-label="${esc(at)} receipt">
       <h2 class="usage-month" style="padding:1rem 1rem 0.25rem">${pick}</h2>
       <div data-tick="usage-receipt">${receipt(s, at)}</div>
-      <div class="usage-foot">${at === bl.month ? dealRow(s) : ui.btn("Email invoice", "toast", { size: "sm", data: { text: `${at} invoice sent to ${s.me.email}` } })}</div>
+      <div class="usage-foot">${at === bl.month ? (VC.may("topUp") ? dealRow(s) : "") : ui.btn("Email invoice", "toast", { size: "sm", data: { text: `${at} invoice sent to ${s.me.email}` } })}</div>
     </section>`;
   };
 
@@ -306,7 +307,7 @@
     return s.projects.map((p) => {
       const cap = trial ? s.billing.capCents : capOf(p);
       const inner = `<span class="row clip">${p.capPaused ? ui.dot("wait", PAUSED) : ""}<span class="clip">${esc(p.name)}</span></span>${ui.meter(p.spentCents, cap, p.spentCents / cap >= 0.8 ? "warn" : "", `${p.name} spend against its cap`)}<span class="num small nowrap">${usd(p.spentCents)} <span class="quiet">of ${ui.dollars(cap)}</span></span>`;
-      return trial ? `<div>${inner}</div>` : `<button type="button" data-act="open-cap" data-id="${p.id}" aria-label="${esc(p.name)}, ${usd(p.spentCents)} of the ${ui.dollars(cap)} cap, change the cap">${inner}</button>`;
+      return trial || !VC.may("caps") ? `<div>${inner}</div>` : `<button type="button" data-act="open-cap" data-id="${p.id}" aria-label="${esc(p.name)}, ${usd(p.spentCents)} of the ${ui.dollars(cap)} cap, change the cap">${inner}</button>`;
     }).join("");
   };
 
@@ -314,7 +315,7 @@
     const b = s.billing;
     return `<section class="card stack loose" aria-label="Spend this month">
       <div class="row between top wrap"><div class="stack tight"><span class="small quiet">${esc(b.month)}</span><span class="huge" data-tick="spend">${ui.money(b.spentCents)}</span></div>
-        ${ui.btn(`Cap ${ui.dollars(b.capCents)}`, "open-cap", { kind: "primary", label: `Cap ${ui.dollars(b.capCents)}, change it` })}</div>
+        ${VC.may("caps") ? ui.btn(`Cap ${ui.dollars(b.capCents)}`, "open-cap", { kind: "primary", label: `Cap ${ui.dollars(b.capCents)}, change it` }) : `<span class="small quiet">Cap ${ui.dollars(b.capCents)}</span>`}</div>
       <div data-tick="usage-cap">${capBar(b.spentCents, b.capCents)}</div>
       ${b.spentCents >= b.capCents ? `<div class="row wrap"><span class="tone-warn row">${ui.icon("pause", 14)}</span><span class="grow">Paused at the cap: builds and previews wait; production stays up</span>${VC.raiseAction(s, { id: null, spentCents: 0 }, { size: "sm" })}</div>` : ""}
       <div data-tick="usage-days">${days(s)}</div>
@@ -328,8 +329,8 @@
     const w = VC.wallet(s);
     return `<section class="card stack" aria-label="Wallet">
       <div class="row between top"><div class="stack tight"><span class="small quiet">Wallet</span><span class="big${w.balance <= 0 ? " tone-fail" : ""}" data-tick="balance">${ui.money(w.balance)}</span></div>
-        <span class="row tight">${bl.card ? ui.btn("Other amount", "open-top-up", { kind: "ghost" }) : ""}${ui.topUp(s) || ui.btn("Top up", "open-top-up")}</span></div>
-      <label class="row"><input type="checkbox" class="switch" id="usage-auto" data-model="billing.autoTopUp.on"${auto.on ? " checked" : ""}><span class="grow">Auto top-up · ${ui.dollars(auto.amountCents)} when under ${ui.dollars(auto.belowCents)}</span></label>
+        ${VC.may("topUp") ? `<span class="row tight">${bl.card ? ui.btn("Other amount", "open-top-up", { kind: "ghost" }) : ""}${ui.topUp(s)}</span>` : ""}</div>
+      <label class="row"><input type="checkbox" class="switch" id="usage-auto" data-model="billing.autoTopUp.on"${auto.on ? " checked" : ""}${VC.may("topUp") ? "" : " disabled"}><span class="grow">Auto top-up · ${ui.dollars(auto.amountCents)} when under ${ui.dollars(auto.belowCents)}</span></label>
       ${bl.card && VC.may("topUp") ? `<div class="row small"><span class="grow clip">${esc(bl.card)}${bl.declined ? ` <span class="tone-fail">· declined</span>` : ""}</span>${ui.btn(bl.declined ? "Use another card" : "Replace", "open-replace-card", { kind: "ghost", size: "sm" })}</div>` : ""}
       <div class="stack tight">${w.rows.slice(0, 3).map((r, i) => `<button type="button" class="plain row small" data-act="usage-wallet-row" data-i="${i}">
         <span class="grow clip">${esc(ledgerName(r))}</span><span class="num quiet">${r.live ? "now" : ui.ago(r.minutesAgo)}</span><span class="num nowrap${r.cents < 0 ? "" : " tone-ok"}">${r.cents < 0 ? "" : "+"}${usd(r.cents)}</span></button>`).join("")}</div>
@@ -342,7 +343,7 @@
     const days = bl.trial.daysLeft;
     return `<section class="card stack loose" aria-label="Trial">
       <div class="row between top wrap"><div class="stack tight"><span class="small quiet">Trial credit</span><span class="huge" data-tick="balance">${ui.money(Math.max(0, bl.capCents - bl.spentCents))}</span></div>
-        ${ui.btn("Add a card", "open-dialog", { kind: "primary", data: { name: "add-card" } })}</div>
+        ${VC.may("topUp") ? ui.btn("Add a card", "open-dialog", { kind: "primary", data: { name: "add-card" } }) : ""}</div>
       <div class="stack">
         <div class="stack tight">${ui.meter(bl.spentCents, bl.capCents, tone(bl.spentCents / bl.capCents), "Trial credit used")}<span class="row between small"><span class="quiet">Used</span><span class="num">${usd(bl.spentCents)} <span class="quiet">of ${ui.dollars(bl.capCents)}</span></span></span></div>
         <div class="stack tight">${ui.meter(30 - days, 30, days <= 3 ? "warn" : "", "Trial days used")}<span class="row between small"><span class="quiet">Days</span><span class="num">${30 - days} <span class="quiet">of 30</span></span></span></div>
@@ -404,6 +405,7 @@
   VC.capRaise = raising;
   VC.on("open-cap", (el) => {
     const s = VC.state;
+    if (!VC.may("caps")) return;
     s.ui.capFor = el.dataset.id || null;
     s.ui.capDraft = capped(s).cap / 100;
     s.ui.capNote = null;
@@ -411,12 +413,14 @@
   });
   VC.on("save-cap", (el) => {
     const s = VC.state;
+    if (!VC.may("caps")) return;
     const of = capped(s);
     const cap = cents(s.ui.capDraft);
     s.ui.capNote = cap < 100 ? "A cap is at least $1" : null;
     if (s.ui.capNote) return;
     if (cap > of.cap && VC.ask("spend", "save-cap", el.dataset, { title: raising(of.name, of.cap, cap), detail: `${usd(of.spent)} spent`, cents: cap - of.cap })) return;
     of.set(cap);
+    record(s, `Set the ${of.name} cap to ${ui.dollars(cap)}`);
     s.ui.dialog = null;
     const moved = reckon(s);
     VC.toast(`${of.name} cap ${ui.dollars(cap)}${moved ? `. Builds ${moved}` : ""}`);
@@ -451,6 +455,7 @@
   /* Trial credit has no cash value: it ends with the trial, and the wallet starts empty. */
   VC.on("add-card", () => {
     const s = VC.state;
+    if (!VC.may("topUp")) return;
     const builder = s.plans.find((x) => x.id === "builder");
     Object.assign(s.billing, { trial: null, card: "Card ending 4242", capCents: 5000, ledger: [], planCents: builder.price * 100, planIncludedCents: builder.includedCents });
     s.org.plan = "Builder";
@@ -467,8 +472,10 @@
   VC.on("replace-card", () => {
     const s = VC.state;
     const b = s.billing;
+    if (!VC.may("topUp")) return;
     const was = cardName(s);
     Object.assign(b, { card: "Card ending 1881", declined: false });
+    record(s, `Replaced ${was} with card 1881`);
     s.ui.dialog = null;
     if (s.ui.replaceThen === "top-up") { s.ui.replaceThen = null; VC.act("top-up", {}); if (!s.ui.dialog) return; }
     VC.toast("Card 1881 replaces " + was);
@@ -477,6 +484,7 @@
   VC.on("open-top-up", () => { const s = VC.state; s.ui.topUp = { amount: "25", note: null }; s.ui.dialog = "top-up"; });
   VC.on("top-up", (el) => {
     const s = VC.state;
+    if (!VC.may("topUp")) return;
     const amount = cents(s.ui.topUp.amount);
     s.ui.topUp.note = amount < 1000 ? "Top up at least $10" : null;
     if (s.ui.topUp.note) { s.ui.dialog = "top-up"; return; }
@@ -488,6 +496,7 @@
       return;
     }
     s.billing.ledger.unshift({ minutesAgo: 0, cents: amount, what: s.billing.card });
+    record(s, `Added ${usd(amount)} to the wallet from ${cardName(s)}`);
     s.billing.declined = false;
     s.ui.dialog = null;
     const back = walletCheck(s);
@@ -561,7 +570,10 @@
         Object.assign(b, { declineNext: false, declined: true });
         auto.on = false;
         VC.toast(`Auto top-up declined on ${cardName(s)}, and turned off`);
-      } else b.ledger.unshift({ minutesAgo: 0, cents: auto.amountCents, what: "Automatic" });
+      } else {
+        b.ledger.unshift({ minutesAgo: 0, cents: auto.amountCents, what: "Automatic" });
+        record(s, `Auto top-up added ${usd(auto.amountCents)} from ${cardName(s)}`, "VibeCloud");
+      }
     }
     const empty = VC.wallet(s).balance <= 0;
     const item = s.inbox.find((i) => i.id === "wallet" && !i.done);
@@ -620,10 +632,11 @@
     const s = VC.state;
     const b = s.billing;
     const back = Math.max(0, VC.wallet(s).balance);
-    if (!back || !b.card) return;
+    if (!back || !b.card || !VC.may("topUp")) return;
     const card = cardName(s);
     if (VC.ask("spend", "wallet-refund", { confirmed: el.dataset.confirmed }, { title: `Refund ${usd(back)} to ${card}`, detail: "The whole wallet balance", cents: back })) return;
     b.ledger.unshift({ minutesAgo: 0, cents: -back, what: `Refund to ${card}`, refund: true });
+    record(s, `Refunded ${usd(back)} from the wallet to ${card}`);
     b.autoTopUp.on = false;
     s.ui.dialog = null;
     walletCheck(s);
@@ -664,14 +677,16 @@
     s.ui.keyDraft = "";
     s.ui.dealOpen = null;
     if (!s.me.signedIn) { s.ui.joinKey = held; VC.toast(`${code} applies when you start`); return; }
+    if (!VC.may("topUp")) return;
     if (first) { key.uses += 1; s.billing.redeemed.push(code); }
     s.billing.key = held;
-    s.audit.unshift({ icon: "key", what: `Applied the deal key ${key.code}`, by: s.me.name, channel: "web", minutesAgo: 0 });
+    record(s, `Applied the deal key ${key.code}`);
     VC.toast(key.kind === "unlimited" ? `${code}: no plan fee, no markup, ${ui.dollars(key.capCents)} a month` : `${code}: ${keyTerms(s, key)}`);
   });
   VC.on("remove-key", () => {
     const s = VC.state;
     if (!s.me.signedIn) { s.ui.joinKey = null; return; }
+    if (!VC.may("topUp")) return;
     VC.toast(`Removed ${s.billing.key.code}`);
     s.billing.key = null;
   });

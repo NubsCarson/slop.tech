@@ -193,7 +193,11 @@ pure val eval_witness_sometimesHeavyFromMyMachine =
 
 The agent asks through the VibeCloud connector, once its harness is signed
 in; each ask it may make is done there and then. What the asks do is owned by
-the projects, PRD, chat, checks, preview, deploy and billing specs.
+the projects, PRD, chat, checks, preview, deploy and billing specs. A thread
+started or stopped this way is started or stopped by the person, since the
+agent asks for them; the agent on a thread never starts one. The agent reads
+usage as the person may: running and cap state for everyone, dollars only
+with SeeUsage.
 
 ```quint
 type Ask = CreateProject | EditPrd | StartThread | StopThread | ReadChecks | OpenPreview
@@ -308,7 +312,8 @@ pure def handOff(w: Work, target: Driver, by: Actor): Work =
 VibeCloud notices when the computer that drives a thread goes quiet: 2 minutes
 pass without a heartbeat from its harness, as when its laptop closes. The
 harness on it clears that when it is back. Only a thread my computer drives
-can have its computer go quiet.
+can have its computer go quiet. On screen a computer that has gone quiet
+shows as asleep.
 
 ```quint
 pure def canLeaveMachine(w: Work, by: Actor): bool =

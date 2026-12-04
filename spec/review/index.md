@@ -126,8 +126,9 @@ pure def sometimesLinkExpired(r: Review): bool =
 > version is approved, so that the builder knows exactly what to change and
 > when I am happy.
 
-On screen the verdicts read Approve and Ask for changes, and the builder
-closes a comment without a change with No change needed.
+On screen the verdicts read Approve and Ask for changes, a reviewer changes
+theirs with Change my verdict, and the builder closes a comment without a
+change with No change needed.
 
 ### Only a reviewer who gave a name comments
 
@@ -174,12 +175,15 @@ pure val eval_witness_canApprove =
   (("share", Builder), ("joinReview", 1, true, false, Reviewer), ("comment", 1, Reviewer), ("sendToAgent", Builder), ("returnToOpen", Platform), ("markNoChangeNeeded", Builder), ("approve", 1, 1, Reviewer))
 ```
 
-### Each named reviewer gives at most one verdict on the newest version: approved, or changes wanted
+### Each named reviewer holds at most one verdict on the newest version, approved or changes wanted, and may change it
 
 A verdict names the version it is for, and is refused once a newer one is
 out: a reviewer still looking at the old version cannot approve the new one
 unseen. Nobody is counted under both verdicts, and everyone counted gave a
-name.
+name. A reviewer who already gave a verdict on the newest version does not
+give a second one; they change theirs to the other, which moves them from
+one to the other and tells the builder once, as a new verdict does. Nobody
+changes another reviewer's verdict.
 
 ```quint
 pure def gaveVerdict(r: Review, who: int): bool = r.approvedBy.contains(who) or r.changesBy.contains(who)
@@ -195,6 +199,17 @@ pure def approve(r: Review, who: int, onVersion: int, by: Actor): Outcome =
 pure def canWantChanges(r: Review, who: int, onVersion: int, by: Actor): bool = mayGiveVerdict(r, who, onVersion, by)
 pure def wantChanges(r: Review, who: int, onVersion: int, by: Actor): Outcome =
   { state: { ...r, changesBy: r.changesBy.union(Set(who)) }, out: List(TellBuilder({ what: ChangesWanted, version: r.version })) }
+
+pure def canChangeVerdict(r: Review, who: int, onVersion: int, by: Actor): bool =
+  by == Reviewer and linkOpens(r) and onVersion == r.version and gaveVerdict(r, who)
+pure def changeVerdict(r: Review, who: int, onVersion: int, by: Actor): Outcome =
+  if (r.approvedBy.contains(who))
+    { state: { ...r, approvedBy: r.approvedBy.exclude(Set(who)), changesBy: r.changesBy.union(Set(who)) }, out: List(TellBuilder({ what: ChangesWanted, version: r.version })) }
+  else
+    { state: { ...r, approvedBy: r.approvedBy.union(Set(who)), changesBy: r.changesBy.exclude(Set(who)) }, out: List(TellBuilder({ what: Approved, version: r.version })) }
+
+pure val eval_witness_canChangeVerdict =
+  (("share", Builder), ("joinReview", 1, true, false, Reviewer), ("comment", 1, Reviewer), ("wantChanges", 1, 1, Reviewer), ("markNoChangeNeeded", Builder), ("changeVerdict", 1, 1, Reviewer))
 
 pure def alwaysOneVerdictEach(r: Review): bool =
   r.approvedBy.subseteq(r.reviewers) and r.changesBy.subseteq(r.reviewers) and
@@ -212,15 +227,26 @@ pure def stepClosedLinkLetsNothingIn(before: Review, after: Review): bool =
      after.approvedBy.subseteq(before.approvedBy) and after.changesBy.subseteq(before.changesBy))
 ```
 
-### Verdicts belong to a version: a new version starts with none, and nothing else takes a verdict back
+### Verdicts belong to a version: a new version starts with none, and otherwise a verdict is taken back only by its reviewer changing it to the other
+
+When one reviewer changes their verdict, theirs moves to the other and every
+other verdict stands.
 
 ```quint
 pure def stepNewVersionHasNoVerdicts(before: Review, after: Review): bool =
   after.version > before.version implies (after.approvedBy.size() == 0 and after.changesBy.size() == 0)
 
+pure def sameBut(a: Set[int], b: Set[int], w: int): bool =
+  a.forall(x => x == w or b.contains(x)) and b.forall(x => x == w or a.contains(x))
+
+pure def movedVerdict(before: Review, after: Review, w: int): bool =
+  sameBut(before.approvedBy, after.approvedBy, w) and sameBut(before.changesBy, after.changesBy, w) and
+  ((before.approvedBy.contains(w) and not(after.approvedBy.contains(w)) and after.changesBy.contains(w)) or
+   (before.changesBy.contains(w) and not(after.changesBy.contains(w)) and after.approvedBy.contains(w)))
+
 pure def stepVerdictsStandUntilNewVersion(before: Review, after: Review): bool =
   (not(before.approvedBy.subseteq(after.approvedBy)) or not(before.changesBy.subseteq(after.changesBy))) implies
-    after.version > before.version
+    (after.version > before.version or before.reviewers.exists(w => movedVerdict(before, after, w)))
 ```
 
 ### A comment is resolved by a new version after it was sent to an agent, or by the builder marking it as needing no change, and no comment is ever lost
@@ -296,7 +322,9 @@ pure def alwaysSeenIsNotAhead(r: Review): bool = r.reviewers.forall(w => seenBy(
 A comment marked as needing no change counts as resolved. A comment sent to
 an agent stays unresolved until a version with its change is published, and
 that version waits for verdicts of its own; if its thread closes without
-merging, it is open again.
+merging, it is open again. A reviewer who asked for changes approves the same
+version by changing their verdict, so a builder who answers every comment with
+no change needed publishes nothing new to be approved.
 
 ```quint
 pure def approved(r: Review): bool =

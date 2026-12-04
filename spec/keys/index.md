@@ -119,6 +119,8 @@ pure def alwaysPaysOnlyPastTheAllowance(d: Deal): bool =
 
 Redeeming takes one use. An organization holds at most one key at a time: to
 take another it gives up the one it has, and the use it took is not returned.
+Redeeming, taking another key and giving one up are each done by a member
+who may move money, as the next rule says.
 
 ```quint
 pure def canRedeem(d: Deal, by: I::Role): bool =

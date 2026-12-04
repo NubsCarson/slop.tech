@@ -16,9 +16,9 @@ The composer is in Plan or Build. In Plan the project chat only plans; in
 Build it turns the plan into threads. `/goal` and `/swarm` are accepted in
 Build and change nothing.
 
-On screen the threads are grouped as Needs you (those waiting on me and
-those ready for review), Working and Done. That grouping is only how they are
-shown: a thread's states are the ones below.
+On screen the threads are grouped as Needs you (Waiting on you and Ready for
+review), Working and Done. That grouping is only how they are shown: a
+thread's states are the ones below.
 
 ### A thread is not started, working, waiting on me, ready for review or done
 
@@ -30,9 +30,9 @@ whether its checks passed, whether its checks failed while it waits for a
 place (on screen, Checks failed), whether the project's composer is in Plan
 or Build (Build at first), whether the project allows auto-merge, whether
 the project is paused at its cap, whether the project has a free place under
-its parallel limit (it has at first), whether its merge conflicted with main
-(on screen, Can't merge), and whether it was merged, with or without the
-person. The person, the project chat, the thread's agent and the platform's
+its parallel limit (it has at first), whether the project is mirrored to
+GitHub (not at first), whether its merge conflicted with main (on screen,
+Can't merge), and whether it was merged, with or without the person. The person, the project chat, the thread's agent and the platform's
 checks act on it.
 
 ```quint
@@ -43,13 +43,13 @@ type Mode = Plan | Build
 type Thread = {
   stage: Stage, need: Need, agents: int, subagents: int, commands: int, steers: int, failures: int,
   stopped: bool, restarted: bool, checksPassed: bool, checksFailed: bool, mode: Mode, autoMerge: bool,
-  merged: bool, unattended: bool, paused: bool, room: bool, cantMerge: bool
+  merged: bool, unattended: bool, paused: bool, room: bool, cantMerge: bool, mirrored: bool
 }
 
 pure val initial: Thread = {
   stage: Unstarted, need: NoNeed, agents: 0, subagents: 0, commands: 0, steers: 0, failures: 0,
   stopped: false, restarted: false, checksPassed: false, checksFailed: false, mode: Build, autoMerge: false,
-  merged: false, unattended: false, paused: false, room: true, cantMerge: false
+  merged: false, unattended: false, paused: false, room: true, cantMerge: false, mirrored: false
 }
 ```
 
@@ -71,7 +71,10 @@ pure def projectChatMayStart(t: Thread): bool = t.mode == Build
 ### The project chat or the person starts a thread, never an agent, and it starts working with one agent
 
 The person starts one from any channel, and the project chat only in Build.
-The checks start none either. No thread starts while the project is paused at
+A start or stop asked for through the connector by the person's own agent is
+the person's
+([Handoff](../handoff/index.md#from-the-agent-the-person-may-create-a-project-edit-the-prd-start-and-stop-threads-read-checks-open-a-preview-ask-for-production-and-read-usage-and-nothing-else));
+a thread's agent never starts one. The checks start none either. No thread starts while the project is paused at
 its cap, or while every place under its parallel limit is taken.
 
 ```quint
@@ -288,6 +291,12 @@ pure def sometimesStoppedButOpen(t: Thread): bool = t.stage == Working and t.age
 > finish after a second try, and merging to be my call, so that I am asked
 > rarely and nothing lands without me unless I allowed it.
 
+A question from a thread's agent goes to the person who started the thread,
+or whose message the project chat started it from. An approval goes to every
+person who may give it, and the first answer settles it for all
+([Messaging and approvals](../approvals/index.md#the-first-answer-settles-a-request-for-everyone-it-was-sent-to-and-nothing-settles-it-again)).
+Below, the person is whoever answers.
+
 On screen auto-merge is called "Merge when checks pass", and it is set only in
 the project's settings. While the project is paused at its cap, a waiting
 thread shows one action, top up or raise the cap
@@ -369,8 +378,8 @@ pure def stepFailingChecksPutAnAgentToWork(before: Thread, after: Thread): bool 
 
 The platform's checks send it back once a place is free and the project is
 not paused at its cap. Until then it is not merged without the person, its
-checks report nothing new, and the person may still steer, close or merge
-it.
+checks report nothing new, and the person may still close or merge it, and
+steer it once a place is free.
 
 ```quint
 pure def canReopen(t: Thread, by: Actor): bool =
@@ -447,10 +456,10 @@ person's merge: the deploy merges the thread first
 ([Hosting](../hosting/index.md#a-deploy-to-production-merges-its-thread-to-main-first-and-production-then-runs-main)),
 and a deploy that fails merges nothing
 ([Hosting](../hosting/index.md#a-deploy-to-production-that-fails-leaves-production-on-the-version-it-ran-and-its-database-as-it-was-and-spends-its-approval)).
-In a project mirrored to GitHub the merge is made on the thread's pull request
-there, where the project is reviewed
-([Projects](../projects/index.md#a-builder-turns-the-mirror-to-their-own-github-on-and-off-and-a-mirrored-project-is-reviewed-there));
-who may merge, and when, is the same. The project chat does not merge while
+In a project mirrored to GitHub the person merges on the thread's pull request
+there; auto-merge and Merge all ready are off while the mirror is on
+([below](#in-a-project-mirrored-to-github-the-person-merges-on-the-threads-pull-request-there-and-auto-merge-and-merge-all-ready-are-off-while-the-mirror-is-on)).
+The project chat does not merge while
 the project is paused at its cap
 ([above](#while-the-project-is-paused-at-its-cap-the-person-still-merges-a-thread-by-hand-and-auto-merge-and-merge-all-ready-wait-until-builds-resume)).
 A thread marked Can't merge is not
@@ -460,9 +469,38 @@ merged until its agent has rebased it
 ```quint
 pure def canMergeThread(t: Thread, by: Actor): bool =
   t.stage == Review and not(t.cantMerge) and
-    (by == Person or (by == ProjectChat and t.autoMerge and t.checksPassed and mayStartWork(t)))
+    (by == Person or
+      (by == ProjectChat and t.autoMerge and t.checksPassed and mayStartWork(t) and not(t.mirrored)))
 pure def mergeThread(t: Thread, by: Actor): Thread =
   { ...t, stage: Done, merged: true, unattended: by != Person, checksFailed: false }
+```
+
+### Only the person turns the project's mirror to GitHub on or off
+
+On screen it is "Sync to GitHub" in the project's settings
+([Projects](../projects/index.md#a-builder-turns-the-mirror-to-their-own-github-on-and-off-and-a-mirrored-project-is-reviewed-there)).
+
+```quint
+pure def canSetMirrored(t: Thread, on: bool, by: Actor): bool = by == Person and on != t.mirrored
+pure def setMirrored(t: Thread, on: bool, by: Actor): Thread = { ...t, mirrored: on }
+```
+
+### In a project mirrored to GitHub the person merges on the thread's pull request there, and auto-merge and Merge all ready are off while the mirror is on
+
+The pull request on GitHub is where a mirrored project is reviewed, so
+nothing merges a thread there without the person, and Merge all ready merges
+nothing. Turning the mirror off brings both back as the project had them.
+
+```quint
+pure def stepOnlyMergedByHandWhileMirrored(before: Thread, via: str, after: Thread): bool =
+  (before.mirrored and after.merged and not(before.merged)) implies
+    (via == "mergeThread" and not(after.unattended))
+
+pure def sometimesMergedOnThePullRequest(t: Thread): bool = t.mirrored and t.merged and not(t.unattended)
+
+pure val eval_witness_sometimesMergedOnThePullRequest =
+  (("setAutoMerge", true, Person), ("setMirrored", true, Person), ("startThread", Person),
+   ("handIn", Agent), ("recordChecks", true, Checks), ("mergeThread", Person))
 ```
 
 ### A thread whose merge conflicts with main stays ready for review, marked Can't merge, until its agent rebases it on request
@@ -504,12 +542,12 @@ pure val eval_witness_canRebase =
   (("startThread", Person), ("handIn", Agent), ("conflictWithMain", Person), ("rebase", Person))
 ```
 
-### A thread is merged without the person only from review, with auto-merge on and checks passed
+### A thread is merged without the person only from review, with auto-merge on, checks passed and no mirror to GitHub
 
 ```quint
 pure def stepUnattendedMergeWasAllowed(before: Thread, after: Thread): bool =
   (after.unattended and not(before.unattended)) implies
-    (before.stage == Review and before.autoMerge and before.checksPassed)
+    (before.stage == Review and before.autoMerge and before.checksPassed and not(before.mirrored))
 ```
 
 ### A merged thread is done, and one merged without the person had passing checks
@@ -537,19 +575,21 @@ pure val eval_witness_sometimesMergedWithoutThePerson =
 
 ### Merging all ready threads merges each ready, passed thread in order and stops at the first that cannot merge
 
-The person merges them in the order given, in one action. A thread that is
+The person merges them in the order they became ready for review, oldest
+first, in one action. A thread that is
 not ready for review, whose checks have not passed, or that is already
 marked Can't merge, is left as it is. A thread cannot merge when its merge
 conflicts with main: it stays ready for review, marked Can't merge, and
 every thread after it is left as it was. While the project is paused at its
-cap, Merge all ready leaves every thread as it is.
+cap, or mirrored to GitHub, Merge all ready leaves every thread as it is.
 
 ```quint
 type Queued = { thread: Thread, mergesCleanly: bool }
 type Batch = { threads: List[Thread], stopped: bool }
 
 pure def canMergeReady(t: Thread, by: Actor): bool =
-  by == Person and t.stage == Review and t.checksPassed and not(t.cantMerge) and mayStartWork(t)
+  by == Person and t.stage == Review and t.checksPassed and not(t.cantMerge) and mayStartWork(t) and
+    not(t.mirrored)
 pure def mergeReady(t: Thread, by: Actor): Thread = mergeThread(t, Person)
 
 pure val noneMergedYet: Batch = { threads: List(), stopped: false }

@@ -18,7 +18,8 @@ member. The watched person is an outsider until invited, invited until they
 accept, and removed after leaving; the counts include them while they are a
 member, and no count is negative. A reviewer comments without an account, so
 none is counted and the watched person is never one. Only an invite that is
-cancelled or expires makes someone an outsider again. Whoever acts is known
+cancelled, expires, or lapses when the invited person deletes their account
+makes someone an outsider again. Whoever acts is known
 by their role; VibeCloud's staff act as Staff and hold no seat.
 
 The organization is open (active), deleted or purged, may be suspended, and
@@ -408,6 +409,8 @@ pure def sometimesRemoved(o: Org): bool = o.watched == Removed
 > and keep the data 30 days, so that I can change my mind and get one last
 > bill.
 
+On screen this is Team › Close <organization>.
+
 ### Only an Owner deletes or restores the organization
 
 An Owner restores it only while its data is still kept.
@@ -503,9 +506,10 @@ pure def stepDeletingMyAccountEndsEverything(before: Org, via: str, after: Org):
 
 ### Deleting my account is refused while I am the last owner of an open organization
 
-Delete the organization first, or appoint another owner. Where I am the last
-owner of organizations I alone am in, Delete my account offers to delete
-them and then my account as one confirmed step. Nobody can restore an
+Close the organization first, or appoint another owner. Where I am the last
+owner of organizations I alone am in, Delete my account offers to close them
+and then delete my account as one confirmed step; closing is
+deleting the organization (Close the organization). Nobody can restore an
 organization whose last owner has deleted their account; it is purged after
 its 30 days. An account already deleted cannot be deleted again.
 

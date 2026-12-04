@@ -168,8 +168,9 @@ pure def sometimesAtWork(p: Project): bool = p.phase == Active and p.running > 0
 
 On screen, cloning, the mirror and the export are in the project's settings
 under Code, where the mirror is labeled "Sync to GitHub", and deleting is
-under Delete, which only an Owner or Admin sees. A deleted project is
-restored from the deleted projects listed on the projects page.
+under Delete, which only an Owner or Admin sees. An Owner or Admin restores
+a deleted project from the deleted projects listed on the projects page,
+which only they see.
 
 ### A member can clone the repository from the moment it is set up until the project is purged
 
@@ -276,15 +277,16 @@ pure def stepKeptUntilPurged(before: Project, after: Project): bool =
     (after.provisioned == before.provisioned and after.mirrored == before.mirrored))
 ```
 
-### A builder restores a deleted project within 30 days, and it comes back whole
+### An Owner or an Admin restores a deleted project within 30 days, and it comes back whole
 
-Whole is every part set up, the mirror setting as it was, and a deployed
-site served again. A container that ended in the meantime is made again when
-work arrives.
+A Developer cannot restore a project, as they cannot delete one. Whole is
+every part set up, the mirror setting as it was, and a deployed site served
+again. A container that ended in the meantime is made again when work
+arrives.
 
 ```quint
 pure def canRestore(p: Project, by: Actor): bool =
-  builds(by) and p.phase == Deleted and p.daysDeleted < retentionDays
+  (by == Owner or by == Admin) and p.phase == Deleted and p.daysDeleted < retentionDays
 pure def restore(p: Project, by: Actor): Project = { ...p, phase: Active, serving: p.deployed }
 
 pure def stepRestoredWhole(before: Project, after: Project): bool =
@@ -321,7 +323,7 @@ pure def sometimesPurged(p: Project): bool = p.phase == Purged and p.exported.ma
 
 pure val eval_witness_sometimesRestored =
   (("create", Prompted, Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer),
-   ("startMirror", Developer), ("remove", Admin), ("elapse", 10, Developer), ("restore", Developer))
+   ("startMirror", Developer), ("remove", Admin), ("elapse", 10, Developer), ("restore", Admin))
 
 pure val eval_witness_sometimesPurged =
   (("create", Named, Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer),

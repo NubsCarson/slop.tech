@@ -211,6 +211,7 @@ const VC = (() => {
     strip: ({ label, lead = "", text, meta = "", actions = [], body = "", tone = "" }) =>
       `<section class="strip${tone ? ` ${tone}` : ""}" aria-label="${esc(label || "")}"><div class="strip-row">${lead}<div class="stack tight grow"><strong>${text}</strong>${meta ? `<span class="small quiet">${meta}</span>` : ""}</div><div class="row wrap strip-acts">${actions.join("")}</div></div>${body}</section>`,
 
+    readOnly: () => `<span class="small quiet">Read only ${state.org.suspended ? "while suspended" : `for the ${esc(role())} role`}</span>`,
     composer: (o) => {
       const value = esc(get(o.model) ?? "");
       const verb = `<button type="submit" class="btn ${o.primary === false ? "" : "primary"}">${o.icon === false ? "" : ui.icon(o.icon || "arrow", 14)}<span>${esc(o.verb || "Send")}</span></button>`;
@@ -253,15 +254,15 @@ const VC = (() => {
   };
   const account = (id) => state.accounts.find((a) => a.id === id) || state.accounts[0];
   const personal = (s) => {
-    const accounts = s.accounts.filter((a) => a.where === "local" || a.where === "box");
+    const accounts = s.accounts.filter((a) => (a.where === "local" || a.where === "box") && a.owner === s.me.email);
     return { accounts, failover: { order: s.failover.order.filter((id) => accounts.some((a) => a.id === id)), lastSwitch: null } };
   };
   const vendorOf = (harness) => Object.keys(state.vendors).find((id) => state.vendors[id].harness === harness) || "claude";
 
   /* The person's role in the open organization, and the organization places each role may open. */
   const role = () => (state.team.find((m) => m.email === state.me.email) || { role: "Owner" }).role;
-  const MAY = { agents: ["Owner", "Admin", "Developer"], usage: ["Owner", "Admin", "Billing"], team: ["Owner", "Admin", "Developer"], topUp: ["Owner", "Admin", "Billing"], caps: ["Owner", "Admin", "Billing"], build: ["Owner", "Admin", "Developer"] };
-  const may = (place) => !MAY[place] || MAY[place].includes(role());
+  const MAY = { agents: ["Owner", "Admin", "Developer"], usage: ["Owner", "Admin", "Billing"], team: ["Owner", "Admin", "Developer"], topUp: ["Owner", "Billing"], caps: ["Owner", "Billing"], build: ["Owner", "Admin", "Developer"] };
+  const may = (place) => !(place === "build" && state.org.suspended) && (!MAY[place] || MAY[place].includes(role()));
 
   const SPINE = [
     ["chat", "Chat", "chat"],
@@ -278,10 +279,12 @@ const VC = (() => {
 
   /* What each project tab carries to its dot: warn when something there waits on the person, fail when something failed; a place that is fine carries nothing. */
   const worst = (...marks) => marks.filter(Boolean).sort((a, b) => (a[0] === "fail" ? -1 : 0) - (b[0] === "fail" ? -1 : 0))[0] || null;
+  const tabDot = (st) => (st ? ui.dot(st[0] === "fail" ? "fail" : "wait", st[1]) : "");
   const tabStatus = (p) => {
     const r = records(p.id);
     if (!r) return {};
-    const waiting = r.threads.filter((t) => t.state === "waiting").length;
+    const theirs = (t) => { const items = state.inbox.filter((i) => !i.done && i.project === p.id && i.thread === t.id); return items.length > 0 && !items.some(settles); };
+    const waiting = r.threads.filter((t) => t.state === "waiting" && t.retry !== "queued" && !theirs(t)).length;
     const paused = r.threads.some((t) => t.capPaused) || p.capPaused;
     const rules = r.specs.flatMap((sp) => sp.stories.flatMap((st) => st.rules));
     const failing = rules.filter((x) => x.state === "fail").length;
@@ -290,11 +293,12 @@ const VC = (() => {
     const live = r.envs.find((e) => e.id === "production");
     const deploy = state.inbox.some((i) => !i.done && i.project === p.id && i.kind === "deploy");
     const held = r.builds.some((b) => b.state === "wait");
+    const rejected = r.builds.some((b) => b.rejected && r.builds.find((x) => x.target === b.target) === b);
     return {
       chat: worst(waiting && ["warn", `${ui.plural(waiting, "thread")} waiting on you`], paused && ["warn", "paused at the cap"]),
       prd: worst(failing && ["fail", `${ui.plural(failing, "rule")} failing`], behind && ["warn", `${ui.plural(behind, "section")} out of date`]),
       design: p.spine && p.spine.design && p.spine.design[0] === "wait" ? ["warn", p.spine.design[1]] : null,
-      ship: worst(live && live.state === "stopped" && ["fail", "production stopped"], main && main.state === "fail" && ["fail", "a check on main failed"], deploy && ["warn", "deploy waiting on you"], held && ["warn", "store builds paused at the cap"]),
+      ship: worst(live && live.state === "stopped" && ["fail", "production stopped"], main && main.state === "fail" && ["fail", "a check on main failed"], rejected && ["fail", "a store rejected a build"], deploy && ["warn", "deploy waiting on you"], held && ["warn", "store builds paused at the cap"]),
     };
   };
 
@@ -373,10 +377,7 @@ const VC = (() => {
       return `<header class="topbar">${railButton}<h1 class="clip grow">${esc(title)}</h1>${right("")}</header>`;
     }
     const status = tabStatus(p);
-    const tab = ([n, l, i]) => {
-      const st = status[n];
-      return `<a href="#${n}" data-go="${n}"${n === name ? ' aria-current="page"' : ""}>${ui.icon(i)}<span>${l}</span>${st ? ui.dot(st[0] === "fail" ? "fail" : "wait", st[1]) : ""}</a>`;
-    };
+    const tab = ([n, l, i]) => `<a href="#${n}" data-go="${n}"${n === name ? ' aria-current="page"' : ""}>${ui.icon(i)}<span>${l}</span>${tabDot(status[n])}</a>`;
     const others = state.projects.filter((x) => x.id !== p.id);
     const switcher = ui.menu("project", {
       kind: "plain project-switch", align: "left", label: `${p.name}, switch project`,
@@ -393,6 +394,7 @@ const VC = (() => {
 
   const banner = () => {
     const b = state.billing;
+    if (state.org.suspended) return `<div class="banner" role="status">${ui.dot("fail", "suspended")}<span class="grow">Suspended by VibeCloud. Contact support.</span></div>`;
     if (!b.stop) return "";
     const text = b.stop.stopped ? "Production stopped · data, domains and secrets kept 30 days" : stopsIn(b);
     return `<div class="banner" role="status">${ui.dot("fail", "production")}<span class="grow" data-tick="${b.stop.stopped ? "stop-banner-done" : "stop"}">${esc(text)}</span>${ui.topUp(state, "sm", "danger")}</div>`;
@@ -400,14 +402,16 @@ const VC = (() => {
 
   const tabbar = (name, screen) => {
     const hide = !!(state.ui.dialog || state.ui.drawer || (screen.sheet && screen.sheet(state)));
-    return `<nav class="tabbar" aria-label="Project tabs"${hide ? " hidden" : ""}>${SPINE.map(([n, l, i]) => `<a href="#${n}" data-go="${n}"${n === name ? ' aria-current="page"' : ""}>${ui.icon(i, 20)}<span>${l}</span></a>`).join("")}</nav>`;
+    const status = tabStatus(project());
+    return `<nav class="tabbar" aria-label="Project tabs"${hide ? " hidden" : ""}>${SPINE.map(([n, l, i]) => `<a href="#${n}" data-go="${n}"${n === name ? ' aria-current="page"' : ""}>${ui.icon(i, 20)}<span>${l}</span>${tabDot(status[n])}</a>`).join("")}</nav>`;
   };
 
+  const modeLink = (name, mode, label) => `<a href="#signin?mode=${mode}" data-act="signin-mode" data-mode="${mode}"${name === "signin" && state.ui.signinMode === mode ? ' aria-current="page"' : ""}>${label}</a>`;
   const publicNav = (name) => `<header class="public-nav">
       <a class="brand" href="#home" data-go="home" aria-label="VibeCloud">${ui.icon("cloud", 22)}<span class="wordmark">VibeCloud</span></a>
       <nav class="links" aria-label="Site">
         ${[["pricing", "Pricing"], ["connect", "Use your agent"]].map(([n, l]) => `<a href="#${n}" data-go="${n}"${name === n ? ' aria-current="page"' : ""}>${l}</a>`).join("")}
-        ${state.me.signedIn ? ui.btn("Open app", null, { go: "projects", kind: "primary", size: "sm" }) : `<a href="#signin?mode=in" data-act="signin-mode" data-mode="in"${name === "signin" && state.ui.signinMode === "in" ? ' aria-current="page"' : ""}>Sign in</a>${ui.btn("Start free", "signin-mode", { kind: "primary", size: "sm", data: { mode: "join" } })}`}
+        ${state.me.signedIn ? ui.btn("Open app", null, { go: "projects", kind: "primary", size: "sm" }) : `${modeLink(name, "in", "Sign in")}${name === "signin" ? modeLink(name, "join", "Start free") : ui.btn("Start free", "signin-mode", { kind: "primary", size: "sm", data: { mode: "join" } })}`}
       </nav>
     </header>`;
 
@@ -538,6 +542,12 @@ const VC = (() => {
       pane.scrollTo({ top: pane.scrollTop + reveal.getBoundingClientRect().top - pane.getBoundingClientRect().top - 16 });
     }
     if (root.querySelector(".shell")) document.scrollingElement.scrollTop = 0;
+    const pop = root.querySelector(".menu-pop");
+    if (pop) {
+      const pane = (pop.closest("#view, .drawer-body, .dialog") || document.documentElement).getBoundingClientRect();
+      const button = pop.parentElement.getBoundingClientRect();
+      if (pop.getBoundingClientRect().bottom > Math.min(pane.bottom, innerHeight) && button.top - Math.max(pane.top, 0) > pop.offsetHeight) pop.classList.add("up");
+    }
     painters.forEach((fn) => fn(state, name));
 
     const { dialog, drawer } = state.ui;
@@ -556,7 +566,22 @@ const VC = (() => {
     if (back && sel && target.setSelectionRange) try { target.setSelectionRange(sel[0], sel[1]); } catch (e) { sel = null; }
   };
 
+  /* An address naming something that is not there goes to Projects and says what was not found. */
+  const TARGETS = ["web", "ios", "android", "macos", "windows"];
+  const missing = (r) => {
+    const rec = state.ui.project && records(state.ui.project);
+    if (!state.me.signedIn || !r.name) return null;
+    if (!screens[r.name]) return "Page";
+    if (!r.seg) return null;
+    if (r.name === "chat" && rec && !rec.threads.some((t) => t.id === r.seg)) return "Thread";
+    if (r.name === "prd" && rec && !rec.prd.some((x) => x.id === r.seg)) return "PRD section";
+    if (r.name === "ship" && !TARGETS.includes(r.seg)) return "Ship target";
+    if (r.name === "settings" && !SETTINGS.some(([id]) => id === r.seg)) return "Setting";
+    return null;
+  };
   const enter = () => {
+    const lost = missing(route());
+    if (lost) { history.replaceState(null, "", "#projects"); toast(`${lost} not found`); }
     const r = route();
     const screen = screens[r.name];
     if (screen && screen.enter) screen.enter(state, r);
@@ -633,7 +658,7 @@ const VC = (() => {
     const { run, what, act, ...data } = { ...el.dataset };
     state.ui.dialog = null;
     state.ui.pending = null;
-    if (run !== "approve") state.audit.unshift({ icon: "shield", what: `Approved: ${what}`, by: state.me.name, channel: data.channel || "web", minutesAgo: 0 });
+    if (run !== "approve" && route().name !== "admin") state.audit.unshift({ icon: "shield", what: `Approved: ${what}`, by: state.me.name, channel: data.channel || "web", minutesAgo: 0 });
     const confirmed = { ...data, confirmed: "1" };
     actions[run]({ dataset: confirmed }, null, confirmed);
   });
@@ -650,8 +675,14 @@ const VC = (() => {
   /* What waits on the person, most urgent first: production and the wallet, then questions and approvals, then spend raises, oldest first within each.
      On a project's screens its own asks come first. */
   const RANK = { wallet: 0, production: 0, question: 1, deploy: 1, approval: 1, handoff: 1, switch: 1, spend: 2 };
+  const starter = (i) => {
+    const r = i.project && records(i.project);
+    const t = r && r.threads.find((x) => x.id === i.thread);
+    return t ? t.by : i.kind === "switch" ? account(i.from).owner : null;
+  };
   const settles = (i) => (["deploy", "production", "restore"].includes(i.kind) ? ["Owner", "Admin"].includes(role())
-    : i.kind === "spend" ? may("caps") : i.kind === "wallet" ? may("topUp") : may("build"));
+    : i.kind === "spend" ? may("caps") : i.kind === "wallet" ? may("topUp")
+    : ["question", "handoff", "switch", "retry"].includes(i.kind) ? may("build") && (starter(i) || state.me.email) === state.me.email : may("build"));
   const waiting = (s, here) => s.inbox.filter((i) => !i.done && settles(i))
     .map((i, at) => ({ i, at }))
     .sort((a, b) => (here ? (b.i.project === here) - (a.i.project === here) : 0) || (RANK[a.i.kind] ?? 1) - (RANK[b.i.kind] ?? 1) || b.i.minutesAgo - a.i.minutesAgo || a.at - b.at)
@@ -705,9 +736,11 @@ const VC = (() => {
           <div class="row end">${done(verb === "Connect" ? "Add" : verb, { bridge: pick })}</div></div>`;
       }
       const link = `signin?device=1&back=${current()}&key=${key}`;
-      return `<div class="stack connect-panel"${opts.done ? "" : ` data-connect-wait="${key}"`}>${ui.cmd(s.connect.installs[c.vendor].cmd)}
-        <div class="row between wrap base"><span class="quiet">Open <a href="#${link}" data-go="${link}">${esc(s.connect.link)}</a> and enter</span><span class="big mono">${esc(s.connect.code)}</span></div>
-        <div class="row">${opts.done ? `${ui.dot("ok", "done")}<span>${esc(opts.done)}</span>` : `${ui.dot("run", "waiting")}<span>Waiting for your computer</span>`}</div></div>`;
+      const lapsed = !opts.done && codeLapsed();
+      return `<div class="stack connect-panel"${opts.done || lapsed ? "" : ` data-connect-wait="${key}"`}>${ui.cmd(s.connect.installs[c.vendor].cmd)}
+        <div class="row between wrap base"><span class="quiet">Open <a href="#${link}" data-go="${link}">${esc(s.connect.link)}</a> and enter</span><span class="big mono${lapsed ? " quiet" : ""}">${esc(s.connect.code)}</span></div>
+        <div class="row wrap">${opts.done ? `${ui.dot("ok", "done")}<span>${esc(opts.done)}</span>` : lapsed ? `${ui.dot("off", "expired")}<span class="grow">This code expired</span>${ui.btn("Get a new code", "connect-new-code", { kind: "primary", size: "sm" })}`
+          : `${ui.dot("run", "waiting")}<span>Waiting for your computer</span><span class="small quiet">· Expires in <span class="num" data-tick="code-left">${codeLeft()}</span></span>`}</div></div>`;
     }
     if (c.way === "box") {
       if (!c.box) return `<div class="stack connect-panel"><div class="row wrap small quiet">${ui.icon("shield", 14)}<span>Login stays in your box</span><span class="right">${esc(s.ways.find((w) => w.id === "box").rate)}</span></div>
@@ -723,6 +756,20 @@ const VC = (() => {
     return `<form class="stack connect-panel" data-submit="connect-submit" data-key="${key}"><span class="quiet">${esc(s.ways.find((w) => w.id === "metered").line)}</span>
         ${limitField(key)}<div class="row end"><button type="submit" class="btn primary">${esc(verb)}</button></div></form>`;
   };
+  const CODE_SECS = 15 * 60;
+  const codeLapsed = () => (state.connect.ageSecs || 0) >= CODE_SECS;
+  const codeLeft = () => `${Math.max(1, Math.ceil((CODE_SECS - (state.connect.ageSecs || 0)) / 60))} min`;
+  on("connect-new-code", () => {
+    const pick = () => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 31)];
+    state.connect.code = `${Array.from({ length: 4 }, pick).join("")}-${Array.from({ length: 4 }, pick).join("")}`;
+    state.connect.ageSecs = 0;
+  });
+  tickers.push({ fn: (s) => {
+    const was = codeLapsed();
+    s.connect.ageSecs = (s.connect.ageSecs || 0) + 1;
+    setText("code-left", codeLeft());
+    if (!was && codeLapsed() && document.querySelector("[data-connect-wait]")) render();
+  } });
   ui.connectAgent = (s, key, opts = {}) => {
     const c = slot(key);
     if (opts.ways === false) c.way = "local";
@@ -899,9 +946,9 @@ const VC = (() => {
 
   return {
     get state() { return state; },
-    applyKey, bill, needs, ask, lineOf,
+    applyKey, bill, needs, ask, lineOf, codeLapsed,
     ui, esc, put, on, act, go, toast, render, project, account, personal, vendorOf, boot, current, setText, SPINE, PLACE, ORG, records, focus, switchOrg, wallet, charge, boxId, checkBox, stopsIn,
-    route, tabStatus, role, may, waiting, settles, hourly: (s) => Math.round(s.containers.filter((b) => b.state === "busy" || b.state === "ready").reduce((n, b) => n + b.rate, 0)), waysFor, setTheme, SETTINGS, ORG_NAV,
+    route, tabStatus, role, may, who: () => state.me.email.replace(/\W/g, "_"), waiting, settles, hourly: (s) => Math.round(s.containers.filter((b) => b.state === "busy" || b.state === "ready").reduce((n, b) => n + b.rate, 0)), waysFor, setTheme, SETTINGS, ORG_NAV,
     can: (name) => !!actions[name],
     afterRender: (fn) => painters.push(fn),
     screen: (name, def) => { screens[name] = def; },

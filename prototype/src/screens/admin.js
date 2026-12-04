@@ -45,8 +45,9 @@
   const awake = (s, t) => (t.suspended ? 0 : t.name === s.org.name ? s.projects.reduce((n, p) => n + VC.records(p.id).containers.filter((c) => c.state !== "hibernated").length, 0) : t.containers);
   const plan = (t) => (t.suspended ? "Suspended" : t.key ? `Deal key · ${t.plan.replace(/^Key: /, "")}` : t.flag ? `${t.plan} plan · ${t.flag}` : `${t.plan} plan`);
   const margin = (m) => `<span class="${m.revenue < m.cost ? "tone-fail" : ""}">${ui.money(m.revenue - m.cost)}</span>`;
-  /* Open is the read-only support view: it changes nothing and adds one Staff entry to that organization's Activity. */
-  const open = (t) => ui.btn("Open", "toast", { kind: "ghost", size: "sm", label: `Open ${t.name} read-only`, data: { text: `Opens ${t.name} read-only · its Owners see the visit in Activity` } });
+  /* Open read-only is the support view: it changes nothing and adds one Staff entry to that organization's Activity. */
+  const open = (t) => ui.btn("Open read-only", "admin-open", { kind: "ghost", size: "sm", label: `Open ${t.name} read-only`, data: { name: t.name } });
+  const staffNote = (s, t, what) => { if (t.name === s.org.name) s.audit.unshift({ icon: "eye", what, by: "VibeCloud support", channel: "staff", minutesAgo: 0 }); };
   const action = (t) => `<span class="row tight" style="justify-content:flex-end">${open(t)}${t.suspended ? ui.btn("Reinstate", "restore-org", { kind: "ghost", size: "sm", data: { name: t.name } }) : ui.btn("Suspend", "open-dialog", { kind: "ghost", size: "sm", label: `Suspend ${t.name}`, data: { name: "suspend-org", arg: t.name } })}</span>`;
 
   const organizations = (s) => {
@@ -98,15 +99,30 @@
       </section>`;
   };
 
-  const BODY = { organizations, keys, cleanup };
+  const support = (s) => {
+    const t = s.tenants.find((x) => x.name === s.ui.adminOrg);
+    if (!t) return `<p class="quiet">Organization not found</p>`;
+    const here = t.name === s.org.name;
+    const facts = [["Plan", esc(plan(t))], ["Builders", `<span class="num">${t.builders}</span>`], ["Machines awake", `<span class="num">${awake(s, t)}</span>`], [`Bill for ${esc(s.billing.month)}`, ui.money(month(s, t).revenue)]];
+    return `<div class="well row">${ui.icon("eye", 14)}<span class="grow">Support view · read-only</span><a href="#admin/organizations" data-go="admin/organizations">Close</a></div>
+      <h2>${esc(t.name)}</h2>
+      <div class="card flush list">${facts.map(([k, v]) => `<div><span class="grow quiet">${k}</span>${v}</div>`).join("")}</div>
+      ${here ? `<section class="stack tight" aria-label="Projects"><strong class="small">Projects</strong><div class="card flush list">${s.projects.map((p) => `<div><span class="grow clip">${esc(p.name)}</span><span class="money small">${ui.usd(p.spentCents)}</span></div>`).join("")}</div></section>
+        <section class="stack tight" aria-label="Recent activity"><strong class="small">Recent activity</strong><div class="card flush list">${s.audit.slice(0, 5).map((r) => `<div><span class="grow clip small">${esc(r.what)}</span><span class="small quiet nowrap">${esc(r.by)} · ${ui.ago(r.minutesAgo)}</span></div>`).join("")}</div></section>` : ""}`;
+  };
+
+  const BODY = { organizations, keys, cleanup, org: support };
   VC.screen("admin", {
     shell: "app", title: "Staff console",
-    enter: (s, r) => { s.ui.adminTab = BODY[r.seg] ? r.seg : "organizations"; },
+    enter: (s, r) => {
+      s.ui.adminTab = BODY[r.seg] ? r.seg : "organizations";
+      s.ui.adminOrg = r.seg === "org" ? decodeURIComponent(r.segs[1] || "") : null;
+    },
     live: (s) => ({ "admin-sample": sample(s.ui.newKey), "admin-size": size(s.ui.newKey) }),
     render: (s) => {
       const tab = BODY[s.ui.adminTab] ? s.ui.adminTab : "organizations";
       return `<div class="page">
-        <div><div class="seg" role="group" aria-label="Staff console">${TABS.map(([id, label]) => `<button type="button" data-go="admin/${id}" aria-pressed="${tab === id}">${label}</button>`).join("")}</div></div>
+        ${tab === "org" ? "" : `<div><div class="seg" role="group" aria-label="Staff console">${TABS.map(([id, label]) => `<button type="button" data-go="admin/${id}" aria-pressed="${tab === id}">${label}</button>`).join("")}</div></div>`}
         ${BODY[tab](s)}
       </div>`;
     },
@@ -150,7 +166,6 @@
     const tail = Array.from({ length: 4 }, () => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 31)]).join("");
     const code = `VC-${word}-${tail}`;
     s.keys.unshift({ code, kind: k.kind, percent: k.kind === "percent" ? k.percent : undefined, label, capCents: k.kind === "unlimited" ? k.capCents : 0, uses: 0, limit: Math.floor(k.uses), expires: k.expires, state: "active" });
-    s.audit.unshift({ icon: "key", what: `Issued the deal key ${code}`, by: s.me.name, channel: "staff", minutesAgo: 0 });
     s.ui.dialog = null;
     VC.toast(`Issued ${code}`);
   });
@@ -176,7 +191,7 @@
       const t = s.tenants.find((x) => x.name === s.ui.dialogArg);
       if (!t) return "";
       const n = awake(s, t);
-      return `<div class="stack loose"><p>${esc(`${n ? `${ui.plural(n, "machine")} stop now and ` : ""}${ui.plural(t.builders, "builder")} ${t.builders === 1 ? "is" : "are"} locked out until it is reinstated.`)}</p>
+      return `<div class="stack loose"><p>${esc(`${n ? `${ui.plural(n, "machine")} stop now and nothing` : "Nothing"} new starts until it is reinstated. Production keeps serving and data is kept; members can still sign in and read.`)}</p>
         <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ui.passkey("suspend-org", { name: t.name }, `Suspend ${t.name}`, "", { label: "Suspend", kind: "destructive" })}</div></div>`;
     },
   });
@@ -185,14 +200,27 @@
     const t = s.tenants.find((x) => x.name === el.dataset.name);
     t.suspended = { machines: awake(s, t) };
     s.platform.activeContainers -= t.suspended.machines;
+    if (t.name === s.org.name) s.org.suspended = true;
+    staffNote(s, t, "Suspended by VibeCloud");
     s.ui.dialog = null;
     VC.toast(`Suspended ${t.name}`);
   });
   VC.on("restore-org", (el) => {
-    const t = VC.state.tenants.find((x) => x.name === el.dataset.name);
-    VC.state.platform.activeContainers += t.suspended.machines;
+    const s = VC.state;
+    const t = s.tenants.find((x) => x.name === el.dataset.name);
+    s.platform.activeContainers += t.suspended.machines;
     t.suspended = null;
+    if (t.name === s.org.name) delete s.org.suspended;
+    staffNote(s, t, "Reinstated by VibeCloud");
     VC.toast(`Reinstated ${t.name}`);
+  });
+
+  VC.on("admin-open", (el) => {
+    const s = VC.state;
+    const t = s.tenants.find((x) => x.name === el.dataset.name);
+    staffNote(s, t, "Opened read-only by VibeCloud support");
+    VC.go(`admin/org/${encodeURIComponent(t.name)}`);
+    VC.toast(`Opened ${t.name} read-only · its Owners and Admins see the visit in Activity`);
   });
 
   VC.dialog("delete-stale", {

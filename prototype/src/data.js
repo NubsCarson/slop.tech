@@ -128,8 +128,8 @@ const VC_SEED = {
      A project deleted from its repository page waits in deleted, with daysLeft, until it is restored or the days run out. short prefixes its containers. */
   here: "harbor",
   projects: [
-    { id: "harbor", short: "hb", name: "Harbor Booking", client: "Port of Astoria", running: 3, waiting: 1, spentCents: 0, url: "book.portofastoria.example", targets: ["web", "ios", "android"],
-      autoMerge: false, maxParallel: 8, accounts: {},
+    { id: "harbor", short: "hb", name: "Harbor Booking", client: "Port of Astoria", running: 3, waiting: 2, spentCents: 0, url: "book.portofastoria.example", targets: ["web", "ios", "android"],
+      autoMerge: false, maxParallel: 3, accounts: {},
       spine: { chat: ["run", "3 working"], prd: ["wait", "3 out of date with the specs"], specs: ["run", "checking"], design: ["wait", "2 open comments"], runs: ["run", "check running"], ship: ["ok", "production healthy"] } },
     { id: "fieldnotes", short: "fn", name: "Fieldnotes", client: "Tidewater", running: 0, waiting: 1, spentCents: 0, capCents: 500, url: "fieldnotes.vibecloud.example", targets: ["ios", "android"],
       autoMerge: false, maxParallel: 8, accounts: {},
@@ -146,13 +146,15 @@ const VC_SEED = {
      A thread whose boxes are gone keeps the cents they were billed. */
   goal: { text: "Ship the Port of Astoria pilot by Friday", done: 2, total: 7 },
   threads: [
-    { id: "t1", title: "Drag a stay to another berth", state: "working", account: "a1", container: "hb-2", branch: "berth-drag", costCents: 0, startedMin: 46, summary: "Drag a stay on the calendar to a berth that fits; no stay can overlap after a move.", diff: [184, 22] },
-    { id: "t2", title: "Deposit and refund rules", state: "waiting", account: "a2", container: "hb-3", branch: "deposits", costCents: 0, startedMin: 190, summary: "Needs your call: refund the deposit in full up to 48 hours before arrival, or prorate?", diff: [96, 8] },
-    { id: "t3", title: "iOS build for TestFlight", state: "working", account: "a4", container: "hb-6", branch: "main", costCents: 0, startedMin: 9, summary: "Archive running on a Mac runner; upload follows.", diff: [0, 0] },
-    { id: "t4", title: "Harbormaster daily report", state: "review", account: "a1", container: "hb-4", branch: "daily-report", costCents: 0, startedMin: 260, endedMin: 24, summary: "Arrivals, departures and unpaid deposits on one page, with a print view.", diff: [312, 40] },
-    { id: "t7", title: "Android build for Play testing", state: "working", account: "a4", container: "hb-5", branch: "main", costCents: 0, startedMin: 6, summary: "Building the app bundle; emulator smoke test queued.", diff: [0, 0] },
-    { id: "t5", title: "Import NOAA tide tables", state: "done", account: "a3", container: null, branch: "tides", costCents: 0, startedMin: 1500, endedMin: 1440, summary: "Merged. Tide height shows on every arrival.", diff: [140, 3], deployed: "v41" },
-    { id: "t6", title: "Fix double booking on back-to-back stays", state: "done", account: "a1", container: null, branch: "fix-overlap", costCents: 3, startedMin: 2900, endedMin: 2840, summary: "Merged. The model found it: checkout day could be booked twice.", diff: [28, 11], deployed: "v40" },
+    { id: "t1", title: "Drag a stay to another berth", by: "mara@tidewater.example", state: "working", account: "a1", container: "hb-2", branch: "berth-drag", costCents: 0, startedMin: 46, summary: "Drag a stay on the calendar to a berth that fits; no stay can overlap after a move.", diff: [184, 22] },
+    { id: "t2", title: "Deposit and refund rules", by: "mara@tidewater.example", state: "waiting", account: "a2", container: "hb-3", branch: "deposits", costCents: 0, startedMin: 190, summary: "Needs your call: refund the deposit in full up to 48 hours before arrival, or prorate?", diff: [96, 8] },
+    { id: "t3", title: "iOS build for TestFlight", by: "mara@tidewater.example", state: "working", account: "a4", container: "hb-6", branch: "main", costCents: 0, startedMin: 9, summary: "Archive running on a Mac runner; upload follows.", diff: [0, 0] },
+    { id: "t4", title: "Harbormaster daily report", by: "mara@tidewater.example", state: "review", account: "a1", container: "hb-4", branch: "daily-report", costCents: 0, startedMin: 260, endedMin: 24, summary: "Arrivals, departures and unpaid deposits on one page, with a print view.", diff: [312, 40] },
+    { id: "t7", title: "Android build for Play testing", by: "mara@tidewater.example", state: "working", account: "a4", container: "hb-5", branch: "main", costCents: 0, startedMin: 6, summary: "Building the app bundle; emulator smoke test queued.", diff: [0, 0] },
+    { id: "t8", title: "Reminder texts before arrival", by: "mara@tidewater.example", state: "review", account: "a2", container: null, branch: "reminders", costCents: 0, startedMin: 150, endedMin: 32, summary: "Texts each boater the day before arrival with the berth and the tide.", diff: [88, 6], checksFailed: true },
+    { id: "t9", title: "Tide alerts by text", by: "mara@tidewater.example", state: "waiting", account: "a1", container: null, branch: "tide-alerts", costCents: 0, startedMin: 300, summary: "Its agent ended by itself twice.", diff: [42, 3], retry: true },
+    { id: "t5", title: "Import NOAA tide tables", by: "mara@tidewater.example", state: "done", account: "a3", container: null, branch: "tides", costCents: 0, startedMin: 1500, endedMin: 1440, summary: "Merged. Tide height shows on every arrival.", diff: [140, 3], deployed: "v41" },
+    { id: "t6", title: "Fix double booking on back-to-back stays", by: "mara@tidewater.example", state: "done", account: "a1", container: null, branch: "fix-overlap", costCents: 3, startedMin: 2900, endedMin: 2840, summary: "Merged. The model found it: checkout day could be booked twice.", diff: [28, 11], deployed: "v40" },
   ],
   /* What is running now: agents, the sub-agents they started, and commands, each on the box it runs in.
      A command that is a check or an app build names it (run, build) and ends when that does; any other ends after `ends` seconds. */
@@ -170,7 +172,7 @@ const VC_SEED = {
   messages: {
     root: [
         { from: "me", text: "/goal Ship the Port of Astoria pilot by Friday. Dale needs the harbormaster report and both phone apps." },
-        { from: "agent", text: "Seven pieces of work. Five can run now in parallel; iOS and Android builds follow the report.", plan: ["t6", "t5", "t4", "t1", "t2", "t3", "t7"] },
+        { from: "agent", text: "Seven pieces of work, three at a time. iOS and Android builds follow the report.", plan: ["t6", "t5", "t4", "t1", "t2", "t3", "t7"] },
         { from: "agent", text: "Tide tables and the double-booking fix are merged. The daily report is ready for you to look at.", card: { kind: "review", thread: "t4" } },
         { from: "me", text: "Start the store builds now, don't wait for me on the report." },
         { from: "agent", text: "Started both. When Claude Max's 5-hour window fills, the next thread opens on ChatGPT Pro.", card: { kind: "limit", account: "a1" } },
@@ -178,7 +180,7 @@ const VC_SEED = {
     ],
     t1: [
         { from: "agent", text: "Dragging a stay now updates the berth and keeps its dates. I added a rule: a stay may only move to a berth long enough for the boat." },
-        { from: "agent", text: "Checks running: tested on simulated runs, 41 of 58 proofs done." },
+        { from: "agent", text: "Checking · 41 of 58 proofs done." },
     ],
     t2: [
         { from: "agent", text: "The PRD says deposits are refundable \"with reasonable notice\". I need a number to write the rule." },
@@ -187,8 +189,13 @@ const VC_SEED = {
     t3: [{ from: "agent", text: "Signing with the Port of Astoria team certificate. Packaging build 14; upload to TestFlight follows." }],
     t4: [
         { from: "agent", text: "The report lists today's arrivals, departures and unpaid deposits. Preview is live." },
-        { from: "agent", text: "Checks passed. 2 new rules: 1 proved, 1 tested.", card: { kind: "review", thread: "t4" } },
+        { from: "agent", text: "Checks passed. New rules: 1 of 2 proved, 1 tested.", card: { kind: "review", thread: "t4" } },
     ],
+    t8: [
+        { from: "agent", text: "Reminders go out at nine the morning before arrival, with the berth and the tide." },
+        { from: "agent", text: "Handed in for review." },
+    ],
+    t9: [{ from: "agent", text: "Texting a boater when the tide at their berth drops below their boat's draft." }],
     t7: [{ from: "agent", text: "Packaging build 9. I'll run the smoke test on a Pixel 9 emulator, then upload to Play testing." }],
     t5: [{ from: "agent", text: "Merged. Tide height at arrival shows on each booking." }],
     t6: [{ from: "agent", text: "Merged. Checkout day is now free for the next arrival, and the rule that proves it is in the booking spec." }],
@@ -196,6 +203,8 @@ const VC_SEED = {
   /* What waits on the person. An approval names the kind it is (approve, a key of prefs.approve); a spend approval names the one cap it sets and how much more it lets be spent (cents). */
   inbox: [
     { id: "i1", project: "harbor", thread: "t2", kind: "question", title: "Deposit and refund rules", detail: "Full refund up to 48 hours before arrival, or prorate?", done: false, minutesAgo: 14 },
+    { id: "i4", project: "harbor", thread: "t9", kind: "retry", title: "Tide alerts by text: stopped twice", detail: "", done: false, minutesAgo: 40,
+      actions: [{ label: "Try again", act: "thread-retry", data: { project: "harbor", id: "t9" } }] },
     { id: "i3", project: "fieldnotes", thread: null, kind: "spend", approve: "spend", capCents: 2000, title: "Store builds paused at the cap", detail: "", done: false, minutesAgo: 205 },
   ],
 
@@ -282,7 +291,7 @@ const VC_SEED = {
     reviewers: [{ name: "Dale Whitcombe", org: "Port of Astoria", lastSeenMin: 38, verdict: "changes" }, { name: "Rin Takeda", org: "Port of Astoria", lastSeenMin: 52, verdict: "approved" }],
     comments: [
       { n: 1, panel: "arrivals", x: 55, y: 40, by: "Dale Whitcombe", text: "Can unpaid deposits sort to the top? That's who I call first.", state: "sent", thread: "t4", minutesAgo: 38 },
-      { n: 2, panel: "calendar", x: 34, y: 8, by: "Dale Whitcombe", text: "We say \"slip\", not \"berth\", on anything a boater sees.", state: "open", thread: null, minutesAgo: 36 },
+      { n: 2, panel: "calendar", x: 34, y: 5, by: "Dale Whitcombe", text: "We say \"slip\", not \"berth\", on anything a boater sees.", state: "open", thread: null, minutesAgo: 36 },
       { n: 3, panel: "print", x: 50, y: 58, by: "Rin Takeda", text: "Print view is exactly right.", state: "resolved", noChange: true, thread: null, minutesAgo: 52 },
     ],
   },
@@ -296,6 +305,8 @@ const VC_SEED = {
       stages: [["restore", "ok", 3, ""], ["gen", "ok", 2, ""], ["model", "ok", 4, ""], ["simulate", "ok", 31, ""], ["replay", "ok", 7, ""], ["types", "ok", 11, ""], ["proof", "ok", 96, "64 of 64"], ["tests", "ok", 28, "12 journeys"], ["explore", "ok", 26, "no broken state"], ["preview", "ok", 6, "daily-report.harbor.preview"]] },
     { id: "r-480", title: "Deposit and refund rules", thread: "t2", trigger: "push", state: "fail", secs: 58, cacheHit: 0.97, box: "hb-c480",
       stages: [["restore", "ok", 2, ""], ["gen", "ok", 2, ""], ["model", "ok", 4, ""], ["simulate", "fail", 19, "a refund exceeded the amount paid after a lapsed hold"], ["replay", "off", 0, ""], ["types", "off", 0, ""], ["proof", "off", 0, ""], ["tests", "off", 0, ""], ["explore", "off", 0, ""], ["preview", "off", 0, ""]] },
+    { id: "r-478", title: "Reminder texts before arrival", thread: "t8", trigger: "push", state: "fail", secs: 74, cacheHit: 0.95, box: "hb-c478",
+      stages: [["restore", "ok", 3, ""], ["gen", "ok", 2, ""], ["model", "ok", 4, ""], ["simulate", "ok", 21, ""], ["replay", "ok", 6, ""], ["types", "ok", 9, ""], ["proof", "ok", 18, "12 of 12"], ["tests", "fail", 11, "a stay moved overnight got two reminders"], ["explore", "off", 0, ""], ["preview", "off", 0, ""]] },
     { id: "r-479", title: "Import NOAA tide tables", thread: "t5", trigger: "merge", state: "ok", secs: 187, cacheHit: 0.88, box: "hb-c479",
       stages: [["restore", "ok", 4, ""], ["gen", "ok", 2, ""], ["model", "ok", 4, ""], ["simulate", "ok", 24, ""], ["replay", "ok", 6, ""], ["types", "ok", 10, ""], ["proof", "ok", 71, "52 of 52"], ["tests", "ok", 30, ""], ["explore", "ok", 26, ""], ["preview", "ok", 10, "production"]] },
   ],
@@ -338,11 +349,11 @@ const VC_SEED = {
   ],
   /* App builds. A running one carries its phases ([name, seconds]), where it is in them, the target it belongs to and what it reads when done. */
   builds: [
-    { id: "b-14", target: "ios", owner: "ios", n: 14, state: "run", secs: 242, costCents: 0, where: "mac-1", step: "Archive", phases: [["Archive", 290], ["Sign", 12], ["Upload", 30]], phase: 0, phaseSecs: 242, done: "In TestFlight" },
+    { id: "b-14", target: "ios", owner: "ios", thread: "t3", n: 14, state: "run", secs: 242, costCents: 0, where: "mac-1", step: "Archive", phases: [["Archive", 290], ["Sign", 12], ["Upload", 30]], phase: 0, phaseSecs: 242, done: "In TestFlight" },
     { id: "b-13", target: "ios", n: 13, state: "ok", secs: 598, costCents: 0, where: "mac-1", step: "In TestFlight" },
     { id: "b-12", target: "ios", n: 12, state: "ok", secs: 640, costCents: 0, where: "mac-1", step: "Replaced by 13" },
     { id: "b-11", target: "ios", n: 11, state: "ok", secs: 562, costCents: 0, where: "mac-1", step: "Replaced by 12" },
-    { id: "b-9", target: "android", owner: "android", n: 9, state: "run", secs: 118, costCents: 1, where: "hb-5", step: "Bundle", phases: [["Bundle", 150], ["Sign", 8], ["Upload", 20]], phase: 0, phaseSecs: 118, done: "In Play testing" },
+    { id: "b-9", target: "android", owner: "android", thread: "t7", n: 9, state: "run", secs: 118, costCents: 1, where: "hb-5", step: "Bundle", phases: [["Bundle", 150], ["Sign", 8], ["Upload", 20]], phase: 0, phaseSecs: 118, done: "In Play testing" },
     { id: "b-8", target: "android", n: 8, state: "ok", secs: 301, costCents: 2, where: "hb-5", step: "In Play testing" },
   ],
 
@@ -361,8 +372,8 @@ const VC_SEED = {
   rates: VC_RATES,
   containerPolicy: { idleMin: 10, keepDays: 7, warmSpares: 1, maxParallel: 8 },
   sweeps: [
-    { minutesAgo: 14, what: "Put an agent workspace to sleep after 10 idle minutes", box: "hb-4" },
-    { minutesAgo: 1430, what: "Put an agent workspace to sleep after 10 idle minutes", box: "hb-1" },
+    { minutesAgo: 14, what: "Slept an idle agent workspace", box: "hb-4" },
+    { minutesAgo: 1430, what: "Slept an idle agent workspace", box: "hb-1" },
     { minutesAgo: 2880, what: "Deleted 3 previews older than 7 days", savedCents: 0 },
     { minutesAgo: 4320, what: "Deleted 2 containers asleep for 7 days", savedCents: 0 },
     { minutesAgo: 4320, what: "Expired 1.8 GB of build cache unused for 14 days", savedCents: 3 },
@@ -443,7 +454,7 @@ const VC_SEED = {
     { name: "Priya Raman", email: "priya@tidewater.example", role: "Developer", lastMin: 1300 },
     { name: "Ana Souza", email: "ana@tidewater.example", role: "Billing", lastMin: 7000 },
   ],
-  roles: [["Owner", "Everything, including deleting the organization"], ["Admin", "Everything a Developer can do, plus members, secrets, domains, production, billing"], ["Developer", "Build, preview, ask for production"], ["Billing", "Spending, card, invoices, caps"], ["Reviewer", "Comment on shared prototypes, no account"]],
+  roles: [["Owner", "Everything, including deleting the organization"], ["Admin", "Everything a Developer can do, plus members, secrets, domains, approving production and deleting projects. Sees billing, cannot pay."], ["Developer", "Build, preview, ask for production"], ["Billing", "Top-ups, card, invoices, caps and deal keys"], ["Reviewer", "Comment on shared prototypes, no account"]],
   /* The record: who did what, when and from which channel (web, phone, telegram, agent, staff). Kept 12 months. */
   audit: [
     { icon: "key", what: "Set NOAA_TOKEN in every environment", by: "Jonas Lind", channel: "web", minutesAgo: 1600 },
@@ -453,7 +464,8 @@ const VC_SEED = {
     { icon: "key", what: "Set STRIPE_WEBHOOK_SECRET for Production", by: "Mara Okafor", channel: "web", minutesAgo: 12000 },
     { icon: "key", what: "Set STRIPE_SECRET_KEY for Production", by: "Mara Okafor", channel: "web", minutesAgo: 12000 },
     { icon: "key", what: "Set STRIPE_SECRET_KEY for Production", by: "Mara Okafor", channel: "web", minutesAgo: 26000 },
-    { icon: "eye", what: "Staff opened Usage for a billing question", by: "VibeCloud support", channel: "staff", minutesAgo: 30200 },
+    { icon: "receipt", what: "Added $25.00 to the wallet from card 4242", by: "Mara Okafor", channel: "web", minutesAgo: 20000 },
+    { icon: "eye", what: "VibeCloud support opened Tidewater Studio read-only", by: "VibeCloud support", channel: "staff", minutesAgo: 30200 },
   ],
   /* What reached the builder's channels without waiting on them: a reviewer's comment, reply or verdict. */
   notices: [],
@@ -569,8 +581,8 @@ VC_SEED.records = {};
 VC_SEED.records.fieldnotes = {
   goal: null, activity: [],
   threads: [
-    { id: "f2", title: "Photos on a note", state: "done", account: "a1", container: null, branch: "photos", costCents: 0, startedMin: 1620, endedMin: 1500, summary: "Merged. Photos queue offline with their note.", diff: [212, 14] },
-    { id: "f1", title: "Queue notes offline and sync", state: "done", account: "a2", container: null, branch: "offline-queue", costCents: 0, startedMin: 3100, endedMin: 2950, summary: "Merged. Notes written off the dock sync when signal returns.", diff: [348, 31] },
+    { id: "f2", title: "Photos on a note", by: "mara@tidewater.example", state: "done", account: "a1", container: null, branch: "photos", costCents: 0, startedMin: 1620, endedMin: 1500, summary: "Merged. Photos queue offline with their note.", diff: [212, 14] },
+    { id: "f1", title: "Queue notes offline and sync", by: "mara@tidewater.example", state: "done", account: "a2", container: null, branch: "offline-queue", costCents: 0, startedMin: 3100, endedMin: 2950, summary: "Merged. Notes written off the dock sync when signal returns.", diff: [348, 31] },
   ],
   messages: {
     root: [
@@ -657,7 +669,7 @@ VC_SEED.records.fieldnotes = {
     { id: "fn-2", role: "Android build", size: "8 vCPU, 16 GB", state: "hibernated", thread: null, idleSecs: 0, billedSecs: 0, rate: 0, start: "snapshot", startSecs: 5, asleepMin: 1490 },
   ],
   containersDeleted: 1,
-  sweeps: [{ minutesAgo: 1490, what: "Put an agent workspace to sleep after 10 idle minutes", box: "fn-1" }],
+  sweeps: [{ minutesAgo: 1490, what: "Slept an idle agent workspace", box: "fn-1" }],
   cache: {
     hitRate: 0.89, savedMin: 96, sizeMb: 2950, capMb: 20000,
     kinds: [
@@ -696,7 +708,7 @@ VC_SEED.records.fieldnotes = {
 VC_SEED.records.ledgerline = {
   goal: null, activity: [],
   threads: [
-    { id: "l1", title: "Moorage statements as PDF", state: "done", account: "a1", container: null, branch: "statements", costCents: 0, startedMin: 4500, endedMin: 4380, summary: "Merged. Each invoice has a statement to download.", diff: [176, 9], deployed: "v12" },
+    { id: "l1", title: "Moorage statements as PDF", by: "mara@tidewater.example", state: "done", account: "a1", container: null, branch: "statements", costCents: 0, startedMin: 4500, endedMin: 4380, summary: "Merged. Each invoice has a statement to download.", diff: [176, 9], deployed: "v12" },
   ],
   messages: {
     root: [
@@ -770,7 +782,7 @@ VC_SEED.records.ledgerline = {
   builds: [{ id: "b-12", target: "web", n: 12, state: "ok", secs: 31, costCents: 1, where: "ll-1", step: "Deployed" }],
   containers: [{ id: "ll-1", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "hibernated", thread: "l1", idleSecs: 0, billedSecs: 7200, rate: 0, start: "snapshot", startSecs: 4, asleepMin: 4370 }],
   containersDeleted: 0,
-  sweeps: [{ minutesAgo: 4370, what: "Put an agent workspace to sleep after 10 idle minutes", box: "ll-1" }],
+  sweeps: [{ minutesAgo: 4370, what: "Slept an idle agent workspace", box: "ll-1" }],
   cache: {
     hitRate: 0.95, savedMin: 58, sizeMb: 1240, capMb: 20000,
     kinds: [
@@ -969,7 +981,7 @@ const VC_DERIVE = (o) => {
     org: { name: "Mara Okafor", plan: "Trial", seats: 1 },
     projects: [tide], deleted: [], here: tide.id, records: {}, inbox: [], notices: [], ...VC.personal(s),
     team: [{ name: s.me.name, email: s.me.email, role: "Owner", lastMin: 0 }],
-    audit: [],
+    audit: [{ icon: "receipt", what: "Started the trial", by: s.me.name, channel: "web", minutesAgo: 9 * 1440 }],
     billing: { ...s.billing, spentCents: 0, capCents: 500, card: null, trial: { daysLeft: 21 }, autoTopUp: { ...s.billing.autoTopUp, on: false }, stop: null,
       planCents: 0, planIncludedCents: 0, key: null, keyOff: { provider: 0, markup: 0 }, redeemed: [],
       lines: s.billing.lines.map((l) => ({ ...l, costCents: 0, markupCents: 0, qty: l.own ? "" : `0 ${l.unit}` })),

@@ -88,7 +88,7 @@
     const checking = rules.some((r) => checks(s, r));
     const branch = rules.filter((r) => branched(s, r)).length;
     const lead = fail ? `<span class="tone-fail nowrap">${fail} failing ·</span>` : checking ? ui.dot("run", "Checking") : branch ? `<span class="nowrap">${branch} proved on the branch ·</span>` : ok === rules.length ? `<span class="tone-ok">${ui.icon("check", 14)}</span>` : "";
-    return `<span class="prd-count quiet">${lead}${checking ? "<span>Checking</span>" : ""}<span class="num">${ok} of ${rules.length}</span> proved</span>`;
+    return `<span class="prd-count quiet">${lead}${checking ? `<span class="nowrap">Checking ·</span>` : ""}<span class="num">${ok} of ${rules.length}</span> proved</span>`;
   };
 
   const COLOR = { ok: "var(--ok)", run: "var(--brand)", fail: "var(--destructive)" };
@@ -186,25 +186,26 @@
     const key = keyOf(spec, st);
     const open = s.ui.prdOpen[key] ?? auto(spec, st);
     return `<li class="prd-story">
-      <div class="prd-story-head"><button type="button" class="plain" data-act="prd-story" data-key="${esc(key)}" data-was="${open}" aria-expanded="${open}"><span class="clip grow">${esc(st.title)}</span>${count(s, st.rules)}</button>${storyMenu(key, st.title)}</div>
+      <div class="prd-story-head"><button type="button" class="plain" data-act="prd-story" data-key="${esc(key)}" data-was="${open}" aria-expanded="${open}"><span class="clip grow">${esc(st.title)}</span>${count(s, st.rules)}</button>${VC.may("build") ? storyMenu(key, st.title) : ""}</div>
       ${open ? `<div class="prd-story-body">${st.as ? `<p class="quiet">${esc(st.as)}</p>` : ""}${rules(s, spec, st, at)}${ui.disclosure(`prd-diagram-${spec.id}-${at}`, "Diagram", diagram(spec))}</div>` : ""}
     </li>`;
   };
 
   const note = (s, sec) => {
     const t = threadOf(s, sec);
+    const act = (html) => (VC.may("build") ? html : "");
     if (t) {
       return `<div class="prd-note"><a class="row" href="#chat/${t.id}" data-go="chat/${t.id}">${ui.dot(...THREAD[t.state])}<span>${esc(t.title)}</span></a>
-        ${t.state === "review" ? ui.btn("Merge", "prd-merge", { kind: "primary", size: "sm", data: { id: t.id } }) : ""}</div>`;
+        ${t.state === "review" && VC.may("build") ? ui.btn("Merge", "prd-merge", { kind: "primary", size: "sm", data: { id: t.id } }) : ""}</div>`;
     }
-    if (sec.sync === "prd") return `<div class="prd-note"><span class="row">${ui.dot("wait", `${sec.stories.length > 1 ? "Stories" : "Story"} out of date`)}<span>${sec.stories.length > 1 ? "Stories" : "Story"} out of date</span></span>${ui.btn("Send to an agent", "prd-start", { size: "sm", data: { id: sec.id } })}</div>`;
+    if (sec.sync === "prd") return `<div class="prd-note"><span class="row">${ui.dot("wait", `${sec.stories.length > 1 ? "Stories" : "Story"} out of date`)}<span>${sec.stories.length > 1 ? "Stories" : "Story"} out of date</span></span>${act(ui.btn("Send to an agent", "prd-start", { size: "sm", data: { id: sec.id } }))}</div>`;
     if (sec.sync === "spec") {
       const adds = incoming(s, sec);
       return `<div class="prd-note"><span class="row">${ui.dot("wait", "PRD out of date")}<span>PRD out of date</span></span>
         ${adds.length ? `<ul aria-label="In the stories, not in the PRD">${adds.map((x) => `<li>${ui.icon("plus", 12)}<span>${esc(x)}</span></li>`).join("")}</ul>` : ""}
-        ${ui.btn("Add to the PRD", "prd-add-to", { size: "sm", data: { id: sec.id } })}</div>`;
+        ${act(ui.btn("Add to the PRD", "prd-add-to", { size: "sm", data: { id: sec.id } }))}</div>`;
     }
-    if (sec.sync === "none" && !sec.fresh) return `<div class="prd-note"><span class="row">${ui.dot("off", "no story")}<span>No story yet</span></span>${ui.btn("Write the story", "prd-start", { size: "sm", data: { id: sec.id } })}</div>`;
+    if (sec.sync === "none" && !sec.fresh) return `<div class="prd-note"><span class="row">${ui.dot("off", "no story")}<span>No story yet</span></span>${act(ui.btn("Write the story", "prd-start", { size: "sm", data: { id: sec.id } }))}</div>`;
     return "";
   };
 
@@ -224,8 +225,8 @@
     const wanted = routed === sec.id && s.ui.prdStory;
     const auto = (spec, st) => (routed === sec.id ? !wanted || wanted === st.title || wanted === spec.id : sec.sync !== "ok" || st.rules.some((r) => r.state === "fail"));
     return `<section class="prd-row prd-sec" id="prd-${sec.id}" aria-labelledby="prd-h-${sec.id}"${routed === sec.id ? ' aria-current="true"' : ""}>
-      ${editing ? editor(s, sec) : `<div class="prd-title"><h2 id="prd-h-${sec.id}">${esc(sec.title)}</h2>${ui.btn("", "prd-edit", { kind: "ghost icon sm prd-pencil", icon: "pencil", label: `Edit ${sec.title}`, data: { id: sec.id } })}</div>
-        <p class="prd-text${sec.body ? "" : " empty"}" data-act="prd-edit" data-id="${sec.id}">${esc(sec.body)}</p>`}
+      ${editing ? editor(s, sec) : `<div class="prd-title"><h2 id="prd-h-${sec.id}">${esc(sec.title)}</h2>${VC.may("build") ? ui.btn("", "prd-edit", { kind: "ghost icon sm prd-pencil", icon: "pencil", label: `Edit ${sec.title}`, data: { id: sec.id } }) : ""}</div>
+        <p class="prd-text${sec.body ? "" : " empty"}"${VC.may("build") ? ` data-act="prd-edit" data-id="${sec.id}"` : ' style="cursor:auto"'}>${esc(sec.body)}</p>`}
       ${note(s, sec)}
       ${stories.length ? `<ul class="prd-stories" aria-label="Stories">${stories.map((x) => story(s, x, auto)).join("")}</ul>` : ""}
     </section>`;
@@ -239,8 +240,8 @@
       <ul class="prd-stories">${list.map(({ spec, story: st }) => {
         const key = keyOf(spec, st);
         return `<li class="prd-story"><div class="prd-story-head"><span class="clip grow">${esc(st.title)}</span>${count(s, st.rules)}
-          <span class="prd-acts">${ui.menu(`prd-link-${key}`, { kind: "btn sm", button: "Link to a section", items: s.prd.map((p) => ({ label: p.title, act: "prd-link", data: { key, id: p.id } })) })}
-          ${ui.btn("Remove", "open-dialog", { kind: "ghost danger", size: "sm", data: { name: "prd-remove-story", arg: key } })}</span></div></li>`;
+          ${VC.may("build") ? `<span class="prd-acts">${ui.menu(`prd-link-${key}`, { kind: "btn sm", button: "Link to a section", items: s.prd.map((p) => ({ label: p.title, act: "prd-link", data: { key, id: p.id } })) })}
+          ${ui.btn("Remove", "open-dialog", { kind: "ghost danger", size: "sm", data: { name: "prd-remove-story", arg: key } })}</span>` : ""}</div></li>`;
       }).join("")}</ul></div></section>`;
   };
 
@@ -258,7 +259,7 @@
       const behind = s.prd.filter((x) => x.sync === "prd" || x.sync === "spec");
       const jump = behind.length && !routed ? `<button type="button" class="plain link small prd-jump" data-act="prd-jump" data-id="${behind[0].id}">${ui.plural(behind.length, "section")} out of date ↓</button>` : "";
       return `<div class="page narrow prd-page">
-        <div class="prd-row prd-head"><div>${jump}${ui.btn("Add section", "prd-add", { kind: "ghost", size: "sm", icon: "plus" })}</div></div>
+        <div class="prd-row prd-head"><div>${jump}${VC.may("build") ? ui.btn("Add section", "prd-add", { kind: "ghost", size: "sm", icon: "plus" }) : ui.readOnly()}</div></div>
         ${s.prd.map((sec) => section(s, sec, routed)).join("")}
         ${unlinked(s)}
       </div>`;
@@ -275,6 +276,7 @@
   });
   VC.on("prd-edit", (el) => {
     const u = VC.state.ui;
+    if (!VC.may("build")) return;
     if (u.prdEdit === el.dataset.id) return;
     if (u.prdEdit) close(VC.state);
     const sec = sectionOf(VC.state, el.dataset.id);
@@ -288,6 +290,7 @@
   let added = 0;
   VC.on("prd-add", () => {
     const s = VC.state;
+    if (!VC.may("build")) return;
     if (s.ui.prdEdit) close(s);
     const sec = { id: `added-${++added}`, title: "", sync: "none", stories: [], body: "", fresh: true };
     s.prd.push(sec);
@@ -311,6 +314,7 @@
   VC.on("prd-start", (el) => {
     const s = VC.state;
     const sec = sectionOf(s, el.dataset.id);
+    if (!VC.may("build")) return;
     if (VC.project().capPaused) { VC.toast("Paused at the cap. Nothing new starts"); return; }
     const title = sec.stories.length ? `Update the story: ${sec.title}` : `Write the story: ${sec.title}`;
     const opening = sec.stories.length ? `Reading "${sec.title}" in the PRD and rewriting the rules it changes.` : `Writing a story and its rules from "${sec.title}" in the PRD.`;

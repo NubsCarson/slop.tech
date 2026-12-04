@@ -69,13 +69,14 @@
     return "Pay as you go";
   };
 
+  const windowName = (w) => (w.name === "5 hours" ? "5-hour window" : "Weekly");
   const usage = (s, a) => {
     if (a.windows.length) {
       const at = a.windows.reduce((best, w, i) => (w.used > a.windows[best].used ? i : best), 0);
       const w = a.windows[at];
       const rest = a.windows.filter((_, i) => i !== at);
       return `${ui.meter(w.used, 1, w.used >= 1 ? "fail" : w.used >= 0.75 ? "warn" : "", `${a.label}, ${w.name === "5 hours" ? "5-hour" : "weekly"} window, ${Math.round(w.used * 100)}% used`)}
-        <span class="tiny"><span><span class="quiet">${esc(w.name)} </span><span class="num${w.used >= 1 ? " tone-fail" : w.used >= 0.75 ? " tone-warn" : ""}">${Math.round(w.used * 100)}%</span><span class="quiet"> · resets in </span><span class="num quiet" data-tick="reset-${a.id}-${at}">${ui.until(w.resetsMin)}</span></span>${rest.map((x) => `<span class="quiet agents-more">${esc(x.name)} <span class="num">${Math.round(x.used * 100)}%</span></span>`).join("")}</span>`;
+        <span class="tiny"><span><span class="quiet">${windowName(w)} </span><span class="num${w.used >= 1 ? " tone-fail" : w.used >= 0.75 ? " tone-warn" : ""}">${Math.round(w.used * 100)}%</span><span class="quiet"> · resets in </span><span class="num quiet" data-tick="reset-${a.id}-${at}">${ui.until(w.resetsMin)}</span></span>${rest.map((x) => `<span class="quiet agents-more">${windowName(x)} <span class="num">${Math.round(x.used * 100)}%</span></span>`).join("")}</span>`;
     }
     if (a.capCents != null) {
       return `${ui.meter(a.spentCents, a.capCents, a.spentCents >= a.capCents ? "fail" : a.spentCents / a.capCents >= 0.75 ? "warn" : "", `${a.label}, monthly limit used`)}
@@ -104,7 +105,7 @@
   };
 
   const hop = (s, a) => {
-    const label = asksFirst(s, a) ? "Asks you before switching" : a.capCents != null ? `Up to ${ui.dollars(a.capCents)} a month` : "";
+    const label = asksFirst(s, a) ? "Asks first" : a.capCents != null ? `Asks over ${ui.dollars(s.prefs.approve.spendCents)}` : "";
     return `<li class="agents-hop" aria-hidden="${label ? "false" : "true"}"><span class="agents-line"></span>${label ? `<span class="tiny">${label}</span>` : ""}</li>`;
   };
 
@@ -120,7 +121,7 @@
   const computers = (s) => {
     const idle = s.bridges.filter((b) => !s.accounts.some((a) => a.where === "local" && a.device === b.name));
     if (!idle.length) return "";
-    return `<section class="stack" aria-label="Computers"><span class="field-label">Computers</span><div class="card flush list">${idle.map((b) => `<div>${ui.dot(b.online ? "ok" : "off", b.online ? "online" : "offline")}<span class="grow clip">${esc(b.name)}</span>${ui.btn("Forget this computer", "open-dialog", { kind: "ghost", size: "sm", data: { name: "agents-forget", arg: b.id } })}</div>`).join("")}</div></section>`;
+    return `<section class="stack" aria-label="Computers"><span class="field-label">Computers</span><div class="card flush list">${idle.map((b) => `<div>${ui.dot(b.online ? "ok" : "off", b.online ? "online" : `asleep ${ui.ago(b.lastSeenMin)}`)}<span class="grow clip">${esc(b.name)}</span>${ui.btn("Forget this computer", "open-dialog", { kind: "ghost", size: "sm", data: { name: "agents-forget", arg: b.id } })}</div>`).join("")}</div></section>`;
   };
 
   VC.screen("agents", {

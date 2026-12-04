@@ -112,17 +112,19 @@ pure def sometimesVibeCloudAsks(a: Ask): bool = a.status == Pending and a.raised
 pure val eval_witness_sometimesVibeCloudAsks = (("pairChannel", Person, Session, Push), ("raiseQuestion", VibeCloud))
 ```
 
-### A member raises an approval only for production, a restore, a store submission or a higher cap
+### A member raises an approval only for production or a higher cap
 
-A member asks for a change they may not make themselves: a production deploy
-or a database restore, as a Developer asks for production on Ship; a store
-submission, as a member who may build asks to submit a build; or a higher
-cap, as a Developer on a thread paused at the cap asks an Owner or a Billing
-member to raise it.
+A member asks for a change they may not make themselves: a production
+deploy, as a Developer asks for production on Ship, or a higher cap, as a
+Developer on a thread paused at the cap asks an Owner or a Billing member to
+raise it. A database restore is an Owner's or Admin's own step, or an
+agent's request; no member asks for one. A store submission or a desktop
+release is a builder's own step
+([below](#a-persons-own-risky-action-on-the-approval-list-goes-ahead-only-after-their-passkey-in-a-session)).
 A member raises no question.
 
 ```quint
-pure val memberAsks = Set(ProductionDeploy, DatabaseRestore, StoreSubmission, CapRaise)
+pure val memberAsks = Set(ProductionDeploy, CapRaise)
 
 pure def alwaysAMemberRaisesOnlyTheseApprovals(a: Ask): bool =
   (a.status != Unasked and a.raisedBy == Person and not(a.bySelf)) implies
@@ -287,12 +289,13 @@ follows the organization's roles
 ([PRD, Identity and teams](../product/prd.md#identity-and-teams)): a higher
 cap goes to the Owners and Billing members, who may set caps, and every other
 approval, a production deploy and a database restore among them, to the
-Owners and Admins. A question from an agent goes to the person who started
-its thread. A request is sent to every person it goes to, each on their own
-channels and within their own quiet hours, and the bell and Waiting on you
-show a person only what they may settle. What an agent must ask follows the
-Ask me first list and spend limit of the person who started its thread.
-Giving or declining adds one entry to the record.
+Owners and Admins. A question, from an agent or from VibeCloud, goes to the
+person who started its thread. Each of them is sent the request, and the
+first answer settles it for all
+([below](#the-first-answer-settles-a-request-for-everyone-it-was-sent-to-and-nothing-settles-it-again));
+the bell and Waiting on you show a person only what they may settle. What an
+agent must ask follows the Ask me first list and spend limit of the person
+who started its thread. Giving or declining adds one entry to the record.
 
 ```quint
 pure def canApprove(a: Ask, by: Actor, channel: Channel): bool =
@@ -309,14 +312,18 @@ pure def refuse(a: Ask, by: Actor, channel: Channel): Ask =
 
 ### A person's own risky action on the approval list goes ahead only after their passkey, in a session
 
-An Owner's or Admin's deletion of a project, an Owner's deletion of the
-organization, deleting one's own account, deploying to production, adding
-more than $5 of funds or raising a cap by more than $5, when the user's
-setting lists it, is one approval raised by the person and given by their
-passkey in the same step, and its action is done at once. An Owner's or Admin's own production
-deploy is such a step: its approval is recorded once in Team › Activity as
-approved by self; a Developer asks for production instead. The passkey dialog offers Cancel:
-cancelling raises nothing, declines nothing and leaves no record.
+When the user's setting lists it, a person's own risky change is one
+approval, raised by the person and given by their passkey in the same step,
+and its action is done at once. Such changes are an Owner's or Admin's
+production deploy, database restore, secret change or deletion of a project,
+an Owner's deletion of the organization, deleting one's own account, a
+builder's store submission or desktop release, a builder's acceptance of a
+monthly fee of more than $5, and an Owner's or Billing member's top-up, cap
+raise or refund of more than $5. A builder is an Owner, Admin or Developer.
+Its approval is recorded once in Team › Activity as approved by self. A
+Developer asks for production instead, and deletes no project. The passkey
+dialog offers Cancel: cancelling raises nothing, declines nothing and
+leaves no record.
 
 ```quint
 pure def canActOwn(a: Ask, by: Actor, origin: Channel, change: Change, cents: int): bool =
@@ -416,11 +423,14 @@ pure val eval_witness_sometimesGivenButExpiredUnused = (("raiseApproval", Agent,
   ("presentPasskey", Person, Session), ("approve", Person, Session), ("elapse", 24, Person))
 ```
 
-### Once answered, given, declined or expired, a request is never settled again
+### The first answer settles a request for everyone it was sent to, and nothing settles it again
 
-The first answer settles a request for everyone it was sent to, and the
-others then see it as "Settled by" the person who answered. The one move left
-is that a given approval not yet used can expire.
+A request is sent to every person who may settle it, each on their own
+channels and within their own quiet hours. Once one of them answers, gives or
+declines it, the others see it as "Settled by" and the name of who
+answered, and a later reply from any of them settles nothing; an expired
+request shows as expired to all. The one move left is that a given approval
+not yet used can expire.
 
 ```quint
 pure def stepSettledStaysSettled(before: Ask, after: Ask): bool =

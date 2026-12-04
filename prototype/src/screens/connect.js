@@ -51,7 +51,7 @@
       if (s.ui.connectFor !== id) Object.assign(s.ui, { connectFor: id, connectStage: 1, connectMade: null });
       const inst = s.connect.installs[id];
       const stage = s.ui.connectStage;
-      const primary = stage === 1 ? ui.btn("Confirm the code", null, { kind: "primary", go: `signin?code=${s.connect.code}&agent=${id}&back=connect` })
+      const primary = stage === 1 && VC.codeLapsed() ? "" : stage === 1 ? ui.btn("Confirm the code", null, { kind: "primary", go: `signin?code=${s.connect.code}&agent=${id}&back=connect` })
         : stage === 3 ? ui.btn(`Open ${named(s)}`, "connect-open", { kind: "primary", icon: "arrow", data: { to: "chat" } }) : "";
       return `<div class="page connect">
         <h1>Use your agent</h1>

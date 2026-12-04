@@ -5,7 +5,7 @@ the vendor's harness on their computer or in their own cloud box, or a key; and
 where it goes when a limit hits. The logins, windows, keys and the order when a
 limit hits are the person's, the same in each of their projects; only the
 choice among the person's accounts of one vendor, which of them new work uses,
-is the project's. Two vendors stand for all of them, and the person
+is kept for each project, and it is still the person's own. Two vendors stand for all of them, and the person
 may hold a second account with the first; one key stands for their keys. Usage
 is a percent of a window; key spend is in cents. The person's agent logins are
 the logins in their cloud box, which VibeCloud deletes when they delete their
@@ -109,9 +109,13 @@ delete my account; a login on my computer is mine alone to remove. A teammate
 cannot remove either, and nobody removes one under a running turn. Each account's login ends on its
 own, my second account's too, and any question about my second account goes
 when either of that vendor's logins ends. Work on another account is not
-touched; work on this one moves to the other vendor if I am signed in with it,
-or else goes by the key on the same account. If that vendor's window is full,
-the work goes on from there as my order sends work at a limit.
+touched; work on this one moves to the next entry in my order that has room, or
+waits. With the key above my other vendor and room under its cap, it goes by
+the key on the same account. Otherwise it moves to my other vendor if I am
+signed in with it, and if that vendor's window is full, it goes on from there
+as my order sends work at a limit: to the key, or waiting for that window's
+reset. Signed in with no other vendor, it goes by the key on the same account,
+which starts no turn while the key has no room.
 
 ```quint
 pure def canRemoveLogin(w: Work, by: Actor, account: Account): bool =
@@ -124,7 +128,8 @@ pure def removeLogin(w: Work, by: Actor, account: Account): Work =
   val elsewhere = other(w.account)
   val there = { ...gone, account: elsewhere, way: wayOn(elsewhere, gone), reason: LoginGone }
   if (w.account != account) gone
-  else if (not(signedIn(elsewhere, gone))) { ...gone, way: ByKey, reason: LoginGone }
+  else if (not(signedIn(elsewhere, gone)) or (w.order == KeyFirst and keyHasRoom(gone))) {
+    ...gone, way: ByKey, reason: LoginGone }
   else if (usedOf(elsewhere, gone) < windowFull) there
   else { ...reroute(there, by), reason: LoginGone }
 ```
@@ -302,9 +307,9 @@ pure def resetWindow(w: Work, by: Actor, account: Account): Work =
 
 My order is one list of my accounts and keys, which only I rearrange; a key may
 sit above a subscription. At a limit, new work goes to the first entry in the
-list that has room, that I am signed in to, and whose computer is awake; a
-computer with no heartbeat for 2 minutes is asleep and is skipped like a full
-window, and sleep is outside this record. Of two subscriptions of one vendor,
+list that has room, that I am signed in to, and whose computer has not gone
+quiet; a computer with no heartbeat for 2 minutes has gone quiet (Handoff) and
+is skipped like a full window, and going quiet is outside this record. Of two subscriptions of one vendor,
 the lower in the list is my second account: work moves to it only after I say yes, and VibeCloud
 never moves work from it up to the higher while it is signed in. Each key, my
 own API key or pay as you go, spends up to its own monthly limit. In the rules
@@ -313,7 +318,7 @@ whether it is pay as you go, and the order
 says only whether a key sits above my other vendor (KeyFirst) or below it
 (VendorFirst); moving entries changes it only when a key passes that vendor.
 Each new thread starts on the first entry in my order that has room, using the
-project's chosen account for each vendor; a thread already moved stays where it
+account I chose in that project for each vendor; a thread already moved stays where it
 moved.
 
 ### I choose, for each project, which of my accounts of one vendor new work uses, among those I am signed in to that have room
@@ -321,8 +326,10 @@ moved.
 The choice is between accounts of the vendor new work is on, never another
 vendor's: my order decides when work goes to another vendor. Only I choose, and
 not under a running turn. My choice settles any question
-about my second account. On screen it is the project's "New work uses" setting,
-in its project settings.
+about my second account. It is kept for each person in each project: a member
+sees only their own accounts and choice, and changing it changes nothing for
+anyone else. On screen it is "Your <vendor> account for new work", in the
+project's settings.
 
 ```quint
 pure def canChooseAccount(w: Work, by: Actor, account: Account): bool =

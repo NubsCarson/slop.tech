@@ -17,17 +17,23 @@ Why: [PRD, Containers](../product/prd.md#containers).
 
 It also knows whether its cache was restored, how long it has sat ready with
 nothing to do, how long it has slept, how many seconds were billed for it,
-how many runs it has taken and whether the sweeper deleted it. A member and
-the sweeper act on it through events of their own; provisioning, restoring
-and the passing of time are the platform's own, and runs start and end with
-the work.
+how many runs it has taken and whether the sweeper deleted it. A member who
+may build and the sweeper act on it through events of their own;
+provisioning, restoring and the passing of time are the platform's own, and
+runs start and end with the work. A member may build when their role may
+Build in
+[identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else):
+an Owner, an Admin or a Developer, and not a Billing member or a Reviewer.
 
 ```quint
+type Role = Owner | Admin | Developer | Billing | Reviewer
 type Phase = Cold | Provisioning | Ready | Busy | Hibernated | Destroyed
 type Container = { phase: Phase, restored: bool, idle: int, asleep: int, billed: int, runs: int, swept: bool }
 
 pure val initial: Container =
   { phase: Cold, restored: false, idle: 0, asleep: 0, billed: 0, runs: 0, swept: false }
+
+pure def mayBuild(who: Role): bool = who == Owner or who == Admin or who == Developer
 ```
 
 ### A cold container is provisioned, and is ready once its cache is restored
@@ -59,8 +65,8 @@ pure def alwaysWorkingIsRestored(c: Container): bool =
 
 ### A container that work asks for is provisioned without anyone asking
 
-Provisioning is the platform's own step: unless a member destroys it first,
-a cold container does not stay cold.
+Provisioning is the platform's own step: unless a member who may build
+destroys it first, a cold container does not stay cold.
 
 ```quint
 pure def leadsToProvisioned(c: Container, later: Container): bool =
@@ -169,39 +175,52 @@ pure def alwaysBilledIsNotNegative(c: Container): bool = c.billed >= 0
 > As a builder, I want idle containers put to sleep and forgotten ones
 > deleted without my asking, so that I never manage infrastructure.
 
-On screen a member puts a ready machine to sleep with "Sleep now" and
-destroys one with "Delete", both on its row in Project settings › Machines;
-"Delete" is not shown on a busy machine. What the sweeper did is shown as
-"Cleaned up".
+On screen a member who may build puts a ready machine to sleep with "Sleep
+now", wakes a sleeping one with "Wake" and destroys one with "Delete", all on
+its row in Project settings › Machines; "Delete" is not shown on a busy
+machine, and none of the three is shown to a member who may not build, such
+as a Billing member. What the sweeper did is shown as "Cleaned up".
 
-### A member can put a ready container to sleep at any time; the sweeper only at the idle limit
+### A member who may build can put a ready container to sleep at any time, and wake it; the sweeper only at the idle limit
 
-`hibernate` is a member's event and `sleepIdle` the sweeper's. Waking brings
-the container back ready, with its cache, and starts its idle time and its
-sleep again.
+`hibernate` and `wake` are a member's events and `sleepIdle` the sweeper's.
+Waking brings the container back ready, with its cache, and starts its idle
+time and its sleep again.
 
 ```quint
-pure def canHibernate(c: Container): bool = c.phase == Ready
-pure def hibernate(c: Container): Container = { ...c, phase: Hibernated, asleep: 0 }
+pure def canHibernate(c: Container, by: Role): bool = mayBuild(by) and c.phase == Ready
+pure def hibernate(c: Container, by: Role): Container = { ...c, phase: Hibernated, asleep: 0 }
 
 pure def canSleepIdle(c: Container): bool = c.phase == Ready and c.idle >= idleLimit
 pure def sleepIdle(c: Container): Container = { ...c, phase: Hibernated, asleep: 0 }
 
-pure def canWake(c: Container): bool = c.phase == Hibernated
-pure def wake(c: Container): Container = { ...c, phase: Ready, idle: 0, asleep: 0 }
+pure def canWake(c: Container, by: Role): bool = mayBuild(by) and c.phase == Hibernated
+pure def wake(c: Container, by: Role): Container = { ...c, phase: Ready, idle: 0, asleep: 0 }
 ```
 
-### A member can destroy a container that is not busy; the sweeper only one left asleep seven days
+### A member who may build can destroy a container that is not busy; the sweeper only one left asleep seven days
 
 `destroy` is a member's event and `sweep` the sweeper's, which records that
 the sweeper deleted the container.
 
 ```quint
-pure def canDestroy(c: Container): bool = c.phase != Destroyed and c.phase != Busy
-pure def destroy(c: Container): Container = { ...c, phase: Destroyed }
+pure def canDestroy(c: Container, by: Role): bool =
+  mayBuild(by) and c.phase != Destroyed and c.phase != Busy
+pure def destroy(c: Container, by: Role): Container = { ...c, phase: Destroyed }
 
 pure def canSweep(c: Container): bool = c.phase == Hibernated and c.asleep >= retention
 pure def sweep(c: Container): Container = { ...c, phase: Destroyed, swept: true }
+```
+
+### Only an Owner, an Admin or a Developer sleeps, wakes or deletes a machine
+
+Sleep now, Wake and Delete need Build: a Billing member and a Reviewer do
+none of them.
+
+```quint
+pure def lawOnlyBuildersActOnMachines(c: Container, by: Role): bool =
+  (canHibernate(c, by) or canWake(c, by) or canDestroy(c, by)) implies
+    (by == Owner or by == Admin or by == Developer)
 ```
 
 ### A run is never hibernated or destroyed under the agent doing it
@@ -225,8 +244,8 @@ pure val fair_sleepIdle = "weak"
 
 ### A container that has slept through the retention is deleted
 
-The sweeper does not leave it asleep: unless a member wakes it or destroys
-it first, the sweeper deletes it.
+The sweeper does not leave it asleep: unless a member who may build wakes it
+or destroys it first, the sweeper deletes it.
 
 ```quint
 pure def leadsToSwept(c: Container, later: Container): bool =

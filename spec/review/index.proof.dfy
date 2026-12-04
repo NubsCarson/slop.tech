@@ -109,3 +109,69 @@ lemma wantChanges_ensures(r: Review, who: int, onVersion: int, by_: Actor)
     assert feedbackNotices(r, after) == [TellBuilder(Feedback.ChangesWanted, after.version)];
   }
 }
+
+lemma ChangeVerdictMovesOnlyTheReviewer(r: Review, who: int, onVersion: int, by_: Actor)
+  ensures (who in r.approvedBy) ==> forall x :: (x in changeVerdict(r, who, onVersion, by_).state.approvedBy <==> (x in r.approvedBy && x != who)) && (x in changeVerdict(r, who, onVersion, by_).state.changesBy <==> (x in r.changesBy || x == who))
+  ensures !(who in r.approvedBy) ==> forall x :: (x in changeVerdict(r, who, onVersion, by_).state.changesBy <==> (x in r.changesBy && x != who)) && (x in changeVerdict(r, who, onVersion, by_).state.approvedBy <==> (x in r.approvedBy || x == who))
+{
+  forall x ensures x in ProofLib.Filter((set_x: int) => !((set_x in [who])), r.approvedBy) <==> (x in r.approvedBy && !((x in [who]))) {
+    ProofLib.FilterMember((set_x: int) => !((set_x in [who])), r.approvedBy, x);
+  }
+  forall x ensures x in ProofLib.Filter((set_x: int) => !((set_x in [who])), r.changesBy) <==> (x in r.changesBy && !((x in [who]))) {
+    ProofLib.FilterMember((set_x: int) => !((set_x in [who])), r.changesBy, x);
+  }
+  forall x ensures x in ProofLib.Filter((set_x: int) => !((set_x in r.changesBy)), [who]) <==> (x in [who] && !((x in r.changesBy))) {
+    ProofLib.FilterMember((set_x: int) => !((set_x in r.changesBy)), [who], x);
+  }
+  forall x ensures x in ProofLib.Filter((set_x: int) => !((set_x in r.approvedBy)), [who]) <==> (x in [who] && !((x in r.approvedBy))) {
+    ProofLib.FilterMember((set_x: int) => !((set_x in r.approvedBy)), [who], x);
+  }
+  if who in r.approvedBy {
+    assert changeVerdict(r, who, onVersion, by_).state.approvedBy == ProofLib.Filter((set_x: int) => !((set_x in [who])), r.approvedBy);
+    assert changeVerdict(r, who, onVersion, by_).state.changesBy == r.changesBy + ProofLib.Filter((set_x: int) => !((set_x in r.changesBy)), [who]);
+  } else {
+    assert changeVerdict(r, who, onVersion, by_).state.approvedBy == r.approvedBy + ProofLib.Filter((set_x: int) => !((set_x in r.approvedBy)), [who]);
+    assert changeVerdict(r, who, onVersion, by_).state.changesBy == ProofLib.Filter((set_x: int) => !((set_x in [who])), r.changesBy);
+  }
+}
+
+lemma changeVerdict_ensures(r: Review, who: int, onVersion: int, by_: Actor)
+  ensures (inv(r) ==> canChangeVerdict(r, who, onVersion, by_) ==> alwaysSubscribersAreReviewers(changeVerdict(r, who, onVersion, by_).state))
+  ensures (inv(r) ==> canChangeVerdict(r, who, onVersion, by_) ==> alwaysCountsMakeSense(changeVerdict(r, who, onVersion, by_).state))
+  ensures (inv(r) ==> canChangeVerdict(r, who, onVersion, by_) ==> alwaysRepliesAnswerComments(changeVerdict(r, who, onVersion, by_).state))
+  ensures (inv(r) ==> canChangeVerdict(r, who, onVersion, by_) ==> alwaysOneVerdictEach(changeVerdict(r, who, onVersion, by_).state))
+  ensures (inv(r) ==> canChangeVerdict(r, who, onVersion, by_) ==> alwaysSeenIsNotAhead(changeVerdict(r, who, onVersion, by_).state))
+  ensures (inv(r) ==> canChangeVerdict(r, who, onVersion, by_) ==> stepVersionsAreKept(r, changeVerdict(r, who, onVersion, by_).state))
+  ensures (inv(r) ==> canChangeVerdict(r, who, onVersion, by_) ==> stepNoExpiryNeverExpires(r, changeVerdict(r, who, onVersion, by_).state))
+  ensures (inv(r) ==> canChangeVerdict(r, who, onVersion, by_) ==> stepClosedLinkLetsNothingIn(r, changeVerdict(r, who, onVersion, by_).state))
+  ensures (inv(r) ==> canChangeVerdict(r, who, onVersion, by_) ==> stepNewVersionHasNoVerdicts(r, changeVerdict(r, who, onVersion, by_).state))
+  ensures (inv(r) ==> canChangeVerdict(r, who, onVersion, by_) ==> stepVerdictsStandUntilNewVersion(r, changeVerdict(r, who, onVersion, by_).state))
+  ensures (inv(r) ==> canChangeVerdict(r, who, onVersion, by_) ==> stepResolvedByVersionOrNoChange(r, changeVerdict(r, who, onVersion, by_).state))
+  ensures (inv(r) ==> canChangeVerdict(r, who, onVersion, by_) ==> stepCommentsAreKept(r, changeVerdict(r, who, onVersion, by_).state))
+  ensures (inv(r) ==> canChangeVerdict(r, who, onVersion, by_) ==> stepNoticesAreExactly(r, changeVerdict(r, who, onVersion, by_).state, changeVerdict(r, who, onVersion, by_).out))
+{
+  if inv(r) && canChangeVerdict(r, who, onVersion, by_) {
+    var after := changeVerdict(r, who, onVersion, by_).state;
+    ChangeVerdictMovesOnlyTheReviewer(r, who, onVersion, by_);
+    assert who in r.reviewers;
+    assert sameBut(r.approvedBy, after.approvedBy, who);
+    assert sameBut(r.changesBy, after.changesBy, who);
+    if who in r.approvedBy {
+      assert !(who in r.changesBy);
+      assert !(who in after.approvedBy) && who in after.changesBy;
+      assert movedVerdict(r, after, who);
+      assert !(exists x :: x in after.approvedBy && !(x in r.approvedBy));
+      assert who in after.changesBy && !(who in r.changesBy);
+      assert newVersionNotices(r, after) == [];
+      assert feedbackNotices(r, after) == [TellBuilder(Feedback.ChangesWanted, after.version)];
+    } else {
+      assert who in r.changesBy;
+      assert !(who in after.changesBy) && who in after.approvedBy;
+      assert movedVerdict(r, after, who);
+      assert who in after.approvedBy && !(who in r.approvedBy);
+      assert newVersionNotices(r, after) == [];
+      assert feedbackNotices(r, after) == [TellBuilder(Feedback.Approved, after.version)];
+    }
+    assert alwaysOneVerdictEach(after);
+  }
+}

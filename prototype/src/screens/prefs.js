@@ -36,7 +36,7 @@
   const channel = (s, id) => s.prefs.channels.find((c) => c.id === id);
   const linked = (s, c) => (c.id === "push" ? s.prefs.phones.length > 0 : c.id === "telegram" ? !!s.prefs.telegram : true);
   /* The organizations the person is the last owner of: their own open one and any they keep. */
-  const owned = (s) => [{ org: s.org, team: s.team }, ...(s.orgs || [])].filter((o) => {
+  const owned = (s) => [{ org: s.org, team: s.team }, ...(s.orgs || [])].filter((o) => !o.org.deleted).filter((o) => {
     const owners = (o.team || []).filter((m) => m.role === "Owner" && !m.pending);
     return owners.length === 1 && owners[0].email === s.me.email;
   }).map((o) => ({ name: o.org.name, solo: (o.team || []).filter((m) => !m.pending).length === 1 }));
@@ -210,19 +210,20 @@
   VC.dialog("delete-account", {
     title: "Delete my account",
     render: (s) => {
-      const blocked = owned(s);
+      const blocked = owned(s).filter((o) => !o.solo);
+      const closes = owned(s).filter((o) => o.solo).map((o) => o.name);
       if (blocked.length) {
-        return `<div class="stack loose"><p>You are the only owner of ${blocked.length === 1 ? "this organization" : "these organizations"}.</p>
-          <div class="card flush list">${blocked.map((o) => `<div><span class="stack tight grow"><strong class="clip">${esc(o.name)}</strong><span class="small quiet">${o.solo ? "Only you" : "Needs another owner first"}</span></span>${ui.btn(o.solo ? "Close it" : "Make someone else an owner", "prefs-owner-fix", { size: "sm", data: { name: o.name, solo: o.solo ? 1 : "" } })}</div>`).join("")}</div>
+        return `<div class="stack loose"><p>${blocked.length === 1 ? `${esc(blocked[0].name)} needs another owner first.` : "These organizations need another owner first."}</p>
+          <div class="card flush list">${owned(s).map((o) => `<div><span class="stack tight grow"><strong class="clip">${esc(o.name)}</strong><span class="small quiet">${o.solo ? "Only you · closes with your account" : "You are the only owner"}</span></span>${o.solo ? "" : ui.btn("Make someone else an owner", "prefs-owner-fix", { size: "sm", data: { name: o.name } })}</div>`).join("")}</div>
           <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}</div></div>`;
       }
       const logins = s.accounts.filter((a) => a.where === "box" && a.owner === s.me.email).length;
       const ok = s.ui.deleteDraft.trim().toLowerCase() === s.me.email;
       return `<form class="stack loose" data-submit="delete-account">
-        <ul class="prefs-goes"><li>${ui.plural(s.prefs.passkeys.length, "passkey")}</li><li>${ui.plural(s.prefs.sessions.length, "signed-in device")}</li><li>${ui.plural(logins, "cloud-box login")}</li><li>${ui.plural(s.bridges.length, "paired computer")}</li><li>${ui.plural(1 + (s.orgs || []).length, "membership")}</li></ul>
-        ${s.bridges.length ? `<p class="small quiet">Agent logins on your computers stay there for you to remove.</p>` : ""}
+        <ul class="prefs-goes"><li>${ui.plural(s.prefs.passkeys.length, "passkey")}</li><li>${ui.plural(s.prefs.sessions.length, "signed-in device")}</li><li>${ui.plural(logins, "cloud-box login")}</li><li>${ui.plural(s.bridges.length, "paired computer")}</li><li>${ui.plural(1 + (s.orgs || []).length, "membership")}</li>${closes.map((name) => `<li>${esc(name)}, closed and kept 30 days</li>`).join("")}</ul>
+        ${s.bridges.length ? `<p class="small quiet">Logins on your own computers stay there for you to remove.</p>` : ""}
         <label class="field"><span>Type ${esc(s.me.email)}</span><input class="input" id="prefs-delete" data-model="ui.deleteDraft" data-model-live value="${esc(s.ui.deleteDraft)}" autocomplete="off" spellcheck="false"></label>
-        <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ok ? ui.passkey("delete-account", {}, "Delete your account", "", { label: "Delete my account", kind: "destructive" }) : ""}</div>
+        <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ok ? ui.passkey("delete-account", {}, closes.length ? `Close ${closes.join(" and ")} and delete your account` : "Delete your account", "", { label: closes.length ? `Close ${closes.join(" and ")} and delete my account` : "Delete my account", kind: "destructive" }) : ""}</div>
       </form>`;
     },
   });
@@ -230,11 +231,17 @@
     const s = VC.state;
     if (el.dataset.name !== s.org.name) VC.switchOrg(el.dataset.name);
     VC.go("team/members");
-    if (el.dataset.solo) Object.assign(s.ui, { orgDraft: "", dialog: "delete-org" });
   });
   VC.on("delete-account", () => {
     const s = VC.state;
-    if (s.ui.deleteDraft.trim().toLowerCase() !== s.me.email || owned(s).length) return;
+    if (s.ui.deleteDraft.trim().toLowerCase() !== s.me.email || owned(s).some((o) => !o.solo)) return;
+    const closes = owned(s).map((o) => o.name);
+    [s, ...(s.orgs || [])].filter((o) => closes.includes(o.org.name)).forEach((o) => {
+      o.inbox.forEach((i) => { i.done = true; });
+      o.deleted.push(...o.projects.map((p) => ({ ...p, running: 0, waiting: 0, daysLeft: 30 })));
+      o.projects = [];
+      o.org.deleted = { daysLeft: 30 };
+    });
     s.audit.unshift({ icon: "team", what: `Deleted the account ${s.me.email}`, by: s.me.name, channel: "web", minutesAgo: 0 });
     s.team = s.team.filter((m) => m.email !== s.me.email);
     s.ui.dialog = null;

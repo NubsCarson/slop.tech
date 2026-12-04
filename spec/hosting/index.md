@@ -466,9 +466,12 @@ pure def stepRestorePointBeforeEveryChange(before: App, via: str, after: App): b
 
 ### The production database is restored into a copy, to a point taken in the last 30 days, and replaces production's database only with an Owner's or an Admin's approval
 
-The 30 days are the same for every engine, SQLite or Postgres. An Owner or
-an Admin restores the copy, and an Owner or an Admin swaps it in; a
-Developer, a Billing member or a Reviewer can do neither, nor ask for it.
+The 30 days are the same for every engine, SQLite or Postgres. A restore is
+an Owner's or an Admin's own step, or an agent's request, which reaches every
+Owner and Admin as an approval
+([Approvals](../approvals/index.md#an-agent-raises-a-question-or-an-approval-vibecloud-only-a-question)).
+An Owner or an Admin restores the copy, and an Owner or an Admin swaps it in;
+a Developer, a Billing member or a Reviewer can do neither, nor ask for it.
 Nothing else takes the database back. The swap is recorded
 ([below](#every-database-restore-and-every-custom-domain-added-is-recorded-once)).
 

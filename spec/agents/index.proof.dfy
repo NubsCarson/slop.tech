@@ -28,7 +28,7 @@ lemma RemoveLoginMovesOnlyTheWork(w: Work, by_: Actor, account: Account)
   var there := gone.(account := elsewhere, way := wayOn(elsewhere, gone), reason := Reason.LoginGone);
   if w.account != account {
     assert removeLogin(w, by_, account) == gone;
-  } else if !signedIn(elsewhere, gone) {
+  } else if !signedIn(elsewhere, gone) || (w.order.KeyFirst? && keyHasRoom(gone)) {
     assert removeLogin(w, by_, account) == gone.(way := Way.ByKey, reason := Reason.LoginGone);
   } else if usedOf(elsewhere, gone) < windowFull {
     assert removeLogin(w, by_, account) == there;
@@ -50,7 +50,7 @@ lemma RemoveLoginSaysWhy(w: Work, by_: Actor, account: Account)
   var there := gone.(account := elsewhere, way := wayOn(elsewhere, gone), reason := Reason.LoginGone);
   if w.account != account {
     assert removeLogin(w, by_, account) == gone;
-  } else if !signedIn(elsewhere, gone) {
+  } else if !signedIn(elsewhere, gone) || (w.order.KeyFirst? && keyHasRoom(gone)) {
     assert removeLogin(w, by_, account) == gone.(way := Way.ByKey, reason := Reason.LoginGone);
   } else if usedOf(elsewhere, gone) < windowFull {
     assert removeLogin(w, by_, account) == there;
@@ -70,7 +70,7 @@ lemma RemoveLoginKeepsTheHarnessWhereTheLoginIs(w: Work, by_: Actor, account: Ac
   var there := gone.(account := elsewhere, way := wayOn(elsewhere, gone), reason := Reason.LoginGone);
   if w.account != account {
     assert removeLogin(w, by_, account) == gone;
-  } else if !signedIn(elsewhere, gone) {
+  } else if !signedIn(elsewhere, gone) || (w.order.KeyFirst? && keyHasRoom(gone)) {
     assert removeLogin(w, by_, account) == gone.(way := Way.ByKey, reason := Reason.LoginGone);
   } else if usedOf(elsewhere, gone) < windowFull {
     assert removeLogin(w, by_, account) == there;
@@ -90,7 +90,7 @@ lemma RemoveLoginKeepsWorkOnASignedInAccount(w: Work, by_: Actor, account: Accou
   var there := gone.(account := elsewhere, way := wayOn(elsewhere, gone), reason := Reason.LoginGone);
   if w.account != account {
     assert removeLogin(w, by_, account) == gone;
-  } else if !signedIn(elsewhere, gone) {
+  } else if !signedIn(elsewhere, gone) || (w.order.KeyFirst? && keyHasRoom(gone)) {
     assert removeLogin(w, by_, account) == gone.(way := Way.ByKey, reason := Reason.LoginGone);
   } else if usedOf(elsewhere, gone) < windowFull {
     assert removeLogin(w, by_, account) == there;
@@ -110,7 +110,7 @@ lemma RemoveLoginKeepsTheQuestionAtTheLimit(w: Work, by_: Actor, account: Accoun
   var there := gone.(account := elsewhere, way := wayOn(elsewhere, gone), reason := Reason.LoginGone);
   if w.account != account {
     assert removeLogin(w, by_, account) == gone;
-  } else if !signedIn(elsewhere, gone) {
+  } else if !signedIn(elsewhere, gone) || (w.order.KeyFirst? && keyHasRoom(gone)) {
     assert removeLogin(w, by_, account) == gone.(way := Way.ByKey, reason := Reason.LoginGone);
   } else if usedOf(elsewhere, gone) < windowFull {
     assert removeLogin(w, by_, account) == there;
@@ -131,7 +131,7 @@ lemma RemoveLoginWaitsOnlyWithoutRoom(w: Work, by_: Actor, account: Account)
   var there := gone.(account := elsewhere, way := wayOn(elsewhere, gone), reason := Reason.LoginGone);
   if w.account != account {
     assert removeLogin(w, by_, account) == gone;
-  } else if !signedIn(elsewhere, gone) {
+  } else if !signedIn(elsewhere, gone) || (w.order.KeyFirst? && keyHasRoom(gone)) {
     assert removeLogin(w, by_, account) == gone.(way := Way.ByKey, reason := Reason.LoginGone);
   } else if usedOf(elsewhere, gone) < windowFull {
     assert removeLogin(w, by_, account) == there;
@@ -151,7 +151,7 @@ lemma RemoveLoginResumesOnlyWithRoom(w: Work, by_: Actor, account: Account)
   var there := gone.(account := elsewhere, way := wayOn(elsewhere, gone), reason := Reason.LoginGone);
   if w.account != account {
     assert removeLogin(w, by_, account) == gone;
-  } else if !signedIn(elsewhere, gone) {
+  } else if !signedIn(elsewhere, gone) || (w.order.KeyFirst? && keyHasRoom(gone)) {
     assert removeLogin(w, by_, account) == gone.(way := Way.ByKey, reason := Reason.LoginGone);
   } else if usedOf(elsewhere, gone) < windowFull {
     assert removeLogin(w, by_, account) == there;

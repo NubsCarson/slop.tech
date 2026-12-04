@@ -39,6 +39,8 @@
     ["block-merge", () => "Block the next merge", (s, at) => at === "chat" && !s.repo.blockNext],
     ["github-app", () => "Finish the GitHub install", (s) => !!s.github.pending && !s.github.installed],
     ["decline-card", () => "Decline the next card charge", (s) => !!s.billing.card && !s.billing.declineNext],
+    ["store-approve", () => "Store approves", (s, at) => at === "ship" && s.builds.some((b) => b.review)],
+    ["store-reject", () => "Store rejects the build", (s, at) => at === "ship" && s.builds.some((b) => b.review)],
     ["fail-deploy", () => "Fail the next deploy", (s, at) => at === "ship" && !s.ship.failNext],
     ["view-as", (s) => `View as ${nextView(s)}`, (s) => s.me.signedIn && nextView(s) && nextView(s) !== VC.role()],
   ];
@@ -89,7 +91,7 @@
   });
   VC.on("demo-say-build", () => VC.act("connect-next"));
   VC.on("demo-finish-pairing", () => finish("add"));
-  VC.on("demo-builder", () => VC.go("design"));
+  VC.on("demo-builder", () => { VC.state.ui.previewing = false; VC.go("design"); });
   VC.on("demo-block-merge", () => { VC.state.repo.blockNext = true; VC.toast("The next merge will conflict with main"); });
   VC.on("demo-github-app", () => {
     const gh = VC.state.github;
@@ -103,6 +105,8 @@
     Object.assign(s.me, { name: m.name, email: m.email });
     VC.toast(`Viewing as ${m.name}, ${m.role}`);
   });
+  VC.on("demo-store-approve", () => VC.act("ship-store-answer", { ok: "1" }));
+  VC.on("demo-store-reject", () => VC.act("ship-store-answer", {}));
   VC.on("demo-fail-deploy", () => { VC.state.ship.failNext = true; VC.toast("The next deploy will fail"); });
 
   /* The phone: what reached it, newest first, each opening what it asks for, and a message to the conversation in view. */
@@ -120,7 +124,7 @@
       const item = (i) => (i.kind === "question" && telegram
         ? `<div class="card stack tight" style="padding:0.625rem"><span class="row tiny quiet">${ui.icon("send", 12)}<span>Telegram</span><span class="right">${ui.ago(i.minutesAgo)}</span></span><strong class="small">${esc(i.title)}</strong>
             <div class="row wrap">${options(i).map((o) => ui.btn(o, "answer", { size: "sm", data: { project: i.project, thread: i.thread, text: o } })).join("")}</div></div>`
-        : `<button type="button" class="card pick stack tight" style="padding:0.625rem" data-act="${{ question: "inbox-answer", wallet: "open-top-up" }[i.kind] || "approve"}" data-id="${i.id}" data-channel="phone"><span class="row tiny quiet">${ui.icon(VC.needs(i.approve, i.cents) ? "shield" : "cloud", 12)}<span>${where(i)}</span><span class="right">${ui.ago(i.minutesAgo)}</span></span><strong class="small">${esc(i.title)}</strong></button>`);
+        : `<button type="button" class="card pick stack tight" style="padding:0.625rem" data-act="${{ question: "inbox-answer", handoff: "inbox-answer", retry: "inbox-answer", wallet: "open-top-up" }[i.kind] || "approve"}" data-id="${i.id}" data-channel="phone"><span class="row tiny quiet">${ui.icon(VC.needs(i.approve, i.cents) ? "shield" : "cloud", 12)}<span>${where(i)}</span><span class="right">${ui.ago(i.minutesAgo)}</span></span><strong class="small">${esc(i.title)}</strong></button>`);
       const notice = (n) => `<button type="button" class="card pick stack tight" style="padding:0.625rem" data-act="open-pin" data-project="${n.project}" data-pin="${n.pin}"><span class="row tiny quiet">${ui.icon("comment", 12)}<span>${where(n)}</span><span class="right">${ui.ago(n.minutesAgo)}</span></span><span class="small">${esc(n.title)}</span></button>`;
       const feed = [...s.inbox.filter((i) => !i.done).map((i) => [i.minutesAgo, item(i)]), ...s.notices.slice(0, 3).map((n) => [n.minutesAgo, notice(n)])].sort((a, b) => a[0] - b[0]).map(([, html]) => html);
       return `<div class="demo-phone"><div class="phone"><div class="phone-body" style="padding:0.75rem;gap:0.5rem">

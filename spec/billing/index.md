@@ -16,14 +16,15 @@ is that month's receipt.
 
 ### A wallet holds prepaid money, trial credit, the month's spend and its cap
 
-It also holds whether the trial was granted, the usage left in the month's
+It also holds whether the trial was granted and how many of its days are left, the usage left in the month's
 plan, its builders and Billing members, how many builders the month's plan
 was paid for and what it charged to the card, the markup's share of the
 spend, one project's spend and cap, whether builds are paused for everyone
 and for that project, whether production is up, how long it has been empty,
 whether its production was deleted, whether it tops itself up, how many
 automatic top-ups the card declined, a fixed fee with its quoted price, the
-card on file, if any, and the card the last charge to a card was made on.
+card on file, if any, the card the last charge to a card was made on, and how
+many of its money changes were recorded in Team › Activity.
 
 ```quint
 import prices.* from "./prices"
@@ -33,7 +34,7 @@ type Wallet = {
   balance: int, trialGranted: bool, trialCredit: int, trialDays: int, included: int, builders: int, billers: int,
   paidFor: int, planCharged: int, spent: int, markupSpent: int, cap: int, projectSpent: int, projectCap: int,
   buildsPaused: bool, projectPaused: bool, productionUp: bool, emptyHours: int, productionDeleted: bool,
-  autoTopUp: bool, declinedTopUps: int, fee: Fee, feeCost: int, card: int, chargedCard: int
+  autoTopUp: bool, declinedTopUps: int, fee: Fee, feeCost: int, card: int, chargedCard: int, recorded: int
 }
 ```
 
@@ -224,7 +225,7 @@ It is charged to the card on file, and is not made without one.
 pure val minimumTopUp = 1000
 pure val amountValues = Set(500, 1000, 2500)
 pure def paidIn(amount: int, w: Wallet): Wallet =
-  reckoned(0, { ...w, balance: w.balance + amount, chargedCard: w.card })
+  reckoned(0, { ...w, balance: w.balance + amount, chargedCard: w.card, recorded: w.recorded + 1 })
 pure def canTopUp(w: Wallet, amount: int, by: I::Role): bool = movesMoney(by) and amount >= minimumTopUp and w.card > 0
 pure def topUp(w: Wallet, amount: int, by: I::Role): Wallet = paidIn(amount, w)
 ```
@@ -260,7 +261,7 @@ they are made; what was charged before stays on the card it was charged to.
 pure val cardValues = Set(4242, 1881)
 pure def canReplaceCard(w: Wallet, card: int, by: I::Role): bool =
   movesMoney(by) and card > 0 and card != w.card
-pure def replaceCard(w: Wallet, card: int, by: I::Role): Wallet = { ...w, card: card }
+pure def replaceCard(w: Wallet, card: int, by: I::Role): Wallet = { ...w, card: card, recorded: w.recorded + 1 }
 pure def chargesTheCard(via: str): bool = via == "payPlan" or via == "topUp" or via == "topUpAutomatically"
 
 pure def lawOnlyOwnersAndBillingMembersReplaceTheCard(w: Wallet, card: int, by: I::Role): bool =
@@ -313,7 +314,8 @@ automatic top-up off, so the wallet does not refill straight away.
 
 ```quint
 pure def canRefund(w: Wallet, by: I::Role): bool = movesMoney(by) and w.balance > 0
-pure def refund(w: Wallet, by: I::Role): Wallet = reckoned(w.emptyHours, { ...w, balance: 0, autoTopUp: false })
+pure def refund(w: Wallet, by: I::Role): Wallet =
+  reckoned(w.emptyHours, { ...w, balance: 0, autoTopUp: false, recorded: w.recorded + 1 })
 pure def stepRefundKeepsCredit(before: Wallet, via: str, after: Wallet): bool =
   via == "refund" implies
     (after.trialCredit == before.trialCredit and after.included == before.included and after.spent == before.spent)
@@ -329,6 +331,25 @@ pure def stepBalanceMovesOnlyByChargeOrTopUp(before: Wallet, via: str, after: Wa
   (after.balance > before.balance implies refills(via))
 ```
 
+### Every top-up, automatic top-up, card replaced, refund, cap change and trial started is recorded once
+
+Each adds one entry to Team › Activity, under Money
+([Identity](../identity/index.md#every-change-of-who-is-a-member-and-every-staff-action-is-recorded-once-and-only-an-owner-or-an-admin-reads-the-record)):
+a top-up, an automatic top-up, a card replaced, a refund, a change to the
+organization's cap or to a project's, and the trial started when the email
+is verified. A declined top-up or automatic top-up adds no entry, and nothing
+else done with the wallet adds one or takes one away. An approval the change
+needed first is recorded by [Approvals](../approvals/) as an approval entry;
+the change itself is this one.
+
+```quint
+pure def recordedMoney(via: str): bool =
+  refills(via) or via == "replaceCard" or via == "refund" or via == "changeCap" or
+  via == "changeProjectCap" or via == "verifyEmail"
+pure def stepMoneyChangesAreRecorded(before: Wallet, via: str, after: Wallet): bool =
+  after.recorded == before.recorded + (if (recordedMoney(via)) 1 else 0)
+```
+
 ### Builds and previews are paused exactly when the month's spend has reached the cap or the wallet is empty
 
 The cap starts at $50. Raising it above the month's spend resumes builds, if
@@ -337,7 +358,8 @@ the wallet holds anything. Reaching it leaves production up.
 ```quint
 pure val startingCap = 5000
 pure def canChangeCap(w: Wallet, cap: int, by: I::Role): bool = setsCaps(by) and cap > 0 and cap != w.cap
-pure def changeCap(w: Wallet, cap: int, by: I::Role): Wallet = reckoned(w.emptyHours, { ...w, cap: cap })
+pure def changeCap(w: Wallet, cap: int, by: I::Role): Wallet =
+  reckoned(w.emptyHours, { ...w, cap: cap, recorded: w.recorded + 1 })
 pure def alwaysPausedAtTheCap(w: Wallet): bool = w.buildsPaused iff (w.spent >= w.cap or funds(w) == 0)
 pure def sometimesPausedAtCapWithProductionUp(w: Wallet): bool =
   w.buildsPaused and w.productionUp and w.spent >= w.cap and funds(w) > 0
@@ -350,7 +372,8 @@ organization's. Its production stays up as the organization's does.
 
 ```quint
 pure def canChangeProjectCap(w: Wallet, cap: int, by: I::Role): bool = setsCaps(by) and cap > 0 and cap != w.projectCap
-pure def changeProjectCap(w: Wallet, cap: int, by: I::Role): Wallet = reckoned(w.emptyHours, { ...w, projectCap: cap })
+pure def changeProjectCap(w: Wallet, cap: int, by: I::Role): Wallet =
+  reckoned(w.emptyHours, { ...w, projectCap: cap, recorded: w.recorded + 1 })
 pure def alwaysProjectPausedAtItsCap(w: Wallet): bool =
   0 <= w.projectSpent and w.projectSpent <= w.spent and
   (w.projectPaused iff (w.buildsPaused or w.projectSpent >= w.projectCap))
@@ -483,11 +506,12 @@ pure val initial: Wallet = {
   balance: 0, trialGranted: false, trialCredit: 0, trialDays: 0, included: 0, builders: 1, billers: 0, paidFor: 0,
   planCharged: 0, spent: 0, markupSpent: 0, cap: startingCap, projectSpent: 0, projectCap: startingCap,
   buildsPaused: true, projectPaused: true, productionUp: true, emptyHours: 0, productionDeleted: false,
-  autoTopUp: false, declinedTopUps: 0, fee: Unquoted, feeCost: 0, card: 0, chargedCard: 0
+  autoTopUp: false, declinedTopUps: 0, fee: Unquoted, feeCost: 0, card: 0, chargedCard: 0, recorded: 0
 }
 pure def canVerifyEmail(w: Wallet): bool = not(w.trialGranted)
 pure def verifyEmail(w: Wallet): Wallet =
-  reckoned(w.emptyHours, { ...w, trialGranted: true, trialCredit: trialGrant, trialDays: trialLength })
+  reckoned(w.emptyHours, { ...w, trialGranted: true, trialCredit: trialGrant, trialDays: trialLength,
+    recorded: w.recorded + 1 })
 ```
 
 ### The trial stops when its credit reaches zero or on day 30, whichever comes first

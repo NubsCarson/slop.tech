@@ -17,25 +17,31 @@ one thread, one branch and one container. Why:
 A blocked task depends on one that is neither merged nor dropped yet. A goal
 is a draft until it is planned, then runs until it is done or stopped. It
 knows its project's parallel limit, how many places the rest of the project
-holds, whether the project allows auto-merge, how many of its tasks ready
-for review passed their checks and whether its result passed the checks, and
-counts the branches its tasks were given. The person, the chat, the
-platform's checks and VibeCloud act on it.
+holds, whether the project allows auto-merge and whether it is paused at its
+cap, how many of its tasks ready for review passed their checks and how many
+are marked Checks failed, and whether its result passed the checks, and it
+counts the branches its tasks were given.
+
+I, a member who may build in the project (an Owner, an Admin or a
+Developer, [Identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else)),
+the chat, the platform's checks and VibeCloud act on it. A member who may
+not build, a Billing member or a Reviewer, only reads it: none of what I
+do here is theirs to do.
 
 ```quint
 type Phase = Draft | Running | Stopped | Done
 type Attempt = First | Second
-type Actor = Person | Chat | Checks | VibeCloud
+type Actor = Person | Onlooker | Chat | Checks | VibeCloud
 type Goal = {
-  phase: Phase, limit: int, elsewhere: int, autoMerge: bool, blocked: int, ready: int,
-  running: int, retrying: int, review: int, reviewPassed: int, waiting: int, stopped: int,
-  merged: int, dropped: int, branches: int, checked: bool
+  phase: Phase, limit: int, elsewhere: int, autoMerge: bool, paused: bool, blocked: int,
+  ready: int, running: int, retrying: int, review: int, reviewPassed: int, reviewFailed: int,
+  waiting: int, stopped: int, merged: int, dropped: int, branches: int, checked: bool
 }
 
 pure val initial: Goal = {
-  phase: Draft, limit: defaultLimit, elsewhere: 0, autoMerge: false, blocked: 0, ready: 0,
-  running: 0, retrying: 0, review: 0, reviewPassed: 0, waiting: 0, stopped: 0,
-  merged: 0, dropped: 0, branches: 0, checked: false
+  phase: Draft, limit: defaultLimit, elsewhere: 0, autoMerge: false, paused: false, blocked: 0,
+  ready: 0, running: 0, retrying: 0, review: 0, reviewPassed: 0, reviewFailed: 0,
+  waiting: 0, stopped: 0, merged: 0, dropped: 0, branches: 0, checked: false
 }
 
 pure def active(g: Goal): int = g.running + g.retrying
@@ -46,16 +52,16 @@ pure def total(g: Goal): int = unfinished(g) + g.stopped + g.merged + g.dropped
 
 ### Planning splits a goal that had no tasks into tasks, at least one of which can start at once
 
-Planning gives the goal its project's parallel limit, at least one, which
+Planning gives the goal its project's parallel limit, from 1 to 16, which
 it keeps. Until then it has no task and no branch, and holds no place.
 
 ```quint
 pure val tasksValues = Set(0, 1, 2, 3, 12)
 pure val startableValues = Set(0, 1, 2, 12)
-pure val limitValues = Set(0, 1, 2, 8)
+pure val limitValues = Set(0, 1, 2, 8, 16, 17)
 
 pure def canPlanGoal(g: Goal, tasks: int, startable: int, limit: int): bool =
-  g.phase == Draft and 0 < startable and startable <= tasks and limit >= 1
+  g.phase == Draft and 0 < startable and startable <= tasks and 1 <= limit and limit <= maxLimit
 pure def planGoal(g: Goal, tasks: int, startable: int, limit: int): Goal =
   { ...g, phase: Running, limit: limit, blocked: tasks - startable, ready: startable }
 
@@ -66,8 +72,9 @@ pure def alwaysUnplannedIsEmpty(g: Goal): bool =
 ### A failed task is retried once, then waits on me until I send it back for another try
 
 A task fails when its agent ends without handing it in. The retry keeps the
-task's place among those running. Sending a waiting task back needs a free
-place under the parallel limit.
+task's place among those running. After its second failure it waits on me,
+shown as Stopped twice · Try again. Sending it back needs a free place under
+the parallel limit and a project that is not paused at its cap.
 
 ```quint
 pure def attempting(attempt: Attempt, g: Goal): int =
@@ -80,7 +87,7 @@ pure def failTask(g: Goal, attempt: Attempt): Goal =
   else { ...g, retrying: g.retrying - 1, waiting: g.waiting + 1 }
 
 pure def canRetryTask(g: Goal, by: Actor): bool =
-  g.phase == Running and g.waiting > 0 and by == Person and room(g) > 0
+  g.phase == Running and g.waiting > 0 and by == Person and room(g) > 0 and not(g.paused)
 pure def retryTask(g: Goal, by: Actor): Goal =
   { ...g, waiting: g.waiting - 1, retrying: g.retrying + 1 }
 
@@ -101,43 +108,70 @@ pure def handIn(g: Goal, attempt: Attempt): Goal =
 
 ### Failing checks send a task ready for review back to running when a place is free, and are not a failure
 
-Only the platform's checks say that a task ready for review failed them, and
-only of one that has not passed them. The task takes a place under the
-parallel limit again, as a running task on its first attempt, so a failure
-after it is still retried once. While no place is free it stays ready for
-review until one is.
+Only the platform's checks say that a task ready for review failed them,
+only of one they have not yet judged, and never while the project is paused
+at its cap. Nobody has to act: the task takes a place under the parallel
+limit again, as a running task on its first attempt, so a failure after it
+is still retried once. While no place is free it stays ready for review,
+marked Checks failed, and the checks say nothing more of it until a place is
+free; then they send it back. Until then I may still merge or drop it, but
+the chat does not merge it.
 
 ```quint
-pure def canReopen(g: Goal, by: Actor): bool =
-  g.phase == Running and g.review > g.reviewPassed and room(g) > 0 and by == Checks
-pure def reopen(g: Goal, by: Actor): Goal = { ...g, review: g.review - 1, running: g.running + 1 }
+pure def unjudged(g: Goal): int = g.review - g.reviewPassed - g.reviewFailed
 
+pure def canFailChecks(g: Goal, by: Actor): bool =
+  g.phase == Running and unjudged(g) > 0 and by == Checks and not(g.paused)
+pure def failChecks(g: Goal, by: Actor): Goal =
+  if (room(g) > 0) { ...g, review: g.review - 1, running: g.running + 1 }
+  else { ...g, reviewFailed: g.reviewFailed + 1 }
+
+pure def canReopen(g: Goal, by: Actor): bool =
+  g.phase == Running and g.reviewFailed > 0 and room(g) > 0 and by == Checks and not(g.paused)
+pure def reopen(g: Goal, by: Actor): Goal =
+  { ...g, review: g.review - 1, reviewFailed: g.reviewFailed - 1, running: g.running + 1 }
+
+pure def alwaysChecksFailedAreReadyForReview(g: Goal): bool =
+  0 <= g.reviewFailed and g.reviewPassed + g.reviewFailed <= g.review
+
+pure def sometimesChecksFailedWaitingForAPlace(g: Goal): bool =
+  g.phase == Running and g.reviewFailed > 0 and room(g) == 0
+
+pure val eval_witness_sometimesChecksFailedWaitingForAPlace =
+  (("planGoal", 2, 2, 1, Chat), ("dispatch", Chat), ("handIn", First, Chat), ("dispatch", Chat),
+   ("failChecks", Checks))
 pure val eval_witness_canReopen =
-  (("planGoal", 1, 1, 8, Chat), ("dispatch", Chat), ("handIn", First, Chat), ("reopen", Checks))
+  (("planGoal", 2, 2, 1, Chat), ("dispatch", Chat), ("handIn", First, Chat), ("dispatch", Chat),
+   ("failChecks", Checks), ("handIn", First, Chat), ("reopen", Checks))
 ```
 
 ### I merge a task that is ready for review; the chat only with auto-merge on and the task's checks passed
 
-Only I turn auto-merge on or off. Only the platform's checks say that a task
-ready for review passed them, and no more tasks passed than are ready for
-review. I can still merge after stopping the goal; the chat cannot.
+Only I turn auto-merge on or off, in the project's settings, where it is
+called Merge when checks pass. Only the platform's checks say that a task
+ready for review passed them, only of one they have not yet judged, never
+while the project is paused at its cap, and no more tasks passed than are
+ready for review. I merge a task whether its checks passed, failed or have
+not reported, also while the project is paused at its cap, since merging
+spends nothing; the chat merges only one that passed, and waits while the
+project is paused. I can still merge after stopping the goal; the chat
+cannot.
 
 ```quint
 pure def canSetAutoMerge(g: Goal, by: Actor): bool = by == Person
 pure def setAutoMerge(g: Goal, allowed: bool, by: Actor): Goal = { ...g, autoMerge: allowed }
 
 pure def canPassTask(g: Goal, by: Actor): bool =
-  g.phase == Running and g.review > g.reviewPassed and by == Checks
+  g.phase == Running and unjudged(g) > 0 and by == Checks and not(g.paused)
 pure def passTask(g: Goal, by: Actor): Goal = { ...g, reviewPassed: g.reviewPassed + 1 }
 
-pure def canMergeTask(g: Goal, unblocks: int, checked: bool, by: Actor): bool =
+pure def canMergeTask(g: Goal, unblocks: int, which: Mine, by: Actor): bool =
   (g.phase == Running or (g.phase == Stopped and by == Person)) and
-  (if (checked) g.reviewPassed > 0 else g.review > g.reviewPassed) and releases(unblocks, g) and
-  (by == Person or (by == Chat and g.autoMerge and checked))
-pure def mergeTask(g: Goal, unblocks: int, checked: bool, by: Actor): Goal =
-  { ...g, review: g.review - 1, merged: g.merged + 1,
-    reviewPassed: if (checked) g.reviewPassed - 1 else g.reviewPassed,
-    blocked: g.blocked - unblocks, ready: g.ready + unblocks }
+  which != Stuck and mineOf(which, g) > 0 and releases(unblocks, g) and
+  (by == Person or (by == Chat and g.autoMerge and which == Passed and not(g.paused)))
+pure def mergeTask(g: Goal, unblocks: int, which: Mine, by: Actor): Goal =
+  val taken = takeOne(which, g)
+  { ...taken, merged: g.merged + 1, blocked: g.blocked - unblocks, ready: g.ready + unblocks }
 
 pure def alwaysPassedAreReadyForReview(g: Goal): bool =
   0 <= g.reviewPassed and g.reviewPassed <= g.review
@@ -150,19 +184,30 @@ tasks that depended on it stop waiting for it. When the task was the last
 one ahead of those blocked, it releases at least one of them: dependencies
 never form a circle.
 
+A task that waits on me is Stuck; one ready for review is Unchecked,
+Passed or ChecksFailed, as its checks said.
+
 ```quint
-type Mine = Failed | HandedIn
+type Mine = Stuck | Unchecked | Passed | ChecksFailed
 pure def releases(unblocks: int, g: Goal): bool =
   0 <= unblocks and unblocks <= g.blocked and
   ((g.blocked > 0 and ahead(g) == 1) implies unblocks > 0)
-pure def mineOf(which: Mine, g: Goal): int = if (which == Failed) g.waiting else g.review
+pure def mineOf(which: Mine, g: Goal): int =
+  if (which == Stuck) g.waiting
+  else if (which == Passed) g.reviewPassed
+  else if (which == ChecksFailed) g.reviewFailed
+  else unjudged(g)
+pure def takeOne(which: Mine, g: Goal): Goal =
+  if (which == Stuck) { ...g, waiting: g.waiting - 1 }
+  else if (which == Passed) { ...g, review: g.review - 1, reviewPassed: g.reviewPassed - 1 }
+  else if (which == ChecksFailed) { ...g, review: g.review - 1, reviewFailed: g.reviewFailed - 1 }
+  else { ...g, review: g.review - 1 }
 
 pure def canDropTask(g: Goal, which: Mine, unblocks: int, by: Actor): bool =
   (g.phase == Running or g.phase == Stopped) and mineOf(which, g) > 0 and by == Person and releases(unblocks, g)
 pure def dropTask(g: Goal, which: Mine, unblocks: int, by: Actor): Goal =
-  val freed = { ...g, dropped: g.dropped + 1, blocked: g.blocked - unblocks, ready: g.ready + unblocks }
-  if (which == Failed) { ...freed, waiting: g.waiting - 1 }
-  else { ...freed, review: g.review - 1, reviewPassed: atMost(g.reviewPassed, g.review - 1) }
+  val taken = takeOne(which, g)
+  { ...taken, dropped: g.dropped + 1, blocked: g.blocked - unblocks, ready: g.ready + unblocks }
 ```
 
 ### A goal is done only when no task is left and the checks pass on the result
@@ -181,11 +226,12 @@ pure def alwaysDoneIsCheckedAndEmpty(g: Goal): bool =
 When the checks fail the goal runs on: the chat adds a task to fix what
 they found, and the checks run again on the new result. Only the chat adds
 a task, at any time while the goal runs, and the task is ready at once.
-Only the platform's checks say what they found.
+Only the platform's checks say what they found, and they report nothing
+while the project is paused at its cap.
 
 ```quint
 pure def canRecordChecks(g: Goal, by: Actor): bool =
-  g.phase == Running and unfinished(g) == 0 and by == Checks
+  g.phase == Running and unfinished(g) == 0 and by == Checks and not(g.paused)
 pure def recordChecks(g: Goal, passed: bool, by: Actor): Goal = { ...g, checked: passed }
 
 pure def canAddTask(g: Goal, by: Actor): bool = g.phase == Running and by == Chat
@@ -222,8 +268,8 @@ pure def sometimesDoneWithADrop(g: Goal): bool =
 
 pure val eval_witness_sometimesDoneWithADrop =
   (("planGoal", 2, 2, 8, Chat), ("dispatch", Chat), ("failTask", First, Chat),
-   ("failTask", Second, Chat), ("dropTask", Failed, 0, Person), ("handIn", First, Chat),
-   ("mergeTask", 0, false, Person), ("recordChecks", true, Checks), ("finishGoal", Chat))
+   ("failTask", Second, Chat), ("dropTask", Stuck, 0, Person), ("handIn", First, Chat),
+   ("mergeTask", 0, Unchecked, Person), ("recordChecks", true, Checks), ("finishGoal", Chat))
 ```
 
 ### A goal whose tasks depend on one another can finish, the chat merging what auto-merge allows
@@ -234,9 +280,9 @@ pure def sometimesChainFinished(g: Goal): bool =
 
 pure val eval_witness_sometimesChainFinished =
   (("planGoal", 3, 1, 8, Chat), ("setAutoMerge", true, Person),
-   ("dispatch", Chat), ("handIn", First, Chat), ("passTask", Checks), ("mergeTask", 1, true, Chat),
-   ("dispatch", Chat), ("handIn", First, Chat), ("passTask", Checks), ("mergeTask", 1, true, Chat),
-   ("dispatch", Chat), ("handIn", First, Chat), ("mergeTask", 0, false, Person),
+   ("dispatch", Chat), ("handIn", First, Chat), ("passTask", Checks), ("mergeTask", 1, Passed, Chat),
+   ("dispatch", Chat), ("handIn", First, Chat), ("passTask", Checks), ("mergeTask", 1, Passed, Chat),
+   ("dispatch", Chat), ("handIn", First, Chat), ("mergeTask", 0, Unchecked, Person),
    ("recordChecks", true, Checks), ("finishGoal", Chat))
 ```
 
@@ -250,14 +296,17 @@ pure val eval_witness_sometimesChainFinished =
 
 The limit is the project's, not the goal's: the tasks the rest of the
 project runs, under its other goals and threads, hold places too. A task
-that is ready for review holds none.
+that is ready for review holds none. The limit is 1 to 16, 8 by default; on
+screen it is Threads at once, in the project's settings, which only a
+member who may build changes.
 
 ```quint
 pure val defaultLimit = 8
+pure val maxLimit = 16
 pure def room(g: Goal): int = g.limit - active(g) - g.elsewhere
 
 pure def alwaysWithinParallelLimit(g: Goal): bool =
-  g.limit >= 1 and active(g) + g.elsewhere <= g.limit
+  1 <= g.limit and g.limit <= maxLimit and active(g) + g.elsewhere <= g.limit
 ```
 
 ### VibeCloud tells a running goal how many places the rest of its project holds, never more than are free
@@ -270,12 +319,13 @@ pure def projectRuns(g: Goal, elsewhere: int, by: Actor): Goal = { ...g, elsewhe
 
 ### Every ready task starts at once, up to the places that are free
 
-Each task that starts is given a branch.
+Each task that starts is given a branch. While the project is paused at its
+cap nothing starts.
 
 ```quint
 pure def atMost(a: int, b: int): int = if (a < b) a else b
 
-pure def canDispatch(g: Goal): bool = g.phase == Running and g.ready > 0 and room(g) > 0
+pure def canDispatch(g: Goal): bool = g.phase == Running and g.ready > 0 and room(g) > 0 and not(g.paused)
 pure def dispatch(g: Goal): Goal =
   val starting = atMost(g.ready, room(g))
   { ...g, ready: g.ready - starting, running: g.running + starting, branches: g.branches + starting }
@@ -295,6 +345,30 @@ pure val fair_dispatch = "weak"
 ```quint
 pure def alwaysOneBranchPerStartedTask(g: Goal): bool =
   g.branches == active(g) + g.review + g.waiting + g.stopped + g.merged + g.dropped
+```
+
+### VibeCloud pauses a project at its cap and resumes it, and what runs goes on
+
+The platform pauses the project when its spend reaches its cap and resumes
+it when the cap is raised or the wallet topped up
+([Billing](../billing/index.md#a-projects-builds-and-previews-are-paused-exactly-when-its-own-spend-has-reached-its-own-cap-or-everyones-are)).
+While it is paused no task starts or is sent back, the checks report
+nothing and the chat merges nothing; a task that already runs may still be
+handed in or fail, and I may still merge, drop or stop.
+
+```quint
+pure def canPauseProject(g: Goal, paused: bool, by: Actor): bool = by == VibeCloud and paused != g.paused
+pure def pauseProject(g: Goal, paused: bool, by: Actor): Goal = { ...g, paused: paused }
+```
+
+### I can merge a task while the project is paused at its cap
+
+```quint
+pure def sometimesMergedWhilePaused(g: Goal): bool = g.paused and g.merged > 0
+
+pure val eval_witness_sometimesMergedWhilePaused =
+  (("planGoal", 2, 2, 8, Chat), ("dispatch", Chat), ("handIn", First, Chat),
+   ("pauseProject", true, VibeCloud), ("mergeTask", 0, Unchecked, Person))
 ```
 
 ### Only I stop a goal, and its running tasks stop and keep their branches
@@ -354,5 +428,5 @@ pure def sometimesMergedAfterStop(g: Goal): bool = g.phase == Stopped and g.merg
 
 pure val eval_witness_sometimesMergedAfterStop =
   (("planGoal", 2, 2, 8, Chat), ("dispatch", Chat), ("handIn", First, Chat),
-   ("stopGoal", Person), ("mergeTask", 0, false, Person))
+   ("stopGoal", Person), ("mergeTask", 0, Unchecked, Person))
 ```

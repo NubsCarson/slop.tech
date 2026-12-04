@@ -271,6 +271,7 @@
     const t = threadOf(s, c);
     const live = t && (t.state !== "done" || merged(t));
     const open = t ? ui.btn("Open thread", null, { go: `chat/${t.id}`, kind: "ghost", size: "sm" }) : "";
+    if (!VC.may("build")) return open ? `<div class="design-c-acts">${open}</div>` : "";
     if (!live) return `<div class="design-c-acts">${ui.btn("Send to an agent", "design-send", { kind: "primary", size: "sm", icon: "send", data: { n: c.n } })}${ui.btn("No change needed", "design-no-change", { kind: "ghost", size: "sm", data: { n: c.n } })}</div>`;
     return `<div class="design-c-acts">${t.state === "review" ? ui.btn("Merge", "merge-thread", { kind: "primary", size: "sm", data: { id: t.id } }) : ""}${open}</div>`;
   };
@@ -295,9 +296,9 @@
       ${reviewers ? `<div class="stack">${reviewers}</div>` : ""}
       <hr>
       <div class="stack">
-        <div class="row"><label class="grow" for="design-share">Client link</label><input type="checkbox" class="switch" id="design-share" data-model="design.share.on"${sh.on ? " checked" : ""}></div>
+        <div class="row"><label class="grow" for="design-share">Client link</label><input type="checkbox" class="switch" id="design-share" data-model="design.share.on"${sh.on ? " checked" : ""}${VC.may("build") ? "" : " disabled"}></div>
         ${sh.on ? `<span class="clip mono design-url" title="https://${esc(sh.url)}">${esc(sh.url)}</span>
-          <div class="row">${ui.btn("Copy link", "copy", { size: "sm", icon: "copy", data: { text: `https://${sh.url}` } })}<a class="row tight small" href="#review" data-go="review">Preview${ui.icon("out", 14)}</a></div>` : ""}
+          <div class="row">${ui.btn("Copy link", "copy", { size: "sm", icon: "copy", data: { text: `https://${sh.url}` } })}<a class="small" href="#review" data-act="design-preview">Preview</a></div>` : ""}
         ${ui.disclosure(`design-link-${s.here}`, "Link settings", `<div class="row between wrap">${ui.seg("design.share.expires", [["never", "Never"], ["7", "7 days"], ["30", "30 days"]], { label: "Link expires" })}<span class="small quiet num">${ui.plural(sh.views, "view")}</span></div>`)}
       </div>
     </section>`;
@@ -324,7 +325,7 @@
     const t = s.threads.find((x) => x.screen && x.state !== "done");
     return `<div class="page"><div class="canvas design-frame design-empty" aria-label="No prototype yet"><div class="stack" style="align-items:center">${ui.icon("design", 40)}
       ${t ? `<a class="row" href="#chat/${t.id}" data-go="chat/${t.id}">${ui.dot(t.state === "review" ? "ok" : "run", t.state === "review" ? "ready for review" : "working")}<span>${esc(t.title)}</span></a>`
-        : ui.btn("Draw the first screen", "design-first", { kind: "primary", icon: "play" })}</div></div></div>`;
+        : VC.may("build") ? ui.btn("Draw the first screen", "design-first", { kind: "primary", icon: "play" }) : `<span class="small quiet">No prototype yet</span>`}</div></div></div>`;
   };
   VC.on("design-first", () => {
     const s = VC.state;
@@ -334,6 +335,7 @@
     VC.toast(`Thread started: ${t.title}`);
   });
 
+  VC.on("design-preview", () => { VC.state.ui.previewing = true; VC.go("review"); });
   VC.on("design-pin", (el) => {
     const u = VC.state.ui;
     u.pin = Number(el.dataset.n);

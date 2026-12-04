@@ -15,15 +15,15 @@
 
   const CHANNELS = { web: "Browser", phone: "Phone", telegram: "Telegram", agent: "Agent", staff: "Staff" };
   const MANAGERS = ["Owner", "Admin"];
-  const KINDS = [["all", "All activity"], ["approvals", "Approvals"], ["deploys", "Deploys"], ["secrets", "Secrets"], ["members", "Members"], ["keys", "Deal keys"], ["staff", "Staff"]];
+  const KINDS = [["all", "All activity"], ["members", "Members"], ["approvals", "Approvals"], ["shipping", "Shipping"], ["money", "Money"], ["staff", "Staff"]];
   const PAGE = 8;
-  const MEMBERS = /^(Invited |Removed [A-Z][a-z]+ [A-Z]|Left |Deleted the account )|^[^:]+: (Owner|Admin|Developer|Billing)$/;
+  const INVITE_MIN = 7 * 1440;
+  const MEMBERS = /^(Invited |Cancelled the invite |Changed .+'s role |Removed [A-Z][a-z]+ [A-Z]|Left |Deleted the account )/;
   const kindOf = (r) => (r.channel === "staff" ? "staff"
-    : r.icon === "ship" ? "deploys"
-      : /deal key|^Redeemed /.test(r.what) ? "keys"
-        : r.icon === "team" || MEMBERS.test(r.what) ? "members"
-          : /^(Set|Removed) [A-Z0-9_]+ (for|from|in) /.test(r.what) ? "secrets"
-            : r.icon === "shield" ? "approvals" : "other");
+    : r.icon === "receipt" ? "money"
+      : r.icon === "team" || MEMBERS.test(r.what) ? "members"
+        : ["ship", "undo", "db", "link"].includes(r.icon) || /^(Set|Removed) [A-Z0-9_]+ (for|from|in) /.test(r.what) ? "shipping"
+          : r.icon === "shield" ? "approvals" : "other");
   const record = (s, kind = "all") => [...s.audit, ...s.projects.flatMap((p) => VC.records(p.id).deploys.map((d) => ({ icon: "ship", what: `Deployed ${d.v} of ${p.name}, ${d.what}`, by: d.by, channel: "web", minutesAgo: d.minutesAgo })))]
     .filter((r) => r.minutesAgo <= 365 * 1440 && (kind === "all" || kindOf(r) === kind)).sort((a, b) => a.minutesAgo - b.minutesAgo);
   const note = (s, icon, what) => s.audit.unshift({ icon, what, by: s.me.name, channel: "web", minutesAgo: 0 });
@@ -65,14 +65,14 @@
   };
 
   const memberRow = (s, m) => `<div class="team-row">${ui.avatar(m.pending ? m.email : m.name, "lg")}
-      <div class="stack tight"><strong class="clip">${esc(m.pending ? m.email : m.name)}</strong><span class="small quiet clip">${m.pending ? "Invited" : esc(m.email)}</span></div>
+      <div class="stack tight"><strong class="clip">${esc(m.pending ? m.email : m.name)}</strong><span class="small quiet clip">${m.pending ? `Invited · expires in ${ui.plural(Math.max(1, Math.ceil((INVITE_MIN - (m.invitedMin || 0)) / 1440)), "day")}` : esc(m.email)}</span></div>
       ${roleMenu(s, m)}</div>`;
 
   const members = (s) => {
     const people = s.team.filter((m) => !m.pending).length;
     return `<div class="row between"><span>${ui.plural(people, "member")}</span>${MANAGERS.includes(mine(s)) ? ui.btn("Invite", "open-invite", { kind: "primary", icon: "plus" }) : ""}</div>
       <section class="card team-members" aria-label="Members">${sorted(s).map((m) => memberRow(s, m)).join("")}</section>
-      ${mine(s) === "Owner" ? `<div style="margin-top:1.5rem">${ui.btn(`Delete ${s.org.name}`, "open-delete-org", { kind: "ghost danger", icon: "trash" })}</div>` : ""}`;
+      ${mine(s) === "Owner" ? `<div style="margin-top:1.5rem">${ui.btn(`Close ${s.org.name}`, "open-delete-org", { kind: "ghost danger", icon: "trash" })}</div>` : ""}`;
   };
 
   const activity = (s) => {
@@ -104,7 +104,7 @@
     if (lastOwner(s, m)) { VC.toast(needsOwner(s)); return; }
     m.role = role;
     countSeats(s);
-    note(s, "team", `${m.pending ? m.email : m.name}: ${role}`);
+    note(s, "team", `Changed ${m.pending ? m.email : m.name}'s role to ${role}`);
     VC.toast(`${m.pending ? m.email : m.name} is now ${role}`);
   });
 
@@ -114,7 +114,7 @@
     if (lastOwner(s, m)) { VC.toast(needsOwner(s)); return; }
     if (m.pending) {
       s.team = s.team.filter((x) => x !== m);
-      note(s, "team", `Removed the invite to ${m.email}`);
+      note(s, "team", `Cancelled the invite to ${m.email}`);
       VC.toast(`Invite to ${m.email} cancelled`);
       return;
     }
@@ -163,7 +163,7 @@
     const email = s.ui.invite.email.trim().toLowerCase();
     if (!/^\S+@\S+\.\S+$/.test(email)) { VC.toast("Enter an email address"); return; }
     if (member(s, email)) { VC.toast(`${email} is already on the team`); return; }
-    s.team.push({ name: email, email, role: s.ui.invite.role, lastMin: 0, pending: true });
+    s.team.push({ name: email, email, role: s.ui.invite.role, lastMin: 0, pending: true, invitedMin: 0 });
     s.ui.dialog = null;
     note(s, "team", `Invited ${email} as ${s.ui.invite.role}`);
     VC.toast(`Invited ${email} as ${s.ui.invite.role}`);
@@ -171,7 +171,7 @@
 
   VC.on("open-delete-org", () => { VC.state.ui.orgDraft = ""; VC.state.ui.dialog = "delete-org"; });
   VC.dialog("delete-org", {
-    get title() { return `Delete ${VC.state.org.name}`; },
+    get title() { return `Close ${VC.state.org.name}`; },
     render: (s) => {
       const machines = s.projects.flatMap((p) => VC.records(p.id).containers).filter((c) => c.state === "busy" || c.state === "ready").length;
       const live = s.projects.filter((p) => VC.records(p.id).envs.some((e) => e.id === "production")).length;
@@ -181,23 +181,23 @@
       return `<form class="stack loose" data-submit="delete-org">
         <p>${esc(text)}</p>
         <label class="field"><span>Type ${esc(s.org.name)}</span><input class="input" id="team-delete-org" data-model="ui.orgDraft" data-model-live value="${esc(s.ui.orgDraft)}" autocomplete="off" spellcheck="false"></label>
-        <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ok ? ui.passkey("delete-org", {}, `Delete ${s.org.name}`, "", { label: `Delete ${s.org.name}`, kind: "destructive" }) : ""}</div>
+        <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ok ? ui.passkey("delete-org", {}, `Close ${s.org.name}`, "", { label: `Close ${s.org.name}`, kind: "destructive" }) : ""}</div>
       </form>`;
     },
   });
   VC.on("delete-org", () => {
     const s = VC.state;
-    if (s.ui.orgDraft.trim() !== s.org.name) { VC.toast(`Type ${s.org.name} to delete it`); return; }
+    if (s.ui.orgDraft.trim() !== s.org.name) { VC.toast(`Type ${s.org.name} to close it`); return; }
     const name = s.org.name;
     s.containers.forEach((c) => { if (c.state !== "hibernated") Object.assign(c, { state: "hibernated", rate: 0, asleepMin: 0 }); });
     s.inbox.forEach((i) => { i.done = true; });
     s.deleted.push(...s.projects.map((p) => ({ ...p, running: 0, waiting: 0, daysLeft: 30 })));
     s.projects = [];
     s.org.deleted = { daysLeft: 30 };
-    note(s, "trash", `Deleted ${name}`);
+    note(s, "trash", `Closed ${name}`);
     s.ui.dialog = null;
     s.me.signedIn = false;
-    VC.toast(`${name} deleted. Restore it within 30 days`);
+    VC.toast(`${name} closed. Restore it within 30 days`);
     VC.go("signin?mode=in");
   });
 

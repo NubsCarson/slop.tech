@@ -5,9 +5,14 @@ checklist only the user can finish, the signing key, the build, the test
 track, the submission for store review and the store's answer or, for a
 desktop target, the public download, and the device session an agent tries
 the app in. The person is a
-member whom identity allows to manage secrets and give
-approvals: an Owner or an Admin. A store or desktop build builds the latest
-checked version of main and writes no branch. Times are whole seconds. Why: [PRD, App
+member who may build, as identity sets the roles: an Owner, an Admin or a
+Developer. Only such a person completes the checklist, adds the signing key,
+and submits a build or releases a download, each after their own passkey
+when their approval setting lists store submissions or desktop releases. A
+store or desktop build builds the latest checked version of main and writes
+no branch. Each submission to a store, the store's answer and each desktop
+release are recorded once in the organization's Activity. Times are whole
+seconds. Why: [PRD, App
 builds and stores](../product/prd.md#app-builds-and-stores).
 
 ## Story: Build for every screen
@@ -33,14 +38,20 @@ pure def builtOn(target: Platform): Runner =
 
 ### Only the web targets ask nothing of the user
 
-iOS and Android each need the user's developer account and a first app
-record, macOS a Developer ID certificate, and Windows the user's choice of a
-signing identity or of shipping unsigned.
+iOS needs four items: the user's Apple Developer membership, an App Store
+Connect API key, the app's first record in App Store Connect, and the
+privacy answers. Android needs three: the user's Play Console account, Play
+API access, and the app's first record in the Play Console. macOS needs a
+Developer ID certificate, and Windows the user's choice of a signing
+identity or of shipping unsigned. The App Store Connect API key and the Play
+API access let VibeCloud upload the build: each is uploaded once, kept
+encrypted for the organization and released only to the step that uploads.
 
 ```quint
 pure def itemsFor(target: Platform): int =
   if (target == Web or target == WebApp) 0
-  else if (target == Ios or target == Android) 2
+  else if (target == Ios) 4
+  else if (target == Android) 3
   else 1
 ```
 
@@ -52,7 +63,7 @@ the store has put live, and `download` the number of the build that is
 the public download, 0 for none. `submission` is where the latest request
 stands: waiting on a person, sent and waiting for the store, in the store's
 review, or the store's answer. On screen the steps are the test track,
-"Apple review" or "Play review", and "App Store" or "Play".
+"Apple review" or "Play review", and "App Store" or "Google Play".
 
 ```quint
 type Actor = Person | Agent
@@ -62,22 +73,22 @@ type Device = NoDevice | Live | Ended
 type StoreTarget = {
   todo: int, hasKey: bool, build: Build, keyOut: bool, started: int, tracked: int,
   submission: Submission, approved: bool, submissions: int, sent: int, released: int,
-  rejections: int, download: int,
+  rejections: int, download: int, recorded: int,
   device: Device, idle: int, billed: int, opened: int, recordings: int
 }
 
 pure val initial: StoreTarget = {
   todo: itemsFor(Ios), hasKey: false, build: NotBuilt, keyOut: false, started: 0, tracked: 0,
   submission: NotSubmitted, approved: false, submissions: 0, sent: 0, released: 0,
-  rejections: 0, download: 0,
+  rejections: 0, download: 0, recorded: 0,
   device: NoDevice, idle: 0, billed: 0, opened: 0, recordings: 0
 }
 ```
 
 ### Only a person, never the agent, ticks off a checklist item or adds the signing key
 
-The key is generated or uploaded once and kept encrypted for the
-organization. The checklist only counts down, and never below zero. On
+The person is a member who may build. The key is generated or uploaded
+once and kept encrypted for the organization. The checklist only counts down, and never below zero. On
 screen the checklist is "Your part".
 
 ```quint
@@ -163,7 +174,8 @@ pure def sometimesFailedWithTheLastBuildStillThere(t: StoreTarget): bool =
   t.build == Failed and t.tracked > 0 and t.submission == Submitted
 
 pure val eval_witness_sometimesFailedWithTheLastBuildStillThere = (
-  ("completeItem", Person), ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
+  ("completeItem", Person), ("completeItem", Person), ("completeItem", Person),
+  ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
   ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Person),
   ("submitForReview", Agent), ("startBuild", Agent), ("failBuild", Agent))
 ```
@@ -180,12 +192,15 @@ pure val fair_finishBuild = "weak"
 
 ### Submitting for review waits for a person's approval
 
-The agent, or a member who may build, can ask to submit the build on the
-test track while no other request waits and no build is with the store; a
-build already released is not asked for again. Only a person approves,
-once for each request, or declines. The approval is one given through
-approvals: a request or an approval not used within 24 hours lapses, and the
-build must be asked for again.
+The agent asks to submit the build on the test track while no other
+request waits and no build is with the store; a build already released is
+not asked for again. The request goes to every member who may build, and
+only a person answers it: the first to approve or decline settles it, so an
+approved request is not declined after. The approval is one given through
+approvals: a request or an approval not used within 24 hours lapses, and
+the build must be asked for again. A member who may build can submit the
+build themselves instead: their request and its approval are one step,
+taken after their own passkey when their setting lists store submissions.
 
 ```quint
 pure def canRequestReview(t: StoreTarget): bool =
@@ -198,7 +213,8 @@ pure def canApproveReview(t: StoreTarget, by: Actor): bool =
   by == Person and t.submission == AwaitingApproval and not(t.approved)
 pure def approveReview(t: StoreTarget, by: Actor): StoreTarget = { ...t, approved: true }
 
-pure def canDeclineReview(t: StoreTarget, by: Actor): bool = by == Person and t.submission == AwaitingApproval
+pure def canDeclineReview(t: StoreTarget, by: Actor): bool =
+  by == Person and t.submission == AwaitingApproval and not(t.approved)
 pure def declineReview(t: StoreTarget, by: Actor): StoreTarget = { ...t, submission: NotSubmitted, approved: false }
 
 pure def canLapseRequest(t: StoreTarget): bool = t.submission == AwaitingApproval
@@ -206,10 +222,12 @@ pure def lapseRequest(t: StoreTarget): StoreTarget = { ...t, submission: NotSubm
 
 pure def canSubmitForReview(t: StoreTarget): bool = t.submission == AwaitingApproval and t.approved
 pure def submitForReview(t: StoreTarget): StoreTarget =
-  { ...t, submission: Submitted, approved: false, submissions: t.submissions + 1, sent: t.tracked }
+  { ...t, submission: Submitted, approved: false, submissions: t.submissions + 1, sent: t.tracked,
+    recorded: t.recorded + 1 }
 
 pure val eval_witness_canDeclineReview = (
-  ("completeItem", Person), ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
+  ("completeItem", Person), ("completeItem", Person), ("completeItem", Person),
+  ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
   ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("declineReview", Person))
 ```
 
@@ -238,7 +256,8 @@ approval changes the live build, and it is always the build that was sent.
 
 ```quint
 pure def canReleaseInStore(t: StoreTarget): bool = t.submission == InReview
-pure def releaseInStore(t: StoreTarget): StoreTarget = { ...t, submission: Released, released: t.sent }
+pure def releaseInStore(t: StoreTarget): StoreTarget =
+  { ...t, submission: Released, released: t.sent, recorded: t.recorded + 1 }
 
 pure def alwaysTheReleaseWasSent(t: StoreTarget): bool =
   0 <= t.released and t.released <= t.sent and t.sent <= t.tracked and
@@ -263,7 +282,8 @@ app, or a newer one. Nothing is sent again without a new approval.
 pure def waitsOnYou(t: StoreTarget): bool = t.submission == AwaitingApproval or t.submission == Rejected
 
 pure def canRejectInStore(t: StoreTarget): bool = t.submission == InReview
-pure def rejectInStore(t: StoreTarget): StoreTarget = { ...t, submission: Rejected, rejections: t.rejections + 1 }
+pure def rejectInStore(t: StoreTarget): StoreTarget =
+  { ...t, submission: Rejected, rejections: t.rejections + 1, recorded: t.recorded + 1 }
 
 pure def stepARejectionWaitsOnYouUntilAskedAgain(before: StoreTarget, after: StoreTarget): bool =
   after.rejections >= before.rejections and
@@ -274,7 +294,8 @@ pure def stepARejectionWaitsOnYouUntilAskedAgain(before: StoreTarget, after: Sto
 pure def sometimesReleasedAfterARejection(t: StoreTarget): bool = t.submission == Released and t.rejections >= 1
 
 pure val eval_witness_sometimesReleasedAfterARejection = (
-  ("completeItem", Person), ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
+  ("completeItem", Person), ("completeItem", Person), ("completeItem", Person),
+  ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
   ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Person),
   ("submitForReview", Agent), ("beginStoreReview", Agent), ("rejectInStore", Agent), ("requestReview", Agent),
   ("approveReview", Person), ("submitForReview", Agent), ("beginStoreReview", Agent), ("releaseInStore", Agent))
@@ -283,7 +304,9 @@ pure val eval_witness_sometimesReleasedAfterARejection = (
 ### A desktop build becomes the public download only on an approval, and installed apps update to it from the feed
 
 The candidate is the build on the test track, asked for and approved as a
-store submission is, and the approval is used up. No store reviews it: it
+store submission is, or released by a member who may build after their own
+passkey when their setting lists desktop releases, and the approval is used
+up. No store reviews it: it
 becomes the download at once. The update feed offers `download`, so
 installed apps update to the approved build and to no other. The download
 is always a build that has been on the track.
@@ -293,7 +316,7 @@ pure def canPublishDownload(t: StoreTarget): bool =
   t.tracked > 0 and t.submission == AwaitingApproval and t.approved
 pure def publishDownload(t: StoreTarget): StoreTarget =
   { ...t, download: t.tracked, sent: t.tracked, submission: Released, approved: false,
-    submissions: t.submissions + 1 }
+    submissions: t.submissions + 1, recorded: t.recorded + 1 }
 
 pure def alwaysTheDownloadWasOnTheTrack(t: StoreTarget): bool = 0 <= t.download and t.download <= t.tracked
 
@@ -304,7 +327,8 @@ pure def stepTheDownloadChangesOnlyOnAnApproval(before: StoreTarget, after: Stor
 pure def sometimesDownloadPublished(t: StoreTarget): bool = t.download > 0
 
 pure val eval_witness_sometimesDownloadPublished = (
-  ("completeItem", Person), ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
+  ("completeItem", Person), ("completeItem", Person), ("completeItem", Person),
+  ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
   ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Person),
   ("publishDownload", Agent))
 ```
@@ -337,11 +361,36 @@ pure def stepAnApprovalDiesWithItsBuild(before: StoreTarget, after: StoreTarget)
 pure def sometimesSubmittedAgain(t: StoreTarget): bool = t.submission == Submitted and t.submissions >= 2
 
 pure val eval_witness_sometimesSubmittedAgain = (
-  ("completeItem", Person), ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
+  ("completeItem", Person), ("completeItem", Person), ("completeItem", Person),
+  ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
   ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Person),
   ("submitForReview", Agent), ("beginStoreReview", Agent), ("releaseInStore", Agent), ("startBuild", Agent),
   ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Person),
   ("submitForReview", Agent))
+```
+
+### Every store submission, store answer and desktop release is recorded once
+
+Each adds one entry to Team › Activity, saying who, when and from which
+channel: a submission with the build and the store, the store's approval or
+rejection with the build and, for a rejection, the store's reason, and a
+desktop release with the build. The store taking a build into its review is
+not recorded. The approval that let a submission or a release through is its
+own entry, written by Approvals.
+
+```quint
+pure def recordedHere(via: str): bool =
+  via == "submitForReview" or via == "releaseInStore" or via == "rejectInStore" or via == "publishDownload"
+
+pure def stepSubmissionsAnswersAndReleasesAreRecorded(before: StoreTarget, via: str, after: StoreTarget): bool =
+  recordedHere(via) implies after.recorded == before.recorded + 1
+```
+
+### Nothing else in builds adds an entry to the record, and nothing takes one away
+
+```quint
+pure def stepOnlySubmissionsAnswersAndReleasesAddAnEntry(before: StoreTarget, via: str, after: StoreTarget): bool =
+  not(recordedHere(via)) implies after.recorded == before.recorded
 ```
 
 ## Story: Try it on a device I don't own

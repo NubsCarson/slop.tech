@@ -26,6 +26,7 @@
 @media (hover: none) { .set-hover { opacity: 1; } }
 .set-secret { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.75rem; padding: 1rem; }
 .set-secret > .full { grid-column: 1 / -1; }
+@media (max-width: 479px) { .set-secret { grid-template-columns: minmax(0, 1fr); } }
 .set-mach { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.2fr) 8.5rem 4.5rem 7rem; gap: 0.75rem; align-items: center; }
 .set-mach.head { font-size: 0.75rem; color: var(--muted-foreground); padding-block: 0.5rem; }
 .set-mach > * { min-width: 0; }
@@ -69,15 +70,17 @@
     const n = p.maxParallel || 8;
     const parallel = ui.stepper("settings-parallel", `<span class="nowrap" style="min-width:4.5rem;text-align:center">At most <span class="num">${n}</span></span>`, "the number of threads at once", { downDisabled: !builds || n <= 1, upDisabled: !builds || n >= 16 });
     const mine = VC.personal(s).accounts;
-    const vendors = Object.keys(s.vendors).filter((v) => mine.filter((a) => a.vendor === v).length > 1);
+    const vendors = builds ? Object.keys(s.vendors).filter((v) => mine.filter((a) => a.vendor === v).length > 1) : [];
+    const who = VC.who();
     const choice = (v) => {
       const list = s.failover.order.map((id) => mine.find((a) => a.id === id)).filter((a) => a && a.vendor === v);
-      const current = (p.accounts || {})[v] || list[0].id;
-      return row(`<span>New work uses</span>`, `<label class="sr" for="settings-uses-${v}">${esc(s.vendors[v].name)} account for new work</label><select class="select" id="settings-uses-${v}" data-model="projects.${at}.accounts.${v}"${builds ? "" : " disabled"}>${list.map((a) => `<option value="${a.id}"${a.id === current ? " selected" : ""}>${esc(s.vendors[v].name)}: ${esc(a.label)}</option>`).join("")}</select>`);
+      const picks = ((p.accounts ||= {})[who] ||= {});
+      const current = picks[v] || list[0].id;
+      return row(`<label for="settings-uses-${v}">Your ${esc(s.vendors[v].name)} account for new work</label>`, `<select class="select" id="settings-uses-${v}" data-model="projects.${at}.accounts.${who}.${v}">${list.map((a) => `<option value="${a.id}"${a.id === current ? " selected" : ""}>${esc(a.label)}</option>`).join("")}</select>`, { sub: "Only you see this" });
     };
     return `<div class="card flush list set-rows">
       ${row("<span>Name</span>", name)}
-      ${row(`<label for="settings-merge">Merge when checks pass</label>`, `<input type="checkbox" class="switch" id="settings-merge" data-act="settings-auto-merge"${p.autoMerge ? " checked" : ""}${builds ? "" : " disabled"}>`)}
+      ${row(`<label for="settings-merge">Merge when checks pass</label>`, `<input type="checkbox" class="switch" id="settings-merge" data-act="settings-auto-merge"${p.autoMerge && !s.repo.mirror.on ? " checked" : ""}${builds && !s.repo.mirror.on ? "" : " disabled"}>`, { sub: s.repo.mirror.on ? "Off while synced to GitHub. Merge on each pull request." : "" })}
       ${row(`<span>Threads at once</span>`, parallel)}
       ${vendors.map(choice).join("")}
     </div>`;
@@ -127,7 +130,7 @@
       ${up.length ? `<div class="card flush list"><div class="set-mach head" aria-hidden="true"><span>What</span><span>Thread</span><span>State</span><span class="set-cost">${VC.may("usage") ? "Per hour" : ""}</span><span></span></div>${up.map((c) => machineRow(s, c)).join("")}</div>` : ""}
       ${asleep.length ? ui.disclosure(`settings-asleep-${s.here}`, `Asleep, free (${asleep.length})`, `<div class="card flush list">${asleep.map((c) => `<div class="set-asleep"><span class="stack tight" title="${esc(c.id)}, ${esc(c.size)}"><span class="clip">${esc(nameOf(c))}</span><span class="mono tiny quiet set-id">${esc(c.id)}</span></span>
           <span class="set-when small quiet nowrap">Asleep ${ui.ago(c.asleepMin || 0)} · deleted in ${ui.until(Math.max(0, pol.keepDays * 1440 - (c.asleepMin || 0)))}</span>
-          <span class="set-acts row tight">${!VC.may("build") ? "" : ui.btn("Wake", "settings-wake", { kind: "ghost", size: "sm", data: { id: c.id } })}${ui.btn("", "open-dialog", { kind: "ghost icon sm", icon: "trash", label: `Delete ${nameOf(c)} ${c.id}`, data: { name: "settings-machine-delete", arg: c.id } })}</span></div>`).join("")}</div>`) : ""}
+          <span class="set-acts row tight">${!VC.may("build") ? "" : ui.btn("Wake", "settings-wake", { kind: "ghost", size: "sm", data: { id: c.id } })}${!VC.may("build") ? "" : ui.btn("", "open-dialog", { kind: "ghost icon sm", icon: "trash", label: `Delete ${nameOf(c)} ${c.id}`, data: { name: "settings-machine-delete", arg: c.id } })}</span></div>`).join("")}</div>`) : ""}
       <p class="small quiet">Idle machines sleep after ${pol.idleMin}m and are deleted after ${ui.plural(pol.keepDays, "day")} asleep; ${spares || 1} spare kept ready.</p>
       ${s.sweeps.length ? `<div class="stack tight"><div class="row between"><strong class="small">Cleaned up</strong>${VC.may("usage") ? `<span class="small quiet">Saved <span class="money">${ui.usd(saved)}</span> this month</span>` : ""}</div>
         <div class="card flush list">${s.sweeps.slice(0, 3).map(sweep).join("")}</div>
@@ -163,7 +166,7 @@
       </div>`;
   };
 
-  const del = (s) => (VC.may("build") ? `<div>${ui.btn(`Delete ${VC.project().name}`, "open-dialog", { kind: "ghost danger", icon: "trash", data: { name: "delete-project" } })}</div>` : "");
+  const del = (s) => (approver() ? `<div>${ui.btn(`Delete ${VC.project().name}`, "open-dialog", { kind: "ghost danger", icon: "trash", data: { name: "delete-project" } })}</div>` : "");
 
   const SECTIONS = { general, secrets, machines, code, delete: del };
 
@@ -175,7 +178,7 @@
     },
     render: (s) => {
       const at = s.ui.settingsSection || "general";
-      const shown = VC.SETTINGS.filter(([id]) => id !== "delete" || VC.may("build"));
+      const shown = VC.SETTINGS.filter(([id]) => id !== "delete" || approver());
       return `<div class="settings">
         <nav class="settings-index" aria-label="Sections">${shown.map(([id, label]) => `<a href="#settings/${id}" data-go="settings/${id}" aria-current="${id === at}">${esc(label)}</a>`).join("")}</nav>
         <div class="settings-body">${shown.map(([id, label]) => `<section id="settings-${id}" aria-labelledby="settings-${id}-h"><h2 id="settings-${id}-h"${id === "delete" ? ' class="sr"' : ""}>${esc(label)}</h2>${SECTIONS[id](s)}</section>`).join("")}</div>

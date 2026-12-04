@@ -110,7 +110,7 @@ a failed production deploy leaves production and its database as they were
 and spends its approval
 ([Hosting](../hosting/index.md#a-deploy-to-production-that-fails-leaves-production-on-the-version-it-ran-and-its-database-as-it-was-and-spends-its-approval)),
 and a declined card adds nothing to the wallet
-([Billing](../billing/index.md#a-declined-card-adds-nothing-to-the-wallet-and-a-declined-automatic-top-up-also-turns-automatic-top-up-off-and-alerts-owners-admins-and-billing-members)).
+([Billing](../billing/index.md#a-declined-card-adds-nothing-to-the-wallet-and-a-declined-automatic-top-up-also-turns-automatic-top-up-off-and-alerts-the-owners-and-billing-members)).
 When live updates drop, the top bar says
 Reconnecting and live figures stop ticking until they return. Each screen
 shows its layout with placeholder rows until its data arrives, and a failed
@@ -166,8 +166,9 @@ Spec: [projects](../projects/). Prototype: `#projects`, `#settings`.
   review surface and VibeCloud reports as a check.
 - Export produces the repository, the data, and an `alchemy.run.ts` that
   deploys to the user's own Cloudflare account.
-- Deleting a project stops everything it runs at once, keeps its data for 30
-  days, then deletes it. Restoring within 30 days brings it back whole.
+- An Owner or an Admin deletes a project, after their passkey. Deleting it
+  stops everything it runs at once, keeps its data for 30 days, then deletes
+  it. Restoring within 30 days brings it back whole.
 - Clone, mirror, export and delete are in Project settings.
 
 Stories: [Start a project from a prompt](../projects/index.md#story-start-a-project-from-a-prompt),
@@ -218,7 +219,8 @@ Spec: [swarm](../swarm/). Prototype: `#chat`, `#settings`.
   default.
 - A goal is done only when every task is merged or dropped by the user and
   the checks pass on the result. A failed task is retried once, then waits on
-  the user.
+  the user. A task ready for review whose checks fail goes back to running
+  when a place is free, and waits as ready for review until then.
 - Stopping a goal stops its tasks and keeps their branches.
 
 Stories: [Give a goal and let it run](../swarm/index.md#story-give-a-goal-and-let-it-run),
@@ -352,9 +354,9 @@ Spec: [hosting](../hosting/). Prototype: `#ship`, `#settings` (secrets).
   approval from someone allowed to give it.
 - Production can be rolled back to any earlier version in one step. The
   database is never rolled back by a code rollback.
-- The production database can be restored to any point in the last 30 days
-  (about 4 weeks on Postgres), into a copy first, which replaces the
-  production data only with an Owner's or Admin's approval. A restore point is taken before every
+- The production database can be restored to any point in the last 30 days,
+  into a copy first, which replaces the production data only with an Owner's
+  or Admin's approval. A restore point is taken before every
   migration.
 - Custom domains: type the name, add one DNS record, the certificate renews
   itself.
@@ -378,8 +380,8 @@ Spec: [builds](../builds/). Prototype: `#ship`.
 |---|---|---|---|---|
 | Web | none | Linux container | nothing | its URL |
 | Installable web app | manifest and service worker | same build | nothing | the same URL |
-| iOS | Capacitor | Mac runner | Apple Developer membership, first app record | TestFlight, then the App Store |
-| Android | Capacitor | Linux container | Play Console account, first app record | Play testing, then Google Play |
+| iOS | Capacitor | Mac runner | Apple Developer membership, App Store Connect API key, first app record, privacy answers | TestFlight, then the App Store |
+| Android | Capacitor | Linux container | Play Console account, Play API access, first app record | Play testing, then Google Play |
 | macOS | Tauri | Mac runner | Developer ID certificate | a notarized .dmg at a download link, and an update feed |
 | Windows | Tauri | Windows runner | a signing identity, or ship unsigned | an .exe installer at a download link, and an update feed |
 
@@ -388,10 +390,14 @@ Spec: [builds](../builds/). Prototype: `#ship`.
   checklist is complete.
 - Signing keys are generated or uploaded once, encrypted for the
   organization, and released only to the build step that signs.
+- The App Store Connect API key and Play API access are uploaded once,
+  encrypted for the organization and released only to the step that uploads.
 - A store build is uploaded to a test track on success, and submitting it
   for review needs the user's approval every time. The store's approval
-  releases it with no second approval; a rejection opens a thread with the
-  store's reason, in Waiting on you. A desktop build becomes
+  releases it on the track chosen at submission with no second approval; a
+  rejection shows on the target as Rejected with the store's reason and as a
+  message in the thread that submitted it, in Waiting on you, and a new build
+  can be submitted. A desktop build becomes
   the public download only on the user's approval; installed apps update from
   the feed. The Mac App Store and the Microsoft Store come after the first
   release.
@@ -466,10 +472,10 @@ configuration.
 
 - Sign-in from a terminal is a device code: a short code, a link, and a
   confirm page that names the agent and the computer. Pairing a computer uses
-  the same code. A device code expires after 10 minutes.
-- From the agent the user can create a project, edit the PRD, run checks,
-  open a preview, request production and read usage; approvals, payments and
-  settings open the browser.
+  the same code. A device code expires after 15 minutes.
+- From the agent the user can create a project, edit the PRD, start and stop
+  threads, read checks, open a preview, ask for production and read usage;
+  approvals, payments, keys, member changes and settings open the browser.
 - Heavy commands the agent runs (`pnpm install`, `pnpm check`, builds, tests,
   dev servers) run in the project's container, as `vibestack-remote` does
   today, so a laptop is never the limit.
@@ -508,6 +514,10 @@ Spec: [approvals](../approvals/). Prototype: `#prefs`.
   the default list, and any spend above $5, is approved only on an approval
   page with a passkey, never by a text reply; anything else the user adds to
   the list can be approved by a reply.
+- A request goes to every person who may settle it, and the first answer
+  settles it for all of them; the others see who settled it. A question from
+  an agent goes to the person who started its thread. The bell and Waiting on
+  you show a person only what they may answer.
 - An approval is for one action. It expires after 24 hours, and once given or
   declined it cannot be used again.
 - During quiet hours only what the user marked urgent is sent; the rest
@@ -528,9 +538,9 @@ Spec: [identity](../identity/). Prototype: `#signin`, `#team`, `#prefs`.
 | Role | May | Opens |
 |---|---|---|
 | Owner | Everything, including deleting the organization | Projects, Agents, Billing, Team |
-| Admin | Everything a Developer may, plus members, secrets, domains, production approvals, billing | Projects, Agents, Billing, Team |
+| Admin | Everything a Developer may, plus members, secrets, domains, production approvals, deleting a project; sees usage and invoices | Projects, Agents, Billing, Team |
 | Developer | Build, preview, request production | Projects, Agents, Team |
-| Billing | Billing: usage, cards, invoices, caps | Projects, Billing |
+| Billing | Billing: usage, invoices, top-ups, cards, caps, deal keys | Projects, Billing |
 | Reviewer | Comment on a shared prototype; no account | The shared link only |
 
 - A place a role may not open is hidden, not shown disabled. Team opens for a
@@ -538,25 +548,44 @@ Spec: [identity](../identity/). Prototype: `#signin`, `#team`, `#prefs`.
   member sees projects but cannot build in them.
 - Controls follow identity's permissions. The Meter and every money figure
   (project cards, Ship cost, Running cost per hour, Machines rates) need
-  SeeUsage: a Developer sees N running and the bell, not the Meter. Raising a cap needs SetCaps: on a thread paused at the cap a
-  Developer sees "Ask an owner to raise the cap", which raises a request. The
-  composer, Plan and Build, Stop, Sleep and Wake, Send to an agent and the
-  project settings (auto-merge, the parallel limit, the name) need Build, so
-  a Billing member reads threads without acting in them and cannot change a
-  project. An address
-  a role may not open goes to Projects.
+  SeeUsage, except the monthly fee quoted before a builder accepts it: a Developer sees N running and the bell, not the Meter. Raising a
+  cap needs SetCaps, which only Owners and Billing members hold: on a thread
+  paused at the cap an Admin or a Developer sees "Ask an owner to raise the
+  cap", which raises a request. The composer, Plan and Build, Stop, Sleep and
+  Wake, Send to an agent and the project settings (Merge when checks pass,
+  the parallel limit, the name) need Build, so a Billing member reads threads without
+  acting in them and cannot change a project. An address a role may not open
+  goes to Projects.
 
-- An organization always has an owner. The last owner cannot leave or be
-  demoted.
-- Removing a member ends their sessions, their containers and their cloud
-  boxes at once.
-- Every approval, deploy, secret change, role change, deal key applied,
-  account deletion and staff access is recorded with who, when and from which
-  channel. Owners and Admins read the record on `#team` (Activity); it is
-  kept 12 months. Exporting it is [Later](#later).
+- An invite holds no seat and is not billed until accepted; an Owner or Admin
+  can cancel it, and it expires after 7 days. On Team a pending invite reads
+  "Invited · expires in N days", with Cancel invite.
+- The invite link opens `#signin?invite=<id>`: "{inviter} invited you to
+  {org} as {role}", then the sign-in doors, then Join. A signed-out invitee
+  signs in or creates an account first. Join seats them in the invited role
+  and lands on Projects in that organization. An expired or cancelled link
+  shows "This invite has ended. Ask {inviter} for a new one."
+- An open organization always has an owner; its last owner cannot leave or be
+  demoted. Deleting the organization releases them.
+- Removing a member stops their running turns first, then ends their
+  sessions, containers, cloud boxes and the logins in them; their threads
+  wait for the remaining builders and their pending requests expire.
+- Everything that changes who may act, what runs in production or what is
+  paid is recorded with who, when and from which channel: members (invite,
+  accept, cancel, role change, remove, leave, account deletion), approvals
+  (given, declined, expired), deploys (production, rollback, failed),
+  database restores, secrets, domains, store submissions and desktop
+  releases, money (top-up, automatic top-up, card replaced, refund, cap
+  change, deal key applied, trial started) and staff (support view opened,
+  suspended, reinstated). Owners and Admins read the record on `#team`
+  (Activity); it is kept 12 months. Exporting it is [Later](#later).
 - A person can delete their account: they leave every organization, their
-  sessions, containers, cloud boxes, passkeys and agent logins end, and it is
-  refused while they are the last owner of an organization.
+  sessions, containers and cloud boxes end, their passkeys and cloud-box
+  logins are deleted and their computers unpaired (the vendor login on their
+  own computer stays theirs); it is refused while they are the last owner of
+  an open organization, and the last owner may delete their account once
+  they have deleted the organization, which Delete my account offers as one
+  step.
 - Deleting an organization stops everything it runs and keeps its data for 30
   days, in which an Owner can restore it; then it is deleted and a final
   invoice is sent.
@@ -577,15 +606,17 @@ Spec: [billing](../billing/). Prototype: `#usage`, `#pricing`.
   builder, shared across the organization. A builder is a member who is an
   Owner, Admin or Developer; Billing members and reviewers are free.
 - **Wallet**: prepaid dollars that pay for usage past what the plan includes;
-  the plan fee is charged to the card, which an Owner, an Admin or a Billing
-  member sees and changes on Billing. Top up from $10; automatic top-up of
+  the plan fee is charged to the card, which an Owner or a Billing member
+  changes on Billing. Only an Owner or a Billing member moves money: tops
+  up, turns on automatic top-up, replaces the card, asks for a refund, sets
+  caps and applies a deal key. Top up from $10; automatic top-up of
   $25 when the balance falls under $5, if the user turns it on. A paid balance buys
   only VibeCloud services, cannot be transferred and does not expire; it is
   refunded within the refund window, or when a dormant account is closed.
   Trial and key credit has no cash value and ends on a stated date.
 - **A failed plan charge** pauses builds and previews as at the cap until the
-  plan is paid; production follows the wallet rules; Owners, Admins and
-  Billing members are told on their channels ([Later](#later), before release 1).
+  plan is paid; production follows the wallet rules; Owners and Billing
+  members are told on their channels ([Later](#later), before release 1).
 - **Trial**: $5 of usage for 30 days, no card, once the email is verified. It
   does not buy metered inference, and its containers reach only package
   registries, GitHub and the agent vendors ([Later](#later)). It stops at
@@ -598,14 +629,19 @@ Spec: [billing](../billing/). Prototype: `#usage`, `#pricing`.
 - **Caps**: per organization and per project, monthly, each starting at $50.
   Alerts at 50%, 80% and 100%. At the cap, or when the wallet is empty, builds
   and previews pause: nothing new starts, and each waiting thread shows one
-  action, top up or raise the cap. How long a stage already running may
-  finish is [Later](#later). Production stays up until the wallet is empty
+  action, top up or raise the cap. A ready thread can still be merged by
+  hand, since merging spends nothing; Merge when checks pass and Merge all
+  ready wait until builds resume. How long a stage already running may finish is
+  [Later](#later). Production stays up until the wallet is empty
   and for 72 hours after, with a warning each day. While
   production is stopping or stopped, every screen of the organization says
   so, with a top-up.
 - **Stopped production** keeps its data, domains and secrets for 30 days and
   charges no monthly fees; a top-up brings it back. After that it is treated as
   a deleted project.
+- Costs accrue in thousandths of a cent per reading. A bill line is one meter
+  for one day, rounded to whole cents when the day closes; the running month
+  total shows unrounded to the cent.
 - A charge is never larger than the usage it is for, and every line traces to
   a meter reading.
 - The page is called Billing; a past month's invoice is that month's receipt.
@@ -625,6 +661,8 @@ Spec: [keys](../keys/). Prototype: `#usage`, `#signin`, `#pricing`, `#admin`.
   charged at provider price.
 - A key has a label, a number of uses, an end date and a state. An
   organization holds at most one deal key at a time.
+- An Owner or a Billing member applies a key, at sign-up or in Billing; an
+  agent never does.
 - Staff issue and revoke keys. Revoking takes effect on the next charge and
   never reaches back.
 
@@ -643,7 +681,7 @@ Stories: [Redeem a key](../keys/index.md#story-redeem-a-key),
 | Preview | never | 7 days after its last deploy | [hosting](../hosting/) |
 | Logs | never | 7 days | [Later](#later) |
 | Cache entry | never | 14 or 30 days unused, or over 20 GB | [cache](../cache/) |
-| Cloud box login | with its box | with its box, or when the member leaves | [agents](../agents/), [identity](../identity/) |
+| Cloud box login | with its box | with its box, or when the member is removed or deletes their account, after the running turn ends | [agents](../agents/), [identity](../identity/) |
 | Stopped production | 72 hours after the wallet empties | 30 days later, as a deleted project | [billing](../billing/) |
 | Deleted project or organization | at once | 30 days | [projects](../projects/) |
 
@@ -657,10 +695,12 @@ Prototype: `#admin`, with tabs Organizations, Keys and Cleanup.
 
 See each organization's revenue for the month against its provider cost,
 lowest margin first, and what cleanup stopped. Issue and revoke deal keys;
-suspend an organization. Suspending an organization stops its containers, and
-nothing new starts for any member until staff reinstate it. Open an
-organization read-only to answer a question; its Owners see the visit in
-Activity.
+suspend an organization. Suspending an organization stops its sessions,
+containers and cloud boxes; production keeps serving and data is kept;
+members can still sign in and read; nothing new starts until staff reinstate
+it. Open an organization read-only ("Open read-only" on its row) to answer a
+question; the visit is recorded in its Activity, where its Owners and Admins
+see it.
 
 Stories: [Issue and revoke keys](../keys/index.md#story-issue-and-revoke-keys),
 [Suspend an organization](../identity/index.md#story-suspend-an-organization),
@@ -877,7 +917,7 @@ prototype may already show it.
 | What | Spec it goes in | Release |
 |---|---|---|
 | Sign in with a passkey, GitHub, Google, Apple or an emailed link | [identity](../identity/) | 1 |
-| A failed plan charge pauses builds until the plan is paid, and tells Owners, Admins and Billing members | [billing](../billing/) | 1 |
+| A failed plan charge pauses builds until the plan is paid, and tells Owners and Billing members | [billing](../billing/) | 1 |
 | The trial's containers reach only package registries, GitHub and the agent vendors | [containers](../containers/) | 1 |
 | Project snapshots deleted after 14 days unused | [containers](../containers/) | 1 |
 | At a pause, a stage already running finishes within 10 minutes, and nothing new starts | [billing](../billing/), [checks](../checks/) | 2 |

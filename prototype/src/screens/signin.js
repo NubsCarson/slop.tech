@@ -63,7 +63,7 @@
     const raw = (s.ui.deviceCode || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
     const code = `${raw.slice(0, 4)}-${raw.slice(4, 8)}`;
     s.ui.deviceCode = raw.length > 4 ? code : raw;
-    s.ui.deviceNote = [s.connect.code, s.connect.boxCode].includes(code) ? null : "That code is wrong or expired. Run the command again.";
+    s.ui.deviceNote = (code === s.connect.code && !VC.codeLapsed()) || code === s.connect.boxCode ? null : "That code is wrong or expired. Run the command again.";
     if (s.ui.deviceNote) { s.ui.focus = "device-code"; return; }
     s.ui.deviceCode = "";
     const { back, key } = route().params;
