@@ -17,12 +17,9 @@ interface Report {
   readonly uncited: readonly string[];
 }
 
-const ours = (rootDir: string, file: string) => {
+const inWorkspace = (rootDir: string, file: string) => {
   const [container, name] = file.split("/");
-  const manifest = path.join(rootDir, container, name, "package.json");
-  if (!fs.existsSync(manifest)) return false;
-  const parsed: unknown = JSON.parse(fs.readFileSync(manifest, "utf8"));
-  return typeof parsed === "object" && parsed !== null && "name" in parsed && typeof parsed.name === "string" && parsed.name.startsWith("@vc/");
+  return fs.existsSync(path.join(rootDir, container, name, "package.json"));
 };
 
 function testFiles(rootDir: string): readonly string[] {
@@ -32,7 +29,7 @@ function testFiles(rootDir: string): readonly string[] {
       if (SKIPPED.test(entry.name)) continue;
       const next = rel ? `${rel}/${entry.name}` : entry.name;
       if (entry.isDirectory()) walk(next);
-      else if (TEST_FILE.test(next) && ours(rootDir, next)) found.push(next);
+      else if (TEST_FILE.test(next) && inWorkspace(rootDir, next)) found.push(next);
     }
   };
   for (const container of ["apps", "packages"]) if (fs.existsSync(path.join(rootDir, container))) walk(container);
