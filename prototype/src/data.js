@@ -87,9 +87,11 @@ const VC_SEED = {
     { id: "a5", vendor: "claude", label: "Claude pay as you go", where: "metered", device: "Cloud containers", owner: "mara@tidewater.example", spentCents: 0, capCents: 2500, windows: [] },
     { id: "a6", vendor: "claude", label: "Claude work seat", where: "box", device: "Cloud box", owner: "mara@tidewater.example",
       windows: [{ name: "5 hours", used: 0.22, resetsMin: 204 }, { name: "Week", used: 0.35, resetsMin: 7300 }] },
+    { id: "a7", vendor: "codex", label: "ChatGPT Plus", where: "box", device: "Cloud box", owner: "priya@tidewater.example",
+      windows: [{ name: "Week", used: 0.4, resetsMin: 5200 }] },
   ],
   /* When a limit hits, new work goes to the first account in order that still has room. The order is the person's, the same in every project. */
-  failover: { order: ["a1", "a2", "a3", "a6", "a4", "a5"], lastSwitch: { from: "a1", to: "a2", thread: "Deposit and refund rules", minutesAgo: 190 } },
+  failover: { order: ["a1", "a2", "a3", "a6", "a7", "a4", "a5"], lastSwitch: { from: "a1", to: "a2", thread: "Deposit and refund rules", minutesAgo: 190 } },
   /* Where an agent runs, who pays for its thinking (line), and which vendors permit each way (PRD, "Vendor terms"). Pay as you go is never offered on a trial. Its switch is per vendor and ships off until the vendor says yes in writing (PRD, "Vendor terms"); the seed turns it on for Claude only to show the flow. */
   ways: [
     { id: "local", name: "Your computer", line: "Your subscription, no extra charge", icon: "desktop", billed: "Your subscription", adds: "0%", note: "", open: Object.keys(VC_VENDORS) },
@@ -120,8 +122,8 @@ const VC_SEED = {
     pushed: { name: "ramp-permits", what: "Launch ramp permits by the day or the season", files: 88, tree: [["spec/", "1 area, 1 story, 3 rules"], ["apps/app/", "React, 58 files"], ["apps/api/", "Worker, 24 files"], ["alchemy.run.ts", "deploy"]], sizes: [0.01, 1.6, 0.6, 0.004] },
   },
   bridges: [
-    { id: "b1", name: "MacBook Pro", os: "macOS", online: true, lastSeenMin: 0 },
-    { id: "b2", name: "Studio Mac mini", os: "macOS", online: true, lastSeenMin: 2 },
+    { id: "b1", name: "MacBook Pro", os: "macOS", owner: "mara@tidewater.example", online: true, lastSeenMin: 0 },
+    { id: "b2", name: "Studio Mac mini", os: "macOS", owner: "mara@tidewater.example", online: true, lastSeenMin: 2 },
   ],
 
   /* here names the project whose records are the flat collections below (goal to ship); every other project's are under records, by id.
@@ -152,7 +154,8 @@ const VC_SEED = {
     { id: "t4", title: "Harbormaster daily report", by: "mara@tidewater.example", state: "review", account: "a1", container: "hb-4", branch: "daily-report", costCents: 0, startedMin: 260, endedMin: 24, summary: "Arrivals, departures and unpaid deposits on one page, with a print view.", diff: [312, 40] },
     { id: "t7", title: "Android build for Play testing", by: "mara@tidewater.example", state: "working", account: "a4", container: "hb-5", branch: "main", costCents: 0, startedMin: 6, summary: "Building the app bundle; emulator smoke test queued.", diff: [0, 0] },
     { id: "t8", title: "Reminder texts before arrival", by: "mara@tidewater.example", state: "review", account: "a2", container: null, branch: "reminders", costCents: 0, startedMin: 150, endedMin: 32, summary: "Texts each boater the day before arrival with the berth and the tide.", diff: [88, 6], checksFailed: true },
-    { id: "t9", title: "Tide alerts by text", by: "mara@tidewater.example", state: "waiting", account: "a1", container: null, branch: "tide-alerts", costCents: 0, startedMin: 300, summary: "Its agent ended by itself twice.", diff: [42, 3], retry: true },
+    { id: "t10", title: "Berth photos on each booking", by: "priya@tidewater.example", state: "waiting", account: "a7", container: null, branch: "berth-photos", costCents: 0, startedMin: 95, summary: "Needs Priya's call: show the berth photo to boaters, or to staff only?", diff: [64, 2] },
+    { id: "t9", title: "Tide alerts by text", by: "mara@tidewater.example", state: "waiting", account: "a1", container: null, branch: "tide-alerts", costCents: 0, startedMin: 300, summary: "The agent stopped on its own twice.", diff: [42, 3], retry: true },
     { id: "t5", title: "Import NOAA tide tables", by: "mara@tidewater.example", state: "done", account: "a3", container: null, branch: "tides", costCents: 0, startedMin: 1500, endedMin: 1440, summary: "Merged. Tide height shows on every arrival.", diff: [140, 3], deployed: "v41" },
     { id: "t6", title: "Fix double booking on back-to-back stays", by: "mara@tidewater.example", state: "done", account: "a1", container: null, branch: "fix-overlap", costCents: 3, startedMin: 2900, endedMin: 2840, summary: "Merged. The model found it: checkout day could be booked twice.", diff: [28, 11], deployed: "v40" },
   ],
@@ -186,6 +189,7 @@ const VC_SEED = {
         { from: "agent", text: "The PRD says deposits are refundable \"with reasonable notice\". I need a number to write the rule." },
         { from: "agent", text: "Refund the deposit in full up to 48 hours before arrival, or prorate by days of notice?", card: { kind: "question", options: ["Full refund up to 48 hours", "Prorate by days of notice"] } },
     ],
+    t10: [{ from: "agent", text: "Show the berth photo to boaters on their booking, or to harbor staff only?", card: { kind: "question", options: ["Boaters and staff", "Staff only"] } }],
     t3: [{ from: "agent", text: "Signing with the Port of Astoria team certificate. Packaging build 14; upload to TestFlight follows." }, { from: "system", card: { kind: "tried", device: "ios" } }],
     t4: [
         { from: "agent", text: "The report lists today's arrivals, departures and unpaid deposits. Preview is live." },
@@ -194,19 +198,20 @@ const VC_SEED = {
     ],
     t8: [
         { from: "agent", text: "Reminders go out at nine the morning before arrival, with the berth and the tide." },
-        { from: "agent", text: "Handed in for review." },
+        { from: "agent", text: "Ready for review." },
     ],
     t9: [{ from: "agent", text: "Texting a boater when the tide at their berth drops below their boat's draft." }],
     t7: [{ from: "agent", text: "Packaging build 9. I'll run the smoke test on a Pixel 9 emulator, then upload to Play testing." }],
     t5: [{ from: "agent", text: "Merged. Tide height at arrival shows on each booking." }],
-    t6: [{ from: "agent", text: "Merged. Checkout day is now free for the next arrival, and the rule that proves it is in the booking spec." }],
+    t6: [{ from: "agent", text: "Merged. Checkout day is now free for the next arrival, and the rule that proves it is under Booking a stay in the PRD." }],
   },
   /* What waits on the person. An approval names the kind it is (approve, a key of prefs.approve); a spend approval names the one cap it sets and how much more it lets be spent (cents). */
   inbox: [
     { id: "i1", project: "harbor", thread: "t2", kind: "question", title: "Deposit and refund rules", detail: "Full refund up to 48 hours before arrival, or prorate?", done: false, minutesAgo: 14 },
+    { id: "i6", project: "harbor", thread: "t10", kind: "question", title: "Berth photos on each booking", detail: "Boaters and staff, or staff only?", done: false, minutesAgo: 60 },
     { id: "i4", project: "harbor", thread: "t9", kind: "retry", title: "Tide alerts by text: stopped twice", detail: "", done: false, minutesAgo: 40,
       actions: [{ label: "Try again", act: "thread-retry", data: { project: "harbor", id: "t9" } }] },
-    { id: "i3", project: "fieldnotes", thread: null, kind: "spend", approve: "spend", capCents: 2000, title: "Builds paused at the cap", detail: "", done: false, minutesAgo: 205 },
+    { id: "i3", project: "fieldnotes", thread: null, kind: "spend", approve: "spend", capCents: 2000, title: "Priya Raman asked to raise the Fieldnotes cap", by: "priya@tidewater.example", detail: "", done: false, minutesAgo: 205 },
   ],
 
   /* PRD sections and the stories they are linked to, both ways. sync: "ok" in step, "prd" the PRD moved since the spec, "spec" the spec moved since the PRD, "none" no story yet. */
@@ -292,7 +297,7 @@ const VC_SEED = {
     reviewers: [{ name: "Dale Whitcombe", org: "Port of Astoria", lastSeenMin: 38, verdict: "changes" }, { name: "Rin Takeda", org: "Port of Astoria", lastSeenMin: 52, verdict: "approved" }],
     comments: [
       { n: 1, panel: "arrivals", x: 55, y: 40, by: "Dale Whitcombe", text: "Can unpaid deposits sort to the top? That's who I call first.", state: "sent", thread: "t4", minutesAgo: 38 },
-      { n: 2, panel: "calendar", x: 34, y: 55, by: "Dale Whitcombe", text: "We say \"slip\", not \"berth\", on anything a boater sees.", state: "open", thread: null, minutesAgo: 36 },
+      { n: 2, panel: "calendar", x: 86, y: 14, by: "Dale Whitcombe", text: "We say \"slip\", not \"berth\", on anything a boater sees.", state: "open", thread: null, minutesAgo: 36 },
       { n: 3, panel: "print", x: 50, y: 58, by: "Rin Takeda", text: "Print view is exactly right.", state: "resolved", noChange: true, thread: null, minutesAgo: 52 },
     ],
   },
@@ -343,8 +348,8 @@ const VC_SEED = {
   targets: [
     { id: "web", name: "Web", icon: "globe", state: "ok", status: "Live", detail: "book.portofastoria.example", needs: [] },
     { id: "pwa", name: "Installable web app", icon: "phone", state: "ok", status: "Live", detail: "Add to Home Screen, offline shell", needs: [] },
-    { id: "ios", name: "iOS", icon: "apple", state: "run", status: "Build 14 archiving", detail: "TestFlight, then App Store", needs: [["Apple Developer membership", true], ["App Store Connect API key", true], ["App record created", true], ["Privacy answers", true]] },
-    { id: "android", name: "Android", icon: "android", state: "run", status: "Bundle building", detail: "Play testing", needs: [["Play Console account", true], ["Play API access", true], ["App record created", true]] },
+    { id: "ios", name: "iOS", icon: "apple", state: "run", status: "Build 14 archiving", detail: "TestFlight, then the App Store", needs: [["Apple Developer membership", true], ["App Store Connect API key", true], ["App record created", true], ["Privacy answers", true]] },
+    { id: "android", name: "Android", icon: "android", state: "run", status: "Bundle building", detail: "Play testing, then Google Play", needs: [["Play Console account", true], ["Play API access", true], ["App record created", true]] },
     { id: "macos", name: "macOS", icon: "desktop", state: "off", status: "Not set up", detail: ".app in a .dmg, notarized", needs: [["Developer ID certificate", false]] },
     { id: "windows", name: "Windows", icon: "desktop", state: "off", status: "Not set up", detail: ".exe installer", needs: [["Code signing certificate", false]] },
   ],
@@ -373,10 +378,10 @@ const VC_SEED = {
   rates: VC_RATES,
   containerPolicy: { idleMin: 10, keepDays: 7, warmSpares: 1, maxParallel: 8 },
   sweeps: [
-    { minutesAgo: 14, what: "Slept an idle agent workspace", box: "hb-4" },
-    { minutesAgo: 1430, what: "Slept an idle agent workspace", box: "hb-1" },
+    { minutesAgo: 14, what: "Put an idle agent workspace to sleep", box: "hb-4" },
+    { minutesAgo: 1430, what: "Put an idle agent workspace to sleep", box: "hb-1" },
     { minutesAgo: 2880, what: "Deleted 3 previews older than 7 days", savedCents: 0 },
-    { minutesAgo: 4320, what: "Deleted 2 containers asleep for 7 days", savedCents: 0 },
+    { minutesAgo: 4320, what: "Deleted 2 machines asleep for 7 days", savedCents: 0 },
     { minutesAgo: 4320, what: "Expired 1.8 GB of build cache unused for 14 days", savedCents: 3 },
   ],
 
@@ -410,7 +415,7 @@ const VC_SEED = {
      spentCents, the projects' spentCents and daily's two December days all add up from the same readings. */
   billing: {
     month: "December", day: 2, spentCents: 0, capCents: 10000, card: "Card ending 4242", stop: null, trial: null, autoTopUp: { on: true, belowCents: 500, amountCents: 2500 },
-    planCents: 1500, planIncludedCents: 500, markup: VC_MARKUP, key: null, keyOff: { provider: 0, markup: 0 }, redeemed: [],
+    planCents: 1500, planIncludedCents: 500, paidFor: 3, markup: VC_MARKUP, key: null, keyOff: { provider: 0, markup: 0 }, redeemed: [],
     lines: [
       { cat: "Containers", what: "Agent and build boxes", unit: "hours", icon: "box" },
       { cat: "Mac runners", what: "iOS and macOS builds", unit: "minutes", icon: "desktop" },
@@ -455,17 +460,17 @@ const VC_SEED = {
     { name: "Priya Raman", email: "priya@tidewater.example", role: "Developer", lastMin: 1300 },
     { name: "Ana Souza", email: "ana@tidewater.example", role: "Billing", lastMin: 7000 },
   ],
-  roles: [["Owner", "Everything, including closing the organization"], ["Admin", "Everything a Developer can do, plus members, secrets, domains, approving production and deleting projects. Sees billing, cannot pay."], ["Developer", "Build, preview, ask for production"], ["Billing", "Top-ups, card, invoices, caps and deal keys"], ["Reviewer", "Comment on shared prototypes, no account"]],
+  roles: [["Owner", "Everything, including closing the organization"], ["Admin", "Everything a Developer can do, plus members, secrets, domains, approving production and deleting projects. Sees billing but cannot change it."], ["Developer", "Build, preview, ask for production"], ["Billing", "Top-ups, card, invoices, caps and deal keys"], ["Reviewer", "Comment on shared prototypes, no account"]],
   /* The record: who did what, when and from which channel (web, phone, telegram, agent, staff). Kept 12 months. */
   audit: [
-    { icon: "key", what: "Set NOAA_TOKEN in every environment", by: "Jonas Lind", channel: "web", minutesAgo: 1600 },
-    { icon: "shield", what: "Approved removing STRIPE_TEST_KEY", by: "Mara Okafor", channel: "phone", minutesAgo: 2880 },
-    { icon: "key", what: "Set PUSH_KEY in every environment", by: "Jonas Lind", channel: "web", minutesAgo: 3000 },
+    { icon: "key", what: "Set NOAA_TOKEN in Harbor Booking for both environments", by: "Jonas Lind", channel: "web", minutesAgo: 1600 },
+    { icon: "shield", what: "Approved: Remove STRIPE_TEST_KEY from Harbor Booking", by: "Mara Okafor", channel: "phone", minutesAgo: 2880 },
+    { icon: "key", what: "Set PUSH_KEY in Fieldnotes for both environments", by: "Jonas Lind", channel: "web", minutesAgo: 3000 },
     { icon: "team", what: "Changed Ana Souza's role to Billing", by: "Mara Okafor", channel: "web", minutesAgo: 7100 },
-    { icon: "key", what: "Set STRIPE_WEBHOOK_SECRET for Production", by: "Mara Okafor", channel: "web", minutesAgo: 12000 },
-    { icon: "key", what: "Set STRIPE_SECRET_KEY for Production", by: "Mara Okafor", channel: "web", minutesAgo: 12000 },
+    { icon: "key", what: "Set STRIPE_WEBHOOK_SECRET in Harbor Booking for Production", by: "Mara Okafor", channel: "web", minutesAgo: 12000 },
+    { icon: "key", what: "Set STRIPE_SECRET_KEY in Harbor Booking for Production", by: "Mara Okafor", channel: "web", minutesAgo: 12000 },
     { icon: "receipt", what: "Added $25.00 to the wallet from card 4242", by: "Mara Okafor", channel: "web", minutesAgo: 20000 },
-    { icon: "key", what: "Set STRIPE_SECRET_KEY for Production", by: "Mara Okafor", channel: "web", minutesAgo: 26000 },
+    { icon: "key", what: "Set STRIPE_SECRET_KEY in Harbor Booking for Production", by: "Mara Okafor", channel: "web", minutesAgo: 26000 },
     { icon: "eye", what: "VibeCloud support opened Tidewater Studio read-only", by: "VibeCloud support", channel: "staff", minutesAgo: 30200 },
   ],
   /* What reached the builder's channels without waiting on them: a reviewer's comment, reply or verdict. */
@@ -476,7 +481,7 @@ const VC_SEED = {
     channels: [{ id: "push", name: "Phone", on: true }, { id: "telegram", name: "Telegram", on: true }, { id: "email", name: "Email", on: false }],
     phones: [{ name: "iPhone", pairedDays: 38 }], telegram: "@mara_okafor",
     quiet: { on: true, from: "22:00", to: "07:00" },
-    approve: { production: "always", stores: "ask", desktop: "ask", deletes: "ask", restores: "always", secrets: "ask", spendCents: 500 },
+    approve: { production: "always", stores: "always", desktop: "ask", deletes: "ask", restores: "always", secrets: "ask", spendCents: 500 },
     passkeys: [{ name: "MacBook Pro Touch ID", addedDays: 40 }, { name: "iPhone Face ID", addedDays: 38 }],
   },
 
@@ -657,8 +662,8 @@ VC_SEED.records.fieldnotes = {
   deploys: [],
   secrets: [{ name: "PUSH_KEY", env: "Both", setMin: 3000 }],
   targets: [
-    { id: "ios", name: "iOS", icon: "apple", state: "wait", status: "Build 1 waits on the cap", detail: "TestFlight, then App Store", needs: [["Apple Developer membership", true], ["App Store Connect API key", true], ["App record created", true], ["Privacy answers", true]] },
-    { id: "android", name: "Android", icon: "android", state: "wait", status: "Build 1 waits on the cap", detail: "Play testing", needs: [["Play Console account", true], ["Play API access", true], ["App record created", true]] },
+    { id: "ios", name: "iOS", icon: "apple", state: "wait", status: "Build 1 waits on the cap", detail: "TestFlight, then the App Store", needs: [["Apple Developer membership", true], ["App Store Connect API key", true], ["App record created", true], ["Privacy answers", true]] },
+    { id: "android", name: "Android", icon: "android", state: "wait", status: "Build 1 waits on the cap", detail: "Play testing, then Google Play", needs: [["Play Console account", true], ["Play API access", true], ["App record created", true]] },
   ],
   /* Builds that would pass the project's cap wait, each with what its phases are expected to cost on its runner (needsCents, derived), and start together once the cap leaves room for all. */
   builds: [
@@ -670,7 +675,7 @@ VC_SEED.records.fieldnotes = {
     { id: "fn-2", role: "Android build", size: "8 vCPU, 16 GB", state: "hibernated", thread: null, idleSecs: 0, billedSecs: 0, rate: 0, start: "snapshot", startSecs: 5, asleepMin: 1490 },
   ],
   containersDeleted: 1,
-  sweeps: [{ minutesAgo: 1490, what: "Slept an idle agent workspace", box: "fn-1" }],
+  sweeps: [{ minutesAgo: 1490, what: "Put an idle agent workspace to sleep", box: "fn-1" }],
   cache: {
     hitRate: 0.89, savedMin: 96, sizeMb: 2950, capMb: 20000,
     kinds: [
@@ -783,7 +788,7 @@ VC_SEED.records.ledgerline = {
   builds: [{ id: "b-12", target: "web", n: 12, state: "ok", secs: 31, costCents: 1, where: "ll-1", step: "Deployed" }],
   containers: [{ id: "ll-1", role: "Agent workspace", size: "4 vCPU, 8 GB", state: "hibernated", thread: "l1", idleSecs: 0, billedSecs: 7200, rate: 0, start: "snapshot", startSecs: 4, asleepMin: 4370 }],
   containersDeleted: 0,
-  sweeps: [{ minutesAgo: 4370, what: "Slept an idle agent workspace", box: "ll-1" }],
+  sweeps: [{ minutesAgo: 4370, what: "Put an idle agent workspace to sleep", box: "ll-1" }],
   cache: {
     hitRate: 0.95, savedMin: 58, sizeMb: 1240, capMb: 20000,
     kinds: [
@@ -859,8 +864,8 @@ const VC_FRESH = (p, prompt, owner, drafted = true) => {
     targets: [
       { id: "web", name: "Web", icon: "globe", state: "ok", status: "Preview live", detail: p.url, needs: [] },
       { id: "pwa", name: "Installable web app", icon: "phone", state: "off", status: "Not set up", detail: "Add to Home Screen", needs: [] },
-      { id: "ios", name: "iOS", icon: "apple", state: "off", status: "Not set up", detail: "TestFlight, then App Store", needs: [["Apple Developer membership", false], ["App Store Connect API key", false], ["App record created", false], ["Privacy answers", false]] },
-      { id: "android", name: "Android", icon: "android", state: "off", status: "Not set up", detail: "Play testing", needs: [["Play Console account", false], ["Play API access", false], ["App record created", false]] },
+      { id: "ios", name: "iOS", icon: "apple", state: "off", status: "Not set up", detail: "TestFlight, then the App Store", needs: [["Apple Developer membership", false], ["App Store Connect API key", false], ["App record created", false], ["Privacy answers", false]] },
+      { id: "android", name: "Android", icon: "android", state: "off", status: "Not set up", detail: "Play testing, then Google Play", needs: [["Play Console account", false], ["Play API access", false], ["App record created", false]] },
       { id: "macos", name: "macOS", icon: "desktop", state: "off", status: "Not set up", detail: ".app in a .dmg, notarized", needs: [["Developer ID certificate", false]] },
       { id: "windows", name: "Windows", icon: "desktop", state: "off", status: "Not set up", detail: ".exe installer", needs: [["Code signing certificate", false]] },
     ],

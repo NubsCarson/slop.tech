@@ -1,7 +1,7 @@
 (() => {
   const { ui, esc } = VC;
   VC.css(`
-.chat-grid { display: grid; grid-template-columns: 17rem minmax(0, 1fr); width: 100%; min-height: 0; }
+.chat-grid { display: grid; grid-template-columns: clamp(17rem, 24vw, 21rem) minmax(0, 1fr); width: 100%; min-height: 0; }
 .chat-grid.paneled { grid-template-columns: 3rem minmax(0, 1fr) minmax(28rem, 36%); }
 .chat-list { border-right: 1px solid var(--border); padding: 1.25rem 0.75rem; overflow-y: auto; display: flex; flex-direction: column; gap: 1.5rem; }
 .chat-list .nav button { gap: 0.625rem; }
@@ -14,7 +14,7 @@
 .paneled .chat-list { padding: 1rem 0.375rem; gap: 0.75rem; align-items: center; }
 .paneled .chat-list .nav-label, .paneled .chat-list .clip, .paneled .chat-list .chat-verb, .paneled .chat-list .disclosure { display: none; }
 .paneled .chat-list .nav button { justify-content: center; padding: 0.5rem; }
-.chat-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.chat-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; container-type: inline-size; }
 .chat-head { padding: 1rem 1.5rem; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 0.25rem; }
 .chat-head h2 { font-size: 1rem; }
 .chat-head.bare { display: none; }
@@ -27,6 +27,19 @@
 .chat-foot .strip-acts .btn { white-space: nowrap; }
 .chat-foot .strip-row > .grow { flex: 1 1 14rem; }
 .mark.vc { color: var(--brand); }
+@container (max-width: 26rem) {
+  .chat-foot .strip-row { align-items: flex-start; }
+  .chat-foot .strip-row > .grow { flex: 1 1 0; }
+  .chat-foot .strip-row > .dot { margin-top: 0.375rem; }
+  .chat-foot .strip-acts { flex-basis: 100%; justify-content: flex-start; }
+  .chat-sep { display: none; }
+}
+@media (min-width: 768px) {
+  @container (max-width: 40rem) {
+    .chat-goal { flex-wrap: nowrap; }
+    .chat-goal > .meter { display: none; }
+  }
+}
 .chat-line { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; font-size: 0.875rem; }
 .chat-system { justify-content: center; text-align: center; }
 .chat-fail { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 0.5rem; row-gap: 0.125rem; align-items: center; font-size: 0.875rem; }
@@ -121,14 +134,15 @@
   };
   const subscribed = (a) => a.where === "local" || a.where === "box";
   const machineOf = (s, a) => a.where === "local" && s.bridges.find((b) => b.name === a.device);
-  const asleep = (s, a) => !!a && a.where === "local" && s.bridges.some((b) => b.name === a.device && !b.online);
-  const roomy = (s, ids = s.failover.order) => {
-    const all = chosen(s, s.failover.order);
+  const asleep = (s, a) => !!a && a.where === "local" && s.bridges.some((b) => b.name === a.device && !b.online && b.lastSeenMin >= 2);
+  const order = (s) => [...s.failover.order, ...mine(s).map((a) => a.id).filter((id) => !s.failover.order.includes(id))];
+  const roomy = (s, ids = order(s)) => {
+    const all = chosen(s, order(s));
     const asks = (a) => subscribed(a) && (s.failover.lastSwitch || {}).to !== a.id && all.slice(0, all.indexOf(a)).some((x) => subscribed(x) && x.vendor === a.vendor);
     return chosen(s, ids).find((a) => !full(a) && !asks(a) && !asleep(s, a));
   };
   VC.nextAccount = (s) => roomy(s);
-  const placeOf = (a) => (a.where === "local" ? a.device : a.where === "box" ? "Your cloud box" : a.label);
+  const placeOf = (s, a) => (a.where === "local" ? a.device : a.where !== "box" ? a.label : a.owner === s.me.email ? "Your cloud box" : `${(s.team.find((m) => m.email === a.owner) || { name: a.owner.split("@")[0] }).name.split(" ")[0]}'s cloud box`);
   const driver = (s, t) => {
     const a = VC.account(t.account);
     return { thread: t.id, kind: "agent", label: s.vendors[a.vendor].harness, where: inCloud(a) && t.container ? t.container : a.device };
@@ -206,6 +220,8 @@
     delete t.fixQueued;
     delete t.checksFailed;
     delete t.retry;
+    delete t.fresh;
+    if (!t.container) { const b = spare(s); b.thread = t.id; t.container = b.id; }
     resume(s, c, p, t);
     const url = `${t.branch}.${p.id}.preview.vibecloud.example`;
     const run = VC.startRun(c, { title: t.title, thread: t.id, trigger: "push", env: `preview-${t.id}`, note: url.replace(".vibecloud.example", "") });
@@ -234,8 +250,8 @@
     settle(s, c, p, t, "done");
     c.design.comments.filter((x) => x.thread === t.id && x.state === "sent").forEach((x) => Object.assign(x, { state: "open", thread: null }));
     if (c === s && VC.review) VC.review.spine(s);
-    t.summary = `${word}. Its branch is kept.`;
-    say(c, t.id, `${word}. Branch ${t.branch} is kept.`);
+    t.summary = `${word}. Its work is kept.`;
+    say(c, t.id, `${word}. Its work is kept.`);
   };
 
   const mainEnv = (s, c, p) => {
@@ -257,8 +273,8 @@
       return;
     }
     const deploy = s.inbox.some((i) => !i.done && i.kind === "deploy" && i.project === p.id && i.thread === t.id);
-    const r = checkMain(s, c, p, t.title, t.checksFailed ? failing(c, t) : null);
-    say(c, t.id, deploy ? `${how} Production deploy is waiting for approval.` : { from: "agent", text: `${how} ${p.capPaused ? "Checks start when builds resume." : `Checking ${mainEnv(s, c, p).version} with this change.`}`, card: { kind: "run", run: r.id } });
+    const r = checkMain(s, c, p, t.title, t.checksFailed ? failing(c, t) : null, (previewOf(c, t) || {}).version);
+    say(c, t.id, deploy ? `${how} Production deploy is waiting for approval.` : { from: "agent", text: `${how} ${p.capPaused ? "Checks start when builds resume." : `Checking ${mainEnv(s, c, p).version}.`}`, card: { kind: "run", run: r.id } });
     progress(s, c, p, t, r);
     sync(p);
   };
@@ -269,9 +285,12 @@
     return at ? { stage: at[0], note: at[3] || "", trace } : null;
   };
 
-  const checkMain = (s, c, p, holds, fail = null) => {
+  const checkMain = (s, c, p, holds, fail = null, version = null) => {
     const e = mainEnv(s, c, p);
-    Object.assign(e, { state: "run", version: nextVersion(c), deployedMin: 0, holds, shipped: false });
+    const num = (v) => parseInt(String(v || "v0").slice(1), 10) || 0;
+    const live = c.envs.find((x) => x.id === "production");
+    const titles = e.holds && !e.shipped && !(live && num(live.version) >= num(e.version)) ? [...(e.titles || [e.holds]), holds] : [holds];
+    Object.assign(e, { state: "run", version: version && num(version) > num(e.version) ? version : nextVersion(c), deployedMin: 0, holds: titles.length > 2 ? `${holds} +${titles.length - 1}` : titles.join(", "), titles, shipped: false });
     const names = Object.keys(STAGE);
     const stop = fail ? names.indexOf(fail.stage) : -1;
     const plan = stop < 0 ? undefined : names.slice(0, stop + 1).map((name, i) => ({ secs: QUICK[name], end: i === stop ? "fail" : "ok", note: i === stop ? fail.note : "" }));
@@ -302,9 +321,10 @@
     return c.threads.some((t) => t.branch === name) ? `${name}-${n}` : name;
   };
   const startThread = (s, { title, branch, summary = STARTED, messages, ...more }) => {
+    if (VC.unfunded(s)) { VC.toast(VC.unfundedLine()); return null; }
     const c = chat(s);
     const p = VC.project();
-    const a = roomy(s) || chosen(s, s.failover.order).find((x) => x.windows.length && !asleep(s, x));
+    const a = roomy(s) || chosen(s, order(s)).find((x) => x.windows.length && !asleep(s, x));
     if (!a) { VC.toast("Connect your agent first"); return null; }
     const n = c.threads.length + 11;
     const t = { id: `t${n}`, title, by: s.me.email, state: "working", account: a.id, container: null, branch: branch || slug(c, title, n), costCents: 0, startedMin: 0, summary, diff: [96 + 23 * (n % 5), 4 + (n % 7)], ...more };
@@ -322,7 +342,49 @@
     sync(p);
     return t;
   };
+  const queueThread = (s, { title, messages, ...more }) => {
+    const c = chat(s);
+    const a = roomy(s) || chosen(s, order(s))[0];
+    if (!a) return null;
+    const n = c.threads.length + 11;
+    const t = { id: `t${n}`, title, by: s.me.email, state: "waiting", retry: "queued", fresh: true, account: a.id, container: null, branch: slug(c, title, n), costCents: 0, startedMin: 0, summary: "Starts when a place is free.", diff: [0, 0], ...more };
+    c.threads.unshift(t);
+    c.messages[t.id] = [stamp(c, t.id, { from: "agent", text: "Waiting for a free place. Starts when a thread ends." })];
+    return t;
+  };
   VC.startThread = startThread;
+  VC.orphan = (s, m) => s.projects.forEach((p) => {
+    const c = chatOf(s, p.id);
+    c.threads.filter((t) => t.by === m.email && open(t)).forEach((t) => {
+      const was = t.state;
+      settle(s, c, p, t, "waiting");
+      if (was !== "working") delete t.endedMin;
+      boxes(s, c, t).filter((b) => b.state !== "hibernated").forEach((b) => Object.assign(b, { state: "hibernated", rate: 0, asleepMin: 0 }));
+      t.left = m.name;
+      say(c, t.id, { from: "system", text: `${m.name} left the team. Their work so far is kept.` });
+    });
+    sync(p);
+  });
+  const adopt = (s, c, p, t) => {
+    const a = roomy(s) || mine(s)[0];
+    if (!a) { VC.toast("Connect your agent first"); return false; }
+    Object.assign(t, { by: s.me.email, account: a.id });
+    delete t.left;
+    say(c, t.id, { from: "system", text: `${s.me.name} continues it on ${a.label}.` });
+    return true;
+  };
+  VC.on("thread-adopt", (el) => {
+    const s = VC.state;
+    const p = VC.project();
+    const c = chat(s);
+    const t = thread(s, el.dataset.id);
+    if (!t || !t.left || !VC.may("build") || !adopt(s, c, p, t)) return;
+    if (asks(s, t).some((i) => i.kind === "question")) { VC.toast(`${t.title} is yours. Answer its question to go on`); return; }
+    if (p.capPaused) { VC.toast(`${t.title} is yours. ${VC.pauseWord(s, p)}`); return; }
+    if (!room(c, p)) { t.retry = "queued"; t.fresh = true; VC.toast(`${t.title} is yours. It starts when a place is free`); return; }
+    work(s, c, p, t, "Continuing where it stopped.");
+    VC.toast(`${t.title} is yours`);
+  });
   VC.syncChat = sync;
   VC.halt = (s) => {
     const home = s.ui.project;
@@ -342,23 +404,32 @@
   /* In Build every message in the project chat is a goal: a project's first is two pieces, a long one three, a short one a single thread. */
   const goalText = (text) => text.replace(/^\/(goal|swarm)\s+/, "");
   const piecesOf = (c, text) => (!c.threads.length ? FIRST_PIECES : text.split(/\s+/).length >= SPLIT_WORDS ? GOAL_PIECES : [text.slice(0, 48)]);
-  const build = (s, said) => {
+  const goalOpen = (c) => !!c.goal && c.goal.done < c.goal.total;
+  const buildOrAsk = (s, said) => {
+    const c = chat(s);
+    if (!goalOpen(c)) { build(s, said); return; }
+    say(c, "root", { from: "agent", text: "A goal is open. Add this to it, or start a new goal?", choose: said });
+  };
+  const build = (s, said, add) => {
     const c = chat(s);
     const text = goalText(said);
     const titles = piecesOf(c, text);
-    const first = chosen(s, s.failover.order)[0];
+    const first = chosen(s, order(s))[0];
     if (!first) { VC.toast("Connect your agent first"); return; }
     const a = roomy(s);
     const why = asleep(s, first) ? `${first.device} is asleep` : full(first) ? `${first.label} is full` : `${first.label} asks first`;
-    const made = titles.map((title) => startThread(s, { title, screen: title === FIRST_PIECES[1] || undefined, messages: [{ from: "agent", text: "Started. Reading the PRD and the specs this touches." }] })).filter(Boolean);
+    const p = VC.project();
+    const made = titles.map((title) => (room(c, p) ? startThread : queueThread)(s, { title, screen: title === FIRST_PIECES[1] || undefined, messages: [{ from: "agent", text: "Started. Reading the PRD and the specs this touches." }] })).filter(Boolean);
+    const waits = made.filter((t) => t.fresh).length;
     if (!made.length) return;
     const plan = made.map((t) => t.id);
-    const adding = c.goal && c.goal.done < c.goal.total;
+    const adding = add && goalOpen(c);
     if (adding) c.goal.total += made.length;
     else c.goal = { text, done: 0, total: made.length };
-    const pieces = made.length > 1 ? `${made.length} pieces of work, all started` : !a ? "Every account is at its limit. That starts when one resets" : `Started on ${a.label}${a.id === first.id ? "" : `, because ${why}`}`;
+    const on = a ? `on ${a.label}${a.id === first.id ? "" : `, because ${why}`}` : "";
+    const pieces = waits === made.length && made.length === 1 ? `Waits for a free place${on ? `, then starts ${on}` : ""}` : waits === made.length ? `${made.length} pieces of work wait for a free place` : waits ? `${made.length - waits} started, ${waits} wait${waits === 1 ? "s" : ""} for a free place` : made.length > 1 ? `${made.length} pieces of work, all started` : !a ? "Every account is at its limit. That starts when one resets" : `Started ${on}`;
     say(c, "root", { from: "agent", text: `${adding ? "Added to the goal. " : ""}${pieces}.`, plan });
-    VC.toast(!a ? "Waiting for an account to reset" : made.length > 1 ? `${made.length} threads started` : "Thread started");
+    VC.toast(waits === made.length && made.length === 1 ? "Waits for a free place" : waits === made.length ? `${made.length} pieces of work wait for a free place` : waits ? `${made.length - waits} started, ${waits} wait${waits === 1 ? "s" : ""} for a free place` : !a ? "Waiting for an account to reset" : made.length > 1 ? `${made.length} threads started` : "Thread started");
   };
 
   /* Who may send a merged change to production: an Owner or Admin deploys it, a Developer asks for it. */
@@ -376,7 +447,7 @@
   const deployWhat = (s, t) => {
     const e = merged(t) ? mainOf(s) : previewOf(s, t);
     const v = e && e.state === "ok" && !s.deploys.some((d) => d.v === e.version) ? e.version : `v${Math.max(0, ...s.deploys.map((d) => parseInt(String(d.v).slice(1), 10) || 0)) + 1}`;
-    return { v, title: ui.deployTitle(v, merged(t)), detail: `${t.title}, checks passed`, verb: merged(t) ? "Deploy" : "Merge and deploy" };
+    return { v, title: ui.deployTitle(v, merged(t), VC.project().name), detail: `${t.title}, checks passed`, verb: merged(t) ? "Deploy" : "Merge and deploy" };
   };
   const deployAsk = (s, t) => s.inbox.find((i) => !i.done && i.kind === "deploy" && i.project === VC.project().id && i.thread === t.id);
   const shipping = (s, t) => merged(t) && !t.deployed && !s.deploys.some((d) => d.what === t.title);
@@ -388,7 +459,7 @@
   const nextStep = (s, t, kind = "primary") => {
     const ask = deployAsk(s, t);
     if (ask) return deployer() ? ui.btn("Approve", "approve", { kind, icon: VC.needs(ask.approve, ask.cents) ? "shield" : "", data: { id: ask.id } }) : "";
-    return t.state === "review" ? (t.blocked || t.checksFailed ? "" : mergeButton(s, t, kind)) : deployable(s, t) ? deployButton(s, t, kind) : "";
+    return t.state === "review" ? (t.blocked ? "" : mergeButton(s, t, t.checksFailed ? "" : kind)) : deployable(s, t) ? deployButton(s, t, kind) : "";
   };
 
   const card = (s, c, t) => {
@@ -407,8 +478,8 @@
       const i = Math.max(0, a.windows.findIndex((x) => x.used >= 1));
       const w = a.windows[i];
       if (!w) return "";
-      const order = s.failover.order;
-      const next = roomy(s, order.slice(order.indexOf(a.id) + 1));
+      const ids = order(s);
+      const next = roomy(s, ids.slice(ids.indexOf(a.id) + 1));
       const moved = t && t.account !== a.id && VC.account(t.account);
       const ask = !t && s.inbox.find((x) => !x.done && x.kind === "switch" && x.project === VC.project().id && x.thread);
       const onward = moved || (!t && w.used >= 1 && (ask || next));
@@ -422,7 +493,7 @@
       const r = s.runs.find((x) => x.id === c.run);
       if (!r) return "";
       const e = r.state === "ok" && s.envs.find((x) => x.id === r.env && x.state === "ok");
-      return `<div class="chat-line">${r.held ? ui.dot("wait", "paused at the cap") : ui.dot(r.state, WORD[r.state])}<span>${{ run: r.held ? "Checks paused at the cap" : "Checks running", ok: "Checks passed", fail: "A check failed" }[r.state] || "Checks stopped"}</span><span class="num quiet" data-tick="run-secs-${r.id}">${ui.dur(r.secs)}</span>${e ? outLink(e.url, "Open preview", "link small") : ""}</div>`;
+      return `<div class="chat-line">${r.held ? ui.dot("wait", "paused at the cap") : ui.dot(r.state, WORD[r.state])}<span>${{ run: r.held ? "Checks paused at the cap" : "Checking", ok: "Checks passed", fail: "A check failed" }[r.state] || "Checks stopped"}</span><span class="num quiet" data-tick="run-secs-${r.id}">${ui.dur(r.secs)}</span>${e ? outLink(e.url, "Open preview", "link small") : ""}</div>`;
     }
     if (c.kind === "env") {
       const e = s.envs.find((x) => x.id === c.env);
@@ -451,11 +522,11 @@
       const d = s.devices.find((x) => x.id === c.device);
       if (!d) return "";
       const go = `ship/${DEVICE_TARGET[d.id] || "web"}?session=${d.id}`;
-      return `<span>Tried on ${esc(d.name)}</span><span>·</span><a href="#${go}" data-go="${go}">Watch recording</a>`;
+      return `<span>Tried on ${esc(d.name)}</span><span class="chat-sep">·</span><a href="#${go}" data-go="${go}">Watch recording</a>`;
     }
     if (c.kind === "handoff") {
       const to = VC.account(c.to);
-      return `${ui.icon(to.where === "local" ? "desktop" : "cloud", 14)}<span>Continuing on ${esc(to.label)}${inCloud(to) ? "" : ` · ${esc(placeOf(to))}`}</span>`;
+      return `${ui.icon(to.where === "local" ? "desktop" : "cloud", 14)}<span>Continuing on ${esc(to.label)}${inCloud(to) ? "" : ` · ${esc(placeOf(s, to))}`}</span>`;
     }
     return "";
   };
@@ -468,7 +539,7 @@
     }
     if (m.from === "system") return `<div class="chat-line quiet chat-system">${m.text ? `<span>${esc(m.text)}</span>` : ""}${m.card ? card(s, m.card, t) : ""}</div>`;
     const a = VC.account(t ? t.account : s.failover.order[0]);
-    const inner = `${m.text ? `<p>${esc(m.text)}</p>` : ""}${m.card ? card(s, m.card, t) : ""}${m.build ? `<div class="row">${ui.btn("Build this", "build-plan", { size: "sm", icon: "play", data: { at } })}</div>` : ""}`;
+    const inner = `${m.text ? `<p>${esc(m.text)}</p>` : ""}${m.card ? card(s, m.card, t) : ""}${m.build ? `<div class="row">${ui.btn("Build this", "build-plan", { size: "sm", icon: "play", data: { at } })}</div>` : ""}${m.choose && goalOpen(chat(s)) ? `<div class="row wrap">${ui.btn(`Add to ${chat(s).goal.text}`, "goal-choose", { size: "sm", data: { at, add: "1" } })}${ui.btn("Start a new goal", "goal-choose", { size: "sm", data: { at } })}</div>` : ""}`;
     if (!inner.trim()) return "";
     return `<div class="msg">${t ? ui.mark(m.vendor || a.vendor) : coordinator}<div class="body grow">${inner}</div></div>`;
   };
@@ -481,7 +552,7 @@
     const rule = at && esc(trace ? trace.rule : `${STAGE[at[0]]} failed`);
     const see = `<a href="#chat/${t.id}?panel=checks" data-go="chat/${t.id}?panel=checks">See the failure</a>`;
     const failed = !at || merged(t) ? "" : asks(s, t).length || t.state === "waiting"
-      ? `<div class="chat-fail">${ui.dot("fail", "failed")}<span class="clip">${rule}</span><span class="row wrap small"><span class="quiet">Fixing after your answer</span><span class="quiet">·</span>${see}</span></div>`
+      ? `<div class="chat-fail">${ui.dot("fail", "failed")}<span class="clip">${rule}</span><span class="row wrap small"><span class="quiet">${t.by === s.me.email ? "Fixing after your answer" : `Fixing after ${esc(starterName(s, t))}'s answer`}</span><span class="quiet">·</span>${see}</span></div>`
       : `<div class="card stack tight" style="border-color:var(--destructive)"><strong>${rule}</strong>
         <span class="row wrap small"><span class="quiet grow">${t.checksFailed ? esc(at[3] || "Waits for a free place") : "Agent is fixing it"}</span>${see}</span></div>`;
     const tries = s.devices.filter((d) => d.thread === t.id && d.state === "run").map((d) => {
@@ -496,11 +567,13 @@
   const stalled = (s, t) => t.state === "working" && asleep(s, VC.account(t.account));
   const theirs = (s, t) => { const items = s.inbox.filter((i) => !i.done && i.project === VC.project().id && i.thread === t.id); return open(t) && items.length > 0 && !items.some(VC.settles); };
   const starterName = (s, t) => (s.team.find((m) => m.email === t.by) || { name: "whoever started it" }).name;
-  const needing = (s) => (VC.may("build") ? chat(s).threads.filter((t) => !theirs(s, t) && !t.capPaused && ((t.state === "waiting" && t.retry !== "queued") || t.state === "review" || (open(t) && asks(s, t).length) || stalled(s, t))) : []);
+  const rejectedOf = (s, t) => ((chat(s).messages[t.id] || []).filter((m) => m.card && m.card.kind === "rejected").map((m) => m.card)
+    .find((c) => s.builds.some((b) => b.target === c.target && b.n === c.n && b.rejected) && !s.builds.some((b) => b.target === c.target && b.n > c.n)));
+  const needing = (s) => (VC.may("build") ? chat(s).threads.filter((t) => !theirs(s, t) && !t.capPaused && ((t.state === "waiting" && t.retry !== "queued") || t.state === "review" || (open(t) && asks(s, t).length) || stalled(s, t) || rejectedOf(s, t))) : []);
   const VERB = { question: "Answer", switch: "Switch" };
-  const flagOf = (t) => (t.retry ? ["wait", "stopped twice", "Try again"] : t.blocked && t.state === "review" ? ["fail", "can't merge", "Can't merge"] : t.checksFailed && t.state === "review" ? ["fail", "checks failed · waits for a free place", "Review"] : null);
+  const flagOf = (t) => (t.left ? ["wait", `started by ${t.left}, who left`, "Continue"] : t.state === "done" && rejectedOf(VC.state, t) ? ["fail", "rejected", "Rejected"] : t.retry ? ["wait", "stopped twice", "Try again"] : t.blocked && t.state === "review" ? ["fail", "can't merge", "Can't merge"] : t.checksFailed && t.state === "review" ? ["fail", "checks failed · waits for a free place", "Review"] : null);
   const verbOf = (s, t) => {
-    const i = asks(s, t)[0];
+    const i = open(t) && asks(s, t)[0];
     return i ? VERB[i.kind] || "Approve" : flagOf(t) ? flagOf(t)[2] : stalled(s, t) ? "Continue" : t.state === "review" ? "Review" : "";
   };
   const row = (s, t, at, dot, verb = "") => `<button type="button" data-act="open-thread" data-id="${t.id}"${at === t.id ? ' aria-current="page"' : ""} title="${esc(t.title)}"><span class="chat-mark">${dot}</span><span class="clip grow">${esc(t.title)}</span>${verb ? `<span class="chat-verb">${verb}</span>` : ""}</button>`;
@@ -510,7 +583,7 @@
     const need = needing(s);
     const working = threads.filter((t) => (t.state === "working" || (t.capPaused && t.state === "waiting")) && !need.includes(t) && !theirs(s, t));
     const others = threads.filter((t) => (open(t) || t.state === "review") && !need.includes(t) && !working.includes(t));
-    const done = threads.filter((t) => t.state === "done");
+    const done = threads.filter((t) => t.state === "done" && !need.includes(t));
     const paused = (label) => `<span class="tone-warn row" role="img" aria-label="${label}" title="${label}">${ui.icon("pause", 14)}</span>`;
     const otherDot = (t) => (theirs(s, t) ? ui.dot("wait", `waiting for ${starterName(s, t)}`) : t.retry === "queued" ? ui.dot("off", "starts when a place is free") : t.capPaused ? paused("paused at the cap")
       : flagOf(t) ? ui.dot(flagOf(t)[0], flagOf(t)[1]) : stalled(s, t) ? ui.dot("wait", `${VC.account(t.account).device} asleep`) : ui.dot("wait", t.state === "review" ? "ready for review" : "waiting"));
@@ -518,7 +591,7 @@
     return `<nav class="nav" aria-label="Project chat"><button type="button" data-act="open-thread" data-id="root"${at === "root" ? ' aria-current="page"' : ""} title="Project chat">${ui.icon("chat")}<span class="clip grow">Project chat</span></button></nav>
       ${need.length ? `<nav class="nav" id="chat-needs" aria-label="Needs you"><span class="nav-label">Needs you</span>${need.map((t) => row(s, t, at, needDot(t), verbOf(s, t))).join("")}</nav>` : ""}
       ${working.length ? `<nav class="nav" aria-label="Working"><span class="nav-label">Working</span>${working.map((t) => row(s, t, at, t.capPaused ? paused("paused at the cap") : ui.dot("run", "working"))).join("")}</nav>` : ""}
-      ${others.length ? `<nav class="nav" aria-label="Waiting"><span class="nav-label">Waiting</span>${others.map((t) => row(s, t, at, otherDot(t))).join("")}</nav>` : ""}
+      ${others.length ? `<nav class="nav" aria-label="Waiting on others"><span class="nav-label">Waiting on others</span>${others.map((t) => row(s, t, at, otherDot(t))).join("")}</nav>` : ""}
       ${done.length ? `<nav class="nav" aria-label="Done">${ui.disclosure(`chat-done-${p.id}`, `Done (${done.length})`, done.map((t) => row(s, t, at, ui.dot("off", merged(t) ? "merged" : "stopped"))).join(""), { open: done.some((t) => t.id === at) || undefined })}</nav>` : ""}`;
   };
 
@@ -558,7 +631,7 @@
         ${busy ? `<button type="button" class="btn ghost sm chat-run-wide" data-act="running-open" data-id="${t.id}" aria-label="Running, open details">${ui.dot("run", "running")}<span>Running</span></button>` : ""}
         ${open(t) && t.retry !== true && VC.may("build") ? ui.stop("stop-thread", { data: { id: t.id }, label: `Stop ${t.title}` }) : ""}
         ${ui.menu(`thread-${t.id}`, { kind: "btn ghost icon", button: ui.icon("more"), label: "More", items })}</div>
-      <div class="row small quiet"><span>${esc(s.vendors[a.vendor].harness)} · ${esc(placeOf(a))}</span>${away ? `<span class="row tight tone-warn">${ui.dot("wait", "asleep")}<span>asleep <span class="num" data-tick="asleep-${machine.id}">${slept(machine)}</span></span></span>` : ""}${busy ? `<button type="button" class="btn ghost sm chat-run-narrow" data-act="running-open" data-id="${t.id}" aria-label="Running, open details">${ui.dot("run", "running")}<span>Running</span></button>` : ""}</div>`;
+      <div class="row small quiet"><span>${esc(s.vendors[a.vendor].harness)} · ${esc(placeOf(s, a))}</span>${away ? `<span class="row tight tone-warn">${ui.dot("wait", "asleep")}<span>asleep <span class="num" data-tick="asleep-${machine.id}">${slept(machine)}</span></span></span>` : ""}${busy ? `<button type="button" class="btn ghost sm chat-run-narrow" data-act="running-open" data-id="${t.id}" aria-label="Running, open details">${ui.dot("run", "running")}<span>Running</span></button>` : ""}</div>`;
   };
 
   /* The one next action of a thread, above its composer, by priority: what waits on the person, a driver asleep, no agent with room, a pause, a review or a deploy. */
@@ -576,7 +649,7 @@
   /* What a change carries in its strip: its size, its checks and a way to its preview and files. */
   const changeMeta = (s, t) => {
     const r = runOf(s, t);
-    const check = r ? `<button type="button" class="plain link small row tight nowrap" data-go="chat/${t.id}?panel=checks">${r.state === "ok" ? `${ui.icon("check", 12)} Checks passed` : r.state === "run" ? "Checks running" : "A check failed"}</button>` : "";
+    const check = r ? `<button type="button" class="plain link small row tight nowrap" data-go="chat/${t.id}?panel=checks">${r.state === "ok" ? `${ui.icon("check", 12)} Checks passed` : r.state === "run" ? "Checking" : "A check failed"}</button>` : "";
     return `<span class="row wrap">${counts(t.diff[0], t.diff[1])}<span>· ${ui.plural(filesOf(s, t).length, "file")}</span>${check}</span>`;
   };
   const changeLinks = (s, t, paneled) => {
@@ -597,11 +670,16 @@
       if (!own) return "";
       const verb = own.kind === "spend" ? `Raise to ${ui.dollars(own.capCents)}` : "Approve";
       return ui.strip({ label: "Waiting on you", tone: "warn", lead: ui.dot("wait", "waiting on you"), text: esc(own.title),
-        actions: own.actions ? own.actions.map((x) => ui.btn(x.label, x.act, { kind: "primary", size: "sm", icon: x.icon, data: x.data })) : own.kind === "wallet" ? [ui.topUp(s, "sm", "primary")] : [ui.btn("Decline", "refuse", { kind: "ghost", size: "sm", data: { id: own.id } }), ui.btn(verb, "approve", { kind: "primary", size: "sm", icon: VC.needs(own.approve, own.cents) ? "shield" : "", data: { id: own.id } })] });
+        actions: own.actions ? own.actions.map((x) => ui.btn(x.label, x.act, { kind: "primary", size: "sm", icon: x.icon, data: x.data })) : own.kind === "wallet" ? (s.billing.stop ? [] : [ui.topUp(s, "sm", "primary")]) : [ui.btn("Decline", "refuse", { kind: "ghost", size: "sm", data: { id: own.id } }), ui.btn(verb, "approve", { kind: "primary", size: "sm", icon: VC.needs(own.approve, own.cents) ? "shield" : "", data: { id: own.id } })] });
     }
     const a = VC.account(t.account);
     const ask = asks(s, t)[0];
     const sized = t.diff[0] + t.diff[1] > 0;
+    if (t.left) {
+      const q = ask && ask.kind === "question" && VC.questionOf(ask);
+      return ui.strip({ label: "Starter left", tone: "warn", lead: ui.dot("wait", "starter left"), text: `Started by ${esc(t.left)}, who left`, meta: q ? `It asked: ${esc(q)}` : "Any builder can continue it on their own account",
+        actions: VC.may("build") ? [ui.btn("Continue on my account", "thread-adopt", { kind: lead, size: "sm", data: { id: t.id } })] : [] });
+    }
     if (ask && !VC.settles(ask)) {
       return ui.strip({ label: "Waiting", lead: ui.dot("wait", "waiting"), text: `Waiting for ${esc(starterName(s, t))}`, meta: ask.kind === "question" ? "The agent asked the person who started this thread" : "" });
     }
@@ -616,13 +694,15 @@
       const meta = ask.kind === "deploy" && sized ? changeMeta(s, t) : ask.kind === "switch" ? `This thread waits for your answer. ${skipText(s, ask)}` : "";
       return ui.strip({ label: "Waiting on you", tone: "warn", lead: ui.dot("wait", "waiting on you"), text: opts ? "Answer" : esc(ask.title), meta, actions });
     }
+    if (t.fresh) return ui.strip({ label: "Starts soon", lead: ui.dot("off", "starts when a place is free"), text: "Starts when a place is free", meta: `${p.name} runs ${ui.plural(p.maxParallel || 8, "thread")} at once` });
     if (t.retry) {
       const queued = t.retry === "queued";
       const other = theirs(s, t);
-      return ui.strip({ label: "Stopped twice", tone: "warn", lead: ui.dot("wait", "stopped twice"), text: "Stopped twice", meta: queued ? "Starts when a place is free" : other ? `Waiting for ${esc(starterName(s, t))} to try again` : "Its agent ended by itself twice",
+      return ui.strip({ label: "Stopped twice", tone: "warn", lead: ui.dot("wait", "stopped twice"), text: "Stopped twice", meta: queued ? "Starts when a place is free" : other ? `Waiting for ${esc(starterName(s, t))} to try again` : "The agent stopped on its own twice",
         actions: queued || other || !VC.may("build") ? [] : [ui.btn("Try again", "thread-retry", { kind: lead, size: "sm", data: { id: t.id } })] });
     }
     const machine = machineOf(s, a);
+    if (t.state === "working" && machine && !machine.online && !asleep(s, a)) return ui.strip({ label: "Driver not responding", lead: ui.dot("wait", "not responding"), text: `${esc(machine.name)} not responding`, meta: "The thread waits a moment for it" });
     if (t.state === "working" && machine && !machine.online) {
       return ui.strip({ label: "Driver asleep", tone: "warn", lead: ui.dot("wait", "asleep"), text: `${esc(machine.name)} asleep <span class="num" data-tick="asleep-${machine.id}">${slept(machine)}</span>`,
         actions: [ui.btn("Continue in the cloud", "handoff-ask", { kind: "primary", size: "sm", icon: "cloud", data: { id: t.id } })] });
@@ -648,7 +728,7 @@
       if (main && main.state === "fail") return ui.strip({ label: "Merged", lead: ui.dot("fail", "a check failed on the merged version"), text: "Merged", meta: `A check failed on ${esc(main.version)}` });
       if (main && main.state !== "ok") {
         const held = s.runs.some((r) => r.env === main.id && r.state === "run" && r.held);
-        return ui.strip({ label: "Merged", lead: ui.dot(held ? "wait" : "run", held ? "paused at the cap" : "checking the merged version"), text: "Merged", meta: held ? `${esc(main.version)}'s checks wait until builds resume` : `Checking ${esc(main.version)}` });
+        return ui.strip({ label: "Merged", lead: ui.dot(held ? "wait" : "run", held ? "paused at the cap" : "checking the merged version"), text: "Merged", meta: held ? `${esc(main.version)}'s checks wait until builds resume` : `Checking ${esc(main.version)}`, actions: held && p.capPaused ? [VC.raiseAction(s, p, { kind: lead, size: "sm" })] : [] });
       }
       return ui.strip({ label: "Merged", lead: ui.dot("ok", "merged"), text: "Merged", meta: live ? "Production is behind" : "Not live yet",
         actions: [main ? outLink(main.url) : "", deployAsk(s, t) ? `<span class="small quiet">Asked for production</span>` : paneled || !VC.may("build") ? "" : deployButton(s, t, lead, "sm")] });
@@ -722,7 +802,7 @@
     const trace = s.runTraces[r.id];
     const named = at ? `<p class="${at[1] === "fail" ? "tone-fail" : ""}"><strong>${STAGE[at[0]]}</strong>${at[3] ? `${at[1] === "fail" ? ":" : " ·"} ${esc(at[3])}` : ""}</p>` : "";
     const rule = r.state === "fail" && trace ? `<a class="row" href="#${esc(ruleLink(s, trace))}" data-go="${esc(ruleLink(s, trace))}">${ui.dot("fail", "broken rule")}<span>${esc(trace.rule)}</span></a>` : "";
-    const sum = `<div class="row small">${r.held ? ui.dot("wait", "paused at the cap") : ui.dot(r.state, WORD[r.state])}<span class="grow">${{ ok: "Checks passed", run: r.held ? "Checks paused at the cap" : "Checks running", fail: `Failed at ${at ? STAGE[at[0]] : "a check"}` }[r.state] || "Checks stopped"}</span><span class="num quiet" data-tick="run-secs-${r.id}">${ui.dur(r.secs)}</span>${VC.may("usage") ? `<span class="money quiet">${ui.cents(r.costCents)}</span>` : ""}</div>`;
+    const sum = `<div class="row small">${r.held ? ui.dot("wait", "paused at the cap") : ui.dot(r.state, WORD[r.state])}<span class="grow">${{ ok: "Checks passed", run: r.held ? "Checks paused at the cap" : "Checking", fail: `Failed at ${at ? STAGE[at[0]] : "a check"}` }[r.state] || "Checks stopped"}</span><span class="num quiet" data-tick="run-secs-${r.id}">${ui.dur(r.secs)}</span>${VC.may("usage") ? `<span class="money quiet">${ui.cents(r.costCents)}</span>` : ""}</div>`;
     const earlier = runs.slice(1);
     const past = (x) => {
       const fail = x.stages.find((st) => st[1] === "fail");
@@ -801,6 +881,7 @@
     const id = viewing(s) || "root";
     const plan = id === "root" && s.ui.buildMode === "plan";
     if (VC.project().capPaused && !plan) { VC.toast(`${VC.pauseWord(VC.state, VC.project())}. Nothing new starts`); return; }
+    if (id === "root" && !plan && !chosen(s, order(s)).length) { VC.toast("Connect your agent first"); return; }
     s.ui.dialog = null;
     s.ui.draft = "";
     say(c, id, { from: "me", text });
@@ -810,7 +891,7 @@
     } else if (plan) {
       const pieces = piecesOf(c, goalText(text));
       say(c, id, { from: "agent", text: pieces.length > 1 ? `${pieces.length} pieces: ${pieces.join(", ").toLowerCase()}.` : "One thread, about ten minutes.", build: text });
-    } else build(s, text);
+    } else buildOrAsk(s, text);
   });
 
   VC.on("build-plan", (el) => {
@@ -818,7 +899,14 @@
     if (VC.project().capPaused) { VC.toast(`${VC.pauseWord(VC.state, VC.project())}. Nothing new starts`); return; }
     const text = m.build;
     m.build = null;
-    build(VC.state, text);
+    buildOrAsk(VC.state, text);
+  });
+  VC.on("goal-choose", (el) => {
+    const m = chat(VC.state).messages.root[Number(el.dataset.at)];
+    if (VC.project().capPaused) { VC.toast(`${VC.pauseWord(VC.state, VC.project())}. Nothing new starts`); return; }
+    const text = m.choose;
+    m.choose = null;
+    build(VC.state, text, !!el.dataset.add);
   });
 
   VC.on("answer", (el) => {
@@ -829,6 +917,7 @@
     const item = t && s.inbox.find((i) => !i.done && i.kind === "question" && i.project === p.id && i.thread === t.id);
     if (!t || t.state !== "waiting" || !VC.may("build") || (item && !VC.settles(item))) return;
     if (p.capPaused) { VC.toast(`${VC.pauseWord(VC.state, p)}. Nothing new starts`); return; }
+    if (t.left && !adopt(s, c, p, t)) return;
     say(c, t.id, { from: "me", text: el.dataset.text });
     say(c, t.id, "Thanks. Writing the rule and its proof now; the PRD section will follow.");
     resume(s, c, p, t);
@@ -851,7 +940,7 @@
     if (blocked(s, t)) return;
     s.ui.dialog = null;
     merge(s, chat(s), VC.project(), t, "Merged.", el.dataset.deployed || null);
-    VC.toast("Merged");
+    VC.toast(`Merged ${t.title}`);
   });
   VC.dialog("merge-failing", {
     title: "Merge with a failing check",
@@ -924,7 +1013,7 @@
     const p = VC.project();
     const t = !p.capPaused && !s.org.suspended && room(s, p) && s.threads.find((x) => (x.state === "review" && (x.checksFailed || (x.blocked && x.fixQueued))) || x.retry === "queued");
     if (!t) return;
-    work(s, s, p, t, t.retry ? "A place is free. Trying again." : t.fixQueued ? `A place is free. Fixing the conflict and keeping both changes to ${t.blocked}.` : "A place is free. Fixing the failed check.");
+    work(s, s, p, t, t.fresh ? "A place is free. Started." : t.retry ? "A place is free. Trying again." : t.fixQueued ? `A place is free. Fixing the conflict and keeping both changes to ${t.blocked}.` : "A place is free. Fixing the failed check.");
     VC.render();
   }, { each: true });
 
@@ -981,7 +1070,7 @@
       const c = chat(s);
       if (!c.goal) return "";
       const names = c.threads.filter((t) => open(t) && planned(c, t)).map((t) => t.title);
-      const text = names.length === 1 ? `Stops ${names[0]}. Its branch is kept.` : `Stops ${names.length} threads: ${names.join(", ")}. Their branches are kept.`;
+      const text = names.length === 1 ? `Stops ${names[0]}. Its work is kept.` : `Stops ${names.length} threads: ${names.join(", ")}. Their work is kept.`;
       return ui.consequence({ text, button: "Stop the goal", act: "stop-goal" });
     },
   });
@@ -1011,9 +1100,10 @@
       const from = VC.account(t.account);
       const to = cloudFor(s, from);
       if (!to) return `<div class="stack loose"><p>No cloud account for ${esc(s.vendors[from.vendor].name)} yet.</p><div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ui.btn("Add an account", "chat-add-account", { kind: "primary" })}</div></div>`;
+      const last = new Date(Date.now() - ((machineOf(s, from) || {}).lastSeenMin || 0) * 60000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
       return `<div class="stack loose">
-        <div class="row">${ui.mark(to.vendor)}<strong class="grow clip">${esc(to.label)}${inCloud(to) ? "" : ` · ${esc(placeOf(to))}`}</strong></div>
-        <ul class="chat-moves"><li>${ui.icon("branch", 14)}<span>Branch <code>${esc(t.branch)}</code></span></li><li>${ui.icon("doc", 14)}<span>Uncommitted changes</span></li><li>${ui.icon("comment", 14)}<span>A note of where it stopped</span></li></ul>
+        <div class="row">${ui.mark(to.vendor)}<strong class="grow clip">${esc(to.label)}${inCloud(to) ? "" : ` · ${esc(placeOf(s, to))}`}</strong></div>
+        <ul class="chat-moves"><li>${ui.icon("branch", 14)}<span>Branch <code>${esc(t.branch)}</code></span></li><li>${ui.icon("doc", 14)}<span>Uncommitted changes as of ${last}</span></li><li>${ui.icon("comment", 14)}<span>A note of where it stopped</span></li></ul>
         <div class="row small quiet">${ui.icon("lock", 14)}<span>The login stays on ${esc(from.device)}</span></div>
         <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ui.btn("Continue", "handoff", { kind: "primary", data: { id: t.id } })}</div></div>`;
     },
@@ -1092,7 +1182,7 @@
     const t = thread(s, el.dataset.id);
     const p = VC.project();
     const { title, detail } = deployWhat(s, t);
-    s.inbox.unshift({ id: `deploy-${p.id}-${t.id}`, project: p.id, thread: t.id, kind: "deploy", approve: "production", title, detail, done: false, minutesAgo: 0 });
+    s.inbox.unshift({ id: `deploy-${p.id}-${t.id}`, project: p.id, thread: t.id, kind: "deploy", approve: "production", title, detail, by: s.me.email, done: false, minutesAgo: 0 });
     p.waiting += 1;
     VC.toast("Asked for production");
   });
@@ -1114,16 +1204,9 @@
     const item = s.inbox.find((i) => i.id === el.dataset.id);
     if (!item || item.done || !VC.settles(item)) return;
     const capped = item.kind === "spend" && s.projects.find((x) => x.id === item.project);
-    const b = s.billing;
-    const what = capped ? { title: VC.capRaise(capped.name, VC.capOf(capped), item.capCents), detail: `${ui.usd(capped.spentCents)} spent`, cents: item.capCents - VC.capOf(capped) }
-      : item.kind === "spend" ? { title: VC.capRaise(s.org.name, b.capCents, item.capCents), detail: `${ui.usd(b.spentCents)} spent`, cents: item.capCents - b.capCents } : item;
+    const what = capped ? { title: VC.capRaise(capped.name, VC.capOf(capped), item.capCents), detail: `${ui.usd(capped.spentCents)} spent`, cents: item.capCents - VC.capOf(capped) } : item;
     if (VC.ask(item.approve, "approve", { id: item.id, confirmed: el.dataset.confirmed, channel: el.dataset.channel }, { ...what, verb: item.kind === "spend" ? `Raise to ${ui.dollars(item.capCents)}` : "Approve" })) return;
     const p = close(s, item, "Approved", el.dataset.channel, what.title);
-    if (!p && item.kind === "spend") {
-      b.capCents = item.capCents;
-      VC.toast(`${s.org.name} cap ${ui.dollars(b.capCents)}${VC.reckon && VC.reckon(s) === "resumed" ? ". Builds resumed" : ""}`);
-      return;
-    }
     if (!p) { VC.toast(`Approved: ${item.title}`); return; }
     VC.focus(p.id);
     const c = chatOf(s, p.id);
@@ -1179,8 +1262,7 @@
       const c = chat(s);
       const live = runningThreads(s, p, c);
       const tops = c.activity.filter((x) => !x.parent && live.some((t) => t.id === x.thread));
-      const places = [...loose(c).map((b) => b.where), ...mains(c).map((r) => r.box)];
-      const rate = Math.round(c.containers.filter((b) => b.state === "busy" && (live.some((t) => t.id === b.thread || t.container === b.id) || places.includes(b.id))).reduce((n, b) => n + b.rate, 0));
+      const rate = VC.hourly(c);
       const money = VC.may("usage");
       const today = (s.sweeps || []).filter((x) => x.minutesAgo < 1440).length;
       const foot = `<div class="row wrap small quiet push"><span class="grow">${today ? `Cleaned up ${ui.plural(today, "machine")} in the last day` : ""}</span><a href="#settings/machines" data-go="settings/machines">Machines</a></div>`;
@@ -1207,7 +1289,7 @@
         const kids = c.activity.filter((k) => k.parent === x.id && (k.state === "run" || k.state === "wait"));
         return `<section class="card running-card" id="running-${t.id}"${s.ui.runningFor === t.id ? ' aria-current="true"' : ""} aria-label="${esc(t.title)}">
           <div class="row"><button type="button" class="plain grow clip" data-act="open-thread" data-id="${t.id}"><strong>${esc(t.title)}</strong></button>${ui.stop("stop-activity", { data: { id: x.id }, label: `Stop ${t.title}` })}</div>
-          <span class="small quiet">${esc(s.vendors[a.vendor].harness)} · ${esc(placeOf(a))} · <span class="num" data-tick="running-${x.id}">${mins(x.secs)}</span>${money && t.costCents >= 0.5 ? ` · ${ui.cents(t.costCents)}` : ""}</span>
+          <span class="small quiet">${esc(s.vendors[a.vendor].harness)} · ${esc(placeOf(s, a))} · <span class="num" data-tick="running-${x.id}">${mins(x.secs)}</span>${money && t.costCents >= 0.5 ? ` · ${ui.cents(t.costCents)}` : ""}</span>
           ${kids.length || tries(t) ? `<div class="running-kids">${kids.map((k) => kid(t, k)).join("")}${tries(t)}</div>` : ""}</section>`;
       };
       return `${money ? `<div class="row base"><span class="big">${ui.usd(rate)}</span><span class="quiet">an hour</span></div>` : ""}${tops.map(block).join("")}${solo}${foot}`;
@@ -1264,7 +1346,7 @@
 
   const imported = (s, rec, p, repo, from) => {
     const r = rec.runs[0];
-    const source = from === "github" ? `github.com/${s.github.account}/${repo.name}` : (s.bridges[0] || { name: "your computer" }).name;
+    const source = from === "github" ? `github.com/${s.github.account}/${repo.name}` : (s.bridges.find((b) => b.owner === s.me.email) || { name: "your computer" }).name;
     Object.assign(r, { title: from === "github" ? "Imported from GitHub" : "Pushed", trigger: "push", state: "run", secs: 0, costCents: 0,
       plan: r.stages.map(([, , secs, note]) => ({ secs, end: "ok", note })), stages: r.stages.map(([name], i) => [name, i ? "wait" : "run", 0, ""]) });
     rec.envs[0].state = "run";
@@ -1276,6 +1358,7 @@
   /* A project needs a name or a prompt. A prompt becomes its first message and its first goal; an agent that already built it from its terminal reports what it made. */
   VC.on("create-project", () => {
     const s = VC.state;
+    if (VC.unfunded(s)) { VC.toast(VC.unfundedLine()); return; }
     const from = s.ui.newProject.from || "prompt";
     const repo = from === "github" ? s.github.repos.find((r) => r.name === s.ui.newProject.repo) : from === "push" ? s.github.pushed : null;
     if (from === "github" && !repo) { VC.toast("Pick a repository first"); return; }
@@ -1283,6 +1366,12 @@
     const typed = s.ui.newProject.name.trim();
     if (!repo && !prompt && !typed) { VC.toast("Say what to build first"); return; }
     const agent = s.ui.newProject.start === "agent";
+    const stay = !!s.ui.newProject.stay;
+    if (prompt && !agent && !mine(s).length && (VC.current() === "projects" || s.ui.dialog === "new-project")) {
+      s.ui.afterAdd = "create-project";
+      VC.act("agents-add");
+      return;
+    }
     if (prompt && !agent && !mine(s).length) {
       Object.assign(s.ui, { dialog: null, startDone: null });
       VC.go("start");
@@ -1308,8 +1397,8 @@
       sync(p);
       say(c, "root", { from: "agent", card: { kind: "made", env: s.envs[0].id } });
     } else if (prompt) build(s, prompt);
-    if (!agent) VC.toast(repo ? `${name} created. Checks running` : `${name} created`);
-    VC.go("chat");
+    if (!agent) VC.toast(repo ? `${name} created. Checking` : `${name} created`);
+    if (!stay) VC.go("chat");
   });
 
   VC.dialog("delete-project", {
@@ -1320,8 +1409,11 @@
       const live = s.envs.find((e) => e.id === "production" && e.state !== "stopped");
       const machines = s.containers.filter((b) => b.state === "busy" || b.state === "ready").length;
       const builds = s.builds.some((b) => b.state === "run" || b.state === "wait");
-      const stops = [machines && ui.plural(machines, "machine"), builds && "store builds"].filter(Boolean);
-      const text = `${live ? `${live.url} goes offline now. ` : ""}${stops.length ? `${stops.join(" and ")} ${machines === 1 && !builds ? "stops" : "stop"}${live ? "" : " now"}. ` : ""}Everything is kept 30 days.`;
+      const threads = s.threads.filter(open).length;
+      const asked = s.inbox.filter((i) => !i.done && i.project === p.id && i.kind === "question" && (s.threads.find((t) => t.id === i.thread) || {}).by === s.me.email).length;
+      const stops = [machines && ui.plural(machines, "machine"), threads && ui.plural(threads, "thread"), builds && "store builds"].filter(Boolean);
+      const list = stops.length > 1 ? `${stops.slice(0, -1).join(", ")} and ${stops[stops.length - 1]}` : stops.join("");
+      const text = `${live ? `${live.url} goes offline now. ` : ""}${stops.length ? `${list} ${stops.length === 1 && /^1 /.test(list) ? "stops" : "stop"}${live ? "" : " now"}. ` : ""}${asked ? `${asked === 1 ? "A question" : `${asked} questions`} to you ${asked === 1 ? "is" : "are"} dropped. ` : ""}Everything is kept 30 days.`;
       return ui.consequence({ text, button: `Delete ${p.name}`, act: "delete-project", key: "deletes", what: `Delete ${p.name}`, more: `<a class="small" href="#settings/code" data-go="settings/code">Export first</a>` });
     },
   });
@@ -1332,7 +1424,9 @@
     const p = VC.project();
     if (!deployer()) return;
     const c = chat(s);
-    c.threads.filter(open).forEach((t) => stopThread(s, c, p, t));
+    const stopped = c.threads.filter(open);
+    stopped.forEach((t) => stopThread(s, c, p, t));
+    p.stoppedThreads = stopped.length;
     c.goal = null;
     s.inbox.forEach((i) => { if (i.project === p.id) i.done = true; });
     p.waiting = 0;
@@ -1349,10 +1443,12 @@
     const s = VC.state;
     if (!deployer()) return;
     const p = { ...s.deleted.find((x) => x.id === el.dataset.id) };
+    const stopped = p.stoppedThreads || 0;
     delete p.daysLeft;
+    delete p.stoppedThreads;
     s.deleted = s.deleted.filter((x) => x.id !== p.id);
     s.projects.unshift(p);
     if (!s.ui.project) s.ui.project = p.id;
-    VC.toast(`${p.name} restored`);
+    VC.toast(`${p.name} restored.${stopped ? ` ${ui.plural(stopped, "thread")} ${stopped === 1 ? "was" : "were"} stopped; ${stopped === 1 ? "its branch is" : "their branches are"} kept` : ""}`);
   });
 })();

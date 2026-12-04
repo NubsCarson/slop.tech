@@ -16,11 +16,12 @@ is that month's receipt.
 
 ### A wallet holds prepaid money, trial credit, the month's spend and its cap
 
-It also holds whether its maker's email was verified, whether the trial was granted and how many of its days are left, the usage left in the month's
+It also holds whether the organization has been made, whether the trial was
+granted and how many of its days are left, the usage left in the month's
 plan, its builders and Billing members, how many builders the month's plan
-was paid for and what it charged to the card, the markup's share of the
-spend, one project's spend and cap, whether builds are paused for everyone
-and for that project, whether production is up, how long it has been empty,
+was paid for and what it charged to the card, whether the plan charge was
+declined, the markup's share of the spend, one project's spend and cap,
+whether builds are paused for everyone and for that project, whether production is up, how long it has been empty,
 whether its production was deleted, whether it tops itself up, how many
 automatic top-ups the card declined, a fixed fee with its quoted price, the
 card on file, if any, the card the last charge to a card was made on, and how
@@ -31,8 +32,8 @@ import prices.* from "./prices"
 import identity as I from "../identity"
 type Fee = Unquoted | Quoted | Accepted | Paid
 type Wallet = {
-  balance: int, verified: bool, trialGranted: bool, trialCredit: int, trialDays: int, included: int, builders: int, billers: int,
-  paidFor: int, planCharged: int, spent: int, markupSpent: int, cap: int, projectSpent: int, projectCap: int,
+  balance: int, made: bool, trialGranted: bool, trialCredit: int, trialDays: int, included: int, builders: int, billers: int,
+  paidFor: int, planCharged: int, planDeclined: bool, spent: int, markupSpent: int, cap: int, projectSpent: int, projectCap: int,
   buildsPaused: bool, projectPaused: bool, productionUp: bool, emptyHours: int, productionDeleted: bool,
   autoTopUp: bool, declinedTopUps: int, fee: Fee, feeCost: int, card: int, chargedCard: int, recorded: int
 }
@@ -52,7 +53,7 @@ pure def heldFor(w: Wallet, meter: Meter): int =
   if (meter == MeteredInference) w.balance + w.included else funds(w)
 
 pure def canCharge(w: Wallet, cost: int, meter: Meter, inProject: bool): bool =
-  cost > 0 and (if (meter == Production) w.productionUp
+  w.made and cost > 0 and (if (meter == Production) w.productionUp
                 else if (inProject) not(w.projectPaused) else not(w.buildsPaused))
 pure def charge(w: Wallet, cost: int, meter: Meter, inProject: bool): Wallet =
   val shown = billLine(cost, meter, heldFor(w, meter))
@@ -128,7 +129,7 @@ is a monthly fee: it is accepted only where it starts, in Ship, and listed
 in the drawer of its line of the receipt.
 
 ```quint
-pure def canQuoteFee(w: Wallet, cost: int): bool = w.fee == Unquoted and cost > 0
+pure def canQuoteFee(w: Wallet, cost: int): bool = w.made and w.fee == Unquoted and cost > 0
 pure def quoteFee(w: Wallet, cost: int): Wallet = { ...w, fee: Quoted, feeCost: cost }
 pure def canAcceptFee(w: Wallet): bool = w.fee == Quoted
 pure def acceptFee(w: Wallet): Wallet = { ...w, fee: Accepted }
@@ -166,13 +167,13 @@ pure val billersValues = Set(0, 2)
 
 pure def planFee(builders: int): int = planPrice * builders
 pure def canChangeSeats(w: Wallet, builders: int, billers: int): bool =
-  builders >= 0 and billers >= 0 and (builders != w.builders or billers != w.billers)
+  w.made and builders >= 0 and billers >= 0 and (builders != w.builders or billers != w.billers)
 pure def changeSeats(w: Wallet, builders: int, billers: int): Wallet =
   { ...w, builders: builders, billers: billers }
 pure def canPayPlan(w: Wallet): bool = w.builders > 0 and w.paidFor == 0 and w.card > 0
 pure def payPlan(w: Wallet): Wallet =
   reckoned(w.emptyHours, { ...w, included: includedPerBuilder * w.builders, paidFor: w.builders,
-    planCharged: planFee(w.builders), chargedCard: w.card })
+    planCharged: planFee(w.builders), planDeclined: false, chargedCard: w.card })
 
 pure def alwaysIncludedUsageWithinWhatWasPaidFor(w: Wallet): bool =
   w.builders >= 0 and w.billers >= 0 and w.paidFor >= 0 and
@@ -193,10 +194,11 @@ pure def sometimesPlanPaidWithBillingMembers(w: Wallet): bool = w.paidFor > 0 an
 > surprise.
 
 While builds are paused or the wallet is empty, each waiting thread shows
-the one action that lifts it: raise the cap, or top up. To a member who may
-not, raising the cap becomes Ask to raise the cap, a request sent to the
-Owners and Billing members, and an empty wallet says that an Owner or a
-Billing member tops up. While
+the one action that lifts it: raise the cap, top up or, after a declined
+plan charge, Use another card. To a member who may not, raising the cap
+becomes Ask to raise the cap, a request sent to the Owners and Billing
+members, an empty wallet says that an Owner or a Billing member tops up, and
+a declined plan charge says that one of them replaces the card. While
 production is stopping or stopped, every screen of the organization says so,
 with a top-up. Billing shows the card on file, with Replace, to whoever may
 manage cards, and a declined top-up offers Replace card.
@@ -262,7 +264,7 @@ they are made; what was charged before stays on the card it was charged to.
 ```quint
 pure val cardValues = Set(4242, 1881)
 pure def canReplaceCard(w: Wallet, card: int, by: I::Role): bool =
-  movesMoney(by) and card > 0 and card != w.card
+  w.made and movesMoney(by) and card > 0 and card != w.card
 pure def replaceCard(w: Wallet, card: int, by: I::Role): Wallet = { ...w, card: card, recorded: w.recorded + 1 }
 pure def chargesTheCard(via: str): bool = via == "payPlan" or via == "topUp" or via == "topUpAutomatically"
 
@@ -307,12 +309,43 @@ pure def alwaysDeclinesAreCounted(w: Wallet): bool = w.declinedTopUps >= 0
 pure def sometimesAutomaticTopUpOffAfterADecline(w: Wallet): bool = w.declinedTopUps >= 1 and not(w.autoTopUp)
 ```
 
+### A declined plan charge pauses builds and previews until the plan is paid, and alerts the Owners and Billing members
+
+Nothing is charged: the plan stays unpaid, with no included usage, and the
+balance, credit, spend, production and the card last charged stay as they
+were; production follows the wallet as always. Builds and previews pause as
+at the cap, for everyone and every project. Billing shows "The <month> plan
+charge was declined" with Use another card, and the alert goes to the Owners
+and Billing members on their channels. Paying the plan, on the card on file
+or one that replaced it, ends the pause, unless the cap or an empty wallet
+holds it; a new month does not, since the plan is still unpaid. Like a
+declined top-up, it adds no entry to Team › Activity.
+
+```quint
+pure def canDeclinePlan(w: Wallet): bool = canPayPlan(w)
+pure def declinePlan(w: Wallet): Wallet = reckoned(w.emptyHours, { ...w, planDeclined: true })
+
+pure def alwaysADeclinedPlanIsUnpaid(w: Wallet): bool = w.planDeclined implies w.paidFor == 0
+pure def stepADeclinedPlanPausesUntilPaid(before: Wallet, via: str, after: Wallet): bool =
+  (via == "declinePlan" implies
+    (after.planDeclined and after.buildsPaused and after.projectPaused and after.paidFor == 0 and
+     after.included == before.included and after.planCharged == before.planCharged and
+     after.balance == before.balance and after.trialCredit == before.trialCredit and
+     after.spent == before.spent and after.productionUp == before.productionUp and
+     after.chargedCard == before.chargedCard)) and
+  ((after.planDeclined and not(before.planDeclined)) implies via == "declinePlan") and
+  ((before.planDeclined and not(after.planDeclined)) implies via == "payPlan")
+
+pure def sometimesPausedByADeclinedPlan(w: Wallet): bool =
+  w.planDeclined and w.buildsPaused and funds(w) > 0 and w.spent < w.cap
+```
+
 ### A refund pays back only the paid balance, never trial credit or included usage
 
 The paid balance is refunded within the refund window, or when a dormant
 account is closed, and all of it at once. Purging an organization refunds
 its paid balance to the card with the final invoice
-([Identity](../identity/index.md#a-deleted-organization-is-purged-after-30-days-with-a-final-invoice-and-its-paid-balance-refunded)),
+([Identity](../identity/index.md#a-closed-organization-is-purged-after-30-days-with-a-final-invoice-and-its-paid-balance-refunded)),
 without anyone asking. The final invoice charges no new plan month: it lists
 the month to date, already paid, and shows the paid balance refunded to the
 card. Trial credit and the plan's included usage have no
@@ -345,11 +378,11 @@ pure def stepBalanceMovesOnlyByChargeOrTopUp(before: Wallet, via: str, after: Wa
 ### Every top-up, automatic top-up, card replaced, refund, cap change and trial started is recorded once
 
 Each adds one entry to Team › Activity, under Money
-([Identity](../identity/index.md#every-change-of-who-is-a-member-and-every-staff-action-is-recorded-once-and-only-an-owner-or-an-admin-reads-the-record)):
+([Identity](../identity/index.md#every-membership-change-rename-and-staff-action-is-recorded-once-and-only-an-owner-or-an-admin-reads-the-record)):
 a top-up, an automatic top-up, a card replaced, a refund someone asked for,
 a change to the organization's cap or to a project's, and the trial started
-when the email is verified. A declined top-up or automatic top-up adds no
-entry, nor does verifying the email of a person who already had a trial, and nothing else done with the wallet adds one or takes one away: the
+when the organization is made. A declined top-up, automatic top-up or plan
+charge adds no entry, nor does making an organization for a person who already had a trial, and nothing else done with the wallet adds one or takes one away: the
 refund at a purge is on the final invoice, since the record is purged with
 the organization. An approval the change
 needed first is recorded by [Approvals](../approvals/) as an approval entry;
@@ -360,22 +393,24 @@ pure def recordedMoney(via: str): bool =
   refills(via) or via == "replaceCard" or via == "refund" or via == "changeCap" or
   via == "changeProjectCap"
 pure def startsTheTrial(before: Wallet, via: str, after: Wallet): bool =
-  via == "verifyEmail" and after.trialGranted and not(before.trialGranted)
+  via == "makeOrganization" and after.trialGranted and not(before.trialGranted)
 pure def stepMoneyChangesAreRecorded(before: Wallet, via: str, after: Wallet): bool =
   after.recorded == before.recorded + (if (recordedMoney(via) or startsTheTrial(before, via, after)) 1 else 0)
 ```
 
-### Builds and previews are paused exactly when the month's spend has reached the cap or the wallet is empty
+### Builds and previews are paused exactly when the month's spend has reached the cap, the wallet is empty or the plan charge was declined
 
 The cap starts at $50. Raising it above the month's spend resumes builds, if
-the wallet holds anything. Reaching it leaves production up.
+the wallet holds anything and no plan charge is declined. Reaching it leaves
+production up.
 
 ```quint
 pure val startingCap = 5000
-pure def canChangeCap(w: Wallet, cap: int, by: I::Role): bool = setsCaps(by) and cap > 0 and cap != w.cap
+pure def canChangeCap(w: Wallet, cap: int, by: I::Role): bool = w.made and setsCaps(by) and cap > 0 and cap != w.cap
 pure def changeCap(w: Wallet, cap: int, by: I::Role): Wallet =
   reckoned(w.emptyHours, { ...w, cap: cap, recorded: w.recorded + 1 })
-pure def alwaysPausedAtTheCap(w: Wallet): bool = w.buildsPaused iff (w.spent >= w.cap or funds(w) == 0)
+pure def alwaysPausedAtTheCap(w: Wallet): bool =
+  w.buildsPaused iff (w.spent >= w.cap or funds(w) == 0 or w.planDeclined)
 pure def sometimesPausedAtCapWithProductionUp(w: Wallet): bool =
   w.buildsPaused and w.productionUp and w.spent >= w.cap and funds(w) > 0
 ```
@@ -386,7 +421,7 @@ A project's cap is monthly too and starts at $50. Its spend is part of the
 organization's. Its production stays up as the organization's does.
 
 ```quint
-pure def canChangeProjectCap(w: Wallet, cap: int, by: I::Role): bool = setsCaps(by) and cap > 0 and cap != w.projectCap
+pure def canChangeProjectCap(w: Wallet, cap: int, by: I::Role): bool = w.made and setsCaps(by) and cap > 0 and cap != w.projectCap
 pure def changeProjectCap(w: Wallet, cap: int, by: I::Role): Wallet =
   reckoned(w.emptyHours, { ...w, projectCap: cap, recorded: w.recorded + 1 })
 pure def alwaysProjectPausedAtItsCap(w: Wallet): bool =
@@ -407,11 +442,11 @@ pure val hoursValues = Set(0, 1, 24, 72, 720)
 pure def reckoned(hours: int, w: Wallet): Wallet =
   val waited = if (funds(w) > 0) 0 else atMost(hours, graceHours + keptHours)
   val deleted = w.productionDeleted or waited >= graceHours + keptHours
-  val everyone = w.spent >= w.cap or funds(w) == 0
+  val everyone = w.spent >= w.cap or funds(w) == 0 or w.planDeclined
   { ...w, emptyHours: waited, productionDeleted: deleted,
     productionUp: not(deleted) and (funds(w) > 0 or waited < graceHours),
     buildsPaused: everyone, projectPaused: everyone or w.projectSpent >= w.projectCap }
-pure def canPassHours(w: Wallet, hours: int): bool = hours > 0 and funds(w) == 0
+pure def canPassHours(w: Wallet, hours: int): bool = w.made and hours > 0 and funds(w) == 0
 pure def passHours(w: Wallet, hours: int): Wallet = reckoned(w.emptyHours + hours, w)
 pure def alwaysProductionUpThroughGrace(w: Wallet): bool =
   0 <= w.emptyHours and w.emptyHours <= graceHours + keptHours and
@@ -423,23 +458,36 @@ pure def sometimesProductionStopped(w: Wallet): bool = not(w.productionUp) and n
 ### Stopped production is kept for 30 days, a top-up in that time brings it back, and after that the project is deleted
 
 Its data, domains and secrets are kept, and it is charged no fixed fee.
-Thirty days after it stopped, the project is deleted as a member would delete
-it, and the projects spec keeps it 30 more days before the purge
-([PRD, Cleanup](../product/prd.md#cleanup)). A top-up then refills the wallet, but its production stays down.
+Thirty days after it stopped, VibeCloud deletes the project, and
+[Projects](../projects/) keeps it 30 more days before the purge, as it keeps
+any deleted project ([PRD, Cleanup](../product/prd.md#cleanup)). After that
+a top-up alone does not bring production back; an Owner or Admin restores
+the project within its 30 days, and production returns once the wallet holds
+money: at once if it already does, else with the next top-up, while the
+stopped project is kept 30 days again. Restoring it is no money change.
 
 ```quint
 pure val keptHours = 720
+pure def canRestoreProject(w: Wallet, by: I::Role): bool = w.productionDeleted and I::may(by, I::DeleteProject)
+pure def restoreProject(w: Wallet, by: I::Role): Wallet =
+  reckoned(graceHours, { ...w, productionDeleted: false })
+
 pure def alwaysDeletedProductionStaysDown(w: Wallet): bool =
   (w.emptyHours == graceHours + keptHours implies w.productionDeleted) and
   (w.productionDeleted implies not(w.productionUp))
-pure def stepDeletedStaysDeleted(before: Wallet, after: Wallet): bool =
-  before.productionDeleted implies after.productionDeleted
+pure def lawOnlyOwnersAndAdminsRestoreAProject(w: Wallet, by: I::Role): bool =
+  canRestoreProject(w, by) implies (by == I::Owner or by == I::Admin)
+pure def stepDeletedStaysDeletedUntilRestored(before: Wallet, via: str, after: Wallet): bool =
+  (before.productionDeleted and not(after.productionDeleted)) implies
+    (via == "restoreProject" and after.productionUp == (funds(after) > 0))
 pure def sometimesProductionDeleted(w: Wallet): bool = w.productionDeleted
 ```
 
 ### A warning is due when the wallet empties and each day after: three before production stops
 
-While the wallet stays empty the warnings due only add up.
+While the wallet stays empty the warnings due only add up. Each goes to the
+Owners and Billing members on their channels. In quiet hours they are one
+kind, Wallet warnings, which a person may mark urgent.
 
 ```quint
 pure def warningsDue(w: Wallet): int = if (funds(w) > 0) 0 else atMost(w.emptyHours / 24 + 1, 3)
@@ -453,25 +501,27 @@ pure def sometimesLastWarning(w: Wallet): bool = w.productionUp and warningsDue(
 
 ### A new month clears the spend of the organization and the project, ends the month's plan and its included usage, and makes a paid fee due again
 
-It resumes builds paused at a cap, if the wallet still holds something.
+It resumes builds paused at a cap, if the wallet still holds something and
+no plan charge is declined.
 
 ```quint
+pure def canNewMonth(w: Wallet): bool = w.made
 pure def newMonth(w: Wallet): Wallet =
   reckoned(w.emptyHours, { ...w, spent: 0, markupSpent: 0, projectSpent: 0, included: 0, paidFor: 0, planCharged: 0,
     fee: if (w.fee == Paid) Accepted else w.fee })
 pure def lawANewMonthResumesBuildsPausedAtACap(w: Wallet): bool =
   val fresh = newMonth(w)
-  (w.cap > 0 and w.projectCap > 0 and w.balance + w.trialCredit > 0) implies
+  (w.cap > 0 and w.projectCap > 0 and w.balance + w.trialCredit > 0 and not(w.planDeclined)) implies
     (fresh.spent == 0 and fresh.projectSpent == 0 and not(fresh.buildsPaused) and not(fresh.projectPaused))
 ```
 
-### Only raising a cap, topping up, paying the plan, verifying the email or a new month resumes builds
+### Only raising a cap, topping up, paying the plan, making the organization or a new month resumes builds
 
 Paying the plan adds its included usage to what the wallet holds.
 
 ```quint
 pure def resumesBuilds(via: str): bool =
-  via == "changeCap" or refills(via) or via == "payPlan" or via == "verifyEmail" or via == "newMonth"
+  via == "changeCap" or refills(via) or via == "payPlan" or via == "makeOrganization" or via == "newMonth"
 pure def stepOnlyThesePaymentsAndANewMonthResumeBuilds(before: Wallet, via: str, after: Wallet): bool =
   (before.buildsPaused and not(after.buildsPaused)) implies resumesBuilds(via)
 ```
@@ -483,17 +533,25 @@ pure def stepAProjectResumesAsEveryoneDoesOrByItsOwnCap(before: Wallet, via: str
   (before.projectPaused and not(after.projectPaused)) implies (resumesBuilds(via) or via == "changeProjectCap")
 ```
 
-### Only topping up, paying the plan or verifying the email restarts production
+### Only topping up, paying the plan or restoring a deleted project restarts production
+
+A restored project's production restarts only if the wallet already holds
+money.
 
 ```quint
 pure def stepOnlyPayingRestartsProduction(before: Wallet, via: str, after: Wallet): bool =
-  (not(before.productionUp) and after.productionUp) implies (refills(via) or via == "payPlan" or via == "verifyEmail")
+  (not(before.productionUp) and after.productionUp) implies
+    (refills(via) or via == "payPlan" or (via == "restoreProject" and funds(after) > 0))
 ```
 
 ### Alerts go out at 50%, 80% and 100% of the cap, and never go quiet as spend grows
 
 For the organization's cap and for the project's. Only a new month or a
-changed cap sets a level back.
+changed cap sets a level back. Each alert reads "<project or organization>
+has used 80% of its $50 cap", with its own level and cap, and is sent to the
+Owners and Billing members on their channels; it is not in Waiting on you,
+since nothing waits for an answer. In a person's quiet hours the three are
+one kind, Spending alerts, which they may mark urgent.
 
 ```quint
 pure def stepAlertsNeverGoQuietWithinAMonth(before: Wallet, via: str, after: Wallet): bool =
@@ -507,29 +565,32 @@ pure def stepAlertsNeverGoQuietWithinAMonth(before: Wallet, via: str, after: Wal
 > As a new builder, I want $5 of usage for 30 days without giving a card, so
 > that I can see the product work before I pay for it.
 
-### A new organization has nothing paid in, and gets $5 of trial credit for 30 days once its maker's email is verified
+### A new organization has nothing paid in, and gets $5 of trial credit for 30 days when it is made
 
 No card is asked for: none is on file, the balance is zero and automatic
 top-up is off. It has one builder, the person who made it, and no plan paid
-yet. Until that person's email is verified the wallet holds nothing, so
-builds are paused; verifying it grants the trial, once, to a person who has
-had no trial before.
+yet. Its maker always has a verified email, from the door that made their
+account ([Identity](../identity/index.md#the-first-sign-in-by-any-door-makes-the-account-and-every-later-one-signs-in-to-it)),
+so there is no step to verify it: making the organization grants the trial,
+once, to a person who has had no trial before. Until it is made, its wallet
+stays exactly as it starts: nothing is charged, set or paid in.
 
 ```quint
 pure val trialGrant = 500
 pure val trialLength = 30
 pure val initial: Wallet = {
-  balance: 0, verified: false, trialGranted: false, trialCredit: 0, trialDays: 0, included: 0, builders: 1, billers: 0, paidFor: 0,
-  planCharged: 0, spent: 0, markupSpent: 0, cap: startingCap, projectSpent: 0, projectCap: startingCap,
+  balance: 0, made: false, trialGranted: false, trialCredit: 0, trialDays: 0, included: 0, builders: 1, billers: 0, paidFor: 0,
+  planCharged: 0, planDeclined: false, spent: 0, markupSpent: 0, cap: startingCap, projectSpent: 0, projectCap: startingCap,
   buildsPaused: true, projectPaused: true, productionUp: true, emptyHours: 0, productionDeleted: false,
   autoTopUp: false, declinedTopUps: 0, fee: Unquoted, feeCost: 0, card: 0, chargedCard: 0, recorded: 0
 }
 pure val hadTrialValues = Set(false, true)
-pure def canVerifyEmail(w: Wallet, hadTrial: bool): bool = not(w.verified)
-pure def verifyEmail(w: Wallet, hadTrial: bool): Wallet =
-  if (hadTrial) reckoned(w.emptyHours, { ...w, verified: true })
-  else reckoned(w.emptyHours, { ...w, verified: true, trialGranted: true, trialCredit: trialGrant,
+pure def canMakeOrganization(w: Wallet, hadTrial: bool): bool = not(w.made)
+pure def makeOrganization(w: Wallet, hadTrial: bool): Wallet =
+  if (hadTrial) reckoned(w.emptyHours, { ...w, made: true })
+  else reckoned(w.emptyHours, { ...w, made: true, trialGranted: true, trialCredit: trialGrant,
     trialDays: trialLength, recorded: w.recorded + 1 })
+pure def alwaysUnmadeWalletIsAsItStarts(w: Wallet): bool = not(w.made) implies w == initial
 ```
 
 ### The trial stops when its credit reaches zero or on day 30, whichever comes first
@@ -549,37 +610,37 @@ pure def sometimesTrialEndedUnpaid(w: Wallet): bool =
 
 ### The trial is granted once, never holds more than $5 or lasts more than 30 days, and otherwise only runs down
 
-It is granted only when the maker's email is verified, and only once for
-that.
+It is granted only as the organization is made, and only once for it.
 
 ```quint
 pure def alwaysTrialWithinItsGrant(w: Wallet): bool =
   w.trialCredit <= trialGrant and 0 <= w.trialDays and w.trialDays <= trialLength and
-  (not(w.trialGranted) implies w.trialDays == 0) and (w.trialGranted implies w.verified)
+  (not(w.trialGranted) implies w.trialDays == 0) and (w.trialGranted implies w.made)
 pure def stepTrialOnlyRunsDown(before: Wallet, via: str, after: Wallet): bool =
-  if (via == "verifyEmail") not(before.verified) and after.verified and not(before.trialGranted)
-  else after.verified == before.verified and after.trialGranted == before.trialGranted and
+  if (via == "makeOrganization") not(before.made) and after.made and not(before.trialGranted)
+  else after.made == before.made and after.trialGranted == before.trialGranted and
     after.trialCredit <= before.trialCredit and after.trialDays <= before.trialDays
 ```
 
 ### A person gets one trial: an organization made by someone who already had one gets no trial credit, and needs a card before anything runs
 
-The trial belongs to the person, by their verified email, not to each
-organization they make. A later organization they make starts with no trial
-credit and nothing paid in, so its builds stay paused until an Owner or a
-Billing member adds a card and pays the plan or tops up. Verifying it adds no
-entry to Team › Activity, since no trial started.
+The trial belongs to the person, by the verified email their account was
+made with, not to each organization they make. A later organization they
+make grants no second trial and adds no Trial started entry to Team ›
+Activity. It starts with no trial credit and nothing paid in, so its builds
+stay paused until an Owner or a Billing member adds a card and pays the plan
+or tops up.
 
 ```quint
 pure def lawAPersonGetsOneTrial(w: Wallet, hadTrial: bool): bool =
-  val after = verifyEmail(w, hadTrial)
+  val after = makeOrganization(w, hadTrial)
   hadTrial implies
     (funds(after) == funds(w) and after.trialGranted == w.trialGranted and after.trialCredit == w.trialCredit and
      after.recorded == w.recorded)
 pure def sometimesLaterOrganizationWaitsForACard(w: Wallet): bool =
-  w.verified and not(w.trialGranted) and w.card == 0 and w.buildsPaused
+  w.made and not(w.trialGranted) and w.card == 0 and w.buildsPaused
 pure def sometimesLaterOrganizationBuildsOnPaidMoney(w: Wallet): bool =
-  w.verified and not(w.trialGranted) and w.spent > 0
+  w.made and not(w.trialGranted) and w.spent > 0
 ```
 
 ### A builder can use the product on trial credit alone

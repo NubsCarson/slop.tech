@@ -14,8 +14,9 @@ is a percent of a window; key spend is in cents. The person's agent logins are
 the logins in their cloud box, which VibeCloud deletes when they delete their
 account, leave or are removed; a login on their computer stays theirs, and then
 VibeCloud only forgets the pairing, which this record does not cover. In the
-record, Me is that person, whatever their role in the organization; Teammate is
-any other member. Why: [PRD, Agents and subscriptions](../product/prd.md#agents-and-subscriptions).
+record, Me is that person, a member who may build (an Owner, an Admin or a
+Developer; a Billing member holds no account here, Identity); Teammate is any
+other member. Why: [PRD, Agents and subscriptions](../product/prd.md#agents-and-subscriptions).
 
 ## Story: Bring my own subscriptions
 

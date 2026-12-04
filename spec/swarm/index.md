@@ -25,9 +25,9 @@ counts the branches its tasks were given.
 
 I, a member who may build in the project (an Owner, an Admin or a
 Developer, [Identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else)),
-the chat, the platform's checks and VibeCloud act on it. A member who may
-not build, a Billing member or a Reviewer, only reads it: none of what I
-do here is theirs to do.
+the chat, the platform's checks and VibeCloud act on it. A Billing member
+only reads it; a Reviewer reaches only the share link
+([Review](../review/index.md)). None of what I do here is theirs to do.
 
 ```quint
 type Phase = Draft | Running | Stopped | Done

@@ -154,7 +154,7 @@ pure def lawOnlyOwnersAndBillingMembersApplyKeys(d: Deal, by: I::Role): bool =
 Each time the organization applies this key, one entry, a deal key applied,
 is added to Team › Activity under Money, saying who, when, whether at sign-up
 or in Billing, and what the key takes off
-([Identity](../identity/index.md#every-change-of-who-is-a-member-and-every-staff-action-is-recorded-once-and-only-an-owner-or-an-admin-reads-the-record)).
+([Identity](../identity/index.md#every-membership-change-rename-and-staff-action-is-recorded-once-and-only-an-owner-or-an-admin-reads-the-record)).
 Applying another key is that key's entry. Nothing else done with this key
 adds an entry, and nothing takes one away.
 

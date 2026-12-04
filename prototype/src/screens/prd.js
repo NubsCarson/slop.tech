@@ -80,14 +80,13 @@
   const incoming = (s, sec) => (sec.sync === "spec" || sec.sync === "both" ? linked(s, sec).flatMap(({ story }) => story.rules.map((r) => r.title)).filter((title) => !sec.body.includes(title)) : []);
   const keyOf = (spec, story) => `${spec.id}:${story.title}`;
 
-  const branched = (s, r) => !!r.thread && (s.threads.find((t) => t.id === r.thread) || {}).state === "review";
+  const branched = (s, r) => !!r.thread && (s.threads.find((t) => t.id === r.thread) || {}).state === "review" && (s.runs.find((x) => x.thread === r.thread) || {}).state === "ok";
   const checks = (s, r) => r.checking && !branched(s, r);
   const count = (s, rules) => {
     const ok = rules.filter((r) => r.state === "ok").length;
     const fail = rules.filter((r) => r.state === "fail").length;
     const checking = rules.some((r) => checks(s, r));
-    const branch = rules.filter((r) => branched(s, r)).length;
-    const lead = fail ? `<span class="tone-fail nowrap">${fail} failing ·</span>` : checking ? ui.dot("run", "Checking") : branch ? `<span class="nowrap">${branch} proved on the branch ·</span>` : ok === rules.length ? `<span class="tone-ok">${ui.icon("check", 14)}</span>` : "";
+    const lead = fail ? `<span class="tone-fail nowrap">${fail} failing ·</span>` : checking ? ui.dot("run", "Checking") : ok === rules.length ? `<span class="tone-ok">${ui.icon("check", 14)}</span>` : "";
     return `<span class="prd-count quiet">${lead}${checking ? `<span class="nowrap">Checking ·</span>` : ""}<span class="num">${ok} of ${rules.length}</span> proved</span>`;
   };
 
@@ -174,7 +173,7 @@
   const rules = (s, spec, story, at) => `<ul class="prd-rules">${story.rules.map((r, i) => {
     const key = `${spec.id}:${at}:${i}`;
     const open = s.ui.prdRule === key || s.ui.prdRule === r.title;
-    return `<li><button type="button" data-act="prd-rule" data-key="${esc(key)}" aria-expanded="${open}">${branched(s, r) ? ui.dot("ok", "proved on the branch") : checks(s, r) && r.state === "off" ? ui.dot("run", "Checking") : ui.dot(r.state, RULE[r.state])}<span class="grow">${esc(r.title)}</span>${branched(s, r) ? `<span class="small quiet">Proved on the branch · Merge to apply</span>` : checks(s, r) ? `<span class="small quiet nowrap">Checking</span>` : ""}</button>${open ? `<pre class="code">${esc(r.quint)}</pre>` : ""}</li>`;
+    return `<li><button type="button" data-act="prd-rule" data-key="${esc(key)}" aria-expanded="${open}">${branched(s, r) ? ui.dot("ok", "proved in a thread, not yet merged") : checks(s, r) && r.state === "off" ? ui.dot("run", "Checking") : ui.dot(r.state, RULE[r.state])}<span class="grow">${esc(r.title)}</span>${branched(s, r) ? `<span class="small quiet">Proved in a thread · Merge to apply</span>` : checks(s, r) && r.state !== "ok" ? `<span class="small quiet nowrap">Checking</span>` : ""}</button>${open ? `<pre class="code">${esc(r.quint)}</pre>` : ""}</li>`;
   }).join("") || `<li class="row small quiet">${ui.dot("run", "being written")}<span>Rules being written</span></li>`}</ul>`;
 
   const storyMenu = (key, title, extra = []) => ui.menu(`prd-story-${key}`, {
@@ -427,9 +426,7 @@
     const st = spec && spec.stories.find((x) => x.title === title);
     return st && { spec, story: st };
   };
-  const confirmRow = (button, act, data, what) => `<div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${VC.needs("deletes")
-    ? ui.passkey(act, data, what, "", { label: button, kind: "destructive" })
-    : ui.btn(button, act, { kind: "destructive", data })}</div>`;
+  const confirmRow = (button, act, data, what) => `<div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ui.btn(button, act, { kind: "destructive", data })}</div>`;
   const names = (list) => `<ul class="stack tight">${list.map((x) => `<li class="row">${ui.dot("off", "")}<span class="clip">${esc(x)}</span></li>`).join("")}</ul>`;
 
   VC.dialog("prd-remove-story", {

@@ -26,30 +26,33 @@
   const route = () => VC.route();
 
   const ids = (s, act, passkey) => `<div class="signin-ids">
-      ${passkey ? `<button type="button" class="btn primary lg" data-act="${act}" data-how="a passkey">${ui.icon("key")}<span>Sign in with passkey</span></button>` : ""}
+      ${passkey ? `<button type="button" class="btn primary lg" data-act="${passkey === true ? act : passkey}" data-how="a passkey">${ui.icon("key")}<span>Sign in with passkey</span></button>` : ""}
       <div class="signin-three">${PROVIDERS.map((p) => ui.btn(p, act, { data: { how: p } })).join("")}</div>
       <form class="signin-email" data-submit="signin-email"><label class="sr" for="signin-email">Email</label><input class="input" type="email" id="signin-email" data-model="ui.signinEmail" value="${esc(s.ui.signinEmail)}" placeholder="you@example.com" autocomplete="email"><button type="submit" class="btn">Email me a link</button></form>
     </div>`;
-  const sent = (s, act) => `<div class="stack"><strong>Check your email</strong><span class="small quiet clip">${esc(s.ui.signinEmail)}</span>
-      <div class="row">${ui.btn("Open the link", act, { kind: "primary", data: { how: "the emailed link" } })}${ui.btn("Back", "set", { kind: "ghost", data: { path: "ui.signinStep", value: "choose" } })}</div></div>`;
+  const sent = (s, act) => `<div class="stack" data-email-act="${act}"><strong>Check your email</strong><span class="small quiet clip">${esc(s.ui.signinEmail)}</span>
+      <div class="row">${ui.btn("Back", "set", { kind: "ghost", data: { path: "ui.signinStep", value: "choose" } })}</div></div>`;
   const doors = (s, act, passkey) => (s.ui.signinStep === "sent" ? sent(s, act) : ids(s, act, passkey));
 
+  const lapsed = (s, p) => !p.pair && p.code === s.connect.code && VC.codeLapsed();
   const device = (s, r) => {
     const p = r.params;
     const harness = s.vendors[p.agent || (s.ui.connect.connect || {}).vendor || "claude"].harness;
     const computer = p.device || "MacBook Air";
+    if (s.ui.deviceDone !== p.code && lapsed(s, p)) return `<div class="page signin device"><h1>Confirm sign-in</h1><div class="row">${ui.dot("off", "expired")}<span>This code expired. Run the command in your terminal again</span></div></div>`;
     if (!s.me.signedIn) {
       return `<div class="page signin device"><h1>Confirm sign-in</h1>
         <div class="card device-card"><p><strong>${esc(harness)} on ${esc(computer)}</strong> wants to sign in</p><div class="device-code">${esc(p.code)}</div></div>
-        ${doors(s, "signin-back", true)}
+        ${doors(s, "signin-device-join", "signin-back")}
         <p class="small quiet">New here? Continuing creates your account · $5 of usage, 30 days, no card</p></div>`;
     }
     if (s.ui.deviceDone === p.code) return `<div class="page signin device"><h1>Confirm sign-in</h1><div class="row">${ui.dot("ok", "approved")}<span>You can go back to your terminal.</span></div></div>`;
     const asks = p.pair ? `<strong>${esc(p.pair)}</strong> wants to run ${esc(harness)} for <strong class="nowrap">${esc(s.me.name)}</strong>`
       : `<strong>${esc(harness)} on ${esc(computer)}</strong> wants to sign in as <strong class="nowrap">${esc(s.me.name)}</strong>`;
-    const data = { code: p.code, back: p.back, pair: p.pair, key: p.key };
+    const vendor = Object.keys(s.vendors).find((id) => s.vendors[id].harness === harness);
+    const data = { code: p.code, back: p.back, pair: p.pair, key: p.key, vendor, computer };
     return `<div class="page signin device"><h1>Confirm sign-in</h1>
-      <div class="card device-card"><p>${asks}</p><div class="device-code">${esc(p.code)}</div>
+      <div class="card device-card"><div class="stack tight"><p>${asks}</p>${p.pair || p.key ? "" : `<span class="small quiet">Also runs threads on ${esc(computer)}</span>`}</div><div class="device-code">${esc(p.code)}</div>
         <div class="row end">${ui.btn("Cancel", "device-cancel", { kind: "ghost", data: { back: p.back } })}${ui.passkey("device-approve", data, p.pair ? `Pair ${p.pair}` : `Sign in ${harness} on ${computer}`, "", { label: p.pair ? `Pair ${p.pair}` : `Sign in ${harness}` })}</div></div>
     </div>`;
   };
@@ -85,12 +88,13 @@
     if (!inv) {
       return `<div class="page signin"><h1>Join ${esc(ENDED.org)}</h1><p>This invite has ended. Ask ${esc(ENDED.by)} for a new one.</p></div>`;
     }
-    const door = s.me.signedIn ? `your account, ${s.me.email}` : s.ui.inviteDoor && s.ui.inviteDoor.id === id ? s.ui.inviteDoor.how : null;
+    const how = !s.me.signedIn && s.ui.inviteDoor && s.ui.inviteDoor.id === id ? s.ui.inviteDoor.how : null;
+    const door = s.me.signedIn ? `Signed in as ${esc(s.me.email)}` : how ? `Signed in as ${esc(inv.email)} with ${esc(how)} · <button type="button" class="plain link" data-act="set" data-path="ui.inviteDoor" data-value="">Not you?</button>` : null;
     const member = s.me.signedIn && [s, ...s.orgs].some((o) => o.org.name === inv.org && !o.org.deleted && o.team.some((m) => m.email === s.me.email && !m.pending));
     if (member) return `<div class="page signin"><h1>You're already in ${esc(inv.org)}</h1>${ui.btn(`Open ${inv.org}`, "org-open", { kind: "primary", data: { name: inv.org } })}</div>`;
     return `<div class="page signin"><h1>Join ${esc(inv.org)}</h1>
       <p>${esc(inv.by)} invited you to <strong>${esc(inv.org)}</strong> as ${esc(inv.role)}</p>
-      ${door ? `<div class="stack"><div class="row">${ui.dot("ok", "signed in")}<span class="small">Signed in with ${esc(door)}</span></div>${ui.btn("Join", "invite-join", { kind: "primary", data: { id } })}</div>` : doors(s, "invite-door", true)}
+      ${door ? `<div class="stack"><div class="row">${ui.dot("ok", "signed in")}<span class="small">${door}</span></div>${ui.btn("Join", "invite-join", { kind: "primary", data: { id } })}</div>` : doors(s, "invite-door", true)}
     </div>`;
   };
   VC.on("invite-door", (el) => {
@@ -117,7 +121,7 @@
   });
 
   VC.screen("signin", {
-    shell: "public", title: "Sign in",
+    shell: "public", title: "Sign in", ownPrimary: true,
     enter: (s, r) => {
       const mode = r.params.mode === "join" ? "join" : "in";
       if (mode !== s.ui.signinMode) s.ui.signinStep = "choose";
@@ -142,15 +146,18 @@
 
   /* A new organization on the trial: no projects yet, $5 of usage for 30 days and no card. */
   const TRIAL = { cents: 500, days: 30 };
-  const newOrg = (s, name, me) => {
+  const newOrg = (s, name, me, trial) => {
     const b = s.billing;
-    const k = s.ui.joinKey;
+    const k = trial && s.ui.joinKey;
+    const key = k && s.keys.find((x) => x.code === k.code);
+    if (key && key.uses < key.limit) key.uses += 1;
+    const entry = (what) => ({ icon: "receipt", what, by: me.name, channel: "web", minutesAgo: 0 });
     return {
-      org: { name, plan: "Trial", seats: 1 }, projects: [], deleted: [], here: null, records: {}, inbox: [], notices: [], ...VC.personal(s),
+      org: { name, plan: trial ? "Trial" : "No plan yet", seats: 1 }, projects: [], deleted: [], here: null, records: {}, inbox: [], notices: [], ...VC.personal(s),
       team: [{ name: me.name, email: me.email, role: "Owner", lastMin: 0 }],
-      audit: [{ icon: "shield", what: "Started the trial", by: me.name, channel: "web", minutesAgo: 0 }],
-      billing: { ...b, spentCents: 0, live: {}, liveSecs: {}, capCents: TRIAL.cents, card: null, trial: { daysLeft: TRIAL.days }, autoTopUp: { ...b.autoTopUp, on: false }, stop: null, ledger: [],
-        planCents: 0, planIncludedCents: 0, keyOff: { provider: 0, markup: 0 }, key: k && { code: k.code, kind: k.kind, percent: k.percent, capCents: k.capCents, label: k.label }, redeemed: [],
+      audit: trial ? [...(k ? [entry(`Applied the deal key ${k.code} at sign-up: ${VC.keyTerms({ ...s, billing: b }, k)}`)] : []), entry("Started the trial")] : [],
+      billing: { ...b, spentCents: 0, live: {}, liveSecs: {}, capCents: trial ? TRIAL.cents : 0, card: null, trial: trial ? { daysLeft: TRIAL.days } : null, autoTopUp: { ...b.autoTopUp, on: false }, stop: null, ledger: [],
+        planCents: 0, planIncludedCents: 0, paidFor: 1, keyOff: { provider: 0, markup: 0 }, key: k && { code: k.code, kind: k.kind, percent: k.percent, capCents: k.capCents, label: k.label }, redeemed: k ? [k.code] : [],
         lines: b.lines.map((l) => ({ ...l, costCents: 0, markupCents: 0, amount: 0, qty: l.own ? "" : `0 ${l.unit}` })), readings: [], earlier: [], daily: b.daily.map(() => 0), invoices: [], fixed: [] },
     };
   };
@@ -160,8 +167,8 @@
     const me = { name, email, signedIn: true, staff: false };
     Object.assign(s, {
       me, orgs: [], bridges: [], github: { ...s.github, account: email.split("@")[0].replace(/[._]+/g, "-"), installed: false },
-      prefs: { ...s.prefs, phones: [], telegram: "", passkeys: [{ name: "This browser", addedDays: 0 }], sessions: [{ id: "s1", device: "This computer", app: "Chrome", icon: "desktop", lastMin: 0, here: true }] },
-      ...newOrg(s, name, me),
+      prefs: { ...s.prefs, phones: [], telegram: "", passkeys: [], sessions: [{ id: "s1", device: "This computer", app: "Chrome", icon: "desktop", lastMin: 0, here: true }] },
+      ...newOrg(s, name, me, true),
       accounts: [], failover: { order: [], lastSwitch: null },
     });
     s.prefs.channels.forEach((c) => { c.on = c.id === "email"; });
@@ -181,6 +188,12 @@
     keep(s);
     VC.go("projects");
     if (prompt) s.ui.dialog = "new-project";
+  });
+  VC.on("signin-device-join", () => {
+    const s = VC.state;
+    join(s, s.ui.signinStep === "sent" ? s.ui.signinEmail.trim() : VOUCHED);
+    s.ui.signinStep = "choose";
+    VC.toast("Trial started");
   });
   VC.on("signin-join", () => {
     const s = VC.state;
@@ -202,11 +215,15 @@
   /* One confirm for every device code: an agent signing in from a terminal, or a computer being paired to run an agent. */
   VC.on("device-approve", (el) => {
     const s = VC.state;
-    const { code, back, pair, key } = el.dataset;
+    const { code, back, pair, key, vendor, computer } = el.dataset;
+    if (lapsed(s, { code, pair })) return;
     const slot = key && s.ui.connect[key];
     const before = location.hash;
     if (slot && VC.can(`connected-${key}`)) VC.act(`connected-${key}`, { vendor: slot.vendor, way: "local" });
-    else if (!pair && s.ui.connectStage === 1) s.ui.connectStage = 2;
+    else if (!pair) {
+      VC.harnessOn(s, vendor || "claude", computer);
+      if (s.ui.connectStage === 1) s.ui.connectStage = 2;
+    }
     if (!slot) VC.toast(pair ? `${pair} paired` : "Signed in. You can go back to your terminal");
     if (location.hash !== before) return;
     if (back) VC.go(back);
@@ -231,16 +248,18 @@
     const v = s.vendors[d.vendor];
     let device = DEVICE[d.way];
     if (d.way === "local") {
-      const bridge = s.bridges.find((b) => b.id === d.bridge) || s.bridges.find((b) => b.online) || s.bridges[s.bridges.push({ id: `b${s.bridges.length + 1}`, name: "MacBook Air", os: "macOS", online: true, lastSeenMin: 0 }) - 1];
+      const own = s.bridges.filter((b) => b.owner === s.me.email);
+      const bridge = own.find((b) => b.id === d.bridge || (d.device && b.name === d.device)) || (!d.device && own.find((b) => b.online)) || s.bridges[s.bridges.push({ id: `b${s.bridges.length + 1}`, name: d.device || "MacBook Air", os: "macOS", owner: s.me.email, online: true, lastSeenMin: 0 }) - 1];
       device = bridge.name;
     }
     const metered = d.way === "key" || d.way === "metered";
-    const found = s.accounts.find((a) => a.vendor === d.vendor && a.where === d.way && a.device === device);
+    const found = s.accounts.find((a) => a.owner === s.me.email && a.vendor === d.vendor && a.where === d.way && a.device === device);
     const a = found || s.accounts[s.accounts.push({ id: `a${Math.max(0, ...s.accounts.map((x) => Number(x.id.slice(1)) || 0)) + 1}`, vendor: d.vendor, label: LABEL[d.way](v), where: d.way, device, owner: s.me.email,
       ...(metered ? { spentCents: 0, capCents: Number(d.limitCents) || 2500, windows: [], ...(d.key ? { last4: String(d.key).slice(-4) } : {}) } : { windows: [{ name: "Week", used: 0.05, resetsMin: 10080 }] }) }) - 1];
     if (!s.failover.order.includes(a.id)) s.failover.order.push(a.id);
     return a;
   };
+  VC.harnessOn = (s, vendor, computer) => addAccount(s, { vendor, way: "local", device: computer || "MacBook Air" });
 
   VC.on("connected-start", (el, ev, d) => {
     const s = VC.state;
@@ -293,8 +312,8 @@
     title: "Organizations",
     render: (s) => {
       const owner = (o) => o.team.some((m) => m.email === s.me.email && m.role === "Owner");
-      const orgs = [{ ...s.org, here: true, projects: s.projects.length, spent: s.billing.spentCents }, ...s.orgs.filter((o) => !o.org.deleted).map((o) => ({ ...o.org, projects: o.projects.length, spent: o.billing.spentCents }))];
-      const closed = s.orgs.filter((o) => o.org.deleted && owner(o));
+      const orgs = [...(s.org.deleted ? [] : [{ ...s.org, here: true, projects: s.projects.length, spent: s.billing.spentCents }]), ...s.orgs.filter((o) => !o.org.deleted).map((o) => ({ ...o.org, projects: o.projects.length, spent: o.billing.spentCents }))];
+      const closed = [s, ...s.orgs].filter((o) => o.org.deleted && owner(o));
       return `<div class="stack"><div class="card flush list">${orgs.map((o) => `<button type="button" data-act="org-open" data-name="${esc(o.name)}" aria-label="${esc(o.name)}"${o.here ? ' aria-current="true"' : ""}>
           ${ui.dot(o.here ? "ok" : "off", o.here ? "open" : "")}<span class="stack tight grow"><strong class="clip">${esc(o.name)}</strong><span class="small quiet">${esc(o.plan)}, ${ui.plural(o.projects, "project")}</span></span>${ui.money(o.spent)}</button>`).join("")}
           ${closed.map((o) => `<div>${ui.dot("off", "closed")}<span class="stack tight grow"><strong class="clip">${esc(o.org.name)}</strong><span class="small quiet">Closed · ${ui.plural(o.org.deleted.daysLeft, "day")} left</span></span>${ui.btn("Restore", "org-restore", { size: "sm", data: { name: o.org.name } })}</div>`).join("")}</div>
@@ -309,26 +328,49 @@
   });
   VC.on("org-restore", (el) => {
     const s = VC.state;
-    const o = s.orgs.find((x) => x.org.name === el.dataset.name && x.org.deleted);
+    const o = [s, ...s.orgs].find((x) => x.org.name === el.dataset.name && x.org.deleted);
     if (!o || !o.team.some((m) => m.email === s.me.email && m.role === "Owner")) return;
     const ids = o.org.deleted.projects || [];
     o.projects = o.deleted.filter((p) => ids.includes(p.id)).map(({ daysLeft, ...p }) => p);
     o.deleted = o.deleted.filter((p) => !ids.includes(p.id));
     delete o.org.deleted;
-    VC.switchOrg(o.org.name);
+    if (o !== s) VC.switchOrg(o.org.name);
+    else s.ui.project = s.projects.length ? s.projects[0].id : null;
     s.ui.dialog = null;
     VC.toast(`${s.org.name} restored`);
     VC.go("projects");
   });
+  VC.screen("closed", {
+    shell: "public", title: "Organizations closed",
+    render: (s) => {
+      const list = [s, ...s.orgs].filter((o) => o.org.deleted && o.team.some((m) => m.email === s.me.email && !m.pending));
+      const owner = (o) => o.team.some((m) => m.email === s.me.email && m.role === "Owner");
+      return `<div class="page signin"><h1>Your organizations are closed</h1>
+        <div class="card flush list">${list.map((o) => `<div>${ui.dot("off", "closed")}<span class="stack tight grow"><strong class="clip">${esc(o.org.name)}</strong><span class="small quiet">Closed · ${ui.plural(o.org.deleted.daysLeft, "day")} left</span></span>${owner(o) ? ui.btn("Restore", "org-restore", { size: "sm", data: { name: o.org.name } }) : ""}</div>`).join("")}</div>
+        <div>${ui.btn("New organization", "org-new", { kind: "ghost", icon: "plus" })}</div></div>`;
+    },
+  });
+  const taken = (s, n) => n === s.org.name || s.orgs.some((o) => o.org.name === n);
   VC.on("org-new", () => {
     const s = VC.state;
-    const taken = (n) => n === s.org.name || s.orgs.some((o) => o.org.name === n);
-    let name = `${s.me.name.split(" ")[0]}'s trial`;
-    for (let i = 2; taken(name); i += 1) name = `${s.me.name.split(" ")[0]}'s trial ${i}`;
-    s.orgs.push(newOrg(s, name, s.me));
+    let name = `${s.me.name.split(" ")[0]}'s organization`;
+    for (let i = 2; taken(s, name); i += 1) name = `${s.me.name.split(" ")[0]}'s organization ${i}`;
+    Object.assign(s.ui, { orgName: name, dialog: "new-org", focus: "org-new-name" });
+  });
+  VC.dialog("new-org", {
+    title: "New organization",
+    render: (s) => `<form class="stack loose" data-submit="org-create"><label class="field"><span>Name</span><input class="input" id="org-new-name" data-model="ui.orgName" value="${esc(s.ui.orgName || "")}" autocomplete="off"></label>
+        <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}<button type="submit" class="btn primary">Create</button></div></form>`,
+  });
+  VC.on("org-create", () => {
+    const s = VC.state;
+    const name = (s.ui.orgName || "").trim();
+    if (!name) { VC.toast("Name the organization"); return; }
+    if (taken(s, name)) { VC.toast(`${name} is taken`); return; }
+    s.orgs.push(newOrg(s, name, s.me, false));
     VC.switchOrg(name);
     s.ui.dialog = null;
-    VC.toast(`${name} started: $5 of usage for 30 days`);
+    VC.toast(`${name} created. Add a card to start building`);
     VC.go("projects");
   });
 })();

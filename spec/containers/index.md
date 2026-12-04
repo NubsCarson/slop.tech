@@ -17,7 +17,8 @@ Why: [PRD, Containers](../product/prd.md#containers).
 
 It also knows whether its cache was restored, how long it has sat ready with
 nothing to do, how long it has slept, how many seconds were billed for it,
-how many runs it has taken and whether the sweeper deleted it. A member who
+how many runs it has taken, whether the sweeper put it to sleep or deleted
+it, and how many seconds of sleep the sweeper has saved. A member who
 may build and the sweeper act on it through events of their own;
 provisioning, restoring and the passing of time are the platform's own, and
 runs start and end with the work. A member may build when their role may
@@ -28,10 +29,15 @@ an Owner, an Admin or a Developer, and not a Billing member or a Reviewer.
 ```quint
 type Role = Owner | Admin | Developer | Billing | Reviewer
 type Phase = Cold | Provisioning | Ready | Busy | Hibernated | Destroyed
-type Container = { phase: Phase, restored: bool, idle: int, asleep: int, billed: int, runs: int, swept: bool }
+type Container = {
+  phase: Phase, restored: bool, idle: int, asleep: int, billed: int, runs: int,
+  sleptBySweeper: bool, swept: bool, saved: int
+}
 
-pure val initial: Container =
-  { phase: Cold, restored: false, idle: 0, asleep: 0, billed: 0, runs: 0, swept: false }
+pure val initial: Container = {
+  phase: Cold, restored: false, idle: 0, asleep: 0, billed: 0, runs: 0,
+  sleptBySweeper: false, swept: false, saved: 0
+}
 
 pure def mayBuild(who: Role): bool = who == Owner or who == Admin or who == Developer
 ```
@@ -121,7 +127,8 @@ pure val secondsValues = Set(1, 240, 600, 604800)
 ### Time passing bills a busy container in full and an idle one up to the idle limit
 
 A sleeping container counts how long it has slept, up to the retention, and
-is billed nothing. Time does not pass for a container that is cold,
+is billed nothing; one the sweeper put to sleep also adds every second to
+what the sweeper has saved. Time does not pass for a container that is cold,
 provisioning or destroyed.
 
 ```quint
@@ -134,7 +141,11 @@ pure def elapse(c: Container, seconds: int): Container =
   val charged = atMost(seconds, idleLimit - c.idle)
   if (c.phase == Busy) { ...c, billed: c.billed + seconds }
   else if (c.phase == Ready) { ...c, idle: c.idle + charged, billed: c.billed + charged }
-  else { ...c, asleep: atMost(c.asleep + seconds, retention) }
+  else {
+    ...c,
+    asleep: atMost(c.asleep + seconds, retention),
+    saved: if (c.sleptBySweeper) c.saved + seconds else c.saved
+  }
 ```
 
 ### Idle time never passes the idle limit, and sleep never passes the retention
@@ -179,23 +190,30 @@ On screen a member who may build puts a ready machine to sleep with "Sleep
 now", wakes a sleeping one with "Wake" and destroys one with "Delete", all on
 its row in Project settings › Machines; "Delete" is not shown on a busy
 machine, and none of the three is shown to a member who may not build, such
-as a Billing member. What the sweeper did is shown as "Cleaned up".
+as a Billing member. What the sweeper did is shown as "Cleaned up", with
+what cleanup saved this month for a member who sees usage, and the Running
+list counts the machines cleaned up in the last day. What the daily sweep
+finds at a provider that no record owns is shown only to staff, in Staff
+console › Cleanup.
 
 ### A member who may build can put a ready container to sleep at any time, and wake it; the sweeper only at the idle limit
 
-`hibernate` and `wake` are a member's events and `sleepIdle` the sweeper's.
-Waking brings the container back ready, with its cache, and starts its idle
-time and its sleep again.
+`hibernate` and `wake` are a member's events and `sleepIdle` the sweeper's,
+which records that the sweeper put the container to sleep. Waking brings the
+container back ready, with its cache, and starts its idle time and its sleep
+again.
 
 ```quint
 pure def canHibernate(c: Container, by: Role): bool = mayBuild(by) and c.phase == Ready
-pure def hibernate(c: Container, by: Role): Container = { ...c, phase: Hibernated, asleep: 0 }
+pure def hibernate(c: Container, by: Role): Container =
+  { ...c, phase: Hibernated, asleep: 0, sleptBySweeper: false }
 
 pure def canSleepIdle(c: Container): bool = c.phase == Ready and c.idle >= idleLimit
-pure def sleepIdle(c: Container): Container = { ...c, phase: Hibernated, asleep: 0 }
+pure def sleepIdle(c: Container): Container = { ...c, phase: Hibernated, asleep: 0, sleptBySweeper: true }
 
 pure def canWake(c: Container, by: Role): bool = mayBuild(by) and c.phase == Hibernated
-pure def wake(c: Container, by: Role): Container = { ...c, phase: Ready, idle: 0, asleep: 0 }
+pure def wake(c: Container, by: Role): Container =
+  { ...c, phase: Ready, idle: 0, asleep: 0, sleptBySweeper: false }
 ```
 
 ### A member who may build can destroy a container that is not busy; the sweeper only one left asleep seven days
@@ -274,8 +292,70 @@ pure def alwaysOnlySleepersHaveSlept(c: Container): bool =
   (c.phase != Hibernated and c.phase != Destroyed) implies c.asleep == 0
 ```
 
+### Cleanup saves each second a container sleeps because the sweeper put it to sleep
+
+What cleanup saved only grows, and grows only while the container sleeps
+after the sweeper, not a member, put it to sleep: waking it ends the saving
+and keeps what was saved, so only a sleeping or deleted container is marked
+as put to sleep by the sweeper. Deleting a sleeping container saves nothing
+more, as sleep is already free. Machines shows these seconds at the machine's
+hourly rate, summed over this month, as what cleanup saved.
+
+```quint
+pure def stepSavedOnlyWhileSleptBySweeper(before: Container, after: Container): bool =
+  after.saved >= before.saved and
+    (after.saved > before.saved implies (before.phase == Hibernated and before.sleptBySweeper))
+
+pure def alwaysSleptBySweeperIsAsleepOrGone(c: Container): bool =
+  c.saved >= 0 and (c.sleptBySweeper implies (c.phase == Hibernated or c.phase == Destroyed))
+```
+
+### Only an Owner, an Admin or a Billing member sees what cleanup saved
+
+They are the members who may see usage in
+[identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else);
+anyone else is shown no saving.
+
+```quint
+pure def maySeeUsage(who: Role): bool = who == Owner or who == Admin or who == Billing
+
+pure def savingShown(saved: int, who: Role): int = if (maySeeUsage(who)) saved else 0
+
+pure def lawOnlyUsageSeesTheSaving(saved: int, who: Role): bool =
+  savingShown(saved, who) == (if (who == Owner or who == Admin or who == Billing) saved else 0)
+```
+
+### Each day a sweep stops what no record owns at a provider and lists it for staff with its cost so far
+
+A provider resource that no VibeCloud record owns, such as a machine left
+running at a provider after its project was deleted, is stopped by the daily
+sweep and listed in Staff console › Cleanup with its provider, its age in
+hours and what it has cost so far, for staff to delete at the provider. The
+sweep never stops or lists a resource a record owns, and changes no
+resource's provider, age or cost.
+
+```quint
+type AtProvider = { provider: str, owned: bool, running: bool, hours: int, cents: int, listed: bool }
+
+pure val unownedSweepHours = 24
+
+pure def sweepProvider(r: AtProvider): AtProvider =
+  if (r.owned) r else { ...r, running: false, listed: true }
+
+pure def lawSweepStopsOnlyTheUnowned(provider: str, owned: bool, running: bool, hours: int, cents: int): bool =
+  val after = sweepProvider({ provider: provider, owned: owned, running: running, hours: hours, cents: cents, listed: false })
+  after.running == (running and owned) and after.listed == not(owned) and
+    after.provider == provider and after.hours == hours and after.cents == cents
+```
+
 ### The sweeper can delete a container nobody came back to
 
 ```quint
 pure def sometimesSweptAway(c: Container): bool = c.phase == Destroyed and c.swept
+```
+
+### Cleanup can save a member the cost of a container nobody came back to
+
+```quint
+pure def sometimesCleanupSaved(c: Container): bool = c.phase == Hibernated and c.sleptBySweeper and c.saved > 0
 ```

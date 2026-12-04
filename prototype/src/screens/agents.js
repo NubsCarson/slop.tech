@@ -6,6 +6,8 @@
 .agents-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 16rem 5.5rem; grid-template-areas: "mark name use acts"; align-items: center; gap: 0.25rem 1rem; padding: 0.75rem 1rem; }
 .agents-row > .mark { grid-area: mark; }
 .agents-name { grid-area: name; }
+.agents-where { display: block; }
+.agents-where > .dot { vertical-align: 0.0625rem; margin-right: 0.125rem; }
 .agents-use { grid-area: use; }
 .agents-acts { grid-area: acts; display: flex; align-items: center; justify-content: flex-end; gap: 0.125rem; }
 .agents-use { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
@@ -24,7 +26,7 @@
   .agents-row > .mark { align-self: center; }
   .agents-name { display: contents; }
   .agents-name > .row:first-child { grid-area: name; align-self: center; }
-  .agents-name > .row:last-child { grid-area: where; }
+  .agents-name > :last-child { grid-area: where; }
   .agents-use { flex-direction: row; align-items: center; gap: 0.75rem; }
   .agents-use > .meter { flex: 1 1 auto; height: 0.25rem; }
   .agents-use > span { flex: none; }
@@ -39,11 +41,12 @@
 
   const account = (s, id) => s.accounts.find((a) => a.id === id);
   const mine = (s, a) => !!a && a.owner === s.me.email;
-  const ordered = (s) => s.failover.order.map((id) => account(s, id)).filter((a) => mine(s, a));
+  const ordered = (s) => [...s.failover.order.map((id) => account(s, id)), ...s.accounts.filter((a) => !s.failover.order.includes(a.id))].filter((a) => mine(s, a));
   const subscription = (a) => a.where === "local" || a.where === "box";
   const full = (a) => a.limitHit || (a.windows.length ? a.windows.some((w) => w.used >= 1) : a.capCents != null && a.spentCents >= a.capCents);
   VC.isFull = full;
-  const asleep = (s, a) => a.where === "local" && s.bridges.some((b) => b.name === a.device && !b.online);
+  const QUIET_MIN = 2;
+  const asleep = (s, a) => a.where === "local" && s.bridges.some((b) => b.name === a.device && !b.online && b.lastSeenMin >= QUIET_MIN);
   const asksFirst = (s, a) => {
     const list = ordered(s);
     return subscription(a) && list.slice(0, list.indexOf(a)).some((x) => subscription(x) && x.vendor === a.vendor);
@@ -65,7 +68,7 @@
   const where = (s, a) => {
     if (a.where === "local") {
       const b = s.bridges.find((x) => x.name === a.device);
-      return `<span class="row tight">${ui.dot(b && b.online ? "ok" : "off", b ? (b.online ? "online" : `asleep ${ui.ago(b.lastSeenMin)}`) : "not paired")}<span class="clip">${esc(a.device)}</span></span>`;
+      return `${ui.dot(b && b.online ? "ok" : "off", b ? (b.online ? "online" : `asleep ${ui.ago(b.lastSeenMin)}`) : "not paired")} ${esc(a.device)}`;
     }
     if (a.where === "box") return "Your cloud box";
     if (a.where === "key") return `Your API key <span class="mono">••••${esc(a.last4 || "")}</span>`;
@@ -82,8 +85,8 @@
         <span class="tiny"><span><span class="quiet agents-wname">${windowName(w)} </span><span class="num${w.used >= 1 ? " tone-fail" : w.used >= 0.75 ? " tone-warn" : ""}">${Math.round(w.used * 100)}%</span><span class="quiet"> · resets<span class="agents-in"> in</span> </span><span class="num quiet" data-tick="reset-${a.id}-${at}">${ui.until(w.resetsMin)}</span></span>${rest.map((x) => `<span class="quiet agents-more">${windowName(x)} <span class="num">${Math.round(x.used * 100)}%</span></span>`).join("")}</span>`;
     }
     if (a.capCents != null) {
-      return `${ui.meter(a.spentCents, a.capCents, a.spentCents >= a.capCents ? "fail" : a.spentCents / a.capCents >= 0.75 ? "warn" : "", `${a.label}, monthly limit used`)}
-        <span class="tiny"><span><span class="num">${ui.usd(a.spentCents)}</span><span class="quiet"> of ${ui.dollars(a.capCents)}</span></span></span>`;
+      return `${ui.meter(a.spentCents, a.capCents, a.spentCents >= a.capCents ? "fail" : a.spentCents / a.capCents >= 0.75 ? "warn" : "", `${a.label}, ${ui.usd(a.spentCents)} of the ${ui.dollars(a.capCents)} monthly limit used`, `${ui.usd(a.spentCents)} of ${ui.dollars(a.capCents)}`)}
+        <span class="tiny"><span><span class="num">${ui.usd(a.spentCents)}</span><span class="quiet"> of ${ui.dollars(a.capCents)} this month</span></span></span>`;
     }
     const maker = s.vendors[a.vendor].maker;
     return `<a href="#" class="row tight small" data-act="toast" data-text="Opens ${esc(maker)}'s usage page">Usage at ${esc(maker)}${ui.icon("out", 14)}</a>`;
@@ -100,7 +103,7 @@
     const move = (dir, icon, word, hide) => `<button type="button" class="btn ghost icon sm" data-act="agents-move" data-id="${a.id}" data-dir="${dir}" aria-label="Move ${esc(a.label)} ${word}"${hide ? " hidden" : ""}>${ui.icon(icon, 14)}</button>`;
     return `<li class="agents-row">${ui.mark(a.vendor, "lg")}
       <div class="stack tight agents-name"><span class="row"><strong class="clip">${esc(name(s, a))}</strong></span>
-        <span class="row small quiet"><span class="clip">${where(s, a)}</span>${n ? `<span class="nowrap agents-n">· ${ui.plural(n, "thread")}</span>` : ""}</span></div>
+        <span class="small quiet clip agents-where">${where(s, a)}${n ? `<span class="agents-n"> · ${ui.plural(n, "thread")}</span>` : ""}</span></div>
       <div class="agents-use">${usage(s, a)}</div>
       <div class="agents-acts"><span class="agents-moves">${move(-1, "up", "up", i === 0)}${move(1, "down", "down", last)}</span>
         ${items.length ? ui.menu(`agents-${a.id}`, { kind: "btn ghost icon sm", button: ui.icon("more", 16), label: `${a.label} options`, items }) : `<span class="agents-gap"></span>`}</div>
@@ -122,7 +125,7 @@
   };
 
   const computers = (s) => {
-    const idle = s.bridges.filter((b) => !s.accounts.some((a) => a.where === "local" && a.device === b.name));
+    const idle = s.bridges.filter((b) => b.owner === s.me.email && !s.accounts.some((a) => a.where === "local" && a.device === b.name));
     if (!idle.length) return "";
     return `<section class="stack" aria-label="Computers"><span class="field-label">Computers</span><div class="card flush list">${idle.map((b) => `<div>${ui.dot(b.online ? "ok" : "off", b.online ? "online" : `asleep ${ui.ago(b.lastSeenMin)}`)}<span class="grow clip">${esc(b.name)}</span>${ui.btn("Forget this computer", "open-dialog", { kind: "ghost", size: "sm", data: { name: "agents-forget", arg: b.id } })}</div>`).join("")}</div></section>`;
   };
@@ -137,7 +140,7 @@
         ${!list.length ? `<p class="card quiet">No accounts yet</p>` : ""}
         ${list.length ? `<ol class="card agents-list" aria-label="Order when a limit hits">${list.map((a, i) => `${i ? hop(s, a) : ""}${row(s, a, i, i === list.length - 1)}`).join("")}
           <li class="agents-hop" aria-hidden="true"><span class="agents-line"></span></li>
-          <li class="agents-end"><span class="mark">${ui.icon("pause", 14)}</span><span class="row grow"><span>Then wait</span>${wait ? `<span class="quiet">· resets in</span><span class="num quiet" data-tick=""reset-${wait.a.id}-${wait.i}">${ui.until(wait.a.windows[wait.i].resetsMin)}</span>` : ""}</span></li>
+          <li class="agents-end"><span class="mark">${ui.icon("pause", 14)}</span><span class="grow">Then wait${wait ? `<span class="quiet"> · resets in <span class="num" data-tick="reset-${wait.a.id}-${wait.i}">${ui.until(wait.a.windows[wait.i].resetsMin)}</span></span>` : ""}</span></li>
         </ol>` : ""}
         ${computers(s)}
       </div>`;
@@ -156,7 +159,7 @@
 
   const pair = (s) => {
     const [pc, os] = COMPUTERS.find(([n]) => !s.bridges.some((b) => b.name === n)) || [`Computer ${s.bridges.length + 1}`, "Linux"];
-    const b = { id: `b${Math.max(0, ...s.bridges.map((x) => Number(x.id.slice(1)) || 0)) + 1}`, name: pc, os, online: true, lastSeenMin: 0 };
+    const b = { id: `b${Math.max(0, ...s.bridges.map((x) => Number(x.id.slice(1)) || 0)) + 1}`, name: pc, os, owner: s.me.email, online: true, lastSeenMin: 0 };
     s.bridges.push(b);
     return b;
   };
@@ -166,7 +169,7 @@
     const v = s.vendors[d.vendor];
     const limit = Number(d.limitCents) || 2500;
     const made = {
-      local: () => ({ label: PLAN[d.vendor], where: "local", device: (s.bridges.find((b) => b.id === d.bridge) || pair(s)).name, owner: s.me.email, windows: windows(v) }),
+      local: () => ({ label: PLAN[d.vendor], where: "local", device: (s.bridges.find((b) => b.id === d.bridge && b.owner === s.me.email) || pair(s)).name, owner: s.me.email, windows: windows(v) }),
       box: () => ({ label: PLAN[d.vendor], where: "box", device: "Cloud box", owner: s.me.email, windows: windows(v) }),
       key: () => ({ label: `${v.maker} API key`, where: "key", device: "Cloud containers", owner: s.me.email, last4: String(d.key || "").slice(-4), spentCents: 0, capCents: limit, windows: [] }),
       metered: () => ({ label: `${v.name} pay as you go`, where: "metered", device: "Cloud containers", owner: s.me.email, spentCents: 0, capCents: limit, windows: [] }),
@@ -179,7 +182,11 @@
     delete s.ui.connect.add;
     s.ui.dialog = null;
     VC.toast(`Added ${made.label}`);
+    const next = s.ui.afterAdd;
+    s.ui.afterAdd = null;
+    if (next) VC.act(next);
   });
+  VC.afterRender((s) => { if (s.ui.dialog !== "add-account") s.ui.afterAdd = null; });
 
   VC.dialog("agents-remove", {
     get title() { const a = account(VC.state, VC.state.ui.dialogArg); return a ? `Remove ${a.label}` : "Remove"; },
@@ -189,7 +196,7 @@
       const v = s.vendors[a.vendor];
       const n = open(s, a);
       const after = { local: `The login stays in ${v.harness} on ${a.device}.`, box: "Its box is deleted, and the login with it.", key: "The API key is deleted.", metered: "Nothing more is bought on it." }[a.where];
-      return ui.consequence({ text: `${after}${n ? ` Its ${ui.plural(n, "open thread")} take their next turn on the next account in your order.` : ""}`, button: "Remove", act: "agents-remove", data: { id: a.id }, key: "deletes", what: `Remove ${a.label}` });
+      return ui.consequence({ text: `${after}${n ? ` Its ${ui.plural(n, "open thread")} take their next turn on the next account in your order.` : ""}`, button: "Remove", act: "agents-remove", data: { id: a.id } });
     },
   });
   VC.on("agents-remove", (el) => {
@@ -200,7 +207,7 @@
     s.accounts = s.accounts.filter((x) => x.id !== a.id);
     s.failover.order = s.failover.order.filter((id) => id !== a.id);
     s.inbox.filter((i) => !i.done && i.kind === "switch" && (i.from === a.id || i.to === a.id)).forEach((i) => settleAsk(s, i));
-    const heir = ordered(s).find((x) => !full(x)) || s.accounts[0];
+    const heir = ordered(s).find((x) => !full(x)) || ordered(s)[0];
     threads(s, (t) => t.account === a.id).forEach(({ c, t }) => { sign(c, t, a.vendor); if (heir) t.account = heir.id; });
     VC.toast(`Removed ${a.label}`);
   });
@@ -245,7 +252,7 @@
     });
     if (VC.syncChat) s.projects.forEach((p) => VC.syncChat(p));
     s.failover.lastSwitch = { from: from.id, to: to.id, thread: list.length === 1 ? list[0].t.title : null, count: list.length, minutesAgo: 0 };
-    VC.toast(`${from.label} is full. ${list.length === 1 ? `“${list[0].t.title}” moves` : list.length ? `${list.length} threads move` : "New threads start"} on ${to.label}`);
+    VC.toast(`${from.label} is full. ${list.length === 1 ? `“${list[0].t.title}” moves to ${to.label}` : list.length ? `${list.length} threads move to ${to.label}` : `New threads start on ${to.label}`}`);
   };
 
   /* A move to a second account of one vendor is asked where every ask waits: Waiting on you, the person's channels, and the thread's strip. */
@@ -259,7 +266,7 @@
     if (at) at.p.waiting += 1;
     if (VC.syncChat) s.projects.forEach((p) => VC.syncChat(p));
     const next = VC.nextAccount && VC.nextAccount(s);
-    VC.toast(`${from.label} is full. Asked you about ${to.label}; ${list.length ? "this thread waits for your answer" : next ? `new work goes to ${next.label} meanwhile` : "new work waits meanwhile"}`);
+    VC.toast(`${from.label} is full. Switch to ${to.label}? It's in Waiting on you${list.length ? "" : next ? `; new work goes to ${next.label} meanwhile` : "; new work waits meanwhile"}`);
   };
   const settleAsk = (s, item) => {
     item.done = true;
@@ -269,7 +276,7 @@
 
   const hopFrom = (s, from, start) => {
     const order = s.failover.order;
-    const at = order.findIndex((id, i) => i >= start && account(s, id).owner === from.owner && !full(account(s, id)));
+    const at = order.findIndex((id, i) => i >= start && account(s, id).owner === from.owner && !full(account(s, id)) && !asleep(s, account(s, id)));
     const to = at >= 0 && account(s, order[at]);
     if (to && asksFirst(s, to)) { askSwitch(s, from, to); return; }
     if (to) { move(s, from, to); return; }
@@ -320,17 +327,25 @@
     const s = VC.state;
     const b = s.bridges.find((x) => x.id === el.dataset.id);
     if (!b) return;
-    Object.assign(b, { online: !b.online, lastSeenMin: 0 });
+    Object.assign(b, { lastSeenMin: b.online && el.dataset.quiet ? QUIET_MIN : 0, online: !b.online });
+    stall(s, b);
+    VC.toast(b.online ? `${b.name} is awake` : b.lastSeenMin >= QUIET_MIN ? `${b.name} went quiet` : `${b.name} is not responding`);
+  });
+  const stall = (s, b) => {
+    const quiet = !b.online && b.lastSeenMin >= QUIET_MIN;
     s.projects.map((p) => VC.records(p.id)).forEach((c) => c.activity.filter((x) => !x.parent && x.where === b.name).forEach((x) => {
-      if (!b.online && x.state === "run") Object.assign(x, { state: "wait", detail: `${b.name} asleep`, stalled: true });
-      if (b.online && x.stalled) { Object.assign(x, { state: "run", detail: "" }); delete x.stalled; }
+      if (quiet && x.state === "run") Object.assign(x, { state: "wait", detail: `${b.name} asleep`, stalled: true });
+      if (!quiet && x.stalled) { Object.assign(x, { state: "run", detail: "" }); delete x.stalled; }
     }));
     if (VC.syncChat) s.projects.filter((p) => !p.capPaused).forEach((p) => VC.syncChat(p));
-    VC.toast(b.online ? `${b.name} is awake` : `${b.name} is asleep`);
-  });
+  };
 
   VC.tick((s) => {
-    s.bridges.filter((b) => !b.online).forEach((b) => { b.lastSeenMin += 1 / 60; });
+    s.bridges.filter((b) => !b.online).forEach((b) => {
+      const was = b.lastSeenMin;
+      b.lastSeenMin += 1 / 60;
+      if (was < QUIET_MIN && b.lastSeenMin >= QUIET_MIN) { stall(s, b); VC.render(); }
+    });
     s.accounts.forEach((a) => a.windows.forEach((w, i) => {
       w.resetsMin -= 1 / 60;
       if (w.resetsMin <= 0) { w.used = 0; w.resetsMin = LENGTH[w.name] || 300; }

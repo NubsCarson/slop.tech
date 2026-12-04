@@ -40,9 +40,9 @@ on the web and Codex cloud run one vendor's agent and host nothing.
 
 - Selling inference as the product, or marking up a subscription. Thinking
   runs on the user's own subscription or key, which VibeCloud never bills.
-  Metered inference on VibeCloud's key, at list price plus 20% under a monthly
-  limit the user sets, ships only for a vendor that confirms it in writing
-  ([Vendor terms](#vendor-terms)).
+  Pay as you go (inference on VibeCloud's key, at list price plus 20% under a
+  monthly limit the user sets) ships only for a vendor that confirms it in
+  writing ([Vendor terms](#vendor-terms)).
 - Proxying, pooling or sharing subscription accounts, as
   [elizaOS/pool](./research/claude-and-pool.md) does. Its own join page says it
   breaks the vendor's terms.
@@ -488,7 +488,8 @@ Spec: [handoff](../handoff/). Prototype: `#chat`.
 
 - A thread has exactly one driver at a time: a harness on a paired computer,
   or a harness in the cloud.
-- A computer is quiet after 2 minutes without a heartbeat from its harness.
+- A computer is quiet after 2 minutes without a heartbeat from its harness,
+  and the thread shows it as asleep.
   When the computer driving a thread goes quiet, the thread offers Continue
   in the cloud, above its composer and as a request on the person's channels,
   wherever a handoff is allowed.
@@ -508,12 +509,13 @@ Spec: [approvals](../approvals/). Prototype: `#prefs`.
   replies. A channel is paired once from a signed-in session.
 - From any channel the user can read status and answer a question.
   Starting and stopping a thread from a channel is [Later](#later).
-- Production deploys and database restores always need an Owner's or Admin's
-  approval. The user's setting covers the rest: by default store submissions,
-  desktop releases, deletions, secret changes and any spend above $5. What is on
-  the default list, and any spend above $5, is approved only on an approval
-  page with a passkey, never by a text reply; anything else the user adds to
-  the list can be approved by a reply.
+- Production deploys, database restores and store submissions always need
+  approval: production deploys and database restores from an Owner or Admin,
+  a store submission from the user every time. The user's setting covers the
+  rest: by default desktop releases, deletions, secret changes and any spend
+  above $5. These, what is on the default list and any spend above $5 are
+  approved only on an approval page with a passkey, never by a text reply;
+  anything else the user adds to the list can be approved by a reply.
 - A request goes to every person who may settle it, and the first answer
   settles it for all of them; the others see who settled it. A question from
   an agent goes to the person who started its thread. The bell and Waiting on
@@ -530,10 +532,21 @@ Stories: [Answer from anywhere](../approvals/index.md#story-answer-from-anywhere
 
 Spec: [identity](../identity/). Prototype: `#signin`, `#team`, `#prefs`.
 
-- Sign in with a passkey, GitHub, Google, Apple or an emailed link
-  ([Later](#later), before release 1).
+- Sign in with a passkey, GitHub, Google, Apple or an emailed link. The
+  first sign-in by any of them makes the account. Signing up by GitHub,
+  Google, Apple or email adds no passkey; a person without one adds it when a
+  step asks for it, and the step goes on. An emailed link works once and
+  expires after 15 minutes.
+- Each signed-in device has its own session. Your account lists them, and
+  signs out one device or every other device.
+- An agent or a computer signs in by a device code the person confirms in
+  the browser; the code expires after 15 minutes
+  ([Connect your agent](#connect-your-agent)).
 - Everything belongs to an organization: projects, secrets, the wallet. A
   person can belong to several.
+- An organization is named after the person who makes their first one; a
+  later one is named in the New organization dialog (prefilled
+  "{first name}'s organization"); an Owner renames it from Team.
 
 | Role | May | Opens |
 |---|---|---|
@@ -576,7 +589,8 @@ Spec: [identity](../identity/). Prototype: `#signin`, `#team`, `#prefs`.
   (given, declined, expired), deploys (production, rollback, failed),
   database restores, secrets, domains, store submissions, the store's answer
   and desktop releases, money (top-up, automatic top-up, card replaced, refund, cap
-  change, deal key applied, trial started) and staff (support view opened,
+  change, deal key applied, trial started), organization (rename) and staff
+  (support view opened,
   suspended, reinstated). Owners and Admins read the record on `#team`
   (Activity); it is kept 12 months. Exporting it is [Later](#later).
 - A person can delete their account: they leave every organization, their
@@ -592,7 +606,8 @@ Spec: [identity](../identity/). Prototype: `#signin`, `#team`, `#prefs`.
   (Closed · N days left, Restore); then it is deleted, a final invoice is sent
   and its paid balance is refunded to its card with that invoice.
 
-Stories: [Work as a team](../identity/index.md#story-work-as-a-team),
+Stories: [Sign in and stay signed in](../identity/index.md#story-sign-in-and-stay-signed-in),
+[Work as a team](../identity/index.md#story-work-as-a-team),
 [Remove someone completely](../identity/index.md#story-remove-someone-completely),
 [Close the organization](../identity/index.md#story-close-the-organization),
 [Delete my account](../identity/index.md#story-delete-my-account).
@@ -618,13 +633,14 @@ Spec: [billing](../billing/). Prototype: `#usage`, `#pricing`.
   with the final invoice when an organization is purged.
   Trial and key credit has no cash value and ends on a stated date.
 - **A failed plan charge** pauses builds and previews as at the cap until the
-  plan is paid; production follows the wallet rules; Owners and Billing
-  members are told on their channels ([Later](#later), before release 1).
-- **Trial**: $5 of usage for 30 days, no card, once the email is verified,
-  once per person: a later organization the same person makes starts with no
+  plan is paid, and alerts the Owners and Billing members on their channels;
+  production follows the wallet rules.
+- **Trial**: $5 of usage for 30 days, no card, granted when the person's
+  first organization is made (their email is verified at sign-up), once per
+  person: a later organization the same person makes starts with no
   trial credit and needs a card before anything runs. It
-  does not buy metered inference, and its containers reach only package
-  registries, GitHub and the agent vendors ([Later](#later)). It stops at
+  does not buy pay-as-you-go inference, and its containers reach only package
+  registries, GitHub and the agent vendors. It stops at
   zero or at day 30.
 - **Monthly fees** that run whether or not anyone uses the app (a custom
   domain, a long-running service, a Postgres database) are quoted apart and
@@ -690,9 +706,14 @@ Stories: [Redeem a key](../keys/index.md#story-redeem-a-key),
 | Stopped production | 72 hours after the wallet empties | 30 days later, as a deleted project | [billing](../billing/) |
 | Deleted project or closed organization | at once | 30 days | [projects](../projects/) |
 
-A machine the sweeper put to sleep or deleted shows as "Cleaned up" in
-Project settings › Machines. A daily sweep that stops anything at a provider
-no record owns, and a report of what cleanup saved, are [Later](#later).
+The user sees what cleanup did and what it saved: a machine cleanup put
+to sleep or deleted shows under "Cleaned up" in Project settings › Machines,
+with what cleanup saved this month for those who see usage, and the Running
+list counts the machines cleaned up in the last day. A daily sweep stops
+anything at a provider that no record owns and reports it in Staff console ›
+Cleanup, with what it has cost so far, where staff delete it at the provider.
+
+Story: [Clean up after me](../containers/index.md#story-clean-up-after-me).
 
 ### Staff console
 
@@ -703,16 +724,17 @@ lowest margin first, and what cleanup stopped. Issue and revoke deal keys;
 suspend an organization. Suspending an organization stops its sessions,
 containers and cloud boxes; production keeps serving and data is kept;
 members can still sign in and read; nothing new starts until staff reinstate
-it. Open an organization read-only ("Open read-only" on its row) to answer a
-question; the visit is recorded in its Activity, where its Owners and Admins
+it. Open a read-only summary of an organization ("Open read-only" on its
+row) to answer a question; the visit is recorded in its Activity, where its Owners and Admins
 see it.
 
 Stories: [Issue and revoke keys](../keys/index.md#story-issue-and-revoke-keys),
 [Suspend an organization](../identity/index.md#story-suspend-an-organization),
 [Answer a support question](../identity/index.md#story-answer-a-support-question).
-Revenue against provider cost belongs to [billing](../billing/) and what
-cleanup stopped to [containers](../containers/); both stories are still to
-write ([Later](#later)).
+What cleanup stopped belongs to
+[Clean up after me](../containers/index.md#story-clean-up-after-me). Revenue
+against provider cost belongs to [billing](../billing/); its story is still
+to write ([Later](#later)).
 
 ## Architecture
 
@@ -862,7 +884,7 @@ Prohibited never ships.
 | Grok Build | Allowed | Grey | Prohibited | Grey | Allowed |
 | Muse | Allowed | Grey | Prohibited (Meta's terms read second-hand) | Grey | Allowed |
 
-Metered inference on VibeCloud's key is Grey for every vendor: Anthropic
+Pay-as-you-go inference on VibeCloud's key is Grey for every vendor: Anthropic
 allows a product built on its API or Agent SDK but requires approval for
 anything that resells Claude itself, and OpenAI's terms bar selling or
 distributing its services. It ships per vendor once that vendor confirms in
@@ -921,13 +943,10 @@ prototype may already show it.
 
 | What | Spec it goes in | Release |
 |---|---|---|
-| Sign in with a passkey, GitHub, Google, Apple or an emailed link | [identity](../identity/) | 1 |
-| A failed plan charge pauses builds until the plan is paid, and tells Owners and Billing members | [billing](../billing/) | 1 |
-| The trial's containers reach only package registries, GitHub and the agent vendors | [containers](../containers/) | 1 |
 | Project snapshots deleted after 14 days unused | [containers](../containers/) | 1 |
+| On a trial, a container's outbound traffic reaches only package registries, GitHub and the agent vendors' APIs; a refused request names the reason in the command's log | [containers](../containers/) | 1 |
 | At a pause, a stage already running finishes within 10 minutes, and nothing new starts | [billing](../billing/), [checks](../checks/) | 2 |
 | Logs deleted after 7 days; logs, requests, errors and cost per resource on one page | [hosting](../hosting/) | 2 |
-| A daily sweep stops anything at a provider that no record owns and reports it to staff; the user sees what cleanup saved | [containers](../containers/) | 2 |
 | The story for the Staff console's revenue against provider cost per organization, lowest margin first | [billing](../billing/) | 2 |
 | Session recordings and unreleased builds deleted after 30 days | [builds](../builds/) | 3 |
 | Invite and manage TestFlight and Play testers | [builds](../builds/) | 3 |

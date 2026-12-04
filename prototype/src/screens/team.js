@@ -15,11 +15,12 @@
 
   const CHANNELS = { web: "Browser", phone: "Phone", telegram: "Telegram", agent: "Agent", staff: "Staff", store: "Store" };
   const MANAGERS = ["Owner", "Admin"];
-  const KINDS = [["all", "All activity"], ["members", "Members"], ["approvals", "Approvals"], ["shipping", "Shipping"], ["money", "Money"], ["staff", "Staff"]];
+  const KINDS = [["all", "All activity"], ["members", "Members"], ["organization", "Organization"], ["approvals", "Approvals"], ["shipping", "Shipping"], ["money", "Money"], ["staff", "Staff"]];
   const PAGE = 8;
   const INVITE_MIN = 7 * 1440;
   const MEMBERS = /^(Invited |Cancelled the invite |Changed .+'s role |Removed [A-Z][a-z]+ [A-Z]|Left |Deleted the account )/;
   const kindOf = (r) => (r.channel === "staff" ? "staff"
+    : /^Renamed the organization /.test(r.what) ? "organization"
     : r.icon === "receipt" ? "money"
       : r.icon === "team" || MEMBERS.test(r.what) ? "members"
         : ["ship", "undo", "db", "link"].includes(r.icon) || /^(Set|Removed) [A-Z0-9_]+ (for|from|in) /.test(r.what) ? "shipping"
@@ -70,9 +71,10 @@
 
   const members = (s) => {
     const people = s.team.filter((m) => !m.pending).length;
-    return `<div class="row between"><span>${ui.plural(people, "member")}</span>${MANAGERS.includes(mine(s)) ? ui.btn("Invite", "open-invite", { kind: "primary", icon: "plus" }) : ""}</div>
+    return `<div class="row"><h2 class="grow clip">${esc(s.org.name)}</h2>${mine(s) === "Owner" ? ui.btn("Rename", "open-rename-org", { kind: "ghost", size: "sm", icon: "pencil" }) : ""}</div>
+      <div class="row between"><span>${ui.plural(people, "member")}</span>${MANAGERS.includes(mine(s)) ? ui.btn("Invite", "open-invite", { kind: "primary", icon: "plus" }) : ""}</div>
       <section class="card team-members" aria-label="Members">${sorted(s).map((m) => memberRow(s, m)).join("")}</section>
-      ${mine(s) === "Owner" ? `<div style="margin-top:1.5rem">${ui.btn(`Close ${s.org.name}`, "open-delete-org", { kind: "ghost danger", icon: "trash" })}</div>` : ""}`;
+      ${mine(s) === "Owner" ? `<div style="margin-top:1.5rem">${ui.btn("Close organization", "open-delete-org", { kind: "ghost danger", icon: "trash" })}</div>` : ""}`;
   };
 
   const activity = (s) => {
@@ -131,9 +133,9 @@
       const e = ends(s, m);
       const me = m.email === s.me.email;
       const ended = [[e.sessions, "session"], [e.machines, "machine"], [e.boxes, "cloud box"]].filter(([n]) => n).map(([n, word]) => ui.plural(n, word));
-      const seat = BUILDERS.includes(m.role) ? ` The bill drops by ${ui.dollars(seatCents(s))} a month.` : "";
+      const seat = BUILDERS.includes(m.role) ? ` From next month the bill drops by ${ui.dollars(seatCents(s))}.` : "";
       const text = `${me ? "You lose" : `${m.name} loses`} access to ${s.org.name} now.${ended.length ? ` ${ended.join(", ")} end${ended.length === 1 && !/s$/.test(ended[0]) ? "s" : ""}.` : ""}${seat}`;
-      return ui.consequence({ text, button: me ? "Leave" : "Remove", act: "remove-member", data: { email: m.email }, key: "deletes", what: me ? `Leave ${s.org.name}` : `Remove ${m.name}` });
+      return ui.consequence({ text, button: me ? "Leave" : "Remove", act: "remove-member", data: { email: m.email } });
     },
   });
 
@@ -144,6 +146,13 @@
     const me = m.email === s.me.email;
     s.team = s.team.filter((x) => x !== m);
     countSeats(s);
+    if (VC.orphan) VC.orphan(s, m);
+    s.accounts = s.accounts.filter((a) => !(a.where === "box" && a.owner === m.email));
+    s.failover.order = s.failover.order.filter((id) => s.accounts.some((a) => a.id === id));
+    s.inbox.filter((i) => !i.done && i.approve && i.by === m.email).forEach((i) => {
+      Object.assign(i, { done: true, expired: true });
+      s.audit.unshift({ icon: "shield", what: `Expired: ${i.title}`, by: "VibeCloud", channel: "web", minutesAgo: 0 });
+    });
     note(s, "team", me ? `Left ${s.org.name}` : `Removed ${m.name}`);
     s.ui.dialog = null;
     VC.toast(me ? `You left ${s.org.name}` : `Removed ${m.name}`);
@@ -156,7 +165,7 @@
     render: (s) => `<form class="stack loose" data-submit="invite" novalidate>
         <label class="field"><span>Email</span><input class="input" id="team-invite-email" type="email" data-model="ui.invite.email" value="${esc(s.ui.invite.email)}" autocomplete="off"></label>
         <div class="ways team-roles" role="radiogroup" aria-label="Role">${memberRoles(s).map(([r, what]) => `<button type="button" role="radio" class="way" aria-checked="${s.ui.invite.role === r}" data-act="set" data-path="ui.invite.role" data-value="${r}"><span class="way-radio" aria-hidden="true"></span><span class="stack tight"><strong>${r}</strong><span class="small quiet">${esc(what)}</span></span></button>`).join("")}</div>
-        <div class="row end"><span class="num small quiet grow">${BUILDERS.includes(s.ui.invite.role) ? `+${ui.dollars(seatCents(s))} a month` : "Free"}</span>${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}<button type="submit" class="btn primary">${ui.icon("send")}<span>Send invite</span></button></div>
+        <div class="row end"><span class="num small quiet grow">${!BUILDERS.includes(s.ui.invite.role) ? "Free" : s.billing.trial ? `Free during the trial, then ${ui.dollars(s.plans.find((x) => x.id === "builder").price * 100)} a month` : `${ui.dollars(seatCents(s))} a month from next month`}</span>${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}<button type="submit" class="btn primary">${ui.icon("send")}<span>Send invite</span></button></div>
       </form>`,
   });
   VC.on("invite", () => {
@@ -179,12 +188,12 @@
       const live = s.projects.filter((p) => VC.records(p.id).envs.some((e) => e.id === "production")).length;
       const text = `${ui.plural(s.projects.length, "project")} and ${ui.plural(machines, "machine")} stop now, and ${ui.plural(live, "app")} go${live === 1 ? "es" : ""} offline. Everything is kept 30 days, then deleted on ${purgeDay(s)}.`;
       const paid = s.billing.trial ? 0 : Math.max(0, VC.wallet(s).balance);
-      const back = paid && s.billing.card ? ` Your ${ui.usd(paid)} balance goes back to ${s.billing.card.replace(/^Card/, "card")} then.` : "";
+      const back = paid && s.billing.card ? ` Your ${ui.usd(paid)} balance goes back to ${s.billing.card.replace(/^Card ending /, "card ")} then.` : "";
       const ok = s.ui.orgDraft.trim() === s.org.name;
       return `<form class="stack loose" data-submit="delete-org">
         <p>${esc(text + back)}</p>
         <label class="field"><span>Type ${esc(s.org.name)}</span><input class="input" id="team-delete-org" data-model="ui.orgDraft" data-model-live value="${esc(s.ui.orgDraft)}" autocomplete="off" spellcheck="false"></label>
-        <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ok ? ui.passkey("delete-org", {}, `Close ${s.org.name}`, "", { label: `Close ${s.org.name}`, kind: "destructive" }) : ""}</div>
+        <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ok ? ui.confirm("Close organization", "delete-org", { key: "deletes", what: `Close ${s.org.name}`, kind: "destructive" }) : ""}</div>
       </form>`;
     },
   });
@@ -203,6 +212,25 @@
     if (!next) { s.me.signedIn = false; VC.go("signin?mode=in"); return; }
     VC.switchOrg(next.org.name);
     VC.go("projects");
+  });
+
+  VC.on("open-rename-org", () => { VC.state.ui.orgName = VC.state.org.name; VC.state.ui.dialog = "rename-org"; });
+  VC.dialog("rename-org", {
+    title: "Rename organization",
+    render: (s) => `<form class="stack loose" data-submit="rename-org"><label class="field"><span>Name</span><input class="input" id="team-org-name" data-model="ui.orgName" value="${esc(s.ui.orgName)}" autocomplete="off"></label>
+        <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}<button type="submit" class="btn primary">Save</button></div></form>`,
+  });
+  VC.on("rename-org", () => {
+    const s = VC.state;
+    const name = s.ui.orgName.trim();
+    if (mine(s) !== "Owner") return;
+    if (!name) { VC.toast("Name the organization"); return; }
+    if (name === s.org.name) { s.ui.dialog = null; return; }
+    if (s.orgs.some((o) => o.org.name === name)) { VC.toast(`${name} is taken`); return; }
+    s.org.name = name;
+    s.ui.dialog = null;
+    note(s, "team", `Renamed the organization to ${name}`);
+    VC.toast(`Renamed to ${name}`);
   });
 
   VC.on("team-older", () => { VC.state.ui.auditShown += PAGE; });

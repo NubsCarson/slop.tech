@@ -15,7 +15,8 @@ The person who edits the PRD, sends a section to an agent, or writes or
 removes a story is a member who may build in the project (an Owner, an Admin
 or a Developer,
 [Identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else));
-a Billing member or a Reviewer only reads.
+a Billing member only reads; a Reviewer reaches only the share link
+([Review](../review/)).
 
 On screen, a section whose text is ahead of a story says "Story out of date"
 ("Stories out of date" for several), and "Send to an agent" starts the work
@@ -78,8 +79,8 @@ pure def stepVersionsOnlyGrow(before: Section, after: Section): bool =
 
 ### The PRD's version starts at 1 and is never less
 
-Discovered by the proof: nothing else said so of a section with no story, and
-a story written from such a section would be reconciled below version 0.
+A new PRD section is at version 1, so a story written from it is reconciled at
+version 1 or above.
 
 ```quint
 pure def alwaysPrdHasAVersion(s: Section): bool = s.prdVersion >= 1

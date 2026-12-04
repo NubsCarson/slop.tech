@@ -68,7 +68,8 @@
 
   const email = (s) => (s.ui.reviewEmailAsk ? `<form class="card stack" data-submit="review-email">
       <label class="field"><span>Email me new versions (optional)</span><input class="input" type="email" id="review-email" data-model="ui.reviewEmailDraft" value="${esc(s.ui.reviewEmailDraft)}" autocomplete="email"></label>
-      <div class="row end">${ui.btn("Not now", "set", { kind: "ghost", size: "sm", data: { path: "ui.reviewEmailAsk", value: "false" } })}<button type="submit" class="btn sm">Save</button></div></form>` : "");
+      <div class="row end">${ui.btn("Not now", "set", { kind: "ghost", size: "sm", data: { path: "ui.reviewEmailAsk", value: "false" } })}<button type="submit" class="btn sm">Save</button></div></form>`
+    : me(s) && !me(s).email ? `<div><button type="button" class="plain link small" data-act="set" data-path="ui.reviewEmailAsk" data-value="true">Email me new versions</button></div>` : "");
 
   const reply = (s) => `<form class="review-reply" data-submit="review-reply">${nameField(s, "review-reply-name")}<label class="sr" for="review-reply">Reply</label>
       <input class="input" id="review-reply" data-model="ui.reviewReply" value="${esc(s.ui.reviewReply)}" placeholder="Reply"><button type="submit" class="btn sm">Reply</button></form>`;

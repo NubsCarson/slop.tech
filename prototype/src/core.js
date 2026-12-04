@@ -16,7 +16,7 @@
     and state.here names the project whose records are at the top. A render brings ui.project's records to the top. VC.records(id) is a project's records wherever they are.
     VC.tick(fn, { each: true }) runs fn once per project, with that project's records at the top and VC.project() that project; it draws nothing and toasts nothing for a project not in view.
   Organizations: a person belongs to several. The open one's records (VC.ORG, the project records included) sit at the top; the others wait in state.orgs. VC.switchOrg(name).
-    Every account belongs to one person (owner). Subscriptions follow the person into every organization; an API key or pay-as-you-go account stays in the organization it was added to. VC.personal(state) is the first kind.
+    Every account belongs to one person (owner). Subscriptions and their order follow the person into every organization (VC.switchOrg carries them); an API key or pay-as-you-go account stays in the organization it was added to. VC.personal(state) is the first kind.
   Markup talks back through data attributes, never inline handlers:
     data-go="screen/segment?key=value"  navigate
     data-act="name" data-*="..."     run VC.on("name", (el, event, data) => ...); the view re-renders after it
@@ -27,7 +27,7 @@
   A screen's own CSS goes through VC.css(`...`) once, at the top of its file, built on the tokens in styles.css.
   VC.drawer(name, { title, render }) and VC.dialog(name, { title, wide?, render }) open with
     data-act="open-drawer" data-name="..." and data-act="open-dialog" data-name="..." data-arg="...".
-  Approvals: what needs a passkey is the person's setting, prefs.approve ("ask" or "auto" per kind, "always" for production and restores; spend asks above spendCents).
+  Approvals: what needs a passkey is the person's setting, prefs.approve ("ask" or "auto" per kind, "always" for production, restores and store submissions; spend asks above spendCents).
     VC.needs(key, cents) says whether an action needs one. VC.ask(key, act, data, { title, detail, cents, verb }) opens the step-up dialog
     for an action that needs one and returns true; its passkey button, named by verb (or the key's own verb), runs act again with data.confirmed.
     ui.confirm(label, act, { key, cents, data, kind, icon }) is a dialog's confirm button that asks for the passkey when its key needs one.
@@ -130,7 +130,8 @@ const VC = (() => {
   };
   const FILLED = new Set(["stop", "more"]);
 
-  const needs = (key, cents = 0) => !!key && (key === "spend" ? cents > state.prefs.approve.spendCents : state.prefs.approve[key] !== "auto");
+  const ALWAYS = ["production", "restores", "stores"];
+  const needs = (key, cents = 0) => !!key && (key === "spend" ? cents > state.prefs.approve.spendCents : ALWAYS.includes(key) || state.prefs.approve[key] !== "auto");
 
   const attrs = (data) => Object.entries(data || {}).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("");
 
@@ -156,8 +157,8 @@ const VC = (() => {
     cents: (cents) => (cents > 0 && cents < 1 ? "<$0.01" : ui.usd(cents)),
     plural: (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`,
     dot: (tone, label) => `<span class="dot ${tone}" role="img" aria-label="${esc(label || tone)}" title="${esc(label || tone)}"></span>`,
-    meter: (value, max, tone = "", label = "") =>
-      `<div class="meter ${tone}" role="meter" aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${value}" aria-label="${esc(label)}"><i style="width:${Math.max(0, Math.min(100, (value / max) * 100)).toFixed(1)}%"></i></div>`,
+    meter: (value, max, tone = "", label = "", text = "") =>
+      `<div class="meter ${tone}" role="meter" aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${value}" aria-label="${esc(label)}"${text ? ` aria-valuetext="${esc(text)}"` : ""}><i style="width:${Math.max(0, Math.min(100, (value / max) * 100)).toFixed(1)}%"></i></div>`,
     bar: (parts, label = "") => {
       const total = parts.reduce((n, p) => n + p.value, 0) || 1;
       return `<div class="bar" role="img" aria-label="${esc(label)}">${parts.map((p, i) => `<i class="${p.tone || "s" + ((i % 5) + 1)}" style="width:${((p.value / total) * 100).toFixed(2)}%" title="${esc(p.label || "")}"></i>`).join("")}</div>`;
@@ -187,8 +188,8 @@ const VC = (() => {
       const step = (dir, icon, word, off) => `<button type="button" class="btn icon sm" data-act="${act}" data-dir="${dir}"${attrs(opts.data)} aria-label="${word} ${esc(label)}"${off ? " disabled" : ""}>${ui.icon(icon, 14)}</button>`;
       return `<span class="row tight">${step(-1, "minus", "Lower", opts.downDisabled)}${value}${step(1, "plus", "Raise", opts.upDisabled)}</span>`;
     },
-    passkey: (act, data, what, size = "", opts = {}) => `<button type="button" class="btn ${opts.kind || "primary"} ${size}" data-act="passkey" data-run="${act}" data-what="${esc(what)}"${attrs(data)}>${ui.icon("shield")}<span>${esc(opts.label || "Approve with passkey")}</span></button>`,
-    confirm: (label, act, opts = {}) => (needs(opts.key, opts.cents) ? ui.passkey(act, opts.data, opts.what || label, "", { label }) : ui.btn(label, act, { kind: opts.kind ?? "danger", icon: opts.icon, data: opts.data })),
+    passkey: (act, data, what, size = "", opts = {}) => `<button type="button" class="btn ${opts.kind || "primary"} ${size}" data-act="passkey" data-run="${act}" data-what="${esc(what)}"${attrs(data)}>${ui.icon("shield")}<span>${esc(state.prefs.passkeys.length ? opts.label || "Approve with passkey" : "Add a passkey to approve this")}</span></button>`,
+    confirm: (label, act, opts = {}) => (needs(opts.key, opts.cents) ? ui.passkey(act, opts.data, opts.what || label, "", { label, kind: opts.kind === "destructive" ? "destructive" : undefined }) : ui.btn(label, act, { kind: opts.kind ?? "danger", icon: opts.icon, data: opts.data })),
     amount: (o) => `<div class="row wrap amount">${ui.seg(o.model, o.presets.map((d) => [d, `$${d}`]), { label: o.presetsLabel || "Common amounts" })}<label class="money-field"><span aria-hidden="true">$</span><span class="sr">${esc(o.label)}</span><input class="input num" id="${o.id}" inputmode="numeric" autocomplete="off" data-model="${o.model}"${o.live ? " data-model-live" : ""} value="${esc(get(o.model) ?? "")}"${o.invalid ? ' aria-invalid="true"' : ""}></label></div>`,
     cmd: (text) => `<div class="cmd"><code>${esc(text)}</code><button type="button" class="btn ghost icon sm" data-act="copy" data-text="${esc(text)}" aria-label="Copy command">${ui.icon("copy", 14)}</button></div>`,
     ago: (minutes) => (minutes < 1 ? "now" : minutes < 60 ? `${Math.round(minutes)}m` : minutes < 1440 ? `${Math.round(minutes / 60)}h` : `${Math.round(minutes / 1440)}d`),
@@ -248,8 +249,14 @@ const VC = (() => {
     const at = state.orgs.findIndex((o) => o.org.name === name);
     if (at < 0) return;
     const [next] = state.orgs.splice(at, 1);
+    const own = personal(state);
     state.orgs.push(take(state, ORG));
     Object.assign(state, next);
+    const theirs = (id) => { const a = state.accounts.find((x) => x.id === id); return !a || (a.owner === state.me.email && (a.where === "local" || a.where === "box")); };
+    let k = 0;
+    const order = state.failover.order.map((id) => (theirs(id) ? own.failover.order[k++] : id)).filter(Boolean);
+    state.accounts = [...state.accounts.filter((a) => !theirs(a.id)), ...own.accounts];
+    state.failover.order = [...order, ...own.failover.order.slice(k)];
     state.ui.project = state.here;
   };
   const account = (id) => state.accounts.find((a) => a.id === id) || state.accounts[0];
@@ -308,9 +315,9 @@ const VC = (() => {
     const ratio = b.spentCents / b.capCents;
     const paused = ratio >= 1;
     return {
-      when: b.trial ? `Trial, ${b.trial.daysLeft}d left` : b.month,
+      when: b.trial ? `Trial, ${b.trial.daysLeft}d left` : `${b.month} usage`,
       label: `${ui.usd(b.spentCents)} of ${ui.dollars(b.capCents)} ${b.trial ? `trial used, ${b.trial.daysLeft} days left` : `spent in ${b.month}`}${paused ? ", builds paused at the cap" : ""}`,
-      bar: ui.meter(b.spentCents, b.capCents, paused ? "fail" : ratio >= 0.8 ? "warn" : "", "Spend against the monthly cap"),
+      bar: ui.meter(b.spentCents, b.capCents, paused ? "fail" : ratio >= 0.8 ? "warn" : "", "Spend against the cap"),
       paused,
       icon: b.stop ? `<span class="tone-fail" role="img" aria-label="${stopsIn(b)}" title="${stopsIn(b)}">${ui.icon("stop", 14)}</span>`
         : paused ? `<span class="tone-fail" role="img" aria-label="builds paused at the cap" title="builds paused at the cap">${ui.icon("pause", 14)}</span>` : "",
@@ -334,7 +341,7 @@ const VC = (() => {
     const here = inProject(name) && p;
     const row = (x) => {
       const n = waiting(state).filter((i) => i.project === x.id).length;
-      const tone = x.running ? ["run", "working"] : n ? ["wait", "waiting"] : ["off", "idle"];
+      const tone = x.running ? ["run", "running"] : n ? ["wait", "waiting"] : ["off", "idle"];
       const current = here && x.id === p.id && name !== "settings";
       return `<a href="#chat" data-act="open-project" data-id="${x.id}"${current ? ' aria-current="page"' : ""}>${ui.dot(...tone)}<span class="clip grow">${esc(x.name)}</span>${n ? `<span class="num tiny tone-warn" role="img" aria-label="${n} waiting on you" title="${n} waiting on you">${n}</span>` : ""}</a>
         ${here && x.id === p.id ? `<a class="nav-child" href="#settings" data-go="settings"${name === "settings" ? ' aria-current="page"' : ""}><span class="clip grow">Project settings</span></a>` : ""}`;
@@ -395,12 +402,12 @@ const VC = (() => {
   };
 
   const SUPPORT = "support@vibecloud.example";
-  const banner = () => {
+  const banner = (name) => {
     const b = state.billing;
     if (state.org.suspended) return `<div class="banner" role="status">${ui.dot("fail", "suspended")}<span class="grow">Suspended by VibeCloud. <a href="mailto:${SUPPORT}">Contact support</a></span></div>`;
     if (!b.stop) return "";
     const text = b.stop.stopped ? "Production stopped · data, domains and secrets kept 30 days" : stopsIn(b);
-    return `<div class="banner" role="status">${ui.dot("fail", "production")}<span class="grow" data-tick="${b.stop.stopped ? "stop-banner-done" : "stop"}">${esc(text)}</span>${ui.topUp(state, "sm", "danger")}</div>`;
+    return `<div class="banner" role="status">${ui.dot("fail", "production")}<span class="grow" data-tick="${b.stop.stopped ? "stop-banner-done" : "stop"}">${esc(text)}</span>${name === "usage" || name === "projects" ? "" : ui.topUp(state, "sm", "danger")}</div>`;
   };
 
   const tabbar = (name, screen) => {
@@ -410,11 +417,12 @@ const VC = (() => {
   };
 
   const modeLink = (name, mode, label) => `<a href="#signin?mode=${mode}" data-act="signin-mode" data-mode="${mode}"${name === "signin" && state.ui.signinMode === mode ? ' aria-current="page"' : ""}>${label}</a>`;
+  const ownPrimary = (name) => { const own = screens[name].ownPrimary; return typeof own === "function" ? own(state) : !!own; };
   const publicNav = (name) => `<header class="public-nav">
       <a class="brand" href="#home" data-go="home" aria-label="VibeCloud">${ui.icon("cloud", 22)}<span class="wordmark">VibeCloud</span></a>
       <nav class="links" aria-label="Site">
         ${[["pricing", "Pricing"], ["connect", "Use your agent"]].map(([n, l]) => `<a href="#${n}" data-go="${n}"${name === n ? ' aria-current="page"' : ""}>${l}</a>`).join("")}
-        ${state.me.signedIn ? ui.btn("Open app", null, { go: "projects", kind: name === "signin" ? "" : "primary", size: "sm" }) : `${modeLink(name, "in", "Sign in")}${name === "signin" ? modeLink(name, "join", "Start free") : ui.btn("Start free", "signin-mode", { kind: "primary", size: "sm", data: { mode: "join" } })}`}
+        ${state.me.signedIn ? ui.btn("Open app", null, { go: "projects", kind: ownPrimary(name) ? "" : "primary", size: "sm" }) : `${modeLink(name, "in", "Sign in")}${name === "signin" ? modeLink(name, "join", "Start free") : ui.btn("Start free", "signin-mode", { kind: ownPrimary(name) ? "" : "primary", size: "sm", data: { mode: "join" } })}`}
       </nav>
     </header>`;
 
@@ -424,7 +432,7 @@ const VC = (() => {
   const chrome = (name, screen, body) => {
     if (screen.shell === "bare") return body;
     if (screen.shell === "public") return `<div class="public">${publicNav(name)}<main class="public-body">${body}</main></div>`;
-    return `<div class="shell${state.ui.rail ? " rail-open" : ""}">${rail(name)}<div class="main">${topbar(name, screen)}${banner()}<main class="view${screen.flush ? " flush" : ""}" id="view">${body}</main>${screen.shell === "project" ? tabbar(name, screen) : ""}</div></div>`;
+    return `<div class="shell${state.ui.rail ? " rail-open" : ""}">${rail(name)}<div class="main">${topbar(name, screen)}${banner(name)}<main class="view${screen.flush ? " flush" : ""}" id="view">${body}</main>${screen.shell === "project" ? tabbar(name, screen) : ""}</div></div>`;
   };
 
   const overlays = () => {
@@ -487,6 +495,7 @@ const VC = (() => {
     const hash = route().name;
     const name = screens[hash] ? hash : screens.home ? "home" : Object.keys(screens)[0];
     const needsProject = screens[name].shell === "project" || name === "review" || name === "settings";
+    if (state.me.signedIn && state.org.deleted && screens.closed && screens[name].shell !== "public" && screens[name].shell !== "bare") return "closed";
     return (needsProject && !state.projects.length) || (!may(name) && state.me.signedIn) ? (screens.projects ? "projects" : name) : name;
   };
 
@@ -657,7 +666,7 @@ const VC = (() => {
   on("toast", (el) => toast(el.dataset.text));
   on("load-retry", () => { Object.assign(state.ui, { failed: null, loading: current() }); });
 
-  const verdict = (verb, title) => `${verb} ${/^[A-Z][a-z]+\b/.test(title) && !/^[A-Z][a-z]+ [A-Z]/.test(title) ? title[0].toLowerCase() + title.slice(1) : title}`;
+  const verdict = (verb, title) => `${verb}: ${title}`;
   const VERBS = { production: "Deploy", restores: "Replace", stores: "Submit", desktop: "Release", secrets: "Save", deletes: "Delete" };
   const ask = (key, act, data, what) => {
     if (data.confirmed || !needs(key, what.cents)) return false;
@@ -671,7 +680,8 @@ const VC = (() => {
     const { run, what, act, ...data } = { ...el.dataset };
     state.ui.dialog = null;
     state.ui.pending = null;
-    if (run !== "approve" && run !== "device-approve" && route().name !== "admin") state.audit.unshift({ icon: "shield", what: verdict("Approved", what), by: state.me.name, channel: data.channel || "web", minutesAgo: 0 });
+    if (!state.prefs.passkeys.length) state.prefs.passkeys.push({ name: "This browser", addedDays: 0 });
+    if (run !== "approve" && run !== "device-approve" && route().name !== "admin") state.audit.unshift({ icon: "shield", what: verdict("Approved with passkey", what), by: state.me.name, channel: data.channel || "web", minutesAgo: 0 });
     const confirmed = { ...data, confirmed: "1" };
     actions[run]({ dataset: confirmed }, null, confirmed);
   });
@@ -695,19 +705,21 @@ const VC = (() => {
   };
   const settles = (i) => (["deploy", "production", "restore"].includes(i.kind) ? ["Owner", "Admin"].includes(role())
     : i.kind === "spend" ? may("caps") : i.kind === "wallet" ? may("topUp")
-    : ["question", "handoff", "switch", "retry"].includes(i.kind) ? may("build") && (starter(i) || state.me.email) === state.me.email : may("build"));
+    : ["question", "handoff", "switch", "retry"].includes(i.kind) ? may("build") && [state.me.email, null].includes(present(starter(i))) : may("build"));
+  const present = (email) => (email && state.team.some((m) => m.email === email && !m.pending) ? email : null);
   const waiting = (s, here) => s.inbox.filter((i) => !i.done && settles(i))
     .map((i, at) => ({ i, at }))
     .sort((a, b) => (here ? (b.i.project === here) - (a.i.project === here) : 0) || (RANK[a.i.kind] ?? 1) - (RANK[b.i.kind] ?? 1) || b.i.minutesAgo - a.i.minutesAgo || a.at - b.at)
     .map(({ i }) => i);
-  const optionsOf = (s, i) => {
+  const questionCard = (i) => {
     const r = i.project && records(i.project);
-    const m = r && (r.messages[i.thread] || []).find((x) => x.card && x.card.kind === "question");
-    return m ? m.card.options : [];
+    return r && (r.messages[i.thread] || []).find((x) => x.card && x.card.kind === "question");
   };
+  const optionsOf = (s, i) => (questionCard(i) || { card: { options: [] } }).card.options;
+  const questionOf = (i) => (i.kind === "question" ? (questionCard(i) || {}).text || i.detail || "" : "");
   ui.waitActions = (s, i) => {
     if (i.actions) return i.actions.map((a) => ui.btn(a.label, a.act, { size: "sm", icon: a.icon, data: a.data })).join("");
-    if (i.kind === "wallet") return ui.topUp(s, "sm");
+    if (i.kind === "wallet") return ui.topUp(s, "sm", s.billing.stop ? "danger" : "");
     if (i.kind === "question") return `${optionsOf(s, i).map((o) => ui.btn(o, "answer", { size: "sm", data: { project: i.project, thread: i.thread, text: o } })).join("")}${ui.btn("Open thread", "inbox-answer", { kind: "ghost", size: "sm", data: { id: i.id } })}`;
     const verb = i.kind === "spend" ? `Raise to ${ui.dollars(i.capCents)}` : "Approve";
     return `${ui.btn(verb, "approve", { size: "sm", icon: VC.needs(i.approve, i.cents) ? "shield" : "", data: { id: i.id } })}${ui.btn("Decline", "refuse", { kind: "ghost", size: "sm", data: { id: i.id } })}`;
@@ -716,13 +728,13 @@ const VC = (() => {
   const where = (s, i, here) => (i.project && i.project === here ? "" : `${esc((s.projects.find((x) => x.id === i.project) || s.org).name)} · `);
   ui.waitRow = (s, i, here) => `<div class="wait-row"${i.kind === "wallet" ? ' data-tone="fail"' : ""}>
       <span class="tiny quiet">${where(s, i, here)}${ui.ago(i.minutesAgo)}${i.approve ? ` · expires in ${Math.max(1, Math.ceil((EXPIRY_MIN - i.minutesAgo) / 60))}h` : ""}</span>
-      <strong>${esc(i.title)}</strong>
+      <strong>${esc(i.title)}</strong>${questionOf(i) ? `<span class="small">${esc(questionOf(i))}</span>` : ""}${i.kind === "wallet" && s.billing.stop ? `<span class="small quiet">${s.billing.stop.stopped ? "Data kept 30 days" : "Builds paused"}</span>` : ""}
       <div class="row wrap wait-acts">${ui.waitActions(s, i)}</div></div>`;
   const settled = (s, here) => s.inbox.filter((i) => i.done && i.approve && (i.expired || (i.settledBy && i.settledBy !== s.me.name)) && settles(i) && (!here || i.project === here));
   const settledRow = (s, i, here) => `<div class="wait-row"><span class="tiny quiet">${where(s, i, here)}${ui.ago(i.minutesAgo)}</span><strong class="quiet">${esc(i.title)}</strong>
       <span class="small quiet">${i.expired ? "Expired" : `Settled by ${esc(i.settledBy)} · ${esc(i.verdict || "Approved")}`}</span></div>`;
   ui.topUp = (s, size = "", kind = "") => (may("topUp") && s.billing.card ? ui.btn(`Add ${ui.dollars(s.billing.autoTopUp.amountCents)}`, "banner-top-up", { kind, size }) : may("topUp") ? ui.btn("Add a card", null, { kind, size, go: "usage" }) : "");
-  ui.deployTitle = (v, merged) => `${merged ? "Deploy" : "Merge and deploy"} ${v} to production`;
+  ui.deployTitle = (v, merged, name) => `${merged ? "Deploy" : "Merge and deploy"} ${name ? `${name} ` : ""}${v} to production`;
   ui.waitList = (s, items, here) => `<div class="card flush waits">${items.map((i) => ui.waitRow(s, i, here)).join("")}${settled(s, here).map((i) => settledRow(s, i, here)).join("")}</div>`;
 
   /* Connecting an agent: a vendor, then where it runs (only the ways that vendor permits, pay as you go never on a trial), then that way's panel.
@@ -747,18 +759,18 @@ const VC = (() => {
     const verb = opts.verb || "Connect";
     const done = (label, extra = {}) => `<button type="button" class="btn primary" data-act="connected-${key}" data-vendor="${c.vendor}" data-way="${c.way}"${attrs(extra)}>${esc(label)}</button>`;
     if (c.way === "local") {
-      const online = opts.paired ? s.bridges.filter((b) => b.online) : [];
+      const online = opts.paired ? s.bridges.filter((b) => b.online && b.owner === s.me.email) : [];
       if (online.length) {
         const pick = c.bridge && online.some((b) => b.id === c.bridge) ? c.bridge : online[0].id;
         return `<div class="stack connect-panel"><div class="ways" role="radiogroup" aria-label="Computer">${online.map((b) => `<button type="button" role="radio" class="way" aria-checked="${b.id === pick}" data-act="set" data-path="ui.connect.${key}.bridge" data-value="${b.id}"><span class="way-radio" aria-hidden="true"></span><strong>${esc(b.name)}</strong>${ui.dot("ok", "online")}</button>`).join("")}</div>
           <div class="row end">${done(verb === "Connect" ? "Add" : verb, { bridge: pick })}</div></div>`;
       }
+      if (opts.printed) return `<div class="stack connect-panel">${ui.cmd(s.connect.installs[c.vendor].cmd)}
+        ${opts.done ? `<div class="row wrap">${ui.dot("ok", "done")}<span>${esc(opts.done)}</span></div>` : `<div class="row between wrap base"><span class="quiet">Your terminal shows a link and a code</span><span class="mono quiet">${esc(s.connect.link)} · ${esc(s.connect.code)}</span></div>`}</div>`;
       const link = `signin?device=1&back=${current()}&key=${key}`;
-      const lapsed = !opts.done && codeLapsed();
-      return `<div class="stack connect-panel"${opts.done || lapsed ? "" : ` data-connect-wait="${key}"`}>${ui.cmd(s.connect.installs[c.vendor].cmd)}
-        <div class="row between wrap base"><span class="quiet">Open <a href="#${link}" data-go="${link}">${esc(s.connect.link)}</a> and enter</span><span class="big mono${lapsed ? " quiet" : ""}">${esc(s.connect.code)}</span></div>
-        <div class="row wrap">${opts.done ? `${ui.dot("ok", "done")}<span>${esc(opts.done)}</span>` : lapsed ? `${ui.dot("off", "expired")}<span class="grow">This code expired</span>${ui.btn("Get a new code", "connect-new-code", { kind: "primary", size: "sm" })}`
-          : `${ui.dot("run", "waiting")}<span>Waiting for your computer</span><span class="small quiet">· Expires in <span class="num" data-tick="code-left">${codeLeft()}</span></span>`}</div></div>`;
+      return `<div class="stack connect-panel"${opts.done ? "" : ` data-connect-wait="${key}"`}>${ui.cmd(s.connect.installs[c.vendor].cmd)}
+        <span class="quiet">Run this in your terminal. It shows a link and a code; <a href="#${link}" data-go="${link}">open the link</a> and confirm.</span>
+        <div class="row wrap">${opts.done ? `${ui.dot("ok", "done")}<span>${esc(opts.done)}</span>` : `${ui.dot("run", "waiting")}<span>Waiting for your computer</span>`}</div></div>`;
     }
     if (c.way === "box") {
       if (!c.box) return `<div class="stack connect-panel"><div class="row wrap small quiet">${ui.icon("shield", 14)}<span>Login stays in your box</span><span class="right">${esc(s.ways.find((w) => w.id === "box").rate)}</span></div>
@@ -776,18 +788,7 @@ const VC = (() => {
   };
   const CODE_SECS = 15 * 60;
   const codeLapsed = () => (state.connect.ageSecs || 0) >= CODE_SECS;
-  const codeLeft = () => `${Math.max(1, Math.ceil((CODE_SECS - (state.connect.ageSecs || 0)) / 60))} min`;
-  on("connect-new-code", () => {
-    const pick = () => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 31)];
-    state.connect.code = `${Array.from({ length: 4 }, pick).join("")}-${Array.from({ length: 4 }, pick).join("")}`;
-    state.connect.ageSecs = 0;
-  });
-  tickers.push({ fn: (s) => {
-    const was = codeLapsed();
-    s.connect.ageSecs = (s.connect.ageSecs || 0) + 1;
-    setText("code-left", codeLeft());
-    if (!was && codeLapsed() && document.querySelector("[data-connect-wait]")) render();
-  } });
+  tickers.push({ fn: (s) => { s.connect.ageSecs = (s.connect.ageSecs || 0) + 1; } });
   ui.connectAgent = (s, key, opts = {}) => {
     const c = slot(key);
     if (opts.ways === false) c.way = "local";
@@ -916,6 +917,7 @@ const VC = (() => {
     return { off, plan, markup, allowance, included, spend, total: plan + spend - included };
   };
 
+  const paidSeats = (s) => s.billing.paidFor ?? s.org.seats;
   /* What the month's usage metered at list price plus the full markup, before what a key took off; the live part the clock adds lands on the line it was charged to. */
   const bill = (s) => {
     const b = s.billing;
@@ -927,23 +929,27 @@ const VC = (() => {
     const add = (r, cents) => { const provider = Math.ceil(cents / (1 + b.markup)); r.provider += provider; r.markup += cents - provider; };
     rows.forEach((r) => add(r, own[r.cat]));
     add(rows[0], live - sum(Object.values(own)));
-    const plan = b.planCents * s.org.seats;
-    const included = Math.min(b.planIncludedCents * s.org.seats, b.spentCents);
-    const credit = b.trial ? Math.min(b.capCents, b.spentCents) : 0;
+    const plan = b.planCents * paidSeats(s);
+    const credit = Math.min(b.trial ? b.capCents : b.trialCredit || 0, b.spentCents);
+    const included = Math.min(b.planIncludedCents * paidSeats(s), b.spentCents - credit);
     return { rows, provider: sum(rows.map((r) => r.provider)), markup: sum(rows.map((r) => r.markup)), plan, included, credit, total: plan + b.spentCents - included - credit };
   };
 
   /* The wallet pays usage past what the plan includes: its top-ups, less what it paid for earlier months, less this month's usage past the included amount.
-     A trial's wallet is its trial credit. */
+     A trial's wallet is its trial credit; once a card is added, the credit is spent first, then the included usage. */
   const wallet = (s) => {
     const b = s.billing;
-    if (b.trial) return { balance: b.capCents - b.spentCents, funds: b.capCents - b.spentCents, rows: [] };
-    const included = b.planIncludedCents * s.org.seats;
-    const past = Math.max(0, b.spentCents - included);
+    const credit = b.trial ? b.capCents : b.trialCredit || 0;
+    if (b.trial && !b.card) return { balance: credit - b.spentCents, funds: credit - b.spentCents, rows: [] };
+    const included = b.planIncludedCents * paidSeats(s);
+    const used = Math.max(0, b.spentCents - credit);
+    const past = Math.max(0, used - included);
     const rows = [...(past ? [{ cents: -past, what: `${b.month} past ${ui.usd(included)} included`, month: b.month, live: true, minutesAgo: 0 }] : []), ...b.ledger];
     const balance = rows.reduce((n, r) => n + r.cents, 0);
-    return { balance, funds: balance + Math.max(0, included - b.spentCents), rows, included, past };
+    return { balance, funds: balance + Math.max(0, credit - b.spentCents) + Math.max(0, included - used), rows, included, past };
   };
+  const unfunded = (s) => !s.billing.card && !s.billing.trial && wallet(s).funds <= 0;
+  const unfundedLine = () => (may("topUp") ? "Add a card to start building" : "An Owner or a Billing member adds a card");
   /* A new container's name: the project's prefix and the next number. */
   const boxId = (s) => `${project().short}-${Math.max(0, ...s.containers.map((c) => Number(c.id.split("-")[1]) || 0)) + 1}`;
   /* A check runs on a box of its own, made for it and gone when it ends. */
@@ -972,7 +978,7 @@ const VC = (() => {
 
   return {
     get state() { return state; },
-    applyKey, bill, needs, ask, lineOf, codeLapsed, verdict,
+    applyKey, bill, paidSeats, unfunded, unfundedLine, needs, ask, lineOf, codeLapsed, verdict, questionOf,
     ui, esc, put, on, act, go, toast, render, project, account, personal, vendorOf, boot, current, setText, SPINE, PLACE, ORG, records, focus, switchOrg, wallet, charge, boxId, checkBox, stopsIn,
     route, tabStatus, role, may, who: () => state.me.email.replace(/\W/g, "_"), waiting, settles, settled, hourly: (s) => Math.round(s.containers.filter((b) => b.state === "busy" || b.state === "ready").reduce((n, b) => n + b.rate, 0)), waysFor, setTheme, SETTINGS, ORG_NAV,
     can: (name) => !!actions[name],

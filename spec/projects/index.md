@@ -22,18 +22,19 @@ the first message.
 A builder is a member whose role may Build in identity's table: an Owner, an
 Admin or a Developer. A Member is any other seated member, such as Billing,
 who may clone but not build. A project also knows
-whether it was made from a prompt, whether its PRD holds that prompt, and how
-many stories its first thread wrote there.
+whether it was made from a prompt, whether its PRD holds that prompt, how
+many stories its first thread wrote there, and the name a builder last gave
+it, if any.
 
 ```quint
 type Phase = Absent | Provisioning | Active | Deleted | Purged
 type Actor = Owner | Admin | Developer | Member | Outsider | Sweeper
 type Origin = Named | Prompted | Imported
 type Export = { repository: bool, data: bool, deployFile: bool, made: bool }
-type Project = { phase: Phase, provisioned: int, running: int, mirrored: bool, deployed: bool, serving: bool, daysDeleted: int, exported: Export, keptPrompt: bool, fromPrompt: bool, prdHoldsPrompt: bool, prdStories: int }
+type Project = { name: str, phase: Phase, provisioned: int, running: int, mirrored: bool, deployed: bool, serving: bool, daysDeleted: int, exported: Export, keptPrompt: bool, fromPrompt: bool, prdHoldsPrompt: bool, prdStories: int }
 
 pure val initial: Project = {
-  phase: Absent, provisioned: 0, running: 0, mirrored: false, deployed: false, serving: false, daysDeleted: 0,
+  name: "", phase: Absent, provisioned: 0, running: 0, mirrored: false, deployed: false, serving: false, daysDeleted: 0,
   exported: { repository: false, data: false, deployFile: false, made: false }, keptPrompt: false,
   fromPrompt: false, prdHoldsPrompt: false, prdStories: 0
 }
@@ -145,6 +146,29 @@ pure val eval_witness_sometimesPrdFromThePrompt =
    ("provision", Developer), ("startWork", Developer))
 ```
 
+### A builder renames an active project, and its addresses, repository and history stay as they were
+
+A rename changes the project's name and nothing else, and nothing but a
+rename changes it. On screen this is Rename beside the name at the top of
+the project's settings, which only a builder sees.
+
+```quint
+pure val newNameValues = Set("Recipes", "Recipe box")
+
+pure def canRename(p: Project, newName: str, by: Actor): bool = builds(by) and p.phase == Active and newName != ""
+pure def rename(p: Project, newName: str, by: Actor): Project = { ...p, name: newName }
+
+pure def stepRenameChangesOnlyTheName(before: Project, via: str, after: Project): bool =
+  (via == "rename" implies after == { ...before, name: after.name }) and
+  (after.name != before.name implies via == "rename")
+
+pure def sometimesRenamed(p: Project): bool = p.phase == Active and p.name != ""
+
+pure val eval_witness_sometimesRenamed =
+  (("create", Named, Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer),
+   ("provision", Developer), ("rename", "Recipe box", Developer))
+```
+
 ### Only an active project that a builder has deployed serves its site
 
 ```quint
@@ -241,9 +265,9 @@ pure def stepDeletingStopsEverything(before: Project, after: Project): bool =
     (after.running == 0 and not(after.serving) and whole(after) and after.mirrored == before.mirrored and after.daysDeleted == 0)
 ```
 
-### Deleting the organization deletes each of its projects at once, and each is kept 30 days as any deleted project is
+### Closing the organization deletes each of its projects at once, and each is kept 30 days as any deleted project is
 
-Only an Owner deletes the organization. A project still provisioning
+Only an Owner closes the organization. A project still provisioning
 becomes active first, since provisioning never waits.
 
 ```quint

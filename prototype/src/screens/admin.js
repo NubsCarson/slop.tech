@@ -146,7 +146,7 @@
       const k = s.ui.newKey;
       return `<form class="stack loose" data-submit="issue-key">
         <label class="field"><span>Label</span><input class="input" id="admin-label" data-model="ui.newKey.label" value="${esc(k.label)}" autocomplete="off"></label>
-        <div class="stack tight">${ui.seg("ui.newKey.kind", [["percent", "Percent off"], ["unlimited", "Free usage"]], { label: "Kind of key" })}
+        <div class="stack">${ui.seg("ui.newKey.kind", [["percent", "Percent off"], ["unlimited", "Free usage"]], { label: "Kind of key" })}
           <label class="row between" for="admin-size"><span class="sr">Size</span><span class="big" data-tick="admin-size">${size(k)}</span></label>
           ${k.kind === "percent"
             ? `<input type="range" id="admin-size" min="5" max="100" step="5" data-model="ui.newKey.percent" value="${k.percent}">`

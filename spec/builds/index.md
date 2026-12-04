@@ -7,8 +7,8 @@ desktop target, the public download, and the device session an agent tries
 the app in. The person is a
 member who may build, as identity sets the roles: an Owner, an Admin or a
 Developer. Only such a person completes the checklist, adds the signing key,
-and submits a build or releases a download, each after their own passkey
-when their approval setting lists store submissions or desktop releases. A
+submits a build, always after their own passkey, and releases a download,
+after their own passkey when their approval setting lists desktop releases. A
 store or desktop build builds the latest checked version of main and writes
 no branch. Each submission to a store, the store's answer and each desktop
 release are recorded once in the organization's Activity. Times are whole
@@ -204,7 +204,8 @@ approved request is not declined after. The approval is one given through
 approvals: a request or an approval not used within 24 hours lapses, and
 the build must be asked for again. A member who may build can submit the
 build themselves instead: their request and its approval are one step,
-taken after their own passkey when their setting lists store submissions.
+always taken after their own passkey. No setting lets a submission go
+without a person's approval.
 
 ```quint
 pure def canRequestReview(t: StoreTarget): bool =
@@ -252,11 +253,30 @@ pure def stepASubmissionStaysWithTheStoreUntilItAnswers(before: StoreTarget, aft
       (withTheStore(after.submission) or after.submission == Released or after.submission == Rejected))
 ```
 
+### A submission names one release track: App Store or TestFlight external testers for iOS, Google Play or Closed testing for Android
+
+The person chooses the track when the build is sent, and only these are
+offered. Each is reached through Apple's or Google's review, as the rules
+below say. The test track every build that signs is uploaded to
+(TestFlight internal testing, Play internal testing, shown simply as
+TestFlight and Play testing) is not a release track, and no other target
+has one.
+
+```quint
+type ReleaseTrack = AppStore | TestFlightExternal | GooglePlay | PlayClosedTesting
+
+pure def releaseTracks(target: Platform): Set[ReleaseTrack] =
+  if (target == Ios) Set(AppStore, TestFlightExternal)
+  else if (target == Android) Set(GooglePlay, PlayClosedTesting)
+  else Set()
+```
+
 ### The store's approval puts the build live with no second approval
 
 The person approved it when it was sent, so nothing more is asked of them:
-the build goes live on the track chosen when it was sent. Only the store's
-approval changes the live build, and it is always the build that was sent.
+the build goes live on the release track chosen when it was sent. Only the
+store's approval changes the live build, and it is always the build that was
+sent.
 
 ```quint
 pure def canReleaseInStore(t: StoreTarget): bool = t.submission == InReview

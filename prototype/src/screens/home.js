@@ -58,7 +58,7 @@
   };
 
   VC.screen("home", {
-    shell: "public", title: "",
+    shell: "public", title: "", ownPrimary: true,
     render: (s) => `<div class="page home">
         <section class="home-hero">
           <h1 class="display">What do you want to build?</h1>

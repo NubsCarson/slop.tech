@@ -63,15 +63,13 @@ pure def previewOf(thread: int, a: App): Preview = a.previews.getOr(thread, noPr
 ### Every push is a new version from its thread, and the newest push is deployed to that thread's preview when its checks pass
 
 It becomes the checked version, from that thread. An approval asked for an
-older version is dropped: a newly checked version needs its own. A push is
-also how a thread's agent rebases it, so a push clears its thread's Can't
-merge mark.
+older version is dropped: a newly checked version needs its own. A push
+leaves its thread's Can't merge mark as it was.
 
 ```quint
 pure val threadValues = Set(1, 2)
 
-pure def push(a: App, thread: int): App =
-  { ...a, pushed: a.pushed + 1, newestThread: thread, cantMerge: a.cantMerge.select(t => t != thread) }
+pure def push(a: App, thread: int): App = { ...a, pushed: a.pushed + 1, newestThread: thread }
 
 pure def canPassChecks(a: App): bool = a.checked < a.pushed
 pure def passChecks(a: App): App = {
@@ -79,6 +77,25 @@ pure def passChecks(a: App): App = {
   threads: if (a.threads.includes(a.newestThread)) a.threads else a.threads.append(a.newestThread),
   previews: a.previews.put(a.newestThread, { state: Live, deployed: a.day })
 }
+```
+
+### A rebase is a push, and only a rebase clears its thread's Can't merge mark
+
+Its agent rebases a thread marked Can't merge on main when the person asks
+([Chat](../chat/index.md#a-thread-whose-merge-conflicts-with-main-stays-ready-for-review-marked-cant-merge-until-its-agent-rebases-it-on-request)):
+the result is a new version from that thread, and its mark is cleared.
+Steering a marked thread pushes too, and leaves the mark.
+
+```quint
+pure def canRebase(a: App, thread: int): bool = a.cantMerge.includes(thread)
+pure def rebase(a: App, thread: int): App =
+  { ...a, pushed: a.pushed + 1, newestThread: thread, cantMerge: a.cantMerge.select(t => t != thread) }
+
+pure def stepOnlyARebaseClearsCantMerge(before: App, via: str, after: App): bool =
+  before.cantMerge.every(t => after.cantMerge.includes(t) or via == "rebase") and
+  (via == "rebase" implies
+    (after.pushed == before.pushed + 1 and not(after.cantMerge.includes(after.newestThread)) and
+     after.cantMerge.every(t => before.cantMerge.includes(t))))
 ```
 
 ### Days pass, and a preview was last deployed on a day that has come
@@ -305,8 +322,7 @@ pure val eval_witness_sometimesShippedAfterAFailedDeploy = (
 
 ### A deploy whose merge conflicts with main fails, marks its thread Can't merge and spends its approval
 
-Its thread's version is no longer offered until its agent rebases it with a
-new push.
+Its thread's version is no longer offered until its agent rebases it.
 
 ```quint
 pure def canFailMerge(a: App): bool = a.approval == Given and not(a.merged.includes(a.checkedThread))
@@ -443,7 +459,7 @@ whose merge conflicted under Deploys with the version and why, a rollback
 under Deploys with the version it restored, a secret change (set, or removed
 from one environment or both) under Secrets with its name and environment,
 never its value
-([Identity](../identity/index.md#every-change-of-who-is-a-member-and-every-staff-action-is-recorded-once-and-only-an-owner-or-an-admin-reads-the-record)).
+([Identity](../identity/index.md#every-membership-change-rename-and-staff-action-is-recorded-once-and-only-an-owner-or-an-admin-reads-the-record)).
 The approval that let a deploy or a secret change through is its own entry,
 written by Approvals.
 
@@ -611,7 +627,10 @@ pure def stepRollbackKeepsTheDatabase(before: App, after: App): bool =
 
 ### The database is SQLite until an Owner, an Admin or a Developer asks for Postgres, after accepting its monthly fee, and the move keeps every change
 
-Nothing but the request provisions Postgres, and it is not undone.
+Nothing but the request provisions Postgres, and it is not undone. It
+starts at the smallest size, 0.025 vCPU, 0.5 GB memory, 1 GB disk and 1 GB
+egress a month, quoted as that size's provider price from the
+[PRD's price rows](../product/prd.md#pricing) plus 20%.
 
 ```quint
 pure def canAskForPostgres(a: App, by: Role): bool =
@@ -699,7 +718,9 @@ pure def alwaysFixedFeesAcceptedFirst(a: App): bool =
 
 ### A backend that declares a long-running process runs as a service only after its monthly fee was accepted, sleeps when idle and wakes on a request
 
-An Owner, an Admin or a Developer starts it.
+An Owner, an Admin or a Developer starts it. Its size is what the agent
+declared for it, quoted the same way as Postgres: that size's provider price
+from the [PRD's price rows](../product/prd.md#pricing) plus 20%.
 
 ```quint
 pure def canStartService(a: App, by: Role): bool =
@@ -803,6 +824,17 @@ pure val eval_witness_sometimesSecretsDiffer = (
 > As an owner, I want to type my domain, add one DNS record and never think
 > about its certificate, so that my app is at my own address without my
 > running anything.
+
+On screen the domain sits under Address on the Ship page. Typing a name
+offers Add for its monthly fee; accepting the fee adds the domain, and the
+fee starts that day. A name that is not a domain name (www.example.com is
+one) or that another app already uses is refused with the reason, and
+nothing is added or charged. Until its record is seen the domain reads
+Waiting for DNS above a card with the one CNAME record to add: its name, and
+the value with a copy button. VibeCloud keeps checking for the record on its
+own until it is seen; Check now looks at once and, while the record is not
+there, shows "Not seen yet · checked <time>". Once the record is seen the
+domain reads Live and the card goes away.
 
 ### An Owner or an Admin adds a domain by name, after accepting its monthly fee, and it serves once its one DNS record is seen
 

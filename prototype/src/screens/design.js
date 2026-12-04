@@ -62,7 +62,7 @@
 .design-sk-phone { flex: 0 1 16em; display: flex; flex-direction: column; gap: 0.8em; padding: 1.4em 1.1em; background: var(--card); border: 1px solid var(--border); border-radius: 2.2em; overflow: hidden; }
 @media (max-width: 767px) {
   .design-frame { aspect-ratio: auto; container-type: normal; }
-  .design-frame .pin { width: 1.75rem; height: 1.75rem; margin: -0.875rem 0 0 -0.875rem; line-height: 1.75rem; font-size: 0.75rem; }
+  .design-frame .pin { width: 1.75rem; height: 1.75rem; margin: -1.75rem 0 0 0; line-height: 1.75rem; font-size: 0.75rem; }
   .design-hm { position: relative; inset: auto; font-size: 0.8125rem; }
   .design-hm-bar { height: 3em; gap: 1em; padding: 0 1em; }
   .design-hm-bar > .q { display: none; }
@@ -232,11 +232,11 @@
   const threadOf = (s, c) => c.thread && s.threads.find((x) => x.id === c.thread);
   const merged = (t) => t.state === "done" && /^Merged/.test(t.summary);
 
-  const pins = (s, n, panel) => commentsOn(s, n).filter((c) => c.panel === panel).map((c) => `<button type="button" class="pin${c.state === "resolved" ? " done" : ""}" style="left:clamp(0.875rem, ${c.x}%, calc(100% - 0.875rem));top:clamp(0.875rem, ${c.y}%, calc(100% - 0.875rem))" data-act="design-pin" data-n="${c.n}" aria-current="${s.ui.pin === c.n}" aria-label="Comment ${c.n}, ${esc(c.by)}">${c.n}</button>`).join("");
+  const pins = (s, n, panel) => commentsOn(s, n).filter((c) => c.panel === panel).map((c) => `<button type="button" class="pin${c.state === "resolved" ? " done" : ""}" style="left:clamp(0px, ${c.x}%, calc(100% - 1.75rem));top:clamp(1.75rem, ${c.y}%, 100%)" data-act="design-pin" data-n="${c.n}" aria-current="${s.ui.pin === c.n}" aria-label="Comment ${c.n}, ${esc(c.by)}">${c.n}</button>`).join("");
   const comment = (s, c, foot = "", client = false) => {
     const on = s.ui.pin === c.n;
     const t = c.state === "sent" && threadOf(s, c);
-    const mark = !t ? "" : client ? ui.dot("run", "Being changed") : THREAD[t.state] ? ui.dot(...THREAD[t.state]) : "";
+    const mark = !t ? "" : client ? `<span class="row tight small quiet nowrap">${ui.dot("run", "Being changed")}<span>Being changed</span></span>` : THREAD[t.state] ? ui.dot(...THREAD[t.state]) : "";
     return `<li class="card design-c" id="comment-${c.n}" aria-current="${on}">
       <button type="button" class="design-c-head" data-act="design-pin" data-n="${c.n}" aria-expanded="${on}"><span class="pin design-n${c.state === "resolved" ? " done" : ""}" aria-hidden="true">${c.n}</span><strong class="clip grow">${esc(c.by)}</strong>
         ${c.state === "resolved" ? "" : `<span class="quiet small num">${ui.ago(c.minutesAgo)}</span>`}${mark}</button>
@@ -299,7 +299,7 @@
         <div class="row"><label class="grow" for="design-share">Client link</label><input type="checkbox" class="switch" id="design-share" data-model="design.share.on"${sh.on ? " checked" : ""}${VC.may("build") ? "" : " disabled"}></div>
         ${sh.on ? `<span class="clip mono design-url" title="https://${esc(sh.url)}">${esc(sh.url)}</span>
           <div class="row">${ui.btn("Copy link", "copy", { size: "sm", icon: "copy", data: { text: `https://${sh.url}` } })}<a class="small" href="#review" data-act="design-preview">Preview</a></div>` : ""}
-        ${ui.disclosure(`design-link-${s.here}`, "Link settings", `<div class="row between wrap">${ui.seg("design.share.expires", [["never", "Never"], ["7", "7 days"], ["30", "30 days"]], { label: "Link expires" })}<span class="small quiet num">${ui.plural(sh.views, "view")}</span></div>`)}
+        ${ui.disclosure(`design-link-${s.here}`, "Link settings", `<div class="stack tight"><div class="row between"><span class="field-label">Link expires</span><span class="small quiet num">${ui.plural(sh.views, "view")}</span></div>${ui.seg("design.share.expires", [["never", "Never"], ["7", "7 days"], ["30", "30 days"]], { label: "Link expires" })}</div>`)}
       </div>
     </section>`;
   };
@@ -383,7 +383,7 @@
     if (s.ui.designVersion === prev.n) s.ui.designVersion = n;
     const folder = ((s.repo && s.repo.files) || []).find((f) => f[0] === "prototype/");
     if (folder) folder[1] = `version ${n}`;
-    (s.messages.root ||= []).push({ from: "agent", text: `Version ${n} of the prototype published, reviewers told.` });
+    (s.messages.root ||= []).push({ from: "agent", text: `Version ${n} of the prototype published${d.reviewers.some((r) => r.email) ? ", reviewers told" : ""}.` });
   };
 
   VC.tick((s) => {

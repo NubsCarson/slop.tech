@@ -26,7 +26,7 @@ lemma unpairChannel_ensures(a: Ask, by_: Actor, origin: Channel, channel: Channe
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysSentOnlyToAPairedChannel(unpairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysSentAsSoonAsItMayBe(unpairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysRepliesComeFromWhereItWasSent(unpairChannel(a, by_, origin, channel)))
-  ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysProductionDeploysAndDatabaseRestoresNeedApproval(unpairChannel(a, by_, origin, channel)))
+  ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysProductionDeploysRestoresAndStoreSubmissionsNeedApproval(unpairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysApprovedBySelfIsTheOwnActionDoneWithAPasskey(unpairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysEachSettledApprovalIsRecordedOnce(unpairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysRiskyIsGivenOnlyWithAPasskey(unpairChannel(a, by_, origin, channel)))
@@ -42,7 +42,7 @@ lemma unpairChannel_ensures(a: Ask, by_: Actor, origin: Channel, channel: Channe
   UnpairChannelDropsOne(a, by_, origin, channel);
 }
 
-// spec/approvals/index.md, "What needs approval beyond production deploys and database restores is the user's setting"
+// spec/approvals/index.md, "What needs approval beyond production deploys, database restores and store submissions is the user's setting"
 lemma RequireApprovalIs(a: Ask, by_: Actor, origin: Channel, change: Change, required: bool)
   ensures required ==> requireApproval(a, by_, origin, change, required).needing == a.needing + ProofLib.Filter((set_x: Change) => !((set_x in a.needing)), [change])
   ensures !required ==> requireApproval(a, by_, origin, change, required).needing == ProofLib.Filter((set_x: Change) => !((set_x in [change])), a.needing)
@@ -56,7 +56,7 @@ lemma requireApproval_ensures(a: Ask, by_: Actor, origin: Channel, change: Chang
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysSentOnlyToAPairedChannel(requireApproval(a, by_, origin, change, required)))
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysSentAsSoonAsItMayBe(requireApproval(a, by_, origin, change, required)))
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysRepliesComeFromWhereItWasSent(requireApproval(a, by_, origin, change, required)))
-  ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysProductionDeploysAndDatabaseRestoresNeedApproval(requireApproval(a, by_, origin, change, required)))
+  ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysProductionDeploysRestoresAndStoreSubmissionsNeedApproval(requireApproval(a, by_, origin, change, required)))
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysApprovedBySelfIsTheOwnActionDoneWithAPasskey(requireApproval(a, by_, origin, change, required)))
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysEachSettledApprovalIsRecordedOnce(requireApproval(a, by_, origin, change, required)))
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysRiskyIsGivenOnlyWithAPasskey(requireApproval(a, by_, origin, change, required)))
@@ -73,5 +73,6 @@ lemma requireApproval_ensures(a: Ask, by_: Actor, origin: Channel, change: Chang
   if !required {
     ProofLib.FilterMember((set_x: Change) => !((set_x in [change])), a.needing, Change.ProductionDeploy);
     ProofLib.FilterMember((set_x: Change) => !((set_x in [change])), a.needing, Change.DatabaseRestore);
+    ProofLib.FilterMember((set_x: Change) => !((set_x in [change])), a.needing, Change.StoreSubmission);
   }
 }

@@ -91,18 +91,18 @@ const JOURNEYS = [
   ["First app from my agent", "connect", async ({ at, press, toast, see, route, tap, reach, dialog, demo, expect, open }) => {
     at("pick Claude"); await tap('[data-act="connect-vendor"][data-key="connect"][data-id="claude"]'); await see("/plugin install vibecloud", "HBRK-4471");
     at("copy the command"); await press("Copy command"); await toast("Copied");
-    at("confirm the code"); await press("Confirm the code"); await route("signin?code=HBRK-4471&agent=claude&back=connect"); await see("Confirm sign-in", "Claude Code on MacBook Air wants to sign in as Mara Okafor", "HBRK-4471");
-    at("approve it and go back"); await press("Sign in Claude Code"); await route("connect"); await toast("You can go back to your terminal"); await see("Signed in as mara@tidewater.example");
+    at("the page says what the terminal prints"); await see("Your terminal shows a link and a code");
+    at("confirm the code"); await demo("confirm-code"); await route("connect"); await toast("Signed in by device code"); await see("Signed in as mara@tidewater.example");
     at("say what to build"); await demo("say-build"); await see("Yoga Studio created", "PRD, 2 sections", "First story", "Preview yoga-studio.preview.vibecloud.example");
     at("the first story is under its PRD section"); await tap('a[data-act="connect-open"][data-to^="prd/"]'); await see("Open the app");
     at("open the project"); await open("connect"); await press("Open Yoga Studio"); await route("chat"); await see("Yoga Studio", "First story", "Open preview"); await expect('.chat-msgs a[target="_blank"][href*="yoga-studio.preview.vibecloud.example"]', "the first message does not link the preview");
-    at("import a repository from GitHub"); await reach('.rail [data-act="new-project"]'); await press("Import from GitHub", dialog()); await press("Connect GitHub", dialog()); await see("Waiting for GitHub"); await demo("github-app"); await toast("GitHub connected on tidewater"); await tap('.dialog [data-act="np-import"][data-repo="slip-waitlist"]'); await route("chat"); await see("Slip waitlist", "Imported github.com/tidewater/slip-waitlist, 142 files", "Checks running");
+    at("import a repository from GitHub"); await reach('.rail [data-act="new-project"]'); await press("Import from GitHub", dialog()); await press("Connect GitHub", dialog()); await see("Waiting for GitHub"); await demo("github-app"); await toast("GitHub connected on tidewater"); await tap('.dialog [data-act="np-import"][data-repo="slip-waitlist"]'); await route("chat"); await see("Slip waitlist", "Imported github.com/tidewater/slip-waitlist, 142 files", "Checking");
     at("its checks run as on any push"); await expect('.chat-msgs [data-tick^="run-secs-"]', "the import's checks are not running");
   }],
   ["First app in the browser", "projects", async ({ at, press, toast, see, route, fill, tap, wait, visible, has, expect, demo, avatar, nav, thread }) => {
     at("sign out"); await avatar("Sign out"); await toast("Signed out"); await route("signin?mode=in");
     at("type a prompt on the home page"); await tap('.public-nav [data-go="home"]'); await fill("#home-prompt", "A kayak rental with deposits and a waiver"); await press("Start"); await route("signin?mode=join"); await see("Start free", "A kayak rental with deposits and a waiver", "$5 of usage", "No card");
-    at("sign up with GitHub"); await tap('[data-act="signin-join"][data-how="GitHub"]'); await toast("confirmed. Trial started"); await route("start"); await see("Connect your agent", "A kayak rental with deposits and a waiver");
+    at("sign up by email"); await fill("#signin-email", "sam@kayaks.example"); await press("Email me a link"); await see("Check your email", "sam@kayaks.example"); if (await has('#app [data-act="signin-join"]')) throw new Error("the page opens the link itself"); await demo("email-link"); await toast("sam@kayaks.example confirmed. Trial started"); await route("start"); await see("Connect your agent", "A kayak rental with deposits and a waiver");
     at("Claude is preselected"); await expect('[data-act="connect-vendor"][data-key="start"][data-id="claude"][aria-checked="true"]', "Claude is not preselected");
     if (await has('button.way[data-id="metered"]')) throw new Error("the trial offers pay as you go");
     at("run it on your computer"); await tap('button.way[data-key="start"][data-id="local"]'); await see("Waiting for your computer");
@@ -140,16 +140,16 @@ const JOURNEYS = [
     at("the next vendor fills"); await demo("limit"); await toast("AI Ultra");
     at("a second account of the same vendor asks first"); await demo("limit"); await tap('[data-name="inbox"]'); await expect('.drawer [data-act="agents-ask-yes"]', "no Switch to Claude work seat? in Waiting on you"); await see("Switch to Claude work seat?");
     at("switch"); await tap('.drawer [data-act="agents-ask-yes"]'); await toast("Claude work seat"); if (await has(".drawer")) await press("Close");
-    at("the next thread opens on it and says why"); await project("harbor"); await fill("#chat-input", "Add a waitlist"); await press("Send"); await see("Started on Claude work seat, because Claude Max is full");
+    at("the next thread opens on it and says why"); await project("harbor"); await fill("#chat-input", "Add a waitlist"); await press("Send"); await see("A goal is open"); await press("Start a new goal"); await see("on Claude work seat, because Claude Max is full");
   }],
   ["Ship to the stores", "ship", async ({ at, press, toast, see, route, wait, tap, dialog, page, passkey, expect, reach, fill, nav }) => {
     const head = () => page.locator(".ship-head .btn.primary").filter({ visible: true }).first();
     const walk = async (until) => {
       for (let i = 0; i < 10; i += 1) {
-        if (!(await head().count())) throw new Error(`the header has no primary before ${until}`);
-        const label = (await head().innerText()).trim();
-        if (label === until) return;
         const form = page.locator('[aria-label="Your part"] form').filter({ visible: true }).first();
+        if (!(await head().count()) && !(await form.locator(".btn.primary").count())) throw new Error(`neither the header nor the form has a primary before ${until}`);
+        const label = (await head().count()) ? (await head().innerText()).trim() : "";
+        if (label === until) return;
         if (await form.count()) {
           await form.locator('input[type="file"]').setInputFiles({ name: "key.p8", mimeType: "text/plain", buffer: Buffer.from("key") });
           for (const input of await form.locator("input.mono").all()) await input.fill("ABC123");
@@ -168,13 +168,13 @@ const JOURNEYS = [
     at("start a new project"); await reach('.rail [data-act="new-project"]'); await fill("#np-prompt", "A booking page for my yoga studio with class passes"); await fill("#np-name", "Yoga Studio"); await press("Start", dialog()); await route("chat");
     at("open iOS"); await nav("ship"); await tap('.ship-dest a[href="#ship/ios"]'); await route("ship/ios");
     at("walk the Apple checklist"); await walk("Build");
-    at("build for TestFlight"); await press("Build"); await wait(14); await see("TestFlight");
+    at("build for TestFlight"); await press("Build"); await wait(14); await see("In TestFlight");
     at("try on an iPhone"); await press("Try on iPhone"); await route("ship/ios"); await expect('[data-act="ship-try-stop"]', "no Try panel");
     at("submit with a passkey"); await press("Submit to App Store"); await passkey(); await toast("submitted"); await route("ship/ios");
   }],
   ["Out and about", "chat", async ({ at, press, toast, see, tap, dialog, demo, has }) => {
-    at("the approval is in the bell"); await tap('[data-name="inbox"]'); await see("Builds paused at the cap"); await press("Close");
-    at("open the push"); await demo("phone"); await see("Builds paused at the cap"); await tap('.dialog [data-act="approve"][data-id="i3"]'); await see("Confirm it's you", "Raise the Fieldnotes cap from $5 to $20", "$5.01 spent");
+    at("the approval is in the bell"); await tap('[data-name="inbox"]'); await see("Priya Raman asked to raise the Fieldnotes cap"); await press("Close");
+    at("open the push"); await demo("phone"); await see("Priya Raman asked to raise the Fieldnotes cap"); await tap('.dialog [data-act="approve"][data-id="i3"]'); await see("Confirm it's you", "Raise the Fieldnotes cap from $5 to $20", "$5.01 spent");
     at("approve with a passkey"); await press("Raise to $20", dialog()); await toast("Fieldnotes cap $20. Builds resumed");
     at("answer in Telegram"); await demo("phone"); await see("Telegram"); await press("Full refund up to 48 hours", dialog()); await toast("Sent to Deposit and refund rules");
     if (await dialog().getByText("Prorate by days of notice").count()) throw new Error("the question still waits");
@@ -212,9 +212,9 @@ const JOURNEYS = [
     if (!(await page.evaluate(() => location.hash.startsWith("#prd")))) throw new Error("the route changed");
   }],
   ["Ship and take it back", "chat", async ({ at, press, toast, see, tap, fill, route, thread, passkey, nav, has, page, dialog, wait }) => {
-    at("merge from the thread"); await thread("t4"); await press("Merge"); await toast("Merged"); await see("Checking v44");
+    at("merge from the thread"); await thread("t4"); await press("Merge"); await toast("Merged"); await see("Checking v42");
     at("main is checked"); await wait(50); await see("Production is behind");
-    at("then deploy it"); await press("Deploy to production"); await passkey(); await toast("Deployed v44 to production");
+    at("then deploy it"); await press("Deploy to production"); await passkey(); await toast("Deployed v42 to production");
     at("roll back on Ship"); await nav("ship"); await route("ship"); await tap('[data-act="ship-rollback"][data-v="v40"]'); if (await dialog().count()) await passkey(); await toast("Rolled back to v40. Data kept.");
     if (!(await has("#toasts .toast-undo"))) throw new Error("the rollback has no Undo");
     at("set a secret in Project settings"); await page.evaluate(() => { location.hash = "settings/secrets"; }); await tap('[data-act="settings-secret-add"]'); await fill("#settings-secret-name", "STRIPE_SECRET_KEY"); await fill('input[data-model="ui.secret.value"]', "sk_test_rotated"); await page.locator('form[data-submit="settings-secret-save"]').evaluate((f) => f.requestSubmit()); if (await dialog().count()) await passkey(); await toast("STRIPE_SECRET_KEY");

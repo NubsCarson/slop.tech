@@ -28,7 +28,8 @@ person's role could not make. The person, the two harnesses and VibeCloud act
 on it. The person is a member who may build in the project (an Owner, an
 Admin or a Developer,
 [Identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else));
-a Billing member or a Reviewer only reads.
+a Billing member only reads; a Reviewer reaches only the share link
+([Review](../review/)).
 
 ```quint
 import identity as I from "../identity"
@@ -244,8 +245,8 @@ pure val eval_witness_sometimesTheAgentAsks =
 
 Creating a project, editing the PRD, starting or stopping a thread and asking
 for production need Build, and opening a preview needs Preview; an Owner, an
-Admin and a Developer hold both, so a Billing member's agent or a Reviewer's
-starts no thread and asks for nothing to ship. Reading checks and usage from
+Admin and a Developer hold both, so a Billing member's agent starts no thread
+and asks for nothing to ship. Reading checks and usage from
 the agent needs a seat in the organization, which a Reviewer, who reads and
 comments only in the review, does not have. The agent is told the person's
 role cannot, and nothing else changes.

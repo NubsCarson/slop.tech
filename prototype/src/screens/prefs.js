@@ -8,6 +8,7 @@
 .prefs .list > .prefs-label { min-height: 0; padding-block: 0.75rem 0.25rem; }
 .prefs-group { display: flex; flex-direction: column; gap: 0.375rem; }
 .prefs-sub { padding-left: 2.5rem !important; }
+.prefs-add { margin-left: -0.5rem; }
 .prefs-qr { width: 9.5rem; height: 9.5rem; flex: none; color: var(--foreground); }
 .prefs-code { font: 500 1.75rem/1.1 var(--mono); letter-spacing: 0.08em; }
 .prefs-spend { width: 4.5rem; }
@@ -29,8 +30,8 @@
 
   const SECTIONS = [["notifications", "Notifications"], ["approvals", "Approvals"], ["sign-in", "Sign-in"], ["appearance", "Appearance"]];
   const HOURS = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`);
-  const URGENT = [["wallet", "Wallet empty"], ["cap", "Spending cap reached"], ["approval", "An approval is waiting"], ["question", "A question is waiting"]];
-  const ASK = [["stores", "Store submissions"], ["desktop", "Desktop releases"], ["deletes", "Deletions"], ["secrets", "Secret changes"]];
+  const URGENT = [["cap", "Cap alerts"], ["wallet", "Wallet warnings"], ["approval", "An approval is waiting"], ["question", "A question is waiting"]];
+  const ASK = [["desktop", "Desktop releases"], ["deletes", "Deletions"], ["secrets", "Secret changes"]];
   const NEXT_PHONES = ["Pixel 9", "iPad", "Galaxy S25"];
 
   const channel = (s, id) => s.prefs.channels.find((c) => c.id === id);
@@ -63,7 +64,7 @@
       const detail = c.id === "telegram" ? s.prefs.telegram : c.id === "email" ? s.me.email : "";
       const control = ok ? toggle(`prefs.channels.${i}.on`, c.on, `Send to ${c.name}`) : ui.btn(c.id === "push" ? "Add a phone" : "Connect", "open-dialog", { size: "sm", data: { name: c.id === "push" ? "pair-phone" : "connect-telegram" } });
       const phones = c.id === "push" ? s.prefs.phones.map((p, n) => `<div class="prefs-sub small"><span class="grow clip">${esc(p.name)}</span>${ui.btn("", "unpair-phone", { kind: "ghost icon sm", icon: "x", label: `Remove ${p.name}`, data: { i: n } })}</div>`).join("") : "";
-      const more = c.id === "push" && ok ? `<div class="prefs-sub small">${ui.btn("Add a phone", "open-dialog", { kind: "ghost", size: "sm", icon: "plus", data: { name: "pair-phone" } })}</div>` : "";
+      const more = c.id === "push" && ok ? `<div class="prefs-sub small">${ui.btn("Add a phone", "open-dialog", { kind: "ghost prefs-add", size: "sm", icon: "plus", data: { name: "pair-phone" } })}</div>` : "";
       return `<div><div class="stack tight grow"><span>${esc(c.name)}</span>${detail ? `<span class="small quiet clip">${esc(detail)}</span>` : ""}</div>${control}</div>${phones}${more}`;
     }).join("");
     return `<div class="card flush list" aria-label="Channels">${rows}</div>
@@ -78,7 +79,7 @@
   const approvals = (s) => {
     const a = s.prefs.approve;
     return `<div class="card flush list" aria-label="Ask me first">
-      <div><span class="grow">Production deploys and database restores</span><span class="row tight small quiet">${ui.icon("lock", 14)}Always</span></div>
+      <div><span class="grow">Production deploys, database restores and store submissions</span><span class="row tight small quiet">${ui.icon("lock", 14)}Always</span></div>
       ${ASK.map(([id, label]) => `<div><span class="grow">${label}</span><input type="checkbox" class="switch" data-act="prefs-ask" data-id="${id}" aria-label="Ask first for ${label.toLowerCase()}"${a[id] === "auto" ? "" : " checked"}></div>`).join("")}
       <form data-submit="save-spend"><label class="grow" for="prefs-spend">Any spend over</label><span class="row tight"><span class="quiet">$</span><input class="input num prefs-spend" id="prefs-spend" inputmode="decimal" data-model="ui.spendDraft" value="${esc(s.ui.spendDraft)}"></span></form>
     </div>`;
@@ -86,7 +87,7 @@
 
   const signIn = (s) => `<div class="prefs-group"><span class="field-label">Passkeys</span><div class="card flush list" aria-label="Passkeys">
       ${s.prefs.passkeys.map((p, i) => `<div><span class="grow clip">${esc(p.name)}</span>${s.prefs.passkeys.length > 1 ? ui.btn("Remove", "ask-remove-passkey", { kind: "ghost", size: "sm", label: `Remove ${p.name}`, data: { i } }) : ""}</div>`).join("")}
-      <div>${ui.btn("Add a passkey", "open-passkey", { kind: "ghost", size: "sm", icon: "plus" })}</div>
+      <div>${ui.btn("Add a passkey", "open-passkey", { kind: "ghost prefs-add", size: "sm", icon: "plus" })}</div>
     </div></div>
     <div class="prefs-group"><span class="field-label">Signed in</span><div class="card flush list" aria-label="Signed in">
       ${s.prefs.sessions.map((x) => `<div><div class="stack tight grow"><span class="clip">${esc(x.device)}</span><span class="small quiet clip">${esc(x.app)}${x.here ? " · This device" : ` · ${ui.ago(x.lastMin)}`}</span></div>${ui.btn("Sign out", "sign-out", { kind: "ghost", size: "sm", label: `Sign out ${x.app} on ${x.device}`, data: { id: x.id } })}</div>`).join("")}
@@ -219,11 +220,12 @@
       }
       const logins = s.accounts.filter((a) => a.where === "box" && a.owner === s.me.email).length;
       const ok = s.ui.deleteDraft.trim().toLowerCase() === s.me.email;
+      const paired = s.bridges.filter((b) => b.owner === s.me.email).length;
       return `<form class="stack loose" data-submit="delete-account">
-        <ul class="prefs-goes"><li>${ui.plural(s.prefs.passkeys.length, "passkey")}</li><li>${ui.plural(s.prefs.sessions.length, "signed-in device")}</li><li>${ui.plural(logins, "cloud-box login")}</li><li>${ui.plural(s.bridges.length, "paired computer")}</li><li>${ui.plural(1 + (s.orgs || []).length, "membership")}</li>${closes.map((name) => `<li>${esc(name)}, closed and kept 30 days</li>`).join("")}</ul>
-        ${s.bridges.length ? `<p class="small quiet">Logins on your own computers stay there for you to remove.</p>` : ""}
+        <ul class="prefs-goes"><li>${ui.plural(s.prefs.passkeys.length, "passkey")}</li><li>${ui.plural(s.prefs.sessions.length, "signed-in device")}</li><li>${ui.plural(logins, "cloud-box login")}</li><li>${ui.plural(paired, "paired computer")}</li><li>${ui.plural(1 + (s.orgs || []).length, "membership")}</li>${closes.map((name) => `<li>${esc(name)}, closed; deleted for good in 30 days</li>`).join("")}</ul>
+        ${paired ? `<p class="small quiet">Logins on your own computers stay there for you to remove.</p>` : ""}
         <label class="field"><span>Type ${esc(s.me.email)}</span><input class="input" id="prefs-delete" data-model="ui.deleteDraft" data-model-live value="${esc(s.ui.deleteDraft)}" autocomplete="off" spellcheck="false"></label>
-        <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ok ? ui.passkey("delete-account", {}, closes.length ? `Close ${closes.join(" and ")} and delete your account` : "Delete your account", "", { label: closes.length ? `Close ${closes.join(" and ")} and delete my account` : "Delete my account", kind: "destructive" }) : ""}</div>
+        <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ok ? ui.confirm(closes.length ? `Close ${closes.join(" and ")} and delete my account` : "Delete my account", "delete-account", { key: "deletes", what: closes.length ? `Close ${closes.join(" and ")} and delete your account` : "Delete your account", kind: "destructive" }) : ""}</div>
       </form>`;
     },
   });
@@ -242,8 +244,10 @@
       o.projects = [];
       o.org.deleted = { daysLeft: 30 };
     });
-    s.audit.unshift({ icon: "team", what: `Deleted the account ${s.me.email}`, by: s.me.name, channel: "web", minutesAgo: 0 });
-    s.team = s.team.filter((m) => m.email !== s.me.email);
+    [s, ...(s.orgs || [])].filter((o) => (o.team || []).some((m) => m.email === s.me.email)).forEach((o) => {
+      (o.audit ||= []).unshift({ icon: "team", what: `Deleted the account ${s.me.email}`, by: s.me.name, channel: "web", minutesAgo: 0 });
+      o.team = o.team.filter((m) => m.email !== s.me.email);
+    });
     s.ui.dialog = null;
     VC.toast("Account deleted");
     signedOut(s);

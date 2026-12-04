@@ -6,8 +6,8 @@ risky action is an approval too, raised and given in one passkey step. It
 is sent to everyone who may settle it, on the channels each paired and within
 each one's quiet hours; the first answer settles it for all. When the change
 is risky, it is given only with a passkey. Production
-deploys and database restores always need approval; what is urgent and what
-else needs approval are the user's settings. Billing's cap alerts and its
+deploys, database restores and store submissions always need approval; what
+is urgent and what else needs approval are the user's settings. Billing's spending alerts and its
 daily wallet warnings, sent to the Owners and Billing members, are kinds a
 person may mark urgent; marked, they are sent during quiet hours too
 ([Billing](../billing/index.md#alerts-go-out-at-50-80-and-100-of-the-cap-and-never-go-quiet-as-spend-grows)).
@@ -216,20 +216,24 @@ pure val eval_witness_sometimesAnsweredByAReply = (
 > and for one day only, so that a stolen phone or a forged reply cannot
 > deploy, delete or spend.
 
-### Production deploys and database restores always need approval
+### Production deploys, database restores and store submissions always need approval
 
-They stay on the list whatever the user's setting says.
+They stay on the list whatever the user's setting says, so no agent deploys to
+production, restores a database or submits a build to a store without asking.
 
 ```quint
-pure val alwaysNeeded = Set(ProductionDeploy, DatabaseRestore)
+pure val alwaysNeeded = Set(ProductionDeploy, DatabaseRestore, StoreSubmission)
 
-pure def alwaysProductionDeploysAndDatabaseRestoresNeedApproval(a: Ask): bool = alwaysNeeded.subseteq(a.needing)
+pure def alwaysProductionDeploysRestoresAndStoreSubmissionsNeedApproval(a: Ask): bool = alwaysNeeded.subseteq(a.needing)
 ```
 
-### The rest is the user's setting, by default store submissions, desktop releases, deletions, secret changes and any spend above $5
+### The rest is the user's setting, by default desktop releases, deletions, secret changes and any spend above $5
 
 Routine work and a cap raise under the spend limit need none. An agent's work goes ahead
-without asking only when the user's setting says it needs no approval. A deletion
+without asking only when the user's setting says it needs no approval. What an
+agent's action spends is its quoted price: a new monthly fee's monthly amount,
+or a store or desktop build's quoted cost; metered work (checks, machine time,
+inference) never counts against the limit, which the caps govern. A deletion
 is deleting a project, closing the organization or deleting one's own account.
 Removing a member, leaving a team, deleting a machine, removing an agent account,
 removing a PRD section or story and removing a domain are not deletions: each
@@ -251,11 +255,11 @@ pure def canProceed(a: Ask, by: Actor, change: Change, cents: int): bool =
 pure def proceed(a: Ask, by: Actor, change: Change, cents: int): Ask = a
 ```
 
-### What needs approval beyond production deploys and database restores is the user's setting
+### What needs approval beyond production deploys, database restores and store submissions is the user's setting
 
 Only the person, from a signed-in session, puts a change on the list, takes
 it off or sets the spend limit, so an agent cannot excuse its own work. A
-production deploy or a database restore is never taken off.
+production deploy, a database restore or a store submission is never taken off.
 
 ```quint
 pure def canRequireApproval(a: Ask, by: Actor, origin: Channel, change: Change, required: bool): bool =
@@ -322,7 +326,7 @@ pure def refuse(a: Ask, by: Actor, channel: Channel): Ask =
 
 ### A person's own risky action on the approval list goes ahead only after their passkey, in a session
 
-When the user's setting lists it, a person's own risky change is one
+When it is on the approval list, a person's own risky change is one
 approval, raised by the person and given by their passkey in the same step,
 and its action is done at once. Such changes are an Owner's or Admin's
 production deploy, database restore, secret change or deletion of a project,
@@ -355,7 +359,7 @@ pure val eval_witness_sometimesOwnDeployApprovedBySelf = (
 
 The entry says who, when and from which channel, and Owners and Admins read
 it in Team › Activity, under Approvals
-([Identity](../identity/index.md#every-change-of-who-is-a-member-and-every-staff-action-is-recorded-once-and-only-an-owner-or-an-admin-reads-the-record)).
+([Identity](../identity/index.md#every-membership-change-rename-and-staff-action-is-recorded-once-and-only-an-owner-or-an-admin-reads-the-record)).
 An approval that expires unanswered is recorded once too, as expired. A
 question, a request still pending and a cancelled passkey dialog add none,
 and neither doing the approved action nor a given approval expiring unused

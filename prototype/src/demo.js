@@ -29,9 +29,10 @@
     ["phone", () => "Phone view", () => true],
     ["push", () => "Simulate the push", () => true],
     ["limit", () => "Simulate a limit", () => true],
-    ["sleep", (s) => `${macbook(s).online ? "Sleep" : "Wake"} MacBook Pro`, (s) => !!macbook(s)],
+    ["sleep", (s) => (macbook(s).online ? "MacBook Pro goes quiet" : "Wake MacBook Pro"), (s) => !!macbook(s)],
     ["run-out", () => "Simulate running out", (s) => !s.billing.stop && !s.billing.trial],
     ["skip-stop", () => "Skip to the stop", (s) => !!s.billing.stop && !s.billing.stop.stopped],
+    ["email-link", () => "Open the emailed link", () => !!document.querySelector("#app [data-email-act]")],
     ["confirm-code", () => "Confirm the code", (s, at) => (waitingOn() && waitingOn().dataset.connectWait !== "add") || (at === "connect" && s.ui.connectStage === 1)],
     ["say-build", () => "Say what to build", (s, at) => at === "connect" && s.ui.connectStage === 2],
     ["finish-pairing", () => "Finish pairing", () => waitingOn() && waitingOn().dataset.connectWait === "add"],
@@ -39,6 +40,7 @@
     ["block-merge", () => "Block the next merge", (s, at) => at === "chat" && !s.repo.blockNext],
     ["github-app", () => "Finish the GitHub install", (s) => !!s.github.pending && !s.github.installed],
     ["decline-card", () => "Decline the next card charge", (s) => !!s.billing.card && !s.billing.declineNext],
+    ["decline-plan", () => "Decline the plan charge", (s) => !!s.billing.card && !s.billing.trial && !s.billing.planDeclined],
     ["store-approve", () => "Store approves", (s, at) => at === "ship" && s.builds.some((b) => b.review)],
     ["store-reject", () => "Store rejects the build", (s, at) => at === "ship" && s.builds.some((b) => b.review)],
     ["fail-deploy", () => "Fail the next deploy", (s, at) => at === "ship" && !s.ship.failNext],
@@ -82,7 +84,7 @@
     VC.act("create-project");
   });
   VC.on("demo-limit", () => VC.act("agents-simulate"));
-  VC.on("demo-sleep", () => VC.act("agents-sleep", { id: macbook(VC.state).id }));
+  VC.on("demo-sleep", () => VC.act("agents-sleep", { id: macbook(VC.state).id, quiet: "1" }));
   VC.on("demo-run-out", () => {
     VC.state.billing.autoTopUp.on = false;
     VC.act("usage-run-out");
@@ -94,6 +96,10 @@
     else if (VC.current() === "connect") VC.act("connect-next");
   });
   VC.on("demo-say-build", () => VC.act("connect-next"));
+  VC.on("demo-email-link", () => {
+    const el = document.querySelector("#app [data-email-act]");
+    if (el) VC.act(el.dataset.emailAct, { how: "the emailed link" });
+  });
   VC.on("demo-finish-pairing", () => finish("add"));
   VC.on("demo-builder", () => { VC.state.ui.previewing = false; VC.go("design"); });
   VC.on("demo-block-merge", () => { VC.state.repo.blockNext = true; VC.toast("The next merge will conflict with main"); });
@@ -101,6 +107,12 @@
     const gh = VC.state.github;
     Object.assign(gh, { installed: true, pending: false });
     VC.toast(`GitHub connected on ${gh.account}`);
+  });
+  VC.on("demo-decline-plan", () => {
+    const s = VC.state;
+    s.billing.planDeclined = true;
+    VC.reckon(s);
+    VC.toast(`The ${s.billing.month} plan charge was declined. Builds paused`);
   });
   VC.on("demo-decline-card", () => { VC.state.billing.declineNext = true; VC.toast("The next card charge will be declined"); });
   VC.on("demo-view-as", () => {
@@ -122,8 +134,8 @@
     Object.assign(i, { done: true, expired: true });
     const p = s.projects.find((x) => x.id === i.project);
     if (p) p.waiting = Math.max(0, p.waiting - 1);
-    s.audit.unshift({ icon: "shield", what: `Approval expired: ${i.title}`, by: "VibeCloud", channel: "web", minutesAgo: 0 });
-    VC.toast(`Approval expired: ${i.title}`);
+    s.audit.unshift({ icon: "shield", what: `Expired: ${i.title}`, by: "VibeCloud", channel: "web", minutesAgo: 0 });
+    VC.toast(`Expired: ${i.title}`);
   });
   VC.on("demo-store-approve", () => VC.act("ship-store-answer", { ok: "1" }));
   VC.on("demo-store-reject", () => VC.act("ship-store-answer", {}));
@@ -144,11 +156,11 @@
         return m ? m.card.options : [];
       };
       const item = (i) => (i.kind === "question" && telegram
-        ? `<div class="card stack tight" style="padding:0.625rem"><span class="row tiny quiet">${ui.icon("send", 12)}<span>Telegram · ${where(i)}</span><span class="right">${ui.ago(i.minutesAgo)}</span></span><strong class="small">${esc(i.title)}</strong>
+        ? `<div class="card stack tight" style="padding:0.625rem"><span class="row tiny quiet">${ui.icon("send", 12)}<span>Telegram · ${where(i)}</span><span class="right">${ui.ago(i.minutesAgo)}</span></span><strong class="small">${esc(i.title)}</strong><span class="small">${esc(VC.questionOf(i))}</span>
             <div class="row wrap">${options(i).map((o) => ui.btn(o, "answer", { size: "sm", data: { project: i.project, thread: i.thread, text: o } })).join("")}</div></div>`
         : `<button type="button" class="card pick stack tight" style="padding:0.625rem" data-act="${{ question: "inbox-answer", handoff: "inbox-answer", retry: "inbox-answer", wallet: "open-top-up" }[i.kind] || "approve"}" data-id="${i.id}" data-channel="phone"><span class="row tiny quiet">${ui.icon(VC.needs(i.approve, i.cents) ? "shield" : "cloud", 12)}<span>${where(i)}</span><span class="right">${ui.ago(i.minutesAgo)}</span></span><strong class="small">${esc(i.title)}</strong></button>`);
       const notice = (n) => `<button type="button" class="card pick stack tight" style="padding:0.625rem" data-act="open-pin" data-project="${n.project}" data-pin="${n.pin}"><span class="row tiny quiet">${ui.icon("comment", 12)}<span>${where(n)}</span><span class="right">${ui.ago(n.minutesAgo)}</span></span><span class="small">${esc(n.title)}</span></button>`;
-      const feed = [...s.inbox.filter((i) => !i.done).map((i) => [i.minutesAgo, item(i)]), ...s.notices.slice(0, 3).map((n) => [n.minutesAgo, notice(n)])].sort((a, b) => a[0] - b[0]).map(([, html]) => html);
+      const feed = [...VC.waiting(s).map((i) => [i.minutesAgo, item(i)]), ...s.notices.slice(0, 3).map((n) => [n.minutesAgo, notice(n)])].sort((a, b) => a[0] - b[0]).map(([, html]) => html);
       return `<div class="demo-phone"><div class="phone"><div class="phone-body" style="padding:0.75rem;gap:0.5rem">
           <div class="row between tiny quiet"><span class="num">9:41</span><span>VibeCloud</span></div>
           ${feed.join("") || `<p class="small quiet">Nothing waits on you</p>`}

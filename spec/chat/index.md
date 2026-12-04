@@ -19,9 +19,11 @@ Build and change nothing.
 On screen the threads are grouped as Needs you (Waiting on you and Ready for
 review), Working, Waiting on others and Done. Waiting on others holds the open
 threads that wait on something the viewer cannot do, such as another person's
-question or a free place, and Merge all ready (N) appears in a goal's header
-when two or more threads qualify for it. That grouping is only how they are
-shown: a thread's states are the ones below.
+question or a free place. Merge all ready (N) merges every thread of the
+project that qualifies, oldest first, whether or not a goal started it, and
+appears when two or more threads qualify: in the goal's header while a goal
+runs, and otherwise at the head of Needs you. That grouping is only how they
+are shown: a thread's states are the ones below.
 
 ### A thread is not started, working, waiting on me, ready for review or done
 
@@ -35,15 +37,18 @@ or Build (Build at first), whether the project allows auto-merge, whether
 the project is paused at its cap, whether the project has a free place under
 its parallel limit (it has at first), whether the project is mirrored to
 GitHub (not at first), whether its merge conflicted with main (on screen,
-Can't merge), and whether it was merged, with or without the person. While
-its organization is suspended, a thread that was working shows "Stopped:
-suspended" with no action, and its machines are asleep.
+Can't merge), whether it was merged, with or without the person, and
+whether the person who started it has left the organization. Suspension
+closes each working thread as Close without merging does, keeping its
+branch; it shows "Stopped: suspended" in Done, its open questions and
+approvals end unanswered, and its machines are asleep.
 
 The person, the project chat, the thread's agent and the platform's checks
 act on it. The person is a member who may build in the project (an Owner, an
 Admin or a Developer,
 [Identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else));
-a Billing member or a Reviewer only reads.
+a Billing member only reads; a Reviewer reaches only the share link
+([Review](../review/)).
 
 ```quint
 type Stage = Unstarted | Working | Waiting | Review | Done
@@ -53,13 +58,15 @@ type Mode = Plan | Build
 type Thread = {
   stage: Stage, need: Need, agents: int, subagents: int, commands: int, steers: int, failures: int,
   stopped: bool, restarted: bool, checksPassed: bool, checksFailed: bool, mode: Mode, autoMerge: bool,
-  merged: bool, unattended: bool, paused: bool, room: bool, cantMerge: bool, mirrored: bool
+  merged: bool, unattended: bool, paused: bool, room: bool, cantMerge: bool, mirrored: bool,
+  starterLeft: bool
 }
 
 pure val initial: Thread = {
   stage: Unstarted, need: NoNeed, agents: 0, subagents: 0, commands: 0, steers: 0, failures: 0,
   stopped: false, restarted: false, checksPassed: false, checksFailed: false, mode: Build, autoMerge: false,
-  merged: false, unattended: false, paused: false, room: true, cantMerge: false, mirrored: false
+  merged: false, unattended: false, paused: false, room: true, cantMerge: false, mirrored: false,
+  starterLeft: false
 }
 ```
 
@@ -96,7 +103,8 @@ place of the composer, and nothing starts until they connect one.
 pure def canStartThread(t: Thread, by: Actor): bool =
   t.stage == Unstarted and mayStartWork(t) and t.room and
     (by == Person or (by == ProjectChat and projectChatMayStart(t)))
-pure def startThread(t: Thread, by: Actor): Thread = { ...t, stage: Working, agents: 1, stopped: false }
+pure def startThread(t: Thread, by: Actor): Thread =
+  { ...t, stage: Working, agents: 1, stopped: false, starterLeft: false }
 ```
 
 ### A thread goes to work only while its project has a free place under its parallel limit
@@ -124,12 +132,14 @@ Steering puts an agent on the thread when none is running, and the checks of
 what was handed in no longer count, nor does the agent already put back. A
 thread that waits on the person is steered by answering it, and a done
 thread is not steered. Nobody steers while the project is paused at its cap,
-and a thread ready for review is steered only when its project has a free
-place.
+or while the person who started the thread has left and no builder has
+continued it, and a thread ready for review is steered only when its project
+has a free place.
 
 ```quint
 pure def canSteer(t: Thread, by: Actor): bool =
-  by == Person and (t.stage == Working or (t.stage == Review and t.room)) and mayStartWork(t)
+  by == Person and (t.stage == Working or (t.stage == Review and t.room)) and mayStartWork(t) and
+    hasAStarter(t)
 pure def steer(t: Thread, by: Actor): Thread =
   { ...t, stage: Working, steers: t.steers + 1, checksPassed: false, checksFailed: false, agents: 1,
     stopped: false, restarted: false }
@@ -196,14 +206,15 @@ pure def alwaysOneAgentAtMost(t: Thread): bool = t.agents <= 1
 
 A thread whose agent the person stopped stays without one until the person
 steers it, and none is put back while the project is paused at its cap. The
-agent put back keeps the thread's place. If it too ends by itself, the
+agent put back keeps the thread's place, and none is put back on a thread
+whose starter has left. If it too ends by itself, the
 thread waits on the person
 ([below](#a-working-thread-whose-agent-ends-by-itself-a-second-time-waits-on-the-person-to-try-again)).
 
 ```quint
 pure def canAddAgent(t: Thread, by: Actor): bool =
   t.stage == Working and t.agents == 0 and not(t.stopped) and not(t.restarted) and by == ProjectChat and
-    mayStartWork(t)
+    mayStartWork(t) and hasAStarter(t)
 pure def addAgent(t: Thread, by: Actor): Thread = { ...t, agents: 1, restarted: true }
 ```
 
@@ -307,7 +318,10 @@ pure def sometimesStoppedButOpen(t: Thread): bool = t.stage == Working and t.age
 > rarely and nothing lands without me unless I allowed it.
 
 A question from a thread's agent goes to the person who started the thread,
-or whose message the project chat started it from. An approval goes to every
+or whose message the project chat started it from; once that person has left
+the organization, to every builder until one continues the thread
+([below](#a-thread-whose-starter-left-waits-for-a-builder-to-continue-it-on-their-own-account)).
+An approval goes to every
 person who may give it, and the first answer settles it for all
 ([Messaging and approvals](../approvals/index.md#the-first-answer-settles-a-request-for-everyone-it-was-sent-to-and-nothing-settles-it-again)).
 Below, the person is whoever answers.
@@ -322,8 +336,8 @@ thread shows one action, top up or raise the cap
 Only its agent asks, for a question or an approval; a thread waits to try
 again only when its agent stopped twice. Answering puts an agent on the
 thread when none is left running, so the person answers only once the
-project is no longer paused at its cap, and tries again only when the
-project has a free place.
+project is no longer paused at its cap and the thread has a starter, and
+tries again only when the project has a free place.
 
 ```quint
 pure def canAsk(t: Thread, what: Need, by: Actor): bool =
@@ -331,7 +345,7 @@ pure def canAsk(t: Thread, what: Need, by: Actor): bool =
 pure def ask(t: Thread, what: Need, by: Actor): Thread = { ...t, stage: Waiting, need: what }
 
 pure def canAnswer(t: Thread, by: Actor): bool =
-  t.stage == Waiting and by == Person and mayStartWork(t) and (t.need != Retry or t.room)
+  t.stage == Waiting and by == Person and mayStartWork(t) and hasAStarter(t) and (t.need != Retry or t.room)
 pure def answer(t: Thread, by: Actor): Thread = { ...t, stage: Working, need: NoNeed, agents: 1, stopped: false }
 
 pure val eval_witness_canAnswer =
@@ -351,17 +365,61 @@ pure def stepOnlyThePersonEndsWaiting(before: Thread, via: str, after: Thread): 
 pure def alwaysWaitsOnlyForANeed(t: Thread): bool = (t.stage == Waiting) iff (t.need != NoNeed)
 ```
 
+### A thread whose starter left waits for a builder to continue it on their own account
+
+When the person who started a thread is removed or leaves the organization,
+their running turns stop as when the person stops the agent
+([Identity](../identity/index.md#removing-a-member-ends-their-sessions-containers-cloud-boxes-and-cloud-box-logins-at-once)),
+and the thread keeps its branch and its stage. On screen it reads "<name>
+left the team", with a Continue on my account action. Its question or
+try again goes to every builder, and an approval still to everyone who may
+give it, but nothing puts an agent on the thread until a builder continues
+it: until then nobody answers, steers or rebases it, the project chat puts
+no agent back and its checks report nothing. The first builder to choose
+Continue on my account, with an account of their own, becomes the thread's
+starter, the thread runs on that account from then on, and its questions go
+to them. Any builder may still close it, and merge it when it is ready for
+review.
+
+```quint
+pure def hasAStarter(t: Thread): bool = not(t.starterLeft)
+
+pure def canLoseStarter(t: Thread, by: Actor): bool =
+  by == Person and t.stage != Unstarted and t.stage != Done and hasAStarter(t)
+pure def loseStarter(t: Thread, by: Actor): Thread =
+  { ...t, starterLeft: true, agents: 0, subagents: 0, commands: 0, stopped: t.stopped or t.agents > 0 }
+
+pure def canContinueThread(t: Thread, by: Actor): bool = by == Person and t.starterLeft
+pure def continueThread(t: Thread, by: Actor): Thread = { ...t, starterLeft: false }
+
+pure def alwaysNothingRunsForAStarterWhoLeft(t: Thread): bool =
+  t.starterLeft implies (t.agents == 0 and t.subagents == 0 and t.commands == 0)
+```
+
+### A thread whose starter left can wait with a question for a builder to continue it
+
+```quint
+pure def sometimesQuestionWaitsForABuilder(t: Thread): bool =
+  t.starterLeft and t.stage == Waiting and t.need == Question
+
+pure val eval_witness_sometimesQuestionWaitsForABuilder =
+  (("startThread", Person), ("ask", Question, Agent), ("loseStarter", Person))
+pure val eval_witness_canContinueThread =
+  (("startThread", Person), ("ask", Question, Agent), ("loseStarter", Person), ("continueThread", Person))
+```
+
 ### Checks pass only on work that was handed in
 
 Only the platform's checks record a result, while the thread is ready for
 review and not already marked Checks failed: the agent that wrote the
 change, the project chat and the person cannot say they passed. Steering the
 thread discards the result. Checks are builds, so none reports while the
-project is paused at its cap.
+project is paused at its cap, or while the thread's starter has left and no
+builder has continued it.
 
 ```quint
 pure def canRecordChecks(t: Thread, by: Actor): bool =
-  t.stage == Review and not(t.checksFailed) and by == Checks and mayStartWork(t)
+  t.stage == Review and not(t.checksFailed) and by == Checks and mayStartWork(t) and hasAStarter(t)
 pure def recordChecks(t: Thread, passed: bool, by: Actor): Thread =
   if (passed) { ...t, checksPassed: true }
   else if (t.room)
@@ -391,14 +449,14 @@ pure def stepFailingChecksPutAnAgentToWork(before: Thread, after: Thread): bool 
 
 ### A thread marked Checks failed stays ready for review until its project has a free place, then goes back to work
 
-The platform's checks send it back once a place is free and the project is
-not paused at its cap. Until then its checks report nothing new, and the
+The platform's checks send it back once a place is free, the project is
+not paused at its cap and the thread has a starter. Until then its checks report nothing new, and the
 person may still merge it, after confirming "Merge with a failing check" ›
 "Merge anyway", or close it, and may steer it once a place is free.
 
 ```quint
 pure def canReopen(t: Thread, by: Actor): bool =
-  by == Checks and t.stage == Review and t.checksFailed and t.room and mayStartWork(t)
+  by == Checks and t.stage == Review and t.checksFailed and t.room and mayStartWork(t) and hasAStarter(t)
 pure def reopen(t: Thread, by: Actor): Thread =
   { ...t, stage: Working, checksFailed: false, agents: 1, stopped: false, restarted: false }
 
@@ -545,7 +603,8 @@ is marked. When the person asks, its agent rebases it on main: the thread
 goes back to work with an agent, the mark is cleared, its checks no longer
 count, and it is handed in and checked again like any other change. The
 rebase puts an agent to work, so it waits while the project is paused at its
-cap or has no free place. Steering or closing a marked thread works as for
+cap or has no free place, or while the thread's starter has left and no
+builder has continued it. Steering or closing a marked thread works as for
 any other; only the rebase clears the mark.
 
 ```quint
@@ -553,7 +612,7 @@ pure def canConflictWithMain(t: Thread, by: Actor): bool = canMergeThread(t, by)
 pure def conflictWithMain(t: Thread, by: Actor): Thread = { ...t, cantMerge: true }
 
 pure def canRebase(t: Thread, by: Actor): bool =
-  by == Person and t.stage == Review and t.cantMerge and t.room and mayStartWork(t)
+  by == Person and t.stage == Review and t.cantMerge and t.room and mayStartWork(t) and hasAStarter(t)
 pure def rebase(t: Thread, by: Actor): Thread =
   { ...t, stage: Working, cantMerge: false, checksPassed: false, checksFailed: false, agents: 1,
     stopped: false, restarted: false }
@@ -607,8 +666,9 @@ pure val eval_witness_sometimesMergedWithoutThePerson =
 
 ### Merging all ready threads merges each ready, passed thread in order and stops at the first that cannot merge
 
-The person merges them in the order they became ready for review, oldest
-first, in one action. A thread that is
+The person merges them, every thread of the project that qualifies, inside
+a goal or not, in the order they became ready for review, oldest first, in one
+action. A thread that is
 not ready for review, whose checks have not passed, or that is already
 marked Can't merge, is left as it is. A thread cannot merge when its merge
 conflicts with main: it stays ready for review, marked Can't merge, and

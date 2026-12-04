@@ -11,6 +11,7 @@
 .connect-term .sign { color: var(--muted-foreground); flex: none; }
 `);
 
+  const COMPUTER = "MacBook Air";
   const said = (s) => s.connect.says[0];
   const named = (s) => VC_NAME(said(s));
   const slug = (s) => named(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -34,13 +35,13 @@
         ok(to("chat", `${esc(named(s))} created`)),
         ok(to("prd", esc(prd))),
         ok(to(`prd/${section}`, esc(story))),
-        ok(`<a href="#" data-act="toast" data-text="Opens ${esc(slug(s))}.preview.vibecloud.example in a new tab">Preview ${esc(slug(s))}.preview.vibecloud.example ↗</a>`));
+        ok(`<a href="https://${esc(slug(s))}.preview.vibecloud.example" target="_blank" rel="noopener">Preview ${esc(slug(s))}.preview.vibecloud.example ↗</a>`));
     }
     return `<div class="log connect-term" role="group" aria-label="${esc(v.harness)} terminal">${lines.join("")}</div>`;
   };
 
   VC.screen("connect", {
-    shell: "public", title: "Use your agent",
+    shell: "public", title: "Use your agent", ownPrimary: (s) => s.ui.connectStage === 3,
     enter: (s, r) => {
       const vendor = r.params.agent;
       if (!vendor || !s.vendors[vendor]) return;
@@ -51,11 +52,10 @@
       if (s.ui.connectFor !== id) Object.assign(s.ui, { connectFor: id, connectStage: 1, connectMade: null });
       const inst = s.connect.installs[id];
       const stage = s.ui.connectStage;
-      const primary = stage === 1 && VC.codeLapsed() ? "" : stage === 1 ? ui.btn("Confirm the code", null, { kind: "primary", go: `signin?code=${s.connect.code}&agent=${id}&back=connect` })
-        : stage === 3 ? ui.btn(`Open ${named(s)}`, "connect-open", { kind: "primary", icon: "arrow", data: { to: "chat" } }) : "";
+      const primary = stage === 3 ? ui.btn(`Open ${named(s)}`, "connect-open", { kind: "primary", icon: "arrow", data: { to: "chat" } }) : "";
       return `<div class="page connect">
         <h1>Use your agent</h1>
-        ${ui.connectAgent(s, "connect", { ways: false, done: stage >= 2 ? `Signed in as ${s.me.email}` : "" })}
+        ${ui.connectAgent(s, "connect", { ways: false, printed: true, done: stage >= 2 ? `Signed in as ${s.me.email}. Also runs threads on ${COMPUTER}` : "" })}
         ${inst.or ? `<span class="small quiet">${esc(inst.or)}</span>` : ""}
         ${terminal(s)}
         ${primary ? `<div class="row">${primary}</div>` : ""}
@@ -67,6 +67,7 @@
     const s = VC.state;
     if (s.ui.connectStage !== 1) return;
     s.me.signedIn = true;
+    VC.harnessOn(s, vendorOf(s), COMPUTER);
     s.ui.connectStage = 2;
     VC.toast("Signed in by device code");
   };
@@ -74,17 +75,17 @@
   VC.on("connect-next", () => {
     const s = VC.state;
     if (s.ui.connectStage === 1) signedIn();
-    else if (s.ui.connectStage === 2) s.ui.connectStage = 3;
+    else if (s.ui.connectStage === 2) {
+      const before = new Set(s.projects.map((p) => p.id));
+      s.ui.newProject = { name: named(s), prompt: said(s), start: "agent", from: "prompt", repo: null, stay: true };
+      VC.act("create-project");
+      s.ui.connectMade = (s.projects.find((p) => !before.has(p.id)) || {}).id || null;
+      s.ui.connectStage = 3;
+    }
   });
   VC.on("connect-open", (el) => {
     const s = VC.state;
-    const to = el.dataset.to || "chat";
-    if (!s.ui.connectMade || !s.projects.some((p) => p.id === s.ui.connectMade)) {
-      const before = new Set(s.projects.map((p) => p.id));
-      s.ui.newProject = { name: named(s), prompt: said(s), start: "agent", from: "prompt", repo: null };
-      VC.act("create-project");
-      s.ui.connectMade = (s.projects.find((p) => !before.has(p.id)) || {}).id || null;
-    } else s.ui.project = s.ui.connectMade;
-    if (to !== "chat" || location.hash !== "#chat") VC.go(to);
+    if (s.ui.connectMade) s.ui.project = s.ui.connectMade;
+    VC.go(el.dataset.to || "chat");
   });
 })();

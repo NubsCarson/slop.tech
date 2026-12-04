@@ -95,19 +95,24 @@ verdict, and is all that is asked; an email is optional. From then on the
 prototype knows that reviewer by their number, and only a reviewer it knows
 comments, replies or gives a verdict. A reviewer is known by the browser that
 gave the name; the same name typed in another browser is a new reviewer, and
-Change name starts a new reviewer. Giving the name again in the same
-browser counts as a visit, and an email given then counts as if given the
-first time. Only a reviewer who gave a name has given an email.
+Change name starts a new reviewer, so a reviewer gives a name once. A named
+reviewer without an email may add one at any time while the link opens;
+adding it is not a visit. Only a reviewer who gave a name has given an email.
 
 ```quint
 pure def canJoinReview(r: Review, who: int, withName: bool, by: Actor): bool =
-  by == Reviewer and linkOpens(r) and withName
+  by == Reviewer and linkOpens(r) and withName and not(r.reviewers.contains(who))
 pure def joinReview(r: Review, who: int, withName: bool, withEmail: bool, by: Actor): Review =
   { ...r, reviewers: r.reviewers.union(Set(who)),
     subscribers: if (withEmail) r.subscribers.union(Set(who)) else r.subscribers,
     seen: r.seen.put(who, r.version) }
 
 pure def gaveName(r: Review, who: int): bool = r.reviewers.contains(who)
+
+pure def canAddEmail(r: Review, who: int, by: Actor): bool =
+  by == Reviewer and linkOpens(r) and gaveName(r, who) and not(r.subscribers.contains(who))
+pure def addEmail(r: Review, who: int, by: Actor): Review =
+  { ...r, subscribers: r.subscribers.union(Set(who)) }
 
 pure def alwaysSubscribersAreReviewers(r: Review): bool = r.subscribers.subseteq(r.reviewers)
 ```

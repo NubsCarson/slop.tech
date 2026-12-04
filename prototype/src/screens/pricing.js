@@ -157,7 +157,7 @@
     if (!q.rows.length) return `<span class="small quiet">Nothing yet</span>`;
     const line = (l) => `<div class="line small"><span class="clip">${esc(l.name)}</span><span class="quiet pricing-provider">${ui.money(l.total)}</span>${ui.money(l.pay)}</div>`;
     return `<div class="line tiny quiet"><span class="pricing-provider">Provider</span><span>You pay</span></div>
-      ${q.rows.map(line).join("")}<p class="tiny quiet">Markup is ${pct(terms(s).rate)} of each line, rounded down to the cent.</p>`;
+      ${q.rows.map(line).join("")}<p class="tiny quiet">Markup is ${pct(terms(s).rate)} of each priced item, rounded down to the cent, so a row can be a few cents under ${pct(terms(s).rate)}.</p>`;
   };
 
   const estimate = (s) => `<section class="pricing-est" aria-label="Estimate">

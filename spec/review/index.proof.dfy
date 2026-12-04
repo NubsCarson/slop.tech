@@ -59,6 +59,35 @@ lemma joinReview_ensures(r: Review, who: int, withName: bool, withEmail: bool, b
   }
 }
 
+lemma AddEmailAddsOnlyTheReviewer(r: Review, who: int, by_: Actor)
+  ensures forall x :: x in addEmail(r, who, by_).subscribers <==> (x in r.subscribers || x == who)
+{
+  forall x ensures x in ProofLib.Filter((set_x: int) => !((set_x in r.subscribers)), [who]) <==> (x in [who] && !((x in r.subscribers))) {
+    ProofLib.FilterMember((set_x: int) => !((set_x in r.subscribers)), [who], x);
+  }
+  assert addEmail(r, who, by_).subscribers == r.subscribers + ProofLib.Filter((set_x: int) => !((set_x in r.subscribers)), [who]);
+}
+
+lemma addEmail_ensures(r: Review, who: int, by_: Actor)
+  ensures (inv(r) ==> canAddEmail(r, who, by_) ==> alwaysSubscribersAreReviewers(addEmail(r, who, by_)))
+  ensures (inv(r) ==> canAddEmail(r, who, by_) ==> alwaysCountsMakeSense(addEmail(r, who, by_)))
+  ensures (inv(r) ==> canAddEmail(r, who, by_) ==> alwaysRepliesAnswerComments(addEmail(r, who, by_)))
+  ensures (inv(r) ==> canAddEmail(r, who, by_) ==> alwaysOneVerdictEach(addEmail(r, who, by_)))
+  ensures (inv(r) ==> canAddEmail(r, who, by_) ==> alwaysSeenIsNotAhead(addEmail(r, who, by_)))
+  ensures (inv(r) ==> canAddEmail(r, who, by_) ==> stepVersionsAreKept(r, addEmail(r, who, by_)))
+  ensures (inv(r) ==> canAddEmail(r, who, by_) ==> stepNoExpiryNeverExpires(r, addEmail(r, who, by_)))
+  ensures (inv(r) ==> canAddEmail(r, who, by_) ==> stepClosedLinkLetsNothingIn(r, addEmail(r, who, by_)))
+  ensures (inv(r) ==> canAddEmail(r, who, by_) ==> stepNewVersionHasNoVerdicts(r, addEmail(r, who, by_)))
+  ensures (inv(r) ==> canAddEmail(r, who, by_) ==> stepVerdictsStandUntilNewVersion(r, addEmail(r, who, by_)))
+  ensures (inv(r) ==> canAddEmail(r, who, by_) ==> stepResolvedByVersionOrNoChange(r, addEmail(r, who, by_)))
+  ensures (inv(r) ==> canAddEmail(r, who, by_) ==> stepCommentsAreKept(r, addEmail(r, who, by_)))
+  ensures (inv(r) ==> canAddEmail(r, who, by_) ==> stepNoticesAreExactly(r, addEmail(r, who, by_), []))
+{
+  if inv(r) && canAddEmail(r, who, by_) {
+    AddEmailAddsOnlyTheReviewer(r, who, by_);
+  }
+}
+
 lemma approve_ensures(r: Review, who: int, onVersion: int, by_: Actor)
   ensures (inv(r) ==> canApprove(r, who, onVersion, by_) ==> alwaysSubscribersAreReviewers(approve(r, who, onVersion, by_).state))
   ensures (inv(r) ==> canApprove(r, who, onVersion, by_) ==> alwaysCountsMakeSense(approve(r, who, onVersion, by_).state))

@@ -21,9 +21,6 @@
 @media (max-width: 479px) { .set-sec-what { flex-direction: column; align-items: flex-start; gap: 0.125rem; } .set-sec-what > .mono { flex: none; max-width: 100%; } }
 .set-name { display: inline-flex; align-items: center; gap: 0.375rem; font-weight: 500; }
 .list > .set-export { flex-direction: column; align-items: stretch; }
-.set-hover { opacity: 0; }
-.set-rows > :hover .set-hover, .set-rows > :focus-within .set-hover { opacity: 1; }
-@media (hover: none) { .set-hover { opacity: 1; } }
 .set-secret { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.75rem; padding: 1rem; }
 .set-secret > .full { grid-column: 1 / -1; }
 @media (max-width: 479px) { .set-secret { grid-template-columns: minmax(0, 1fr); } }
@@ -91,7 +88,7 @@
     const d = s.ui.secret;
     const may = approver();
     return `${s.secrets.length ? `<div class="card flush list set-rows">${s.secrets.map((x) => `<div class="set-row set-sec"><span class="set-sec-what"><span class="mono small clip">${esc(x.name)}</span><span class="small quiet nowrap">${esc(x.env)} · set <span class="num">${ui.ago(x.setMin)}</span> ago</span></span>
-        ${may ? ui.btn("", "open-dialog", { kind: "ghost icon sm set-hover", icon: "trash", label: `Remove ${x.name}`, data: { name: "settings-secret-remove", arg: `${x.name}|${x.env}` } }) : ""}</div>`).join("")}</div>` : ""}
+        ${may ? ui.btn("", "open-dialog", { kind: "ghost icon sm", icon: "trash", label: `Remove ${x.name}`, data: { name: "settings-secret-remove", arg: `${x.name}|${x.env}` } }) : ""}</div>`).join("")}</div>` : ""}
       ${!may ? "" : s.ui.secretAdd ? `<form class="card set-secret" data-submit="settings-secret-save">
           <label class="field"><span>Name</span><input class="input mono" id="settings-secret-name" data-model="ui.secret.name" value="${esc(d.name)}" placeholder="STRIPE_SECRET_KEY" autocomplete="off" spellcheck="false"></label>
           <label class="field"><span>Value</span><input class="input mono" type="password" data-model="ui.secret.value" value="${esc(d.value)}" autocomplete="off"></label>
@@ -213,10 +210,11 @@
     const d = s.ui.secret;
     const name = d.name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_");
     if (!name || !d.value) { VC.toast("A secret needs a name and a value"); return; }
-    const where = d.env === "Both" ? "in every environment" : `for ${d.env}`;
-    if (VC.ask("secrets", "settings-secret-save", el.dataset, { title: `Set ${name} ${where}` })) return;
+    const where = d.env === "Both" ? "for both environments" : `for ${d.env}`;
+    const p = VC.project().name;
+    if (VC.ask("secrets", "settings-secret-save", el.dataset, { title: `Set ${name} in ${p} ${where}` })) return;
     s.secrets = s.secrets.filter((x) => x.name !== name || (d.env !== "Both" && x.env !== d.env && x.env !== "Both")).concat({ name, env: d.env, setMin: 0 });
-    s.audit.unshift({ icon: "key", what: `Set ${name} ${where}`, by: s.me.name, channel: "web", minutesAgo: 0 });
+    s.audit.unshift({ icon: "key", what: `Set ${name} in ${p} ${where}`, by: s.me.name, channel: "web", minutesAgo: 0 });
     Object.assign(s.ui, { secret: { name: "", value: "", env: d.env }, secretAdd: false, dialog: null });
     VC.toast(`${name} set ${where}`);
   });
@@ -224,14 +222,14 @@
     get title() { return `Remove ${(VC.state.ui.dialogArg || "").split("|")[0]}`; },
     render: (s) => {
       const [name, env] = s.ui.dialogArg.split("|");
-      return ui.consequence({ text: "The next deploy runs without it.", button: "Remove", act: "settings-secret-remove", data: { name, env }, key: "secrets", what: `Remove ${name}` });
+      return ui.consequence({ text: "The next deploy runs without it.", button: "Remove", act: "settings-secret-remove", data: { name, env }, key: "secrets", what: `Remove ${name} from ${VC.project().name}` });
     },
   });
   VC.on("settings-secret-remove", (el) => {
     const s = VC.state;
     const { name, env } = el.dataset;
     s.secrets = s.secrets.filter((x) => !(x.name === name && x.env === env));
-    s.audit.unshift({ icon: "trash", what: `Removed ${name} ${env === "Both" ? "from every environment" : `from ${env}`}`, by: s.me.name, channel: "web", minutesAgo: 0 });
+    s.audit.unshift({ icon: "trash", what: `Removed ${name} from ${VC.project().name} ${env === "Both" ? "for both environments" : `for ${env}`}`, by: s.me.name, channel: "web", minutesAgo: 0 });
     s.ui.dialog = null;
     VC.toast(`Removed ${name}`);
   });
@@ -260,7 +258,7 @@
       const c = find(s, s.ui.dialogArg);
       if (!c) return "";
       const t = s.threads.find((x) => x.id === c.thread);
-      return ui.consequence({ text: t ? `${t.title} keeps its branch; its next turn starts a new machine.` : "Nothing is working in it.", button: "Delete", act: "settings-machine-delete", data: { id: c.id }, key: "deletes", what: `Delete ${nameOf(c)} ${c.id}` });
+      return ui.consequence({ text: t ? `${t.title} keeps its branch; its next turn starts a new machine.` : "Nothing is working in it.", button: "Delete", act: "settings-machine-delete", data: { id: c.id } });
     },
   });
   VC.on("settings-machine-delete", (el) => {
@@ -315,7 +313,10 @@
         const top = view.getBoundingClientRect().top;
         const secs = [...view.querySelectorAll(".settings-body > section")];
         const end = view.scrollTop + view.clientHeight >= view.scrollHeight - 2;
-        const at = end ? secs[secs.length - 1] : secs.filter((x) => x.getBoundingClientRect().top - top <= 24).pop() || secs[0];
+        const off = (x) => x.getBoundingClientRect().top - top;
+        const picked = secs.find((x) => x.id === `settings-${VC.state.ui.settingsSection}`);
+        const nearest = () => secs.reduce((a, b) => (Math.abs(off(b)) < Math.abs(off(a)) ? b : a), secs[0]);
+        const at = end ? (picked && off(picked) >= -24 && off(picked) < view.clientHeight ? picked : nearest()) : secs.filter((x) => off(x) <= 24).pop() || secs[0];
         if (!at) return;
         const id = at.id.replace("settings-", "");
         VC.state.ui.settingsSection = id;
