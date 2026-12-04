@@ -38,28 +38,34 @@ interface State {
   readonly failures: Ref.Ref<ReadonlyArray<Failure>>
   readonly webhooks: Ref.Ref<ReadonlyMap<string, string>>
   readonly running: Ref.Ref<ReadonlyMap<string, Running>>
+  readonly server: Scope.Scope
+  readonly lifetime: Ref.Ref<Scope.Closeable | undefined>
 }
 
 effect function now(state: State) {
   return (try Clock.currentTimeMillis) + (try Ref.get(state.offset))
 }
 
-effect function started(state: State) {
+effect function started(state: State, lifetime: Scope.Scope) {
   const controls: Controls = {
     now: now(state),
     webhookUrl: (twin) => effect { return (try Ref.get(state.webhooks)).get(twin) },
   }
   const running = new Map<string, Running>()
-  for (const twin of state.twins) running.set(twin.name, try twin.start(controls))
+  for (const twin of state.twins) running.set(twin.name, try Scope.provide(twin.start(controls), lifetime))
   return running
 }
 
 effect function reset(state: State) {
+  const previous = try Ref.getAndSet(state.lifetime, undefined)
+  if (previous !== undefined) try Scope.close(previous, Exit.void)
   try Ref.set(state.offset, 0)
   try Ref.set(state.calls, [])
   try Ref.set(state.failures, [])
   try Ref.set(state.webhooks, new Map())
-  try Ref.set(state.running, try started(state))
+  const lifetime = try Scope.fork(state.server)
+  try Ref.set(state.lifetime, lifetime)
+  try Ref.set(state.running, try started(state, lifetime))
 }
 
 effect function control(state: State, request: HttpServerRequest.HttpServerRequest, name: string) {
@@ -137,6 +143,8 @@ export function serveTwins(twins: ReadonlyArray<Twin>, port = 0) {
       failures: try Ref.make<ReadonlyArray<Failure>>([]),
       webhooks: try Ref.make<ReadonlyMap<string, string>>(new Map()),
       running: try Ref.make<ReadonlyMap<string, Running>>(new Map()),
+      server: try Scope.Scope,
+      lifetime: try Ref.make<Scope.Closeable | undefined>(undefined),
     }
     try reset(state)
     const served = HttpRouter.serve(HttpRouter.add("*", "*", (request) => answer(state, request)), { disableLogger: true, disableListenLog: true })

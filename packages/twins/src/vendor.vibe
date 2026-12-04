@@ -1,7 +1,7 @@
 module node {
   import { spawn } from "node:child_process"
   import { createHash, createHmac, generateKeyPairSync, randomBytes, sign as signWith, timingSafeEqual } from "node:crypto"
-  import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+  import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
   import { tmpdir } from "node:os"
   import { dirname, join, resolve, sep } from "node:path"
 
@@ -25,8 +25,35 @@ module node {
     })
   }
 
+  /** @throws {never} */
+  function alive(pid: number): boolean {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch (error) {
+      return (error as { readonly code?: string }).code === "EPERM"
+    }
+  }
+
+  let swept = false
+
+  /** @throws {never} */
+  function sweepOrphans(): void {
+    if (swept) return
+    swept = true
+    try {
+      for (const name of readdirSync(tmpdir())) {
+        const owner = /^vc-twin-(\d+)-/.exec(name)?.[1]
+        if (owner !== undefined && Number(owner) !== process.pid && !alive(Number(owner))) rmSync(join(tmpdir(), name), { recursive: true, force: true })
+      }
+    } catch {
+      return
+    }
+  }
+
   export function scratch(prefix: string): string {
-    return mkdtempSync(join(tmpdir(), `vc-twin-${prefix}-`))
+    sweepOrphans()
+    return mkdtempSync(join(tmpdir(), `vc-twin-${process.pid}-${prefix}-`))
   }
 
   /** @throws {never} */
@@ -184,7 +211,7 @@ schema RefuseNext { route: string; times?: number; status: number; code?: string
 
 export interface Refusals {
   readonly add: (request: HttpServerRequest.HttpServerRequest) => Refusal!unknown
-  readonly take: (path: string) => (Refusal | undefined)!!
+  readonly take: (path: string, fits?: (refusal: Refusal) => boolean) => (Refusal | undefined)!!
 }
 
 export effect function refusals() {
@@ -196,15 +223,19 @@ export effect function refusals() {
       try Ref.update(queued, (all) => [...all, refusal])
       return refusal
     },
-    take: (path) => effect {
+    take: (path, fits = () => true) => effect {
       const all = try Ref.get(queued)
-      const index = all.findIndex((r) => r.times > 0 && path.includes(r.route))
+      const index = all.findIndex((r) => r.times > 0 && path.includes(r.route) && fits(r))
       if (index < 0) return undefined
       try Ref.set(queued, all.map((r, i) => i === index ? { ...r, times: r.times - 1 } : r))
       return all[index]
     },
   }
   return refusals
+}
+
+export effect function scratchDir(prefix: string) {
+  return try acquireRelease(Effect.orDie(Effect.try(() => scratch(prefix))), (dir) => sync(() => discard(dir)))
 }
 
 export function reply(body: unknown, status = 200, headers: Readonly<Record<string, string>> = {}) {

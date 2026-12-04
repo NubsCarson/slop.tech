@@ -1,5 +1,5 @@
 import type { Controls, Twin } from "./twin.vibe"
-import { type Json, bodyJson, bodyText, deliver, fromBase64, header, hmacHex, origin, query, randomFrom, randomToken, refusals, reply, segments, utf8 } from "./vendor.vibe"
+import { type Json, bodyJson, bodyText, deliver, fromBase64, header, hmacHex, origin, query, randomFrom, randomToken, refusals, reply, segments, sha256Hex, utf8 } from "./vendor.vibe"
 
 module node {
   /** @throws {never} */
@@ -31,7 +31,14 @@ module node {
 import { parseForm } from node
 
 export const stripeWebhookSecret = "whsec_stripe_twin"
-export const stripeTestCards = { visa: "4242424242424242", declined: "4000000000000002", insufficientFunds: "4000000000009995" } as const
+export const stripeTestCards = { visa: "4242424242424242", declined: "4000000000000002", insufficientFunds: "4000000000009995", chargeCustomerFail: "4000000000000341" } as const
+
+export const stripeTestPaymentMethods: Readonly<Record<string, string>> = {
+  pm_card_visa: stripeTestCards.visa,
+  pm_card_visa_chargeDeclined: stripeTestCards.declined,
+  pm_card_visa_chargeDeclinedInsufficientFunds: stripeTestCards.insufficientFunds,
+  pm_card_chargeCustomerFail: stripeTestCards.chargeCustomerFail,
+}
 
 const apiVersion = "2026-11-17.clover"
 const idChars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
@@ -62,9 +69,13 @@ function list(data: ReadonlyArray<unknown>, url: string) {
 }
 
 function declineFor(card: string): string | undefined {
-  if (card === stripeTestCards.declined) return "generic_decline"
+  if (card === stripeTestCards.declined || card === stripeTestCards.chargeCustomerFail) return "generic_decline"
   if (card === stripeTestCards.insufficientFunds) return "insufficient_funds"
   return undefined
+}
+
+function refusedOnAttach(card: string): string | undefined {
+  return card === stripeTestCards.chargeCustomerFail ? undefined : declineFor(card)
 }
 
 function page(session: StripeObject, action: string): string {
@@ -74,6 +85,7 @@ function page(session: StripeObject, action: string): string {
 
 effect function stripeWorld(controls: Controls) {
   const objects = new Map<string, StripeObject>()
+  const cards = new Map<string, string>()
   const remembered = new Map<string, Remembered>()
   const hook = { url: undefined as string | undefined }
   const refused = try refusals()
@@ -116,79 +128,134 @@ effect function stripeWorld(controls: Controls) {
     const delivered = try deliver(target, body, { "stripe-signature": `t=${created},v1=${hmacHex(stripeWebhookSecret, `${created}.${body}`)}` })
     return { event: event.id, type, ...delivered }
   }
-  return { objects, remembered, hook, refused, now, idOf, fail, invalid, missing, keep, find, emit }
+  effect function card(number: string, customer: string | null, billing: Json) {
+    const method: StripeObject = keep({
+      id: idOf("pm"), object: "payment_method", type: "card", created: try now(), customer, livemode: false, metadata: {}, allow_redisplay: "unspecified",
+      card: {
+        brand: "visa", checks: { address_line1_check: null, address_postal_code_check: null, cvc_check: "pass" }, country: "US", display_brand: "visa", exp_month: 12, exp_year: 2034,
+        fingerprint: sha256Hex(number).slice(0, 16), funding: "credit", generated_from: null, last4: number.slice(-4), networks: { available: ["visa"], preferred: null },
+        regulated_status: "unregulated", three_d_secure_usage: { supported: true }, wallet: null,
+      },
+      billing_details: { address: { city: null, country: null, line1: null, line2: null, postal_code: null, state: null }, email: billing.email ?? null, name: billing.name ?? null, phone: null },
+    })
+    cards.set(method.id, number)
+    return method
+  }
+
+  effect function methodNamed(id: string) {
+    const saved = find(id, "payment_method")
+    if (saved !== undefined) return saved
+    const number = stripeTestPaymentMethods[id]
+    return number === undefined ? undefined : try card(number, null, {})
+  }
+
+  function cardError(decline: string, extra: Json) {
+    return fail(402, { type: "card_error", code: "card_declined", decline_code: decline, message: decline === "insufficient_funds" ? "Your card has insufficient funds." : "Your card was declined.", doc_url: "https://stripe.com/docs/error-codes/card-declined", ...extra })
+  }
+
+  effect function charge(intent: StripeObject, method: StripeObject) {
+    return keep({
+      id: idOf("ch"), object: "charge", amount: intent.amount, amount_captured: intent.amount, amount_refunded: 0, captured: true, created: try now(),
+      currency: intent.currency, customer: intent.customer, livemode: false, metadata: intent.metadata, paid: true, payment_intent: intent.id,
+      payment_method: method.id, refunded: false, status: "succeeded", outcome: { network_status: "approved_by_network", type: "authorized", seller_message: "Payment complete." },
+    })
+  }
+
+  effect function confirm(intent: StripeObject, method: StripeObject, declineOnCue: string | undefined) {
+    intent.payment_method = method.id
+    const decline = declineOnCue ?? declineFor(cards.get(method.id) ?? "")
+    if (decline !== undefined) {
+      intent.status = "requires_payment_method"
+      intent.last_payment_error = { type: "card_error", code: "card_declined", decline_code: decline, message: decline === "insufficient_funds" ? "Your card has insufficient funds." : "Your card was declined.", payment_method: method }
+      try emit("payment_intent.payment_failed", intent)
+      return decline
+    }
+    if (intent.setup_future_usage !== null && typeof intent.customer === "string" && method.customer === null) {
+      method.customer = intent.customer
+      try emit("payment_method.attached", method)
+    }
+    const made = try charge(intent, method)
+    intent.status = "succeeded"
+    intent.amount_received = intent.amount
+    intent.latest_charge = made.id
+    intent.last_payment_error = null
+    try emit("charge.succeeded", made)
+    try emit("payment_intent.succeeded", intent)
+    return undefined
+  }
+
+  effect function intentFrom(input: Json) {
+    const amount = integer(input.amount)
+    const currency = text(input.currency)?.toLowerCase()
+    const created = try now()
+    const types = Array.isArray(input.payment_method_types) ? input.payment_method_types.map(String) : ["card"]
+    return { amount, currency, intent: { id: idOf("pi"), object: "payment_intent", amount: amount ?? 0, amount_received: 0, capture_method: "automatic", confirmation_method: "automatic", currency: currency ?? "usd", customer: text(input.customer) ?? null, created, description: text(input.description) ?? null, livemode: false, metadata: metadata(input.metadata), payment_method: null, payment_method_types: types, latest_charge: null, last_payment_error: null, status: "requires_payment_method", setup_future_usage: text(input.setup_future_usage) ?? null, client_secret: "" } as StripeObject }
+  }
+
+  function newCustomer(email: unknown, name: unknown, description: unknown, data: Json, created: number): StripeObject {
+    return { id: idOf("cus"), object: "customer", address: null, balance: 0, created, currency: null, default_source: null, delinquent: false, description, discount: null, email, invoice_prefix: randomFrom("ABCDEF0123456789", 8), invoice_settings: { custom_fields: null, default_payment_method: null, footer: null, rendering_options: null }, livemode: false, metadata: data, name, next_invoice_sequence: 1, phone: null, preferred_locales: [], shipping: null, tax_exempt: "none", test_clock: null }
+  }
+
+  return { objects, cards, remembered, hook, refused, now, idOf, fail, invalid, missing, keep, find, emit, card, methodNamed, cardError, confirm, intentFrom, newCustomer }
 }
 
 export const stripe: Twin = {
   name: "stripe",
   start: (controls: Controls) => effect {
-    const { objects, remembered, hook, refused, now, idOf, fail, invalid, missing, keep, find, emit } = try stripeWorld(controls)
+    const { objects, cards, remembered, hook, refused, now, idOf, fail, invalid, missing, keep, find, emit, card, methodNamed, cardError, confirm, intentFrom, newCustomer } = try stripeWorld(controls)
 
-    effect function charge(intent: StripeObject, method: StripeObject) {
-      return keep({
-        id: idOf("ch"), object: "charge", amount: intent.amount, amount_captured: intent.amount, amount_refunded: 0, captured: true, created: try now(),
-        currency: intent.currency, customer: intent.customer, livemode: false, metadata: intent.metadata, paid: true, payment_intent: intent.id,
-        payment_method: method.id, refunded: false, status: "succeeded", outcome: { network_status: "approved_by_network", type: "authorized", seller_message: "Payment complete." },
-      })
-    }
-
-    effect function confirm(intent: StripeObject, method: StripeObject | undefined, forcedDecline: string | undefined) {
-      const decline = forcedDecline ?? (method === undefined ? undefined : declineFor(String((method.card as Json).number ?? "")))
+    effect function confirmed(intent: StripeObject, input: Json, declineOnCue: string | undefined) {
+      const named = text(input.payment_method) ?? text(intent.payment_method)
+      const method = named === undefined ? undefined : try methodNamed(named)
+      if (named !== undefined && method === undefined) return try missing("payment_method", named, "payment_method")
       if (method === undefined) {
-        intent.status = "requires_payment_method"
-        return { declined: "no_payment_method" }
+        const customer = typeof intent.customer === "string" ? intent.customer : undefined
+        return try fail(400, {
+          type: "invalid_request_error", code: "payment_intent_unexpected_state", doc_url: "https://stripe.com/docs/error-codes/payment-intent-unexpected-state", payment_intent: intent,
+          message: customer === undefined ? "You cannot confirm this PaymentIntent because it's missing a payment method. You can either update the PaymentIntent with a payment method and then confirm it again, or confirm it again directly with a payment method." : `You cannot confirm this PaymentIntent because it's missing a payment method. To confirm the PaymentIntent with ${customer}, specify a payment method attached to this customer along with the customer ID.`,
+        })
       }
-      intent.payment_method = method.id
-      if (decline !== undefined) {
-        intent.status = "requires_payment_method"
-        intent.last_payment_error = { type: "card_error", code: "card_declined", decline_code: decline, message: "Your card was declined.", payment_method: method }
-        try emit("payment_intent.payment_failed", intent)
-        return { declined: decline }
-      }
-      const made = try charge(intent, method)
-      intent.status = "succeeded"
-      intent.amount_received = intent.amount
-      intent.latest_charge = made.id
-      intent.last_payment_error = null
-      try emit("charge.succeeded", made)
-      try emit("payment_intent.succeeded", intent)
-      return { declined: undefined }
+      if (method.customer !== null && method.customer !== intent.customer) return try invalid(`The provided PaymentMethod ${method.id} is attached to a different Customer than this PaymentIntent.`, "payment_method", "payment_intent_invalid_parameter")
+      const decline = try confirm(intent, method, declineOnCue)
+      if (decline !== undefined) return try cardError(decline, { charge: null, payment_intent: intent, payment_method: method })
+      return try reply(intent)
     }
 
-    effect function intentFrom(input: Json) {
-      const amount = integer(input.amount)
-      const currency = text(input.currency)?.toLowerCase()
-      const created = try now()
-      return { amount, currency, intent: { id: idOf("pi"), object: "payment_intent", amount: amount ?? 0, amount_received: 0, currency: currency ?? "usd", customer: text(input.customer) ?? null, created, description: text(input.description) ?? null, livemode: false, metadata: metadata(input.metadata), payment_method: null, latest_charge: null, last_payment_error: null, status: "requires_payment_method", setup_future_usage: text(input.setup_future_usage) ?? null, client_secret: "" } as StripeObject }
-    }
-
-    function methodFor(input: Json, customer: StripeObject | undefined): StripeObject | undefined {
-      const named = text(input.payment_method)
-      if (named !== undefined) return find(named, "payment_method")
-      if (customer === undefined) return undefined
-      const chosen = text((customer.invoice_settings as Json).default_payment_method)
-      if (chosen !== undefined) return find(chosen, "payment_method")
-      return [...objects.values()].filter((o) => o.object === "payment_method" && o.customer === customer.id).at(-1)
-    }
-
-    effect function paymentIntent(input: Json) {
+    effect function paymentIntent(input: Json, declineOnCue: string | undefined) {
       const made = try intentFrom(input)
       if (made.amount === undefined) return try invalid("Missing required param: amount.", "amount", "parameter_missing")
       if (made.currency === undefined) return try invalid("Missing required param: currency.", "currency", "parameter_missing")
       if (made.amount < 50) return try invalid("Amount must be at least $0.50 usd", "amount", "amount_too_small")
+      if (input.off_session !== undefined && input.confirm !== "true") return try invalid("off_session can only be used when confirm=true.", "off_session", "parameter_invalid_empty")
       const customerId = text(input.customer)
-      const customer = customerId === undefined ? undefined : find(customerId, "customer")
-      if (customerId !== undefined && customer === undefined) return try missing("customer", customerId, "customer")
+      if (customerId !== undefined && find(customerId, "customer") === undefined) return try missing("customer", customerId, "customer")
       const intent = keep(made.intent)
       intent.client_secret = `${intent.id}_secret_${randomFrom(idChars, 24)}`
-      if (input.confirm !== "true") return try reply(intent)
-      const refusal = try refused.take("payment_intents")
-      if (refusal !== undefined && refusal.status !== 402) return try fail(refusal.status, { type: refusal.status === 429 ? "rate_limit_error" : "api_error", code: refusal.code ?? (refusal.status === 429 ? "rate_limit" : undefined), message: refusal.status === 429 ? "Too many requests hit the API too quickly." : "An unknown error occurred" })
-      const method = methodFor(input, customer)
-      const outcome = try confirm(intent, method, refusal === undefined ? undefined : refusal.code ?? "generic_decline")
-      if (outcome.declined === "no_payment_method") return try invalid("You cannot confirm this PaymentIntent because it's missing a payment method.", "payment_method", "payment_intent_unexpected_state")
-      if (outcome.declined !== undefined) return try fail(402, { type: "card_error", code: "card_declined", decline_code: outcome.declined, message: "Your card was declined.", charge: null, payment_intent: intent, payment_method: method, doc_url: "https://stripe.com/docs/error-codes/card-declined" })
-      return try reply(intent)
+      if (input.confirm !== "true") {
+        const named = text(input.payment_method)
+        if (named !== undefined) {
+          const method = try methodNamed(named)
+          if (method === undefined) return try missing("payment_method", named, "payment_method")
+          intent.payment_method = method.id
+          intent.status = "requires_confirmation"
+        }
+        return try reply(intent)
+      }
+      return try confirmed(intent, input, declineOnCue)
+    }
+
+    effect function attach(id: string, input: Json) {
+      const customerId = text(input.customer)
+      if (customerId === undefined) return try invalid("Missing required param: customer.", "customer", "parameter_missing")
+      if (find(customerId, "customer") === undefined) return try missing("customer", customerId, "customer")
+      const method = try methodNamed(id)
+      if (method === undefined) return try missing("payment_method", id)
+      if (method.customer !== null && method.customer !== customerId) return try invalid("The payment method you provided has already been attached to a customer.", undefined, "payment_method_unexpected_state")
+      const refusedCard = refusedOnAttach(cards.get(method.id) ?? "")
+      if (refusedCard !== undefined) return try cardError(refusedCard, { param: "", payment_method: method })
+      method.customer = customerId
+      try emit("payment_method.attached", method)
+      return try reply(method)
     }
 
     effect function customer(input: Json, existing: StripeObject | undefined) {
@@ -198,12 +265,14 @@ export const stripe: Twin = {
         if (input.metadata !== undefined) existing.metadata = { ...(existing.metadata as Json), ...metadata(input.metadata) }
         const chosen = text((input.invoice_settings as Json | undefined)?.default_payment_method)
         if (chosen !== undefined) {
-          if (find(chosen, "payment_method") === undefined) return try missing("PaymentMethod", chosen, "invoice_settings[default_payment_method]")
+          const method = find(chosen, "payment_method")
+          if (method === undefined) return try missing("PaymentMethod", chosen, "invoice_settings[default_payment_method]")
+          if (method.customer !== existing.id) return try invalid(`The customer does not have a payment method with the ID ${chosen}. The payment method must be attached to the customer.`, "invoice_settings[default_payment_method]", "resource_missing")
           existing.invoice_settings = { ...(existing.invoice_settings as Json), default_payment_method: chosen }
         }
         return try reply(existing)
       }
-      return try reply(keep({ id: idOf("cus"), object: "customer", created: try now(), email: text(input.email) ?? null, name: text(input.name) ?? null, description: text(input.description) ?? null, livemode: false, metadata: metadata(input.metadata), invoice_settings: { default_payment_method: null, custom_fields: null, footer: null, rendering_options: null }, balance: 0, currency: null, delinquent: false }))
+      return try reply(keep(newCustomer(text(input.email) ?? null, text(input.name) ?? null, text(input.description) ?? null, metadata(input.metadata), try now())))
     }
 
     effect function checkout(input: Json, base: string) {
@@ -221,7 +290,7 @@ export const stripe: Twin = {
       const id = `cs_test_${randomFrom(idChars, 58)}`
       const session = keep({
         id, object: "checkout.session", mode, status: "open", payment_status: "unpaid", amount_total: amounts.reduce((a, b) => a + b, 0), amount_subtotal: amounts.reduce((a, b) => a + b, 0),
-        currency, customer: customerId ?? null, customer_email: text(input.customer_email) ?? null, client_reference_id: text(input.client_reference_id) ?? null,
+        currency, customer: customerId ?? null, customer_email: text(input.customer_email) ?? null, client_reference_id: text(input.client_reference_id) ?? null, customer_creation: customerId === undefined ? text(input.customer_creation) ?? "if_required" : null,
         metadata: metadata(input.metadata), payment_intent: null, setup_intent: null, success_url: successUrl ?? null, cancel_url: text(input.cancel_url) ?? null,
         url: `${base}/stripe/__twin/checkout/${id}`, created, expires_at: created + 86_400, livemode: false,
         payment_intent_data: { setup_future_usage: text((input.payment_intent_data as Json | undefined)?.setup_future_usage) ?? null, metadata: metadata((input.payment_intent_data as Json | undefined)?.metadata) },
@@ -229,25 +298,26 @@ export const stripe: Twin = {
       return try reply({ ...session, payment_intent_data: undefined })
     }
 
-    effect function pay(session: StripeObject, card: string) {
+    effect function pay(session: StripeObject, number: string) {
       if (session.status !== "open") return { status: 409, location: undefined }
-      const customer = session.customer === null
-        ? keep({ id: idOf("cus"), object: "customer", created: try now(), email: session.customer_email, name: null, description: null, livemode: false, metadata: {}, invoice_settings: { default_payment_method: null, custom_fields: null, footer: null, rendering_options: null }, balance: 0, currency: null, delinquent: false })
-        : find(String(session.customer), "customer")
-      const method = keep({ id: idOf("pm"), object: "payment_method", type: "card", created: try now(), customer: customer?.id ?? null, livemode: false, metadata: {}, card: { brand: "visa", last4: card.slice(-4), exp_month: 12, exp_year: 2034, funding: "credit", number: card }, billing_details: { email: session.customer_email, name: null } })
-      session.customer = customer?.id ?? null
+      const data = session.payment_intent_data as Json
+      const saving = session.mode === "setup" || data.setup_future_usage !== null
+      const needsCustomer = saving || session.customer_creation === "always"
+      if (session.customer === null && needsCustomer) session.customer = keep(newCustomer(session.customer_email, null, null, {}, try now())).id
+      const method = try card(number, null, { email: session.customer_email })
       if (session.mode === "setup") {
+        method.customer = session.customer
         session.status = "complete"
-        session.setup_intent = keep({ id: idOf("seti"), object: "setup_intent", status: "succeeded", customer: session.customer, payment_method: method.id, created: try now(), livemode: false, metadata: session.metadata }).id
+        session.setup_intent = keep({ id: idOf("seti"), object: "setup_intent", status: "succeeded", customer: session.customer, payment_method: method.id, created: try now(), livemode: false, metadata: session.metadata, usage: "off_session" }).id
         try emit("checkout.session.completed", session)
         return { status: 303, location: String(session.success_url).replace("{CHECKOUT_SESSION_ID}", session.id) }
       }
-      const data = session.payment_intent_data as Json
       const made = try intentFrom({ amount: session.amount_total, currency: session.currency, customer: session.customer ?? undefined, setup_future_usage: data.setup_future_usage ?? undefined, metadata: { ...(data.metadata as Json), ...(session.metadata as Json) } })
       const intent = keep(made.intent)
+      intent.client_secret = `${intent.id}_secret_${randomFrom(idChars, 24)}`
       session.payment_intent = intent.id
-      const outcome = try confirm(intent, method, undefined)
-      if (outcome.declined !== undefined) return { status: 402, location: undefined }
+      const declined = try confirm(intent, method, undefined)
+      if (declined !== undefined) return { status: 402, location: undefined }
       session.status = "complete"
       session.payment_status = "paid"
       try emit("checkout.session.completed", session)
@@ -267,7 +337,7 @@ export const stripe: Twin = {
       const amount = integer(input.amount) ?? left
       if (left === 0) return try invalid(`Charge ${made.id} has already been refunded.`, undefined, "charge_already_refunded")
       if (amount > left) return try invalid(`Refund amount ($${(amount / 100).toFixed(2)}) is greater than unrefunded amount on charge ($${(left / 100).toFixed(2)})`, "amount", "amount_too_large")
-      const made_refund = keep({ id: idOf("re"), object: "refund", amount, charge: made.id, payment_intent: made.payment_intent, currency: made.currency, created: try now(), metadata: metadata(input.metadata), reason: text(input.reason) ?? null, status: "succeeded" })
+      const made_refund = keep({ id: idOf("re"), object: "refund", amount, balance_transaction: null, charge: made.id, payment_intent: made.payment_intent, currency: made.currency, created: try now(), metadata: metadata(input.metadata), reason: text(input.reason) ?? null, status: "succeeded" })
       made.amount_refunded = (made.amount_refunded as number) + amount
       made.refunded = made.amount_refunded === made.amount
       try emit("refund.created", made_refund)
@@ -328,18 +398,33 @@ export const stripe: Twin = {
       const at = rest[0] === "checkout" ? 2 : 1
       const id = rest[at] ?? ""
       const route = `${request.method} ${[...rest.slice(0, at), ...(rest.length > at ? [":id"] : []), ...rest.slice(at + 1)].join("/")}`
-      const refusal = route.startsWith("POST payment_intents") ? undefined : try refused.take(parts.slice(1).join("/"))
-      if (refusal !== undefined) return try fail(refusal.status, { type: refusal.status === 429 ? "rate_limit_error" : refusal.status === 402 ? "card_error" : "api_error", code: refusal.code ?? (refusal.status === 402 ? "card_declined" : refusal.status === 429 ? "rate_limit" : undefined), message: "Refused by /stripe/__twin/fail" })
+      const charging = (route === "POST payment_intents" && input.confirm === "true") || route === "POST payment_intents/:id/confirm"
+      const refusal = try refused.take(rest.join("/"), (r) => r.status !== 402 || charging)
+      if (refusal !== undefined && refusal.status !== 402) return try fail(refusal.status, { type: refusal.status === 429 ? "rate_limit_error" : "api_error", code: refusal.code ?? (refusal.status === 429 ? "rate_limit" : undefined), message: refusal.status === 429 ? "Too many requests hit the API too quickly." : "An unknown error occurred" })
+      const declineOnCue = refusal === undefined ? undefined : refusal.code ?? "generic_decline"
       if (route === "POST customers") return try idempotent(request, raw, () => customer(input, undefined))
-      if (route === "GET customers/:id" || route === "POST customers/:id") {
+      if (route === "GET customers/:id" || route === "POST customers/:id" || route === "DELETE customers/:id") {
         const found = find(id, "customer")
         if (found === undefined) return try missing("customer", id)
+        if (request.method === "DELETE") {
+          objects.delete(id)
+          for (const method of objects.values()) if (method.object === "payment_method" && method.customer === id) method.customer = null
+          return try reply({ id, object: "customer", deleted: true })
+        }
         return request.method === "GET" ? try reply(found) : try idempotent(request, raw, () => customer(input, found))
       }
-      if (route === "GET customers/:id/payment_methods") {
-        if (find(id, "customer") === undefined) return try missing("customer", id, "customer")
-        return try reply(list([...objects.values()].filter((o) => o.object === "payment_method" && o.customer === id).map((o) => ({ ...o, card: { ...(o.card as Json), number: undefined } })), `/v1/customers/${id}/payment_methods`))
+      if (route === "GET customers/:id/payment_methods" || route === "GET payment_methods") {
+        const owner = route === "GET payment_methods" ? text(input.customer) : id
+        if (owner === undefined) return try invalid("Missing required param: customer.", "customer", "parameter_missing")
+        if (find(owner, "customer") === undefined) return try missing("customer", owner, "customer")
+        const url = route === "GET payment_methods" ? "/v1/payment_methods" : `/v1/customers/${id}/payment_methods`
+        return try reply(list([...objects.values()].filter((o) => o.object === "payment_method" && o.customer === owner).reverse(), url))
       }
+      if (route === "GET payment_methods/:id") {
+        const method = find(id, "payment_method")
+        return method === undefined ? try missing("payment_method", id) : try reply(method)
+      }
+      if (route === "POST payment_methods/:id/attach") return try idempotent(request, raw, () => attach(id, input))
       if (route === "POST checkout/sessions") return try idempotent(request, raw, () => checkout(input, base))
       if (route === "GET checkout/sessions/:id") {
         const session = find(id, "checkout.session")
@@ -348,10 +433,16 @@ export const stripe: Twin = {
         const intent = expand.includes("payment_intent") && typeof session.payment_intent === "string" ? objects.get(session.payment_intent) : undefined
         return try reply({ ...session, payment_intent_data: undefined, payment_intent: intent ?? session.payment_intent })
       }
-      if (route === "POST payment_intents") return try idempotent(request, raw, () => paymentIntent(input))
+      if (route === "POST payment_intents") return try idempotent(request, raw, () => paymentIntent(input, declineOnCue))
       if (route === "GET payment_intents/:id") {
         const intent = find(id, "payment_intent")
         return intent === undefined ? try missing("payment_intent", id) : try reply(intent)
+      }
+      if (route === "POST payment_intents/:id/confirm") {
+        const intent = find(id, "payment_intent")
+        if (intent === undefined) return try missing("payment_intent", id)
+        if (intent.status === "succeeded") return try invalid(`You cannot confirm this PaymentIntent because it has a status of succeeded. Only a PaymentIntent with one of the following statuses may be confirmed: requires_confirmation, requires_action, requires_payment_method.`, undefined, "payment_intent_unexpected_state")
+        return try idempotent(request, raw, () => confirmed(intent, input, declineOnCue))
       }
       if (route === "POST refunds") return try idempotent(request, raw, () => refund(input))
       if (route === "GET events/:id") {

@@ -9,7 +9,7 @@ export interface Running {
 
 export interface Twin {
   readonly name: string
-  readonly start: (controls: Controls) => Running!!
+  readonly start: (controls: Controls) => Running!!Scope.Scope
 }
 
 export function notYet(name: string): Twin {

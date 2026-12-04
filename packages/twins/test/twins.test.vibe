@@ -2,13 +2,53 @@
 import { assert, it } from "@effect/vitest"
 import { Twins, startTwins } from "../src/index.ts"
 import { boatWebhookSecret } from "../src/boat.vibe"
+import { cloudflareTwinToken } from "../src/cloudflare.vibe"
 import { stripeTestCards, stripeWebhookSecret } from "../src/stripe.vibe"
 import { base64, discard, run, scratch, utf8 } from "../src/vendor.vibe"
-import { verify } from "../src/verify.vibe"
+import { type Exchange, realFrom, twinTarget, verify, walkTwin } from "../src/verify.vibe"
 
 module node {
   import { createHash, createHmac, createPublicKey, verify } from "node:crypto"
+  import { existsSync } from "node:fs"
   import { createServer } from "node:http"
+  import { connect, createServer as createNetServer } from "node:net"
+
+  export function answers(port: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const socket = connect(port, "127.0.0.1")
+      socket.once("connect", () => {
+        socket.destroy()
+        resolve(true)
+      })
+      socket.once("error", () => resolve(false))
+    })
+  }
+
+  export function freePort(): Promise<number> {
+    return new Promise((resolve) => {
+      const server = createNetServer()
+      server.listen(0, "127.0.0.1", () => {
+        const address = server.address()
+        const port = typeof address === "object" && address !== null ? address.port : 0
+        server.close(() => resolve(port))
+      })
+    })
+  }
+
+  /** @throws {never} */
+  export function alive(pid: number): boolean {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** @throws {never} */
+  export function exists(path: string): boolean {
+    return existsSync(path)
+  }
 
   export interface Answered {
     readonly status: number
@@ -105,6 +145,7 @@ module node {
   export interface StandIn {
     readonly url: string
     readonly approve: () => string
+    readonly repository: (remote: string, token: string) => void
     readonly seen: Array<string>
     readonly close: () => Promise<void>
   }
@@ -112,12 +153,21 @@ module node {
   export function vibecloudStandIn(): Promise<StandIn> {
     const seen: Array<string> = []
     const device = { code: "dev_1", user: "WDJB-MJHT", approved: false, token: "vc_at_1" }
+    const upstream = { remote: "", token: "" }
     const server = createServer((request, response) => {
       const chunks: Array<Buffer> = []
       request.on("data", (chunk: Buffer) => chunks.push(chunk))
-      request.on("end", () => {
+      request.on("end", async () => {
         const body = Buffer.concat(chunks).toString("utf8")
         const json = (status: number, value: unknown, headers: Record<string, string> = {}) => response.writeHead(status, { "content-type": "application/json", ...headers }).end(JSON.stringify(value))
+        if (request.url?.startsWith("/git/acme/recipe-box.git") === true) {
+          if (request.headers.authorization !== `Bearer ${device.token}`) return response.writeHead(401, { "www-authenticate": 'Basic realm="VibeCloud"' }).end()
+          const forwarded = await fetch(`${upstream.remote}${request.url.slice("/git/acme/recipe-box.git".length)}`, {
+            method: request.method, body: request.method === "GET" ? undefined : Buffer.concat(chunks),
+            headers: { authorization: `Bearer ${upstream.token}`, ...Object.fromEntries(["content-type", "accept", "git-protocol"].flatMap((name) => request.headers[name] === undefined ? [] : [[name, String(request.headers[name])]])) },
+          })
+          return response.writeHead(forwarded.status, { "content-type": forwarded.headers.get("content-type") ?? "application/octet-stream" }).end(Buffer.from(await forwarded.arrayBuffer()))
+        }
         if (request.url === "/auth/device/code") {
           seen.push(`device code ${new URLSearchParams(body).get("client_id")}`)
           return json(200, { device_code: device.code, user_code: device.user, verification_uri: "https://vibecloud.test/device", verification_uri_complete: `https://vibecloud.test/device?user_code=${device.user}`, expires_in: 900, interval: 5 })
@@ -135,16 +185,22 @@ module node {
           if (message.id === undefined) return response.writeHead(202).end()
           if (message.method === "initialize") return json(200, { jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "vibecloud", version: "0.1.0" } } }, { "mcp-session-id": "sess_1" })
           if (message.method === "tools/list") return json(200, { jsonrpc: "2.0", id: message.id, result: { tools: [{ name: "projects_create", inputSchema: { type: "object" } }] } })
-          const answer = { jsonrpc: "2.0", id: message.id, result: { content: [{ type: "text", text: `created ${message.params.arguments.prompt}` }] } }
+          const answer = { jsonrpc: "2.0", id: message.id, result: { content: [{ type: "text", text: `created ${message.params.arguments.prompt}` }], structuredContent: { project: "prj_1", repository: `http://127.0.0.1:${port()}/git/acme/recipe-box.git` } } }
           return response.writeHead(200, { "content-type": "text/event-stream" }).end(`event: message\ndata: ${JSON.stringify(answer)}\n\n`)
         }
         json(404, { error: "not_found" })
       })
     })
-    return new Promise((resolve) => server.listen(0, "127.0.0.1", () => {
+    const port = () => {
       const address = server.address()
-      const port = typeof address === "object" && address !== null ? address.port : 0
-      resolve({ url: `http://127.0.0.1:${port}`, seen, approve: () => { device.approved = true; return device.user }, close: () => new Promise((done) => server.close(() => done())) })
+      return typeof address === "object" && address !== null ? address.port : 0
+    }
+    return new Promise((resolve) => server.listen(0, "127.0.0.1", () => {
+      resolve({
+        url: `http://127.0.0.1:${port()}`, seen, approve: () => { device.approved = true; return device.user },
+        repository: (remote, token) => { upstream.remote = remote; upstream.token = token },
+        close: () => new Promise((done) => server.close(() => done())),
+      })
     }))
   }
 
@@ -167,7 +223,7 @@ module node {
     return createHmac("sha256", secret).update(text).digest("hex")
   }
 }
-import { assetHash, burst, hmac, http, jsonOf, multipart, pkce, receiver, verifiedClaims, vibecloudStandIn } from node
+import { alive, answers, assetHash, burst, exists, freePort, hmac, http, jsonOf, multipart, pkce, receiver, verifiedClaims, vibecloudStandIn } from node
 
 effect function hooks() {
   return try acquireRelease(promise(() => receiver()), (r) => promise(() => r.close()))
@@ -196,6 +252,14 @@ effect function same(actual: unknown, expected: unknown) {
 }
 
 const hours = 60 * 60 * 1000
+
+function steps(walked: ReadonlyArray<Exchange>): ReadonlyArray<string> {
+  return walked.map((step) => `${step.label} ${step.status}`)
+}
+
+function bodyOf(walked: ReadonlyArray<Exchange>, label: string): any {
+  return walked.find((step) => step.label === label)?.body
+}
 
 effect function call(url: string, body?: unknown) {
   const request = body === undefined ? HttpClientRequest.get(url) : HttpClientRequest.bodyText(HttpClientRequest.post(url), JSON.stringify(body), "application/json")
@@ -247,9 +311,18 @@ it.live(`The boat twin starts, runs, meters, stops and caps sandboxes as boat.de
   provide startTwins(["boat", "clock"]) {
     try scoped(effect {
       const { endpoints, webhookTo } = try Twins
+      const boat = endpoints.boat
+      const contract = try walkTwin("boat", boat)
+      try same(steps(contract), [
+        "refuse a request without a key 401", "create a sandbox 202", "wait until it is ready 200", "run a command 200", "stream a command 200", "read its usage 200",
+        "list sandboxes by name 200", "stop it 202", "wait until it is archived 200", "refuse a delete without confirmation 409", "delete it 202", "find it gone 404",
+      ])
+      const againstItself = try verify("boat", twinTarget("boat", boat))
+      try same([againstItself.agrees, againstItself.diffs], [true, []])
+      try promise(() => http("POST", endpoints.clock.replace(/\/clock$/, "/__twin/reset")))
+
       const inbox = try hooks()
       try webhookTo("boat", inbox.url)
-      const boat = endpoints.boat
       const controls = endpoints.clock.replace(/\/clock$/, "/__twin")
       const auth = { authorization: "Bearer boat_test_key" }
       const call = (method: string, path: string, body?: unknown, headers: Readonly<Record<string, string>> = {}) => promise(() => http(method, `${boat}${path}`, { body, headers: { ...auth, ...headers } }))
@@ -273,15 +346,31 @@ it.live(`The boat twin starts, runs, meters, stops and caps sandboxes as boat.de
         { ran: ["command.finished", 3, "hello\n", "agent\n", false], frames: ["started", "stdout one", "stderr two", "exit 0"], type: "application/x-ndjson" },
       )
 
+      const port = try promise(() => freePort())
+      const server = try call("POST", `/sandboxes/${id}/commands`, { command: `node -e "require('http').createServer((q, s) => s.end('hi from the sandbox')).listen(${port}, '127.0.0.1')"`, detached: true })
+      try waitFor(() => promise(() => answers(port)), (up) => up)
+      const unhosted = try promise(() => http("GET", `${boat}/__twin/hosted/${id}/${port}/`))
+      const hosted = try call("POST", `/sandboxes/${id}/host`, { port })
+      const strangerToPrivate = try promise(() => http("GET", hosted.json.url))
+      const ownerToPrivate = try promise(() => http("GET", hosted.json.url, { headers: auth }))
+      try same(
+        { unhosted: unhosted.status, hosted: [hosted.json.access, hosted.json.isProtected], strangerToPrivate: strangerToPrivate.status, ownerToPrivate: [ownerToPrivate.status, ownerToPrivate.text] },
+        { unhosted: 404, hosted: ["private", true], strangerToPrivate: 401, ownerToPrivate: [200, "hi from the sandbox"] },
+      )
+
       try promise(() => http("POST", `${controls}/clock`, { body: { advance: 30 * 60 * 1000 } }))
       const metered = try call("GET", `/sandboxes/${id}/usage`)
       try Effect.try(() => assert.isTrue(metered.json.seconds >= 1800 && metered.json.seconds < 1810 && metered.json.running === true && metered.json.secondsPerDollar === 100000, JSON.stringify(metered.json)))
 
       const stopped = try call("POST", `/sandboxes/${id}/stop`)
       const archived = try waitFor(() => call("GET", `/sandboxes/${id}`), (r) => r.json.sandbox.state === "archived")
+      const serverEnded = try waitFor(() => promise(async () => ({ listening: await answers(port), running: alive(server.json.pid) })), (now) => !now.listening && !now.running)
       try promise(() => http("POST", `${controls}/clock`, { body: { advance: 60 * 60 * 1000 } }))
       const after = try call("GET", `/sandboxes/${id}/usage`)
-      try same({ stopped: [stopped.status, stopped.json.status], archived: archived.json.sandbox.snapshotAvailable, frozen: after.json.seconds === metered.json.seconds, running: after.json.running }, { stopped: [202, "archiving"], archived: true, frozen: true, running: false })
+      try same(
+        { stopped: [stopped.status, stopped.json.status], archived: archived.json.sandbox.snapshotAvailable, server: serverEnded, frozen: after.json.seconds === metered.json.seconds, running: after.json.running },
+        { stopped: [202, "archiving"], archived: true, server: { listening: false, running: false }, frozen: true, running: false },
+      )
 
       const delivered = try waitFor(() => succeed(inbox.deliveries.length), (n) => n >= 2)
       const signed = inbox.deliveries.map((d) => {
@@ -294,15 +383,33 @@ it.live(`The boat twin starts, runs, meters, stops and caps sandboxes as boat.de
       try promise(() => http("POST", `${boat}/__twin/script`, { body: { startsPerDay: 2 } }))
       const resumed = try call("POST", `/sandboxes/${id}/resume`, { ttlSeconds: 60 })
       const capped = try call("POST", "/sandboxes", {})
-      try promise(() => http("POST", `${controls}/clock`, { body: { advance: 2 * 60 * 1000 } }))
-      const expired = try waitFor(() => call("GET", `/sandboxes/${id}`), (r) => r.json.sandbox.state === "archived")
+      try waitFor(() => succeed(inbox.deliveries.length), (n) => n >= 3)
+      const quietSince = ((try promise(() => http("GET", `${controls}/calls`))).json as ReadonlyArray<unknown>).length
+      try promise(() => http("POST", `${controls}/clock`, { body: { advance: 72 * hours } }))
+      const expiry = try waitFor(() => succeed(inbox.deliveries.slice(3).map((d) => jsonOf(d.body)).filter((e) => e.type === "sandbox.archived")), (found) => found.length > 0)
+      const boatCallsWhileExpiring = ((try promise(() => http("GET", `${controls}/calls`))).json as ReadonlyArray<{ readonly path: string }>).slice(quietSince).filter((c) => c.path.startsWith("/boat/sandboxes")).length
+      const expiredUsage = try call("GET", `/sandboxes/${id}/usage`)
+      const expired = try call("GET", `/sandboxes/${id}`)
+      try same(
+        { resumed: [resumed.status, resumed.json.status], capped: [capped.status, capped.json.code, Number(capped.headers["retry-after"]) > 0], expiry: [expiry[0].data.previousState, expiry[0].data.state], boatCallsWhileExpiring, metered: [expiredUsage.json.seconds - after.json.seconds, expiredUsage.json.running], expired: expired.json.sandbox.state },
+        { resumed: [202, "resuming"], capped: [429, "rate_limited", true], expiry: ["ready", "archived"], boatCallsWhileExpiring: 0, metered: [60, false], expired: "archived" },
+      )
+
       const unconfirmed = try call("DELETE", `/sandboxes/${id}`)
       const deleted = try call("DELETE", `/sandboxes/${id}`, undefined, { "x-ascii-confirm-delete": id })
       const gone = try call("GET", `/sandboxes/${id}`)
-      try same(
-        { resumed: [resumed.status, resumed.json.status], capped: [capped.status, capped.json.code, Number(capped.headers["retry-after"]) > 0], expired: expired.json.sandbox.state, unconfirmed: unconfirmed.status, deleted: [deleted.status, deleted.json.operation.kind], gone: gone.status },
-        { resumed: [202, "resuming"], capped: [429, "rate_limited", true], expired: "archived", unconfirmed: 409, deleted: [202, "sandbox"], gone: 404 },
-      )
+      try same({ unconfirmed: unconfirmed.status, deleted: [deleted.status, deleted.json.operation.kind], gone: gone.status }, { unconfirmed: 409, deleted: [202, "sandbox"], gone: 404 })
+
+      try promise(() => http("POST", `${boat}/__twin/script`, { body: { startsPerDay: 200 } }))
+      const kept = try call("POST", "/sandboxes", { name: "kept" })
+      try waitFor(() => call("GET", `/sandboxes/${kept.json.sandbox.id}`), (r) => r.json.sandbox.state === "ready")
+      const home = try call("POST", `/sandboxes/${kept.json.sandbox.id}/commands`, { command: "pwd" })
+      const sleeper = try call("POST", `/sandboxes/${kept.json.sandbox.id}/commands`, { command: "sleep 300", detached: true })
+      const homeDir = (home.json.stdout as string).trim()
+      const before = { dir: exists(homeDir), sleeper: alive(sleeper.json.pid) }
+      try promise(() => http("POST", `${controls}/reset`, { body: {} }))
+      const afterReset = try waitFor(() => succeed({ dir: exists(homeDir), sleeper: alive(sleeper.json.pid) }), (now) => !now.dir && !now.sleeper)
+      try same({ before, afterReset }, { before: { dir: true, sleeper: true }, afterReset: { dir: false, sleeper: false } })
     })
   }
 })
@@ -311,9 +418,27 @@ it.live(`The stripe twin tops up through Checkout, charges off-session, declines
   provide startTwins(["stripe"]) {
     try scoped(effect {
       const { endpoints, webhookTo } = try Twins
+      const stripe = endpoints.stripe
+      const contract = try walkTwin("stripe", stripe)
+      try same(steps(contract), [
+        "refuse a request without a key 401", "create a customer 200", "retrieve the customer 200", "create a Checkout session that saves the card 200", "retrieve the Checkout session 200",
+        "attach a test card to the customer 200", "list the customer's cards 200", "refuse an off-session charge without a payment method 400", "charge the saved card off-session 200",
+        "retrieve the PaymentIntent 200", "decline a card with insufficient funds 402", "refund part of the charge 200", "refuse a refund larger than what is left 400", "delete the customer 200",
+      ])
+      try same(
+        { unexpected: bodyOf(contract, "refuse an off-session charge without a payment method").error.code, declined: bodyOf(contract, "decline a card with insufficient funds").error.decline_code, card: Object.keys(bodyOf(contract, "attach a test card to the customer").card).includes("number") },
+        { unexpected: "payment_intent_unexpected_state", declined: "insufficient_funds", card: false },
+      )
+      const unverified = realFrom("stripe", {})
+      const live = realFrom("stripe", { STRIPE_SECRET_KEY: "sk_live_not_for_twins" })
+      const againstItself = try verify("stripe", twinTarget("stripe", stripe))
+      try same(
+        { unverified, live, againstItself: [againstItself.agrees, againstItself.diffs] },
+        { unverified: { skipped: "no credentials in the environment" }, live: { skipped: "STRIPE_SECRET_KEY is not a test-mode key; twin verify only talks to Stripe test mode" }, againstItself: [true, []] },
+      )
+
       const inbox = try hooks()
       try webhookTo("stripe", inbox.url)
-      const stripe = endpoints.stripe
       const form = (method: string, path: string, params: Readonly<Record<string, string>>, headers: Readonly<Record<string, string>> = {}) =>
         promise(() => http(method, `${stripe}${path}`, { raw: new URLSearchParams(params).toString(), headers: { authorization: "Bearer sk_test_twin", "content-type": "application/x-www-form-urlencoded", ...headers } }))
 
@@ -329,49 +454,61 @@ it.live(`The stripe twin tops up through Checkout, charges off-session, declines
       const hosted = try promise(() => http("GET", session.json.url))
       const paid = try promise(() => http("POST", session.json.url, { raw: `card=${stripeTestCards.visa}`, headers: { "content-type": "application/x-www-form-urlencoded" } }))
       const read = try form("GET", `/v1/checkout/sessions/${session.json.id}?expand[]=payment_intent`, {})
+      const saved: string = read.json.payment_intent.payment_method
+      const cards = try form("GET", `/v1/customers/${person.json.id}/payment_methods`, {})
       try same(
-        { unauthorized: [unauthorized.status, unauthorized.json.error.type], customer: [person.json.object, person.json.metadata], session: [session.json.object, session.json.status, session.json.amount_total, /^cs_test_/.test(session.json.id)], replayed: [replayed.json.id === session.json.id, replayed.headers["idempotent-replayed"]], hosted: hosted.status, paid: [paid.status, paid.headers.location], read: [read.json.status, read.json.payment_status, read.json.payment_intent.status, read.json.payment_intent.amount_received] },
-        { unauthorized: [401, "invalid_request_error"], customer: ["customer", { org: "org_1" }], session: ["checkout.session", "open", 2000, true], replayed: [true, "true"], hosted: 200, paid: [303, `https://vibecloud.test/billing?paid=${session.json.id}`], read: ["complete", "paid", "succeeded", 2000] },
+        { unauthorized: [unauthorized.status, unauthorized.json.error.type], customer: [person.json.object, person.json.metadata], session: [session.json.object, session.json.status, session.json.amount_total, /^cs_test_/.test(session.json.id)], replayed: [replayed.json.id === session.json.id, replayed.headers["idempotent-replayed"]], hosted: hosted.status, paid: [paid.status, paid.headers.location], read: [read.json.status, read.json.payment_status, read.json.payment_intent.status, read.json.payment_intent.amount_received], cards: (cards.json.data as ReadonlyArray<{ readonly id: string; readonly card: { readonly last4: string } }>).map((c) => [c.id === saved, c.card.last4]) },
+        { unauthorized: [401, "invalid_request_error"], customer: ["customer", { org: "org_1" }], session: ["checkout.session", "open", 2000, true], replayed: [true, "true"], hosted: 200, paid: [303, `https://vibecloud.test/billing?paid=${session.json.id}`], read: ["complete", "paid", "succeeded", 2000], cards: [[true, "4242"]] },
       )
 
-      const offSession = try form("POST", "/v1/payment_intents", { amount: "500", currency: "usd", customer: person.json.id, off_session: "true", confirm: "true" })
+      const oneOff = Object.fromEntries(Object.entries(params).filter(([name]) => name !== "customer" && !name.startsWith("payment_intent_data")))
+      const once = try form("POST", "/v1/checkout/sessions", { ...oneOff, customer_email: "grace@example.com" })
+      try promise(() => http("POST", once.json.url, { raw: `card=${stripeTestCards.visa}`, headers: { "content-type": "application/x-www-form-urlencoded" } }))
+      const onceRead = try form("GET", `/v1/checkout/sessions/${once.json.id}?expand[]=payment_intent`, {})
+      const onceCard = try form("GET", `/v1/payment_methods/${onceRead.json.payment_intent.payment_method}`, {})
+      try same({ customer: onceRead.json.customer, card: onceCard.json.customer }, { customer: null, card: null })
+
+      try form("POST", `/v1/customers/${person.json.id}`, { "invoice_settings[default_payment_method]": saved })
+      const charge = { amount: "500", currency: "usd", customer: person.json.id, off_session: "true", confirm: "true" }
+      const withoutCard = try form("POST", "/v1/payment_intents", charge)
+      const offSession = try form("POST", "/v1/payment_intents", { ...charge, payment_method: saved })
       try promise(() => http("POST", `${stripe}/__twin/fail`, { body: { route: "payment_intents", status: 402, code: "insufficient_funds" } }))
-      const declined = try form("POST", "/v1/payment_intents", { amount: "500", currency: "usd", customer: person.json.id, off_session: "true", confirm: "true" })
+      const polled = try form("GET", `/v1/payment_intents/${offSession.json.id}`, {})
+      const declined = try form("POST", "/v1/payment_intents", { ...charge, payment_method: saved })
+      const afterDecline = try form("GET", `/v1/payment_intents/${declined.json.error.payment_intent.id}`, {})
       const refunded = try form("POST", "/v1/refunds", { payment_intent: offSession.json.id, amount: "200" })
       const tooMuch = try form("POST", "/v1/refunds", { payment_intent: offSession.json.id, amount: "400" })
       try same(
-        { offSession: [offSession.status, offSession.json.status], declined: [declined.status, declined.json.error.type, declined.json.error.code, declined.json.error.decline_code, declined.json.error.payment_intent.status], refunded: [refunded.json.object, refunded.json.amount, refunded.json.status], tooMuch: [tooMuch.status, tooMuch.json.error.code] },
-        { offSession: [200, "succeeded"], declined: [402, "card_error", "card_declined", "insufficient_funds", "requires_payment_method"], refunded: ["refund", 200, "succeeded"], tooMuch: [400, "amount_too_large"] },
+        {
+          withoutCard: [withoutCard.status, withoutCard.json.error.code], offSession: [offSession.status, offSession.json.status, offSession.json.payment_method === saved], polled: polled.status,
+          declined: [declined.status, declined.json.error.type, declined.json.error.code, declined.json.error.decline_code, declined.json.error.payment_intent.status], afterDecline: afterDecline.json.last_payment_error.payment_method.id === saved,
+          refunded: [refunded.json.object, refunded.json.amount, refunded.json.status], tooMuch: [tooMuch.status, tooMuch.json.error.code],
+        },
+        {
+          withoutCard: [400, "payment_intent_unexpected_state"], offSession: [200, "succeeded", true], polled: 200,
+          declined: [402, "card_error", "card_declined", "insufficient_funds", "requires_payment_method"], afterDecline: true,
+          refunded: ["refund", 200, "succeeded"], tooMuch: [400, "amount_too_large"],
+        },
       )
 
       const resent = try promise(() => http("POST", `${stripe}/__twin/webhook`, { body: { type: "checkout.session.completed", object: session.json.id } }))
-      const events = try waitFor(() => succeed(inbox.deliveries.length), (n) => n >= 9)
+      const events = try waitFor(() => succeed(inbox.deliveries.length), (n) => n >= 13)
       const verified = inbox.deliveries.map((d) => {
         const [t = "", v1 = ""] = d.headers["stripe-signature"].split(",").map((part: string) => part.split("=")[1])
         const event = jsonOf(d.body)
         return `${event.type} ${event.data.object.id === session.json.id ? "session" : event.data.object.object} ${v1 === hmac(stripeWebhookSecret, `${t}.${d.body}`)}`
       })
+      const pans = [...Object.values(stripeTestCards)].filter((number) => [declined.text, afterDecline.text, cards.text, ...inbox.deliveries.map((d) => d.body)].some((text) => text.includes(number)))
       try same(
-        { resent: resent.json.delivered, events, verified },
+        { resent: resent.json.delivered, events, verified, pans },
         {
-          resent: true, events: 9,
+          resent: true, events: 13, pans: [],
           verified: [
-            "charge.succeeded charge true", "payment_intent.succeeded payment_intent true", "checkout.session.completed session true",
+            "payment_method.attached payment_method true", "charge.succeeded charge true", "payment_intent.succeeded payment_intent true", "checkout.session.completed session true",
+            "charge.succeeded charge true", "payment_intent.succeeded payment_intent true", "checkout.session.completed checkout.session true",
             "charge.succeeded charge true", "payment_intent.succeeded payment_intent true", "payment_intent.payment_failed payment_intent true",
             "refund.created refund true", "charge.refunded charge true", "checkout.session.completed session true",
           ],
-        },
-      )
-
-      const unverified = try verify("stripe", {})
-      const live = try verify("stripe", { STRIPE_SECRET_KEY: "sk_live_not_for_twins" })
-      const againstItself = try verify("stripe", { STRIPE_SECRET_KEY: "sk_test_real_stand_in" }, stripe)
-      try same(
-        { unverified: [unverified.message, unverified.agrees, unverified.probes.map((p) => `${p.label} ${p.twin.status}`)], live: live.message, againstItself: [againstItself.agrees, againstItself.probes.flatMap((p) => p.diffs)] },
-        {
-          unverified: ["no credentials, shape diff skipped", null, ["create a customer 200", "retrieve the customer 200", "create a checkout session 200", "refuse a request without a key 401"]],
-          live: "STRIPE_SECRET_KEY is not a test-mode key; twin verify only talks to Stripe test mode, shape diff skipped",
-          againstItself: [true, []],
         },
       )
     })
@@ -382,8 +519,17 @@ it.live(`The artifacts twin keeps real git repositories behind scoped tokens, as
   provide startTwins(["artifacts"]) {
     try scoped(effect {
     const { endpoints } = try Twins
-    const api = `${endpoints.artifacts}/client/v4/accounts/acc_1/artifacts/namespaces`
-    const call = (method: string, path: string, body?: unknown, token = "cf_api_token") => promise(() => http(method, `${api}${path}`, { body, headers: { authorization: `Bearer ${token}` } }))
+    const contract = try walkTwin("artifacts", endpoints.artifacts)
+    try same(steps(contract), [
+      "refuse a request without a token 401", "refuse an unknown token 403", "create a namespace 200", "create a repository 200", "mint a read token 200", "clone it with the repository's token 0",
+      "refuse a push with a read token 1", "push with the repository's token 0", "read the log 200", "read a file 200", "delete the repository 202", "delete the namespace 204",
+    ])
+    const againstItself = try verify("artifacts", twinTarget("artifacts", endpoints.artifacts))
+    try same([againstItself.agrees, againstItself.diffs], [true, []])
+
+    const accounts = `${endpoints.artifacts}/client/v4/accounts`
+    const api = `${accounts}/acc_1/artifacts/namespaces`
+    const call = (method: string, path: string, body?: unknown, token = cloudflareTwinToken) => promise(() => http(method, `${api}${path}`, { body, headers: { authorization: `Bearer ${token}` } }))
     const space = try call("POST", "", { namespace: "vc-projects" })
     const created = try call("POST", "/vc-projects/repos", { name: "prj_1", description: "Recipe box" })
     const duplicate = try call("POST", "/vc-projects/repos", { name: "prj_1" })
@@ -392,8 +538,8 @@ it.live(`The artifacts twin keeps real git repositories behind scoped tokens, as
     const read = try call("POST", "/vc-projects/tokens", { repo: "prj_1", scope: "read", ttl: 3600 })
     const withRepoToken = try call("GET", "/vc-projects/repos/prj_1", undefined, write)
     try same(
-      { space: space.json.success, created: [created.json.result.name, created.json.result.default_branch, remote.endsWith("/artifacts/git/vc-projects/prj_1.git"), /^art_v1_[0-9a-f]{40}\?expires=\d+$/.test(write)], duplicate: [duplicate.status, duplicate.json.errors[0].code], read: [read.json.result.scope, typeof read.json.result.plaintext], withRepoToken: withRepoToken.status },
-      { space: true, created: ["prj_1", "main", true, true], duplicate: [409, 10201], read: ["read", "string"], withRepoToken: 401 },
+      { space: space.json.success, created: [created.json.result.name, created.json.result.default_branch, remote.endsWith("/artifacts/git/acc_1/vc-projects/prj_1.git"), /^art_v1_[0-9a-f]{40}\?expires=\d+$/.test(write)], duplicate: [duplicate.status, duplicate.json.errors[0].code], read: [read.json.result.scope, typeof read.json.result.plaintext], withRepoToken: withRepoToken.status },
+      { space: true, created: ["prj_1", "main", true, true], duplicate: [409, 10201], read: ["read", "string"], withRepoToken: 403 },
     )
 
     const work = try workdir("artifacts-test")
@@ -410,7 +556,7 @@ it.live(`The artifacts twin keeps real git repositories behind scoped tokens, as
     const basicClone = try git(work, ["clone", basicRemote, "again"])
     const sha = (try git(app, ["rev-parse", "HEAD"])).out
     const repo = try call("GET", "/vc-projects/repos/prj_1")
-    const file = try promise(() => http("GET", `${api}/vc-projects/repos/prj_1/file?ref=main&path=README.md`, { headers: { authorization: "Bearer cf_api_token" } }))
+    const file = try promise(() => http("GET", `${api}/vc-projects/repos/prj_1/file?ref=main&path=README.md`, { headers: { authorization: `Bearer ${cloudflareTwinToken}` } }))
     const log = try call("GET", "/vc-projects/repos/prj_1/log?limit=5")
     try same(
       { cloned: cloned.code, anonymousPush: anonymousPush.code === 0, readPush: readPush.code === 0, pushed: pushed.code, basicClone: basicClone.code, lastPush: repo.json.result.last_push_at !== null, file: file.text, log: (log.json.result as ReadonlyArray<{ sha: string; message: string }>).map((c) => `${c.sha === sha} ${c.message}`) },
@@ -426,6 +572,17 @@ it.live(`The artifacts twin keeps real git repositories behind scoped tokens, as
     try same(
       { forked: [forked.json.result.name, forked.json.result.objects > 0], tokens: tokens.json.result.length, revoked: revoked.json.success, afterRevoke: afterRevoke.code === 0, limited: [limited.status, limited.json.errors[0].code] },
       { forked: ["prj_1-copy", true], tokens: 2, revoked: true, afterRevoke: false, limited: [429, 971] },
+    )
+
+    const imports = []
+    for (const url of [`file://${work}/app`, `${work}/app`, "--upload-pack=touch /tmp/pwned", "ssh://git@github.com/acme/app.git"]) imports.push((try call("POST", "/vc-projects/repos/stolen/import", { url })).status)
+    try promise(() => http("POST", `${endpoints.artifacts}/__twin/tokens`, { body: { token: "cf_acc_2_only", accounts: ["acc_2"] } }))
+    const unknown = try call("GET", "", undefined, "cf_not_a_token")
+    const otherAccountsToken = try call("GET", "", undefined, "cf_acc_2_only")
+    const ownAccount = try promise(() => http("GET", `${accounts}/acc_2/artifacts/namespaces`, { headers: { authorization: "Bearer cf_acc_2_only" } }))
+    try same(
+      { imports, unknown: [unknown.status, unknown.json.errors[0].code], otherAccountsToken: otherAccountsToken.status, ownAccount: (ownAccount.json.result as ReadonlyArray<{ readonly name: string }>).map((n) => n.name) },
+      { imports: [400, 400, 400, 400], unknown: [403, 10000], otherAccountsToken: 403, ownAccount: ["default"] },
     )
     })
   }
@@ -449,82 +606,133 @@ export default {
 }
 `
 
-it.live(`The cloudflare twin takes a Workers for Platforms upload with assets and a Durable Object, serves it from workerd, meters it and rate-limits the API (spec/hosting/index.md, "Story: Preview every change")`, () => effect {
+effect function previewsServed() {
   provide startTwins(["cloudflare", "clock"]) {
-    const { endpoints } = try Twins
-    const account = `${endpoints.cloudflare}/client/v4/accounts/acc_1/workers`
-    const auth = { authorization: "Bearer cf_api_token" }
-    const call = (method: string, url: string, body?: unknown) => promise(() => http(method, url, { body, headers: auth }))
-    const index = "<!doctype html><title>Recipe box</title><h1>Recipe box</h1>"
-    const hash = assetHash(index, "html")
+      const { endpoints } = try Twins
+      const contract = try walkTwin("cloudflare", endpoints.cloudflare)
+      try same(steps(contract), [
+        "refuse a request without a token 400", "refuse an unknown token 403", "create a dispatch namespace 200", "open an assets upload session 200", "upload the assets 201",
+        "upload a Worker with assets and a Durable Object 200", "read the Worker 200", "list dispatch namespaces 200", "read invocation usage 200", "list custom hostnames 200",
+        "delete the Worker 200", "delete the dispatch namespace 200",
+      ])
+      const againstItself = try verify("cloudflare", twinTarget("cloudflare", endpoints.cloudflare))
+      try same([againstItself.agrees, againstItself.diffs], [true, []])
+      try promise(() => http("POST", endpoints.clock.replace(/\/clock$/, "/__twin/reset")))
 
-    const space = try call("POST", `${account}/dispatch/namespaces`, { name: "vc-previews" })
-    const session = try call("POST", `${account}/dispatch/namespaces/vc-previews/scripts/prj-1-t-1/assets-upload-session`, { manifest: { "/index.html": { hash, size: index.length } } })
-    const uploaded = try promise(() => multipart("POST", `${account}/assets/upload?base64=true`, [{ name: hash, content: base64(index), type: "text/html" }], { authorization: `Bearer ${session.json.result.jwt}` }))
-    const metadata = {
-      main_module: "worker.js", compatibility_date: "2026-11-01", tags: ["prj_1", "t_1"],
-      bindings: [{ type: "plain_text", name: "GREETING", text: "hello" }, { type: "durable_object_namespace", name: "COUNTER", class_name: "Counter" }],
-      assets: { jwt: uploaded.json.result.jwt, config: { html_handling: "auto-trailing-slash" } },
-    }
-    const script = try promise(() => multipart("PUT", `${account}/dispatch/namespaces/vc-previews/scripts/prj-1-t-1`, [
-      { name: "metadata", content: JSON.stringify(metadata), type: "application/json" },
-      { name: "worker.js", content: previewWorker, type: "application/javascript+module", filename: "worker.js" },
-    ], auth))
-    try same(
-      { space: space.json.result.namespace_name, buckets: session.json.result.buckets, uploaded: [uploaded.status, typeof uploaded.json.result.jwt], script: [script.status, script.json.success, script.json.result.id, script.json.result.has_assets] },
-      { space: "vc-previews", buckets: [[hash]], uploaded: [201, "string"], script: [200, true, "prj-1-t-1", true] },
-    )
+      const account = `${endpoints.cloudflare}/client/v4/accounts/acc_1/workers`
+      const auth = { authorization: `Bearer ${cloudflareTwinToken}` }
+      const call = (method: string, url: string, body?: unknown) => promise(() => http(method, url, { body, headers: auth }))
+      const index = "<!doctype html><title>Recipe box</title><h1>Recipe box</h1>"
+      const hash = assetHash(index, "html")
 
-    const escaping = try promise(() => multipart("PUT", `${account}/dispatch/namespaces/vc-previews/scripts/..%2F..%2Fescape`, [
-      { name: "metadata", content: JSON.stringify({ main_module: "worker.js" }), type: "application/json" },
-      { name: "worker.js", content: previewWorker, type: "application/javascript+module", filename: "worker.js" },
-    ], auth))
-    const climbing = try promise(() => multipart("PUT", `${account}/dispatch/namespaces/vc-previews/scripts/prj-1-t-2`, [
-      { name: "metadata", content: JSON.stringify({ main_module: "../../worker.js" }), type: "application/json" },
-      { name: "worker.js", content: previewWorker, type: "application/javascript+module", filename: "../../worker.js" },
-    ], auth))
-    try same([escaping.status, escaping.json.errors[0].code, climbing.status, climbing.json.errors[0].code], [400, 10021, 400, 10021])
+      const space = try call("POST", `${account}/dispatch/namespaces`, { name: "vc-previews" })
+      const session = try call("POST", `${account}/dispatch/namespaces/vc-previews/scripts/prj-1-t-1/assets-upload-session`, { manifest: { "/index.html": { hash, size: index.length } } })
+      const uploaded = try promise(() => multipart("POST", `${account}/assets/upload?base64=true`, [{ name: hash, content: base64(index), type: "text/html" }], { authorization: `Bearer ${session.json.result.jwt}` }))
+      const metadata = {
+        main_module: "worker.js", compatibility_date: "2026-11-01", tags: ["prj_1", "t_1"],
+        bindings: [{ type: "plain_text", name: "GREETING", text: "hello" }, { type: "durable_object_namespace", name: "COUNTER", class_name: "Counter" }],
+        assets: { jwt: uploaded.json.result.jwt, config: { html_handling: "auto-trailing-slash" } },
+      }
+      const script = try promise(() => multipart("PUT", `${account}/dispatch/namespaces/vc-previews/scripts/prj-1-t-1`, [
+        { name: "metadata", content: JSON.stringify(metadata), type: "application/json" },
+        { name: "worker.js", content: previewWorker, type: "application/javascript+module", filename: "worker.js" },
+      ], auth))
+      try same(
+        { space: space.json.result.namespace_name, buckets: session.json.result.buckets, uploaded: [uploaded.status, typeof uploaded.json.result.jwt], script: [script.status, script.json.success, script.json.result.id, script.json.result.has_assets] },
+        { space: "vc-previews", buckets: [[hash]], uploaded: [201, "string"], script: [200, true, "prj-1-t-1", true] },
+      )
 
-    const serve = `${endpoints.cloudflare}/__twin/serve/vc-previews/prj-1-t-1`
-    const page = try promise(() => http("GET", `${serve}/`))
-    const hello = try promise(() => http("GET", `${serve}/hello`))
-    const first = try promise(() => http("GET", `${serve}/count`))
-    const second = try promise(() => http("GET", `${serve}/count`))
-    const usage = try call("POST", `${endpoints.cloudflare}/client/v4/graphql`, {
-      query: "query($accountTag: string!, $filter: AccountWorkersInvocationsAdaptiveFilter_InputObject) { viewer { accounts(filter: {accountTag: $accountTag}) { workersInvocationsAdaptive(limit: 100, filter: $filter) { sum { requests errors } dimensions { scriptName } } } } }",
-      variables: { accountTag: "acc_1", filter: { scriptName: "prj-1-t-1", dispatchNamespaceName: "vc-previews" } },
-    })
-    const metered = usage.json.data.viewer.accounts[0].workersInvocationsAdaptive[0]
-    try same(
-      { page: [page.status, page.text, page.headers["content-type"]], hello: hello.text, counts: [first.text, second.text], metered: [metered.dimensions.scriptName, metered.sum.requests, metered.sum.errors] },
-      { page: [200, index, "text/html"], hello: "hello from /hello", counts: ["1", "2"], metered: ["prj-1-t-1", 3, 0] },
-    )
+      const escaping = try promise(() => multipart("PUT", `${account}/dispatch/namespaces/vc-previews/scripts/..%2F..%2Fescape`, [
+        { name: "metadata", content: JSON.stringify({ main_module: "worker.js" }), type: "application/json" },
+        { name: "worker.js", content: previewWorker, type: "application/javascript+module", filename: "worker.js" },
+      ], auth))
+      const climbing = try promise(() => multipart("PUT", `${account}/dispatch/namespaces/vc-previews/scripts/prj-1-t-2`, [
+        { name: "metadata", content: JSON.stringify({ main_module: "../../worker.js" }), type: "application/json" },
+        { name: "worker.js", content: previewWorker, type: "application/javascript+module", filename: "../../worker.js" },
+      ], auth))
+      try same([escaping.status, escaping.json.errors[0].code, climbing.status, climbing.json.errors[0].code], [400, 10021, 400, 10021])
 
-    const zone = `${endpoints.cloudflare}/client/v4/zones/zone_1/custom_hostnames`
-    const pending = try call("POST", zone, { hostname: "recipes.example.com", ssl: { method: "http", type: "dv" } })
-    const duplicate = try call("POST", zone, { hostname: "recipes.example.com", ssl: { method: "http", type: "dv" } })
-    try promise(() => http("POST", `${endpoints.clock.replace(/\/clock$/, "/__twin")}/clock`, { body: { advance: 60_000 } }))
-    const active = try call("GET", `${zone}/${pending.json.result.id}`)
-    try same(
-      { pending: [pending.json.result.status, pending.json.result.ssl.status, pending.json.result.ownership_verification.name], duplicate: [duplicate.status, duplicate.json.errors[0].code], active: [active.json.result.status, active.json.result.ssl.status] },
-      { pending: ["pending", "pending_validation", "_cf-custom-hostname.recipes.example.com"], duplicate: [409, 1406], active: ["active", "active"] },
-    )
+      const serve = `${endpoints.cloudflare}/__twin/serve/acc_1/vc-previews/prj-1-t-1`
+      const page = try promise(() => http("GET", `${serve}/`))
+      const hello = try promise(() => http("GET", `${serve}/hello`))
+      const first = try promise(() => http("GET", `${serve}/count`))
+      const second = try promise(() => http("GET", `${serve}/count`))
+      const usage = try call("POST", `${endpoints.cloudflare}/client/v4/graphql`, {
+        query: "query($accountTag: string!, $filter: AccountWorkersInvocationsAdaptiveFilter_InputObject) { viewer { accounts(filter: {accountTag: $accountTag}) { workersInvocationsAdaptive(limit: 100, filter: $filter) { sum { requests errors } dimensions { scriptName } } } } }",
+        variables: { accountTag: "acc_1", filter: { scriptName: "prj-1-t-1", dispatchNamespaceName: "vc-previews" } },
+      })
+      const metered = usage.json.data.viewer.accounts[0].workersInvocationsAdaptive[0]
+      try same(
+        { page: [page.status, page.text, page.headers["content-type"]], hello: hello.text, counts: [first.text, second.text], metered: [metered.dimensions.scriptName, metered.sum.requests, metered.sum.errors] },
+        { page: [200, index, "text/html"], hello: "hello from /hello", counts: ["1", "2"], metered: ["prj-1-t-1", 3, 0] },
+      )
 
-    const statuses = try promise(() => burst(`${account}/dispatch/namespaces/vc-previews`, 1200, auth))
-    const refused = try call("GET", `${account}/dispatch/namespaces/vc-previews`)
-    try promise(() => http("POST", `${endpoints.clock.replace(/\/clock$/, "/__twin")}/clock`, { body: { advance: 5 * 60_000 } }))
-    const recovered = try call("GET", `${account}/dispatch/namespaces/vc-previews`)
-    try same(
-      { allowed: statuses["200"], limited: statuses["429"], refused: [refused.status, refused.json.errors[0].code, Number(refused.headers["retry-after"]) > 0], recovered: recovered.status },
-      { allowed: 1191, limited: 9, refused: [429, 971, true], recovered: 200 },
-    )
+      const zone = `${endpoints.cloudflare}/client/v4/zones/zone_1/custom_hostnames`
+      const pending = try call("POST", zone, { hostname: "recipes.example.com", ssl: { method: "http", type: "dv" } })
+      const duplicate = try call("POST", zone, { hostname: "recipes.example.com", ssl: { method: "http", type: "dv" } })
+      try promise(() => http("POST", `${endpoints.clock.replace(/\/clock$/, "/__twin")}/clock`, { body: { advance: 60_000 } }))
+      const active = try call("GET", `${zone}/${pending.json.result.id}`)
+      try same(
+        { pending: [pending.json.result.status, pending.json.result.ssl.status, pending.json.result.ownership_verification.name], duplicate: [duplicate.status, duplicate.json.errors[0].code], active: [active.json.result.status, active.json.result.ssl.status] },
+        { pending: ["pending", "pending_validation", "_cf-custom-hostname.recipes.example.com"], duplicate: [409, 1406], active: ["active", "active"] },
+      )
+
+      const statuses = try promise(() => burst(`${account}/dispatch/namespaces/vc-previews`, 1200, auth))
+      const refused = try call("GET", `${account}/dispatch/namespaces/vc-previews`)
+      try promise(() => http("POST", `${endpoints.clock.replace(/\/clock$/, "/__twin")}/clock`, { body: { advance: 5 * 60_000 } }))
+      const recovered = try call("GET", `${account}/dispatch/namespaces/vc-previews`)
+      try same(
+        { allowed: statuses["200"], limited: statuses["429"], refused: [refused.status, refused.json.errors[0].code, Number(refused.headers["retry-after"]) > 0], recovered: recovered.status },
+        { allowed: 1191, limited: 9, refused: [429, 971, true], recovered: 200 },
+      )
+
+      try promise(() => http("POST", `${endpoints.cloudflare}/__twin/tokens`, { body: { token: "cf_acc_2_only", accounts: ["acc_2"] } }))
+      const acc2 = { authorization: "Bearer cf_acc_2_only" }
+      const unknown = try promise(() => http("GET", `${account}/dispatch/namespaces`, { headers: { authorization: "Bearer cf_not_a_token" } }))
+      const otherAccountsToken = try promise(() => http("GET", `${account}/dispatch/namespaces`, { headers: acc2 }))
+      const ownAccount = try promise(() => http("GET", `${endpoints.cloudflare}/client/v4/accounts/acc_2/workers/dispatch/namespaces`, { headers: acc2 }))
+      const ownUsage = try promise(() => http("POST", `${endpoints.cloudflare}/client/v4/graphql`, { headers: acc2, body: { query: "query($a: string!) { viewer { accounts(filter: {accountTag: $a}) { workersInvocationsAdaptive(limit: 10) { sum { requests } } } } }", variables: { a: "acc_2" } } }))
+      const othersUsage = try promise(() => http("POST", `${endpoints.cloudflare}/client/v4/graphql`, { headers: acc2, body: { query: "query($a: string!) { viewer { accounts(filter: {accountTag: $a}) { workersInvocationsAdaptive(limit: 10) { sum { requests } } } } }", variables: { a: "acc_1" } } }))
+      try same(
+        { unknown: [unknown.status, unknown.json.errors[0].code], otherAccountsToken: otherAccountsToken.status, ownAccount: ownAccount.json.result, ownUsage: ownUsage.json.data.viewer.accounts[0].workersInvocationsAdaptive, othersUsage: othersUsage.json.data },
+        { unknown: [403, 10000], otherAccountsToken: 403, ownAccount: [], ownUsage: [], othersUsage: null },
+      )
+
+      const listed = try promise(() => http("GET", `${endpoints.cloudflare}/__twin/scripts`))
+      const firstPort = (listed.json as ReadonlyArray<{ readonly name: string; readonly port: number }>).find((s) => s.name === "prj-1-t-1")?.port ?? 0
+      try promise(() => http("POST", `${endpoints.clock.replace(/\/clock$/, "/__twin")}/reset`, { body: {} }))
+      const firstAfterReset = try waitFor(() => promise(() => answers(firstPort)), (up) => !up)
+      try call("POST", `${account}/dispatch/namespaces`, { name: "vc-previews" })
+      try promise(() => multipart("PUT", `${account}/dispatch/namespaces/vc-previews/scripts/prj-1-t-1`, [
+        { name: "metadata", content: JSON.stringify({ main_module: "worker.js", bindings: [{ type: "plain_text", name: "GREETING", text: "hello again" }] }), type: "application/json" },
+        { name: "worker.js", content: previewWorker, type: "application/javascript+module", filename: "worker.js" },
+      ], auth))
+      const again = try promise(() => http("GET", `${serve}/again`))
+      const secondPort: number = (try promise(() => http("GET", `${endpoints.cloudflare}/__twin/scripts`))).json[0].port
+      try same({ first: firstAfterReset, again: again.text, second: try promise(() => answers(secondPort)) }, { first: false, again: "hello again from /again", second: true })
+      return secondPort
   }
+}
+
+it.live(`The cloudflare twin takes a Workers for Platforms upload with assets and a Durable Object, serves it from workerd, meters it and rate-limits the API (spec/hosting/index.md, "Story: Preview every change")`, () => effect {
+  const served = try previewsServed()
+  const afterClose = try waitFor(() => promise(() => answers(served)), (up) => !up)
+  try same(afterClose, false)
 })
 
 it.live(`The oauth twin signs people in through GitHub, Google and Apple with PKCE, signed ID tokens and refusals on cue (spec/identity/index.md, "Story: Work as a team")`, () => effect {
   provide startTwins(["oauth"]) {
     const { endpoints } = try Twins
     const oauth = endpoints.oauth
+    const contract = try walkTwin("oauth", oauth)
+    const againstItself = try verify("oauth", twinTarget("oauth", oauth))
+    try same(
+      { contract: steps(contract), againstItself: [againstItself.agrees, againstItself.diffs], offline: realFrom("oauth", {}) },
+      {
+        contract: ["Google discovery 200", "Google signing keys 200", "Google refuses an unknown code 400", "Google refuses an unknown access token 401", "GitHub refuses an unknown token 401", "Apple discovery 200", "Apple signing keys 200"],
+        againstItself: [true, []], offline: { skipped: "no credentials in the environment" },
+      },
+    )
     const back = "https://vibecloud.test/auth/callback"
     const codeOf = (location: string) => new URL(location).searchParams.get("code") ?? ""
     const form = (url: string, fields: Readonly<Record<string, string>>, accept = "application/json") => promise(() => http("POST", url, { raw: new URLSearchParams(fields).toString(), headers: { "content-type": "application/x-www-form-urlencoded", accept } }))
@@ -594,10 +802,26 @@ it.live(`The harness twin signs in by device code, calls VibeCloud over MCP, pus
       )
 
       const api = `${endpoints.artifacts}/client/v4/accounts/acc_1/artifacts/namespaces/default`
-      const repo = try promise(() => http("POST", `${api}/repos`, { body: { name: "prj_1" }, headers: { authorization: "Bearer cf_api_token" } }))
+      const artifactsAuth = { authorization: `Bearer ${cloudflareTwinToken}` }
+      const repo = try promise(() => http("POST", `${api}/repos`, { body: { name: "prj_1" }, headers: artifactsAuth }))
+      const malformed = try script({ push: "yes" })
       const pushed = try script({ push: { remote: repo.json.result.remote, token: repo.json.result.token, files: { "src/app.ts": "export const app = 1\n" }, message: "Add the app" } })
-      const log = try promise(() => http("GET", `${api}/repos/prj_1/log`, { headers: { authorization: "Bearer cf_api_token" } }))
-      try same({ pushed: [pushed.json.push.pushed, pushed.json.push.branch], landed: log.json.result[0].sha === pushed.json.push.sha }, { pushed: [true, "main"], landed: true })
+      const log = try promise(() => http("GET", `${api}/repos/prj_1/log`, { headers: artifactsAuth }))
+      try same(
+        { malformed: [malformed.status, malformed.json.error], pushed: [pushed.json.push.pushed, pushed.json.push.branch], landed: log.json.result[0].sha === pushed.json.push.sha },
+        { malformed: [400, "invalid_script"], pushed: [true, "main"], landed: true },
+      )
+
+      const managed = try promise(() => http("POST", `${api}/repos`, { body: { name: "recipe-box" }, headers: artifactsAuth }))
+      try Effect.try(() => vibecloud.repository(managed.json.result.remote, managed.json.result.token))
+      const fresh = try script({ agent: "fresh", push: true })
+      try script({ call: "projects_create", arguments: { prompt: "a recipe box" } })
+      const trayPush = try script({ push: true })
+      const managedLog = try promise(() => http("GET", `${api}/repos/recipe-box/log`, { headers: artifactsAuth }))
+      try same(
+        { fresh: [fresh.status, fresh.json.push.pushed, fresh.json.push.stage], trayPush: [trayPush.status, trayPush.json.push.pushed, String(trayPush.json.push.remote).endsWith("/git/acme/recipe-box.git")], landed: managedLog.json.result[0]?.sha === trayPush.json.push.sha },
+        { fresh: [200, false, "repository"], trayPush: [200, true, true], landed: true },
+      )
 
       const limited = try script({ limit: { resetMinutes: 30 } })
       const refused = try script({ call: "projects_create", arguments: { prompt: "another" } })
@@ -616,7 +840,7 @@ it.live(`The harness twin signs in by device code, calls VibeCloud over MCP, pus
           refused: ["limit", true], usage: [100, true], after: "created after the reset", asleep: "asleep", awake: "created once awake",
           seen: [
             "device code claude-code", "device token urn:ietf:params:oauth:grant-type:device_code", "device token urn:ietf:params:oauth:grant-type:device_code",
-            "mcp initialize - 2025-06-18", "mcp notifications/initialized sess_1 2025-06-18", "mcp tools/list sess_1 2025-06-18", "mcp tools/call sess_1 2025-06-18", "mcp tools/call sess_1 2025-06-18", "mcp tools/call sess_1 2025-06-18",
+            "mcp initialize - 2025-06-18", "mcp notifications/initialized sess_1 2025-06-18", "mcp tools/list sess_1 2025-06-18", "mcp tools/call sess_1 2025-06-18", "mcp tools/call sess_1 2025-06-18", "mcp tools/call sess_1 2025-06-18", "mcp tools/call sess_1 2025-06-18",
           ],
         },
       )

@@ -18,6 +18,14 @@ module node {
     readonly env: Readonly<Record<string, string>>
     readonly stdin: string | undefined
     readonly timeoutSeconds: number
+    readonly jobs: Set<number>
+  }
+
+  function owned(command: Command, child: ReturnType<typeof spawn>) {
+    const pid = child.pid
+    if (pid === undefined) return
+    command.jobs.add(pid)
+    child.on("exit", () => command.jobs.delete(pid))
   }
 
   function start(command: Command) {
@@ -26,10 +34,24 @@ module node {
       env: { ...process.env, ...command.env },
       timeout: command.timeoutSeconds * 1000,
       stdio: ["pipe", "pipe", "pipe"],
+      detached: true,
     })
+    owned(command, child)
     child.stdin.on("error", () => undefined)
     child.stdin.end(command.stdin)
     return child
+  }
+
+  /** @throws {never} */
+  export function endJobs(jobs: Set<number>): void {
+    for (const pid of jobs) {
+      try {
+        process.kill(-pid, "SIGKILL")
+      } catch {
+        continue
+      }
+    }
+    jobs.clear()
   }
 
   export function finished(command: Command): Promise<Finished> {
@@ -69,6 +91,7 @@ module node {
 
   export function detached(command: Command): number {
     const child = spawn("sh", ["-c", command.command], { cwd: command.cwd, env: { ...process.env, ...command.env }, detached: true, stdio: "ignore" })
+    owned(command, child)
     child.unref()
     return child.pid ?? 0
   }
@@ -84,7 +107,7 @@ module node {
     return { status: response.status, type: response.headers.get("content-type") ?? "application/octet-stream", body: new Uint8Array(await response.arrayBuffer()) }
   }
 }
-import { detached, finished, frames, proxy } from node
+import { detached, endJobs, finished, frames, proxy } from node
 import type { Command } from node
 
 export const boatWebhookSecret = "whsec_boat_twin"
@@ -125,6 +148,8 @@ interface Sandbox {
   intervals: ReadonlyArray<Interval>
   hydratedAt: number | undefined
   deleted: boolean
+  readonly jobs: Set<number>
+  readonly hosted: Map<number, "public" | "private">
 }
 
 interface Saved {
@@ -239,6 +264,7 @@ function instantOf(value: string | null, fallback: number): number {
 const listParams = new Set(["org", "limit", "cursor", "sort", "state", "name", "namePrefix", "stoppedBefore", "dataExpired", "label", "include"])
 
 effect function boatWorld(controls: Controls) {
+  const lifetime = try Scope.Scope
   const sandboxes = new Map<string, Sandbox>()
   const saved = new Map<string, Saved>()
   const remembered = new Map<string, Remembered>()
@@ -266,9 +292,9 @@ effect function boatWorld(controls: Controls) {
     })
   }
 
-  effect function become(sandbox: Sandbox, state: State) {
+  effect function become(sandbox: Sandbox, state: State, at?: number) {
     const previousState = sandbox.state
-    const now = try controls.now
+    const now = at ?? (try controls.now)
     sandbox.state = state
     sandbox.updatedAt = now
     if (state === "ready") {
@@ -276,9 +302,11 @@ effect function boatWorld(controls: Controls) {
       return try emit("sandbox.ready", sandbox, { previousState, state })
     }
     if (state === "archived") {
+      endJobs(sandbox.jobs)
+      sandbox.hosted.clear()
       sandbox.stoppedAt = now
       sandbox.archiveAfter = undefined
-      sandbox.intervals = sandbox.intervals.map((i) => i.to === undefined ? { ...i, to: now } : i)
+      sandbox.intervals = sandbox.intervals.map((i) => i.to === undefined ? { ...i, to: Math.max(i.from, now) } : i)
       return try emit("sandbox.archived", sandbox, { previousState, state })
     }
     return { delivered: false, status: 0 }
@@ -287,15 +315,30 @@ effect function boatWorld(controls: Controls) {
   effect function sweep() {
     const now = try controls.now
     for (const sandbox of sandboxes.values()) {
-      if (running(sandbox) && sandbox.archiveAfter !== undefined && sandbox.archiveAfter <= now) {
+      if (!sandbox.deleted && running(sandbox) && sandbox.archiveAfter !== undefined && sandbox.archiveAfter <= now) {
         sandbox.stopId = `stop_${randomToken(8)}`
-        try become(sandbox, "archived")
+        try become(sandbox, "archived", sandbox.archiveAfter)
       }
     }
   }
 
+  try fork.in(lifetime) effect {
+    while (true) {
+      try sleep("50 millis")
+      try sweep()
+    }
+  }
+
+  try addFinalizer(() => sync(() => {
+    for (const sandbox of sandboxes.values()) {
+      endJobs(sandbox.jobs)
+      discard(sandbox.dir)
+    }
+    for (const copy of saved.values()) discard(copy.dir)
+  }))
+
   effect function readyLater(sandbox: Sandbox) {
-    try fork.detached effect {
+    try fork.in(lifetime) effect {
       try sleep("10 millis")
       if (sandbox.state === "provisioning") try become(sandbox, "ready")
     }
@@ -321,13 +364,34 @@ effect function boatWorld(controls: Controls) {
     const code = refusal.code ?? (refusal.status === 429 ? "rate_limited" : refusal.status === 503 ? "service_unavailable" : refusal.status === 402 ? "billing_required" : "internal_error")
     return try fail(refusal.status, code, `refused by /boat/__twin/fail`, refusal.status === 429 ? { "retry-after": "60" } : {})
   }
-  return { sandboxes, saved, remembered, starts, plan, hook, refused, fail, emit, become, sweep, readyLater, startAllowed, vendorRefusal }
+  function list(request: HttpServerRequest.HttpServerRequest, base: string) {
+    const params = query(request)
+    const unknown = [...params.keys()].find((name) => !listParams.has(name))
+    if (unknown !== undefined) return fail(400, "invalid_query", `Unknown query parameter: ${unknown}`, {}, { parameter: unknown })
+    const states = params.get("state")?.split(",")
+    const labels = params.getAll("label").map((label) => label.split("="))
+    const limit = Math.min(200, Math.max(1, Number(params.get("limit") ?? "100") || 100))
+    const offset = Number(params.get("cursor") ?? "0") || 0
+    const order = params.get("sort") === "asc" ? 1 : -1
+    const matching = [...sandboxes.values()]
+      .filter((s) => !s.deleted)
+      .filter((s) => states === undefined || states.includes(s.state))
+      .filter((s) => params.get("name") === null || s.name === params.get("name"))
+      .filter((s) => s.name.startsWith(params.get("namePrefix") ?? ""))
+      .filter((s) => labels.every(([k, v]) => s.labels[k] === v))
+      .sort((a, b) => (a.createdAt - b.createdAt) * order)
+    const page = matching.slice(offset, offset + limit)
+    const hasMore = offset + limit < matching.length
+    return reply({ ok: true, type: "sandbox.list", sandboxes: page.map((s) => view(s, base)), pageInfo: { nextCursor: hasMore ? String(offset + limit) : null, hasMore, limit } })
+  }
+
+  return { lifetime, sandboxes, saved, remembered, starts, plan, hook, refused, fail, emit, become, sweep, readyLater, startAllowed, vendorRefusal, list }
 }
 
 export const boat: Twin = {
   name: "boat",
   start: (controls: Controls) => effect {
-    const { sandboxes, saved, remembered, plan, hook, refused, fail, emit, become, sweep, readyLater, startAllowed, vendorRefusal } = try boatWorld(controls)
+    const { lifetime, sandboxes, saved, remembered, plan, hook, refused, fail, emit, become, sweep, readyLater, startAllowed, vendorRefusal, list } = try boatWorld(controls)
 
     effect function create(request: HttpServerRequest.HttpServerRequest, base: string) {
       const input = try bodyJson(request)
@@ -368,6 +432,8 @@ export const boat: Twin = {
         intervals: [{ from: now, to: undefined, multiplier: sizes[type].billingMultiplier }],
         hydratedAt: undefined,
         deleted: false,
+        jobs: new Set(),
+        hosted: new Map(),
       }
       sandboxes.set(sandbox.id, sandbox)
       const answer = { ok: true, type: "sandbox.created", status: "provisioning", ttlSeconds, sandbox: view(sandbox, base) }
@@ -376,34 +442,13 @@ export const boat: Twin = {
       return try reply(answer, 202)
     }
 
-    function list(request: HttpServerRequest.HttpServerRequest, base: string) {
-      const params = query(request)
-      const unknown = [...params.keys()].find((name) => !listParams.has(name))
-      if (unknown !== undefined) return fail(400, "invalid_query", `Unknown query parameter: ${unknown}`, {}, { parameter: unknown })
-      const states = params.get("state")?.split(",")
-      const labels = params.getAll("label").map((label) => label.split("="))
-      const limit = Math.min(200, Math.max(1, Number(params.get("limit") ?? "100") || 100))
-      const offset = Number(params.get("cursor") ?? "0") || 0
-      const order = params.get("sort") === "asc" ? 1 : -1
-      const matching = [...sandboxes.values()]
-        .filter((s) => !s.deleted)
-        .filter((s) => states === undefined || states.includes(s.state))
-        .filter((s) => params.get("name") === null || s.name === params.get("name"))
-        .filter((s) => s.name.startsWith(params.get("namePrefix") ?? ""))
-        .filter((s) => labels.every(([k, v]) => s.labels[k] === v))
-        .sort((a, b) => (a.createdAt - b.createdAt) * order)
-      const page = matching.slice(offset, offset + limit)
-      const hasMore = offset + limit < matching.length
-      return reply({ ok: true, type: "sandbox.list", sandboxes: page.map((s) => view(s, base)), pageInfo: { nextCursor: hasMore ? String(offset + limit) : null, hasMore, limit } })
-    }
-
     effect function stop(sandbox: Sandbox, base: string) {
       if (sandbox.state === "archived") return try reply({ ok: true, type: "sandbox.archived", id: sandbox.id, status: "archived", sandbox: view(sandbox, base), forced: false, operation: view(sandbox, base).stop, statusUrl: `/sandboxes/${sandbox.id}/stop` })
       if (sandbox.stopId === undefined || sandbox.state !== "archiving") sandbox.stopId = `stop_${randomToken(8)}`
       sandbox.state = "archiving"
       sandbox.stoppedAt = try controls.now
       const answer = { ok: true, type: "sandbox.archiving", id: sandbox.id, status: "archiving", sandbox: view(sandbox, base), forced: false, operation: view(sandbox, base).stop, statusUrl: `/sandboxes/${sandbox.id}/stop` }
-      try fork.detached effect {
+      try fork.in(lifetime) effect {
         try sleep("10 millis")
         if (sandbox.state === "archiving") try become(sandbox, "archived")
       }
@@ -481,7 +526,7 @@ export const boat: Twin = {
       if (refusal !== undefined) return refusal
       const commandId = `cmd_${randomToken(8)}`
       const cwd = typeof input.cwd === "string" ? `${sandbox.dir}/${input.cwd.replace(/^\/+/, "")}` : sandbox.dir
-      const spec: Command = { command: input.command, cwd, env: { ...sandbox.env, ...strings(input.env), HOME: sandbox.dir, BOAT_SANDBOX_ID: sandbox.id }, stdin: typeof input.stdin === "string" ? input.stdin : undefined, timeoutSeconds }
+      const spec: Command = { command: input.command, cwd, env: { ...sandbox.env, ...strings(input.env), HOME: sandbox.dir, BOAT_SANDBOX_ID: sandbox.id }, stdin: typeof input.stdin === "string" ? input.stdin : undefined, timeoutSeconds, jobs: sandbox.jobs }
       const startedAt = iso(try controls.now)
       if (input.detached === true) {
         const pid = try Effect.try(() => detached(spec))
@@ -502,6 +547,7 @@ export const boat: Twin = {
       const port = input.port
       if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65_535) return try fail(400, "invalid_request", "port must be 1 to 65535")
       const access = input.public === true ? "public" : "private"
+      sandbox.hosted.set(port, access)
       return try reply({ ok: true, type: "port.hosted", success: true, port, url: `${base}/boat/__twin/hosted/${sandbox.id}/${port}/`, isProtected: access === "private", access, localhost: input.localhost === true })
     }
 
@@ -523,7 +569,9 @@ export const boat: Twin = {
     effect function hosted(request: HttpServerRequest.HttpServerRequest, parts: ReadonlyArray<string>) {
       const [, , id = "", port = "", ...rest] = parts
       const sandbox = sandboxes.get(id)
-      if (sandbox === undefined || sandbox.state !== "ready") return try fail(404, "not_found", "No running sandbox hosts this port")
+      const access = sandbox?.hosted.get(Number(port))
+      if (sandbox === undefined || sandbox.deleted || sandbox.state !== "ready" || access === undefined) return try fail(404, "not_found", "No running sandbox hosts this port")
+      if (access === "private" && !(bearer(request) ?? "").startsWith("boat_")) return try fail(401, "unauthorized", "This port is private: send the API key as a bearer token")
       const at = request.url.indexOf("?")
       const search = at < 0 ? "" : request.url.slice(at)
       const body = new Uint8Array(request.arrayBuffer catch () => new ArrayBuffer(0))

@@ -1,5 +1,5 @@
 import type { Controls, Twin } from "./twin.vibe"
-import { type Json, type Posted, bodyJson, discard, iso, parseJson, query, randomToken, reply, run, scratch, segments, send, utf8, writeTree } from "./vendor.vibe"
+import { type Json, type Posted, bodyJson, iso, parseJson, query, randomToken, reply, run, scratchDir, segments, send, utf8, writeTree } from "./vendor.vibe"
 
 export type HarnessName = "claude" | "codex" | "antigravity" | "grok" | "muse"
 
@@ -26,6 +26,11 @@ interface Paths {
   readonly mcp: string
 }
 
+interface Repository {
+  readonly remote: string
+  readonly token: string | undefined
+}
+
 interface Agent {
   readonly id: string
   harness: HarnessName
@@ -36,6 +41,7 @@ interface Agent {
   accessToken: string | undefined
   session: string | undefined
   computer: "awake" | "asleep"
+  repository: Repository | undefined
   usagePerCall: number
   readonly fiveHour: Window
   readonly sevenDay: Window
@@ -51,7 +57,7 @@ schema Step {
   pair?: boolean
   call?: string
   arguments?: Record<string, Schema.Unknown>
-  push?: { remote: string; token?: string; branch?: string; message?: string; files?: Record<string, string> }
+  push?: boolean | { remote?: string; token?: string; branch?: string; message?: string; files?: Record<string, string> }
   limit?: { resetMinutes: number; window?: "fiveHour" | "sevenDay" }
   computer?: "asleep" | "awake"
   usage?: { fiveHour?: number; sevenDay?: number; perCall?: number }
@@ -79,7 +85,7 @@ export const harness: Twin = {
       }
       const made: Agent = {
         id, harness: name ?? "claude", vibecloud: undefined, clientId: clients[name ?? "claude"].name, paths: { deviceCode: "/auth/device/code", deviceToken: "/auth/device/token", mcp: "/mcp" },
-        deviceCode: undefined, accessToken: undefined, session: undefined, computer: "awake", usagePerCall: 1,
+        deviceCode: undefined, accessToken: undefined, session: undefined, computer: "awake", repository: undefined, usagePerCall: 1,
         fiveHour: { used: 0, resetsAt: undefined }, sevenDay: { used: 0, resetsAt: undefined }, nextId: 1, log: [],
       }
       agents.set(id, made)
@@ -168,39 +174,54 @@ export const harness: Twin = {
       return { paired: true, session: agent.session ?? null, server: (init.result as Json).serverInfo ?? null, tools }
     }
 
+    function repositoryIn(result: unknown): string | undefined {
+      if (typeof result !== "object" || result === null) return undefined
+      const answer = result as Json
+      const structured = answer.structuredContent as Json | undefined
+      if (typeof structured?.repository === "string") return structured.repository
+      const texts = Array.isArray(answer.content) ? (answer.content as ReadonlyArray<Json>).map((c) => parseJson(String(c.text ?? ""))) : []
+      const named = texts.find((t): t is Json => typeof t === "object" && t !== null && typeof (t as Json).repository === "string")
+      return named === undefined ? undefined : String(named.repository)
+    }
+
     effect function call(agent: Agent, name: string, args: Json) {
       const refused = try refusal(agent)
       if (refused !== undefined) return refused
       const answered = try rpc(agent, "tools/call", { name, arguments: args })
       if (answered.result !== undefined) try use(agent)
+      const repository = repositoryIn(answered.result)
+      if (repository !== undefined) agent.repository = { remote: repository, token: undefined }
       return { status: answered.status, result: answered.result ?? null, error: answered.error ?? null }
     }
 
     effect function push(agent: Agent, step: NonNullable<Step["push"]>) {
       const refused = try refusal(agent)
       if (refused !== undefined) return refused
-      const token = step.token ?? agent.accessToken
-      const branch = step.branch ?? "main"
-      const work = try Effect.orDie(Effect.try(() => scratch("harness")))
-      const auth = token === undefined ? [] : ["-c", `http.extraHeader=Authorization: Bearer ${token}`]
-      const git = (args: ReadonlyArray<string>, cwd: string) => promise(() => run("git", ["-c", `user.name=${clients[agent.harness].name}`, "-c", "user.email=agent@harness.twin", "-c", `init.defaultBranch=${branch}`, ...auth, ...args], { cwd, env: { GIT_TERMINAL_PROMPT: "0" } }))
-      const cloned = try git(["clone", "--quiet", step.remote, "repo"], work)
-      if (cloned.code !== 0) {
-        discard(work)
-        return { pushed: false, stage: "clone", error: cloned.stderr.trim() }
-      }
-      const repo = `${work}/repo`
-      try git(["checkout", "--quiet", "-B", branch], repo)
-      const files = step.files ?? { [`notes/${randomToken(4)}.md`]: `# ${step.message ?? "Work from the agent"}\n` }
-      try Effect.orDie(Effect.try(() => writeTree(repo, files)))
-      try git(["add", "--all"], repo)
-      try git(["commit", "--quiet", "--allow-empty", "-m", step.message ?? "Work from the agent"], repo)
-      const pushed = try git(["push", "--quiet", "origin", `HEAD:refs/heads/${branch}`], repo)
-      const sha = utf8((try git(["rev-parse", "HEAD"], repo)).stdout).trim()
-      discard(work)
-      if (pushed.code !== 0) return { pushed: false, stage: "push", error: pushed.stderr.trim() }
-      try use(agent)
-      return { pushed: true, sha, branch }
+      if (step === false) return { pushed: false, stage: "script", error: "push: false asks for no push" }
+      const asked = typeof step === "object" ? step : {}
+      const remote = asked.remote ?? agent.repository?.remote
+      if (remote === undefined) return { pushed: false, stage: "repository", error: "No managed repository yet: call projects_create first, or give push.remote" }
+      if (asked.remote !== undefined) agent.repository = { remote: asked.remote, token: asked.token }
+      const token = asked.token ?? (asked.remote === undefined ? agent.repository?.token : undefined) ?? agent.accessToken
+      const branch = asked.branch ?? "main"
+      return try scoped(effect {
+        const work = try scratchDir("harness")
+        const auth = token === undefined ? [] : ["-c", `http.extraHeader=Authorization: Bearer ${token}`]
+        const git = (args: ReadonlyArray<string>, cwd: string) => promise(() => run("git", ["-c", `user.name=${clients[agent.harness].name}`, "-c", "user.email=agent@harness.twin", "-c", `init.defaultBranch=${branch}`, ...auth, ...args], { cwd, env: { GIT_TERMINAL_PROMPT: "0" } }))
+        const cloned = try git(["clone", "--quiet", "--", remote, "repo"], work)
+        if (cloned.code !== 0) return { pushed: false, stage: "clone", remote, error: cloned.stderr.trim() }
+        const repo = `${work}/repo`
+        try git(["checkout", "--quiet", "-B", branch], repo)
+        const files = asked.files ?? { [`notes/${randomToken(4)}.md`]: `# ${asked.message ?? "Work from the agent"}\n` }
+        try Effect.orDie(Effect.try(() => writeTree(repo, files)))
+        try git(["add", "--all"], repo)
+        try git(["commit", "--quiet", "--allow-empty", "-m", asked.message ?? "Work from the agent"], repo)
+        const pushed = try git(["push", "--quiet", "origin", `HEAD:refs/heads/${branch}`], repo)
+        const sha = utf8((try git(["rev-parse", "HEAD"], repo)).stdout).trim()
+        if (pushed.code !== 0) return { pushed: false, stage: "push", remote, error: pushed.stderr.trim() }
+        try use(agent)
+        return { pushed: true, remote, sha, branch }
+      })
     }
 
     effect function step(input: Step) {
@@ -247,12 +268,13 @@ export const harness: Twin = {
     effect function answer(request: HttpServerRequest.HttpServerRequest, path: string) {
       const parts = segments(path)
       if (parts[0] === "__twin" && parts[1] === "script" && request.method === "POST") {
-        const input = try Schema.decodeUnknownEffect(Step)(try bodyJson(request))
-        return try reply(try step(input))
+        const decoded = try Effect.result(Schema.decodeUnknownEffect(Step)(try bodyJson(request)))
+        if (decoded._tag === "Failure") return try reply({ error: "invalid_script", message: String(decoded.failure) }, 400)
+        return try reply(try step(decoded.success))
       }
       if (parts[0] === "__twin" && parts[1] === "state") {
         const all = []
-        for (const agent of agents.values()) all.push({ id: agent.id, harness: agent.harness, vibecloud: agent.vibecloud ?? null, signedIn: agent.accessToken !== undefined, session: agent.session ?? null, computer: agent.computer, usage: try usage(agent), log: agent.log })
+        for (const agent of agents.values()) all.push({ id: agent.id, harness: agent.harness, vibecloud: agent.vibecloud ?? null, signedIn: agent.accessToken !== undefined, session: agent.session ?? null, repository: agent.repository?.remote ?? null, computer: agent.computer, usage: try usage(agent), log: agent.log })
         return try reply(all)
       }
       if (request.method === "GET" && parts[1] === "api" && parts[2] === "oauth" && parts[3] === "usage") {
