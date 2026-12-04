@@ -27,3 +27,10 @@ test/__traces__/
 # vibestack:end
 
 prototype/.shots/
+*.tgz
+.lemmascript/
+_apalache-out/
+generated/
+storybook-static/
+build/
+**/test/__traces__/bombadil/

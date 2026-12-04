@@ -1,0 +1,51 @@
+// spec/containers/index.md, "Story: Pay only for seconds that work"
+import { assert, it } from "@effect/vitest"
+import { Twins, startTwins } from "../src/index.ts"
+
+const hours = 60 * 60 * 1000
+
+effect function call(url: string, body?: unknown) {
+  const request = body === undefined ? HttpClientRequest.get(url) : HttpClientRequest.bodyText(HttpClientRequest.post(url), JSON.stringify(body), "application/json")
+  const response = try HttpClient.execute(request)
+  const json: unknown = try response.json
+  return { status: response.status, json }
+}
+
+effect function now(clock: string) {
+  const { json } = try call(`${clock}/now`)
+  return (json as { readonly now: number }).now
+}
+
+effect function near(actual: number, expected: number) {
+  try Effect.try(() => assert.isTrue(actual >= expected && actual < expected + 5_000, `${actual} is not just after ${expected}`))
+}
+
+it.live(`The clock twin moves time and fails on cue for every stage that reads it (spec/containers/index.md, "Story: Pay only for seconds that work")`, () => effect {
+  provide startTwins(["clock"]), FetchHttpClient.layer {
+    const { endpoints } = try Twins
+    const controls = endpoints.clock.replace(/\/clock$/, "/__twin")
+    try near(try now(endpoints.clock), (try Clock.currentTimeMillis) - 1_000)
+
+    const skipped = try call(`${controls}/clock`, { advance: 72 * hours })
+    try near((skipped.json as { readonly now: number }).now, (try Clock.currentTimeMillis) + 72 * hours - 1_000)
+    try near(try now(endpoints.clock), (try Clock.currentTimeMillis) + 72 * hours - 1_000)
+
+    try call(`${controls}/clock`, { at: 1_000 })
+    try near(try now(endpoints.clock), 1_000)
+
+    try call(`${controls}/fail`, { route: "/clock/now", times: 1, status: 503 })
+    const failed = try call(`${endpoints.clock}/now`)
+    const answered = try call(`${endpoints.clock}/now`)
+    const absent = try call(`${endpoints.stripe}/v1/customers`)
+    const calls = (try call(`${controls}/calls`)).json as ReadonlyArray<{ readonly method: string; readonly path: string }>
+    try Effect.try(() => assert.deepStrictEqual(
+      { failed: failed.status, answered: answered.status, absent: absent.status, calls: calls.map((c) => `${c.method} ${c.path}`) },
+      { failed: 503, answered: 200, absent: 404, calls: ["GET /clock/now", "GET /clock/now", "GET /clock/now", "GET /clock/now", "GET /clock/now"] },
+    ))
+
+    try call(`${controls}/reset`, {})
+    try near(try now(endpoints.clock), (try Clock.currentTimeMillis) - 1_000)
+    const afterReset = (try call(`${controls}/calls`)).json
+    try Effect.try(() => assert.deepStrictEqual(afterReset, [{ method: "GET", path: "/clock/now", at: (afterReset as ReadonlyArray<{ readonly at: number }>)[0]?.at }]))
+  }
+})

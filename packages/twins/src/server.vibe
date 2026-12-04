@@ -1,0 +1,154 @@
+import type { Endpoints } from "@vc/kit"
+import type { Controls, Running, Twin } from "./twin.vibe"
+
+module node {
+  import { createServer } from "node:http"
+  import { NodeHttpServer } from "@effect/platform-node"
+  export function listening(port: number) {
+    return NodeHttpServer.layer(createServer, { port, host: "127.0.0.1", gracefulShutdownTimeout: 0 })
+  }
+}
+import { listening } from node
+
+export interface Call {
+  readonly method: string
+  readonly path: string
+  readonly at: number
+}
+
+interface Failure {
+  readonly route: string
+  readonly times: number
+  readonly status: number
+}
+
+schema Advance { advance: number }
+schema MoveTo { at: number }
+schema FailNext { route: string; times: number; status: number }
+const ClockMove = Schema.Union([Advance, MoveTo])
+export service Twins {
+  readonly endpoints: Endpoints
+  webhookTo(twin: string, url: string): void!!
+}
+
+interface State {
+  readonly twins: ReadonlyArray<Twin>
+  readonly offset: Ref.Ref<number>
+  readonly calls: Ref.Ref<ReadonlyArray<Call>>
+  readonly failures: Ref.Ref<ReadonlyArray<Failure>>
+  readonly webhooks: Ref.Ref<ReadonlyMap<string, string>>
+  readonly running: Ref.Ref<ReadonlyMap<string, Running>>
+}
+
+effect function now(state: State) {
+  return (try Clock.currentTimeMillis) + (try Ref.get(state.offset))
+}
+
+effect function started(state: State) {
+  const controls: Controls = {
+    now: now(state),
+    webhookUrl: (twin) => effect { return (try Ref.get(state.webhooks)).get(twin) },
+  }
+  const running = new Map<string, Running>()
+  for (const twin of state.twins) running.set(twin.name, try twin.start(controls))
+  return running
+}
+
+effect function reset(state: State) {
+  try Ref.set(state.offset, 0)
+  try Ref.set(state.calls, [])
+  try Ref.set(state.failures, [])
+  try Ref.set(state.webhooks, new Map())
+  try Ref.set(state.running, try started(state))
+}
+
+effect function control(state: State, request: HttpServerRequest.HttpServerRequest, name: string) {
+  const json = (body: unknown, status = 200) => HttpServerResponse.json(body, { status })
+  if (request.method === "POST" && name === "reset") {
+    try reset(state)
+    return try json({ reset: true })
+  }
+  if (name === "clock") {
+    if (request.method === "POST") {
+      const move = try HttpServerRequest.schemaBodyJson(ClockMove)
+      const wall = try Clock.currentTimeMillis
+      try Ref.update(state.offset, (offset) => "advance" in move ? offset + move.advance : move.at - wall)
+    }
+    return try json({ now: try now(state) })
+  }
+  if (request.method === "GET" && name === "calls") return try json(try Ref.get(state.calls))
+  if (request.method === "POST" && name === "fail") {
+    const failure = try HttpServerRequest.schemaBodyJson(FailNext)
+    try Ref.update(state.failures, (failures) => [...failures, failure])
+    return try json(failure)
+  }
+  return try json({ error: `no twin control ${request.method} /__twin/${name}` }, 404)
+}
+
+effect function failing(state: State, path: string) {
+  const failures = try Ref.get(state.failures)
+  const index = failures.findIndex((failure) => failure.times > 0 && path.includes(failure.route))
+  if (index < 0) return undefined
+  const failure = failures[index]
+  try Ref.set(state.failures, failures.map((f, i) => i === index ? { ...f, times: f.times - 1 } : f))
+  return failure.status
+}
+
+effect function vendor(state: State, request: HttpServerRequest.HttpServerRequest, name: string, path: string) {
+  const running = (try Ref.get(state.running)).get(name)
+  if (running === undefined) return try HttpServerResponse.json({ error: `no twin named ${name} is running` }, { status: 404 })
+  const full = `/${name}${path}`
+  const at = try now(state)
+  try Ref.update(state.calls, (calls) => [...calls, { method: request.method, path: full, at }])
+  const status = try failing(state, full)
+  if (status !== undefined) return try HttpServerResponse.json({ error: "failed by /__twin/fail" }, { status })
+  return try running.answer(request, path)
+}
+
+effect function route(state: State, request: HttpServerRequest.HttpServerRequest) {
+  const [pathname] = request.url.split("?")
+  const [, first = "", ...rest] = pathname.split("/")
+  if (first === "__twin") return try control(state, request, rest.join("/"))
+  return try vendor(state, request, first, `/${rest.join("/")}`)
+}
+
+effect function answer(state: State, request: HttpServerRequest.HttpServerRequest) {
+  return route(state, request) catch effect (error) => {
+    return try HttpServerResponse.json({ error: String(error) }, { status: 500 })
+  }
+}
+
+function endpointsAt(base: string): Endpoints {
+  const at = (name: keyof Endpoints) => `${base}/${name}`
+  return {
+    stripe: at("stripe"), boat: at("boat"), artifacts: at("artifacts"), github: at("github"),
+    cloudflare: at("cloudflare"), railway: at("railway"), telegram: at("telegram"), webpush: at("webpush"),
+    appstore: at("appstore"), play: at("play"), runners: at("runners"), devices: at("devices"),
+    harness: at("harness"), oauth: at("oauth"), clock: at("clock"),
+  }
+}
+
+export function serveTwins(twins: ReadonlyArray<Twin>, port = 0) {
+  const app = Layer.unwrap(effect {
+    const state: State = {
+      twins,
+      offset: try Ref.make(0),
+      calls: try Ref.make<ReadonlyArray<Call>>([]),
+      failures: try Ref.make<ReadonlyArray<Failure>>([]),
+      webhooks: try Ref.make<ReadonlyMap<string, string>>(new Map()),
+      running: try Ref.make<ReadonlyMap<string, Running>>(new Map()),
+    }
+    try reset(state)
+    const served = HttpRouter.serve(HttpRouter.add("*", "*", (request) => answer(state, request)), { disableLogger: true, disableListenLog: true })
+    const described = Layer.effect(Twins, effect {
+      const { address } = try HttpServer.HttpServer
+      const base = "port" in address ? `http://127.0.0.1:${address.port}` : ""
+      return {
+        endpoints: endpointsAt(base),
+        webhookTo: (twin: string, url: string) => Ref.update(state.webhooks, (webhooks) => new Map([...webhooks, [twin, url]])),
+      }
+    })
+    return Layer.merge(served, described)
+  })
+  return Layer.provide(app, listening(port))
+}

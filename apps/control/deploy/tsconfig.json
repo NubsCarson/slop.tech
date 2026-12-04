@@ -1,0 +1,18 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": [
+      "es2024",
+      "dom"
+    ],
+    "types": [
+      "node",
+      "@cloudflare/workers-types"
+    ],
+    "tsBuildInfoFile": "../.cache/tsbuildinfo/deploy.tsbuildinfo"
+  },
+  "include": [
+    "./**/*.ts",
+    "../../../alchemy.run.ts"
+  ]
+}

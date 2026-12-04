@@ -1,0 +1,26 @@
+{
+  "name": "@vc/projects",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "vibelang --noEmit -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "effect": "catalog:",
+    "vibelang-runtime": "catalog:",
+    "@vc/kit": "workspace:*"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vibelang": "catalog:",
+    "vibestack": "catalog:",
+    "vitest": "catalog:"
+  }
+}
