@@ -54,6 +54,17 @@ schema Shipped { container: string }
 schema Kicker { kicks: number }
 schema Peek { type: "Peek" }
 schema Peeks { peeks: number }
+const BoxEvent = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("Run"), at: Schema.Number }),
+  Schema.Struct({ type: Schema.Literal("Meter"), at: Schema.Number }),
+  Schema.Struct({ type: Schema.Literal("Halt") }),
+])
+schema Box { running: boolean; since: number; worked: number }
+const WalletEvent = Schema.Union([Schema.Struct({ type: Schema.Literal("Use"), ms: Schema.Number }), Schema.Struct({ type: Schema.Literal("Pause") })])
+schema Wallet { paused: boolean; charged: number; absorbed: number }
+schema Used { ms: number }
+export type BoxState = Box
+export type WalletState = Wallet
 export type TimerState = Timer
 export type TimerEvent = typeof TimerEvents.Type
 
@@ -70,6 +81,12 @@ const kicker = machine("toy__kicker", { kicks: 0 }, Schema.decodeUnknownEffect(K
 const outgoing = machine("toy__outgoing", { shipped: 0 }, Schema.decodeUnknownEffect(Outgoing), Schema.decodeUnknownEffect(Ship), (s) => ({ shipped: s.shipped + 1 }))
 const incoming = machine("toy__incoming", { taken: 0 }, Schema.decodeUnknownEffect(Incoming), Schema.decodeUnknownEffect(Take), (s) => ({ taken: s.taken + 1 }))
 const peek = machine("toy__peek", { peeks: 0 }, Schema.decodeUnknownEffect(Peeks), Schema.decodeUnknownEffect(Peek), (s) => ({ peeks: s.peeks + 1 }))
+const box = machine("toy__box", { running: false, since: 0, worked: 0 }, Schema.decodeUnknownEffect(Box), Schema.decodeUnknownEffect(BoxEvent), (s, e) =>
+  e.type === "Run" ? (s.running ? undefined : { ...s, running: true, since: e.at })
+  : e.type === "Meter" ? (s.running && e.at >= s.since ? { ...s, since: e.at, worked: s.worked + e.at - s.since } : undefined)
+  : (s.running ? { ...s, running: false } : undefined))
+const wallet = machine("toy__wallet", { paused: false, charged: 0, absorbed: 0 }, Schema.decodeUnknownEffect(Wallet), Schema.decodeUnknownEffect(WalletEvent), (s, e) =>
+  e.type === "Pause" ? { ...s, paused: true } : s.paused ? { ...s, absorbed: s.absorbed + e.ms } : { ...s, charged: s.charged + e.ms })
 const deploy = machine("toy__deploy", { requested: 0, done: 0 }, Schema.decodeUnknownEffect(Deploy), Schema.decodeUnknownEffect(DeployEvent), (s, e) =>
   e.type === "Request" ? { ...s, requested: s.requested + 1 } : (s.done < s.requested ? { ...s, done: s.done + 1 } : undefined))
 
@@ -122,6 +139,8 @@ const toMirror = wire("ledgerToMirror", "toy__ledger", "toy__mirror", "Seen")
 const kickBase = { name: "kickToWorker", from: "toy__kicker", after: ["Kick"], to: "toy__worker", does: "Work", as: "platform", onRefused: "Alert" as const }
 const shipBase = { name: "shipToIncoming", from: "toy__outgoing", after: ["Ship"], to: "toy__incoming", does: "Take", as: "platform", onRefused: "Alert" as const }
 const toIncoming = { emit: { ...shipBase, side: "Emit" as const } satisfies WireInstance, accept: { ...shipBase, side: "Accept" as const } satisfies WireInstance }
+const usedBase = { name: "boxUsed", from: "toy__box", after: ["Meter"], to: "toy__wallet", does: "Use", as: "platform", onRefused: "Absorb" as const }
+const boxUsed = { emit: { ...usedBase, side: "Emit" as const } satisfies WireInstance, accept: { ...usedBase, side: "Accept" as const } satisfies WireInstance }
 const toWorker = { emit: { ...kickBase, side: "Emit" as const } satisfies WireInstance, accept: { ...kickBase, side: "Accept" as const } satisfies WireInstance }
 schema Counted { project: string }
 
@@ -172,6 +191,13 @@ const defined = defineArea({
     host(kicker, { cell: "container", self }),
     host(outgoing, { cell: "project", self }),
     host(incoming, { cell: "container", self, lease: { gated: ["Take"], onEnd: () => [] } }),
+    host(box, {
+      cell: "container",
+      self,
+      clock: (s, _last, now) => ({ events: s.running && now > s.since ? [{ type: "Meter" as const, at: now }] : [] }),
+      lease: { gated: ["Run"], onEnd: (s) => (s.running ? [{ type: "Halt" as const }] : []) },
+    }),
+    host(wallet, { cell: "org", self }),
     host(deploy, {
       cell: "project",
       self,
@@ -191,8 +217,10 @@ const defined = defineArea({
       ship: tool("ship", "Ship"),
       request: tool("request", "Request"),
       peek: tool("peek", "Peek"),
+      run: tool("run", "Run"),
+      pause: tool("pause", "Pause"),
     },
-    { add: Noted, addThenRefuse: Noted, secret: Noted, arm: At, fireThenRefuse: Keyed, work: Keyed, rest: Keyed, kick: Keyed, ship: Keyed, request: Keyed, peek: Keyed },
+    { add: Noted, addThenRefuse: Noted, secret: Noted, arm: At, fireThenRefuse: Keyed, work: Keyed, rest: Keyed, kick: Keyed, ship: Keyed, request: Keyed, peek: Keyed, run: At, pause: Keyed },
     {
       add: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Add", note: input.note }, "person") |> Effect.as(%, input.note) },
       addThenRefuse: {
@@ -217,6 +245,8 @@ const defined = defineArea({
       ship: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Ship" }, "person") },
       request: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Request" }, "person") },
       peek: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Peek" }, "person") },
+      run: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Run", at: input.at }, "person") },
+      pause: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Pause" }, "person") },
     },
   ), rotateTool],
   emits: [
@@ -227,12 +257,15 @@ const defined = defineArea({
       return { cell: { kind: "container", org: project.org, project: project.project, container: msg.container as ContainerId }, key: "incoming" as InstanceKey }
     }),
     emit(toWorker.emit, () => ({ project: "" }), (_msg, from) => ({ cell: from, key: "worker" as InstanceKey })),
+    emit(boxUsed.emit, (after, before) => ({ ms: after.worked - (before as Box).worked }), (_msg, from) =>
+      ({ cell: { kind: "org", org: (from as Extract<CellRef, { kind: "container" }>).org }, key: "" as InstanceKey })),
   ],
   accepts: [
     accept(toTally.accept, Counted, () => ({ event: { type: "Count" as const }, detail: undefined }), () => self),
     accept(toMirror.accept, Counted, () => ({ event: { type: "Seen" as const }, detail: undefined }), () => self),
     accept(toIncoming.accept, Shipped, () => ({ event: { type: "Take" as const }, detail: undefined }), () => self),
     accept(toWorker.accept, Counted, () => ({ event: { type: "Work" as const }, detail: undefined }), () => self),
+    accept(boxUsed.accept, Used, (used) => ({ event: { type: "Use" as const, ms: used.ms }, detail: undefined }), () => self),
   ],
   listens: [],
   webhooks: [],
@@ -295,7 +328,11 @@ export function refs(world: World) {
 
 export function policyOf(world: World): Policies {
   return {
-    lease: { quantumMs: 600_000, renewAtFraction: 0.25, mayWork: () => sync(() => world.allow.value) },
+    lease: {
+      quantumMs: 600_000,
+      renewAtFraction: 0.25,
+      mayWork: (read) => read("toy__wallet", "" as InstanceKey) |> Effect.map(%, (held) => world.allow.value && (held as Wallet | undefined)?.paused !== true),
+    },
     permits: { buckets: { boatStart: { capacity: 1, refillPerMs: 1 / 1024 }, cloudflare: { capacity: 10, refillPerMs: 1 / 1000 } } },
   }
 }
