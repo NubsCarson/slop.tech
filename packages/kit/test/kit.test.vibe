@@ -248,7 +248,7 @@ it.effect(`Start working in seconds: a job takes a fresh permit for every provid
     },
   }
   const project = try serve(made, at.project, watching)
-  try serve(made, at.platform, watching)
+  const platform = try serve(made, at.platform, watching)
   const calls = called.length
   const start = made.time.now
   const key = "deploy"
@@ -269,7 +269,9 @@ it.effect(`Start working in seconds: a job takes a fresh permit for every provid
   try same(try state(project, "toy__deploy", key), { requested: 2, done: 1 })
   try finish(made)
   try same(try state(project, "toy__deploy", key), { requested: 2, done: 2 })
-  try check(made.time.now >= start + 60_000, "the second job started a box before the minute window had room")
+  const opens = (at: number, windowMs: number) => Math.floor(at / windowMs) * windowMs + windowMs
+  const minute = opens(start, 60_000)
+  try same(platform.db.rows<{ readonly until: number }>("select until from lease where holder = 'bucket:boatStart' order by until").slice(2).map((row) => row.until), [minute, opens(minute, 1024)])
 
   failing.calls = 1
   failing.rings = 1

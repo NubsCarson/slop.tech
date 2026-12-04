@@ -332,8 +332,8 @@ effect function answerPermit(r: Run, s: Signal, bucket: Bucket, job: string) {
   try run("delete from lease where holder = ? and until <= ?", holder, r.now - Math.max(...windows.map((w) => w.windowMs)))
   const grants = (try rows<{ readonly until: number }>("select until from lease where holder = ? order by until", holder)).map((row) => row.until)
   const roomAt = windows.map((w) => {
-    const inside = grants.filter((at) => at > r.now - w.windowMs)
-    return inside.length < w.limit ? r.now : (inside[inside.length - w.limit] ?? r.now) + w.windowMs
+    const opened = Math.floor(r.now / w.windowMs) * w.windowMs
+    return grants.filter((at) => at >= opened).length < w.limit ? r.now : opened + w.windowMs
   })
   const until = Math.max(...roomAt)
   if (until <= r.now) try run("insert into lease (id, holder, until, epoch) values (?, ?, ?, 0)", `grant:${s.id}`, holder, r.now)
