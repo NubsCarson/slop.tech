@@ -1,6 +1,6 @@
-// spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else"; spec/handoff/index.md, "Story: Connect the agent I already use"
+// spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else"; spec/handoff/index.md, "Story: Connect the agent I already use"; spec/approvals/index.md, "Story: Step up for anything risky"
 import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from "better-auth"
-import { APIError } from "better-auth/api"
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api"
 import { makeSignature } from "better-auth/crypto"
 import { jwt, magicLink, organization } from "better-auth/plugins"
 import { adminAc, memberAc, ownerAc } from "better-auth/plugins/organization/access"
@@ -104,6 +104,43 @@ function deviceCodesSealed(secret: string) {
   } satisfies BetterAuthPlugin
 }
 
+const passkeyFreshMs = 5 * 60 * 1000
+
+const passkeySignIn = "/passkey/verify-authentication"
+
+const passkeyChanges: ReadonlySet<string> = new Set(["/passkey/generate-register-options", "/passkey/verify-registration", "/passkey/delete-passkey"])
+
+function presentedAt(session: object) {
+  return "passkeyAt" in session && typeof session.passkeyAt === "number" ? session.passkeyAt : undefined
+}
+
+function passkeysNeedAPasskey() {
+  return {
+    id: "passkeys-need-a-passkey",
+    schema: { session: { fields: { passkeyAt: { type: "number", required: false, input: false } } } },
+    init: () => ({
+      options: {
+        databaseHooks: {
+          session: { create: { before: (session, context) => Promise.resolve(context?.path === passkeySignIn ? { data: { ...session, passkeyAt: Date.now() } } : undefined) } },
+        },
+      },
+    }),
+    hooks: {
+      before: [{
+        matcher: (context) => passkeyChanges.has(context.path ?? ""),
+        handler: createAuthMiddleware(async (context) => {
+          const signedIn = await getSessionFromCtx(context)
+          if (signedIn === null) return
+          const held = await context.context.adapter.count({ model: "passkey", where: [{ field: "userId", value: signedIn.user.id }] })
+          const at = presentedAt(signedIn.session)
+          if (held === 0 || (at !== undefined && Date.now() - at <= passkeyFreshMs)) return
+          throw new APIError("FORBIDDEN", { message: "adding or removing a passkey needs a passkey you already have, presented in the last five minutes" })
+        }),
+      }],
+    },
+  } satisfies BetterAuthPlugin
+}
+
 function options(setup: AuthSetup, storedSlug: StoredSlug) {
   return {
     appName: "VibeCloud",
@@ -115,6 +152,7 @@ function options(setup: AuthSetup, storedSlug: StoredSlug) {
     disabledPaths: ["/token"],
     plugins: [
       passkey({ rpID: new URL(setup.origin).hostname, rpName: "VibeCloud", origin: setup.origin }),
+      passkeysNeedAPasskey(),
       magicLink({ storeToken: "hashed", sendMagicLink: ({ email, url }) => setup.sendMagicLink({ email, url }) }),
       organization({
         roles: orgRoles,

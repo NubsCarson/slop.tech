@@ -11,6 +11,7 @@ import { resolveStage } from "vibestack/alchemy";
 import { reservedSlugs } from "@vc/kit";
 import { client, deviceToken, eventually, invitedAs, type Jar, memberWithAgent, pkce, pktLine, postInTwoParts, signUpWithPasskey, storedWith, withPassword, workTree } from "./journey.ts";
 import { freshSecrets, spikeStack, type SpikeTargets } from "./stack.ts";
+import { Authenticator } from "./webauthn.ts";
 import { tenant } from "./tenant.ts";
 import { accountId, artifactsNamespace, artifactsTwin, cloudflareTwin, deployerToken, reposToken } from "./twins.ts";
 
@@ -39,10 +40,13 @@ const journeyTimeout = 300_000;
 const createRepo = async (name: string) =>
   (await fetch(`${targets.artifactsUrl}/client/v4/accounts/${accountId}/artifacts/namespaces/${artifactsNamespace}/repos`, { method: "POST", headers: { authorization: `Bearer ${reposToken}`, "content-type": "application/json" }, body: JSON.stringify({ name }) })).status;
 
-test("Work as a team: a person signs up from a sign-in link that works once and is stored nowhere as it was sent, registers a passkey and signs back in with it, on D1 in workerd, no org takes a name the site's own pages use, and a member holds exactly one role, which an Admin can change but never widen into two (spec/identity/index.md, \"Each role may do what its row of the permission table says, and nothing else\"; spec/identity/index.md, \"Story: Work as a team\")", Effect.gen(function* () {
+test("Work as a team: a person signs up from a sign-in link that works once and is stored nowhere as it was sent, registers a passkey and signs back in with it, on D1 in workerd, adds or removes a passkey only with one presented in the last five minutes, no org takes a name the site's own pages use, and a member holds exactly one role, which an Admin can change but never widen into two (spec/identity/index.md, \"Each role may do what its row of the permission table says, and nothing else\"; spec/identity/index.md, \"Story: Work as a team\"; spec/approvals/index.md, \"Story: Step up for anything risky\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const { call, jar, device, link } = await signUpWithPasskey(url, operator, "ada@example.com");
+    const passkeysOf = async (held: Jar) => (await (await call("/auth/passkey/list-user-passkeys", { jar: held })).json()) as Array<{ id: string }>;
+    const [first] = await passkeysOf(jar);
+    expect([(await call("/auth/passkey/generate-register-options", { jar })).status, (await call("/auth/passkey/delete-passkey", { jar, json: { id: first!.id } })).status]).toEqual([403, 403]);
     const token = new URL(link).searchParams.get("token")!;
     expect(storedWith(token)).toEqual({ files: true, withSecret: 0 });
     const created = await call("/auth/organization/create", { jar, json: { name: "Acme", slug: "acme" } });
@@ -70,6 +74,10 @@ test("Work as a team: a person signs up from a sign-in link that works once and 
     const fresh: Jar = new Map();
     const loginOptions = (await (await call("/auth/passkey/generate-authenticate-options", { jar: fresh })).json()) as { challenge: string };
     expect((await call("/auth/passkey/verify-authentication", { jar: fresh, json: { response: device.assert(loginOptions) } })).status).toBe(200);
+    const phone = new Authenticator(url);
+    const phoneOptions = (await (await call("/auth/passkey/generate-register-options", { jar: fresh })).json()) as { challenge: string };
+    expect((await call("/auth/passkey/verify-registration", { jar: fresh, json: { response: phone.register(phoneOptions), name: "iPhone" } })).status).toBe(200);
+    expect((await passkeysOf(fresh)).length).toBe(2);
     const session = (await (await call("/auth/get-session", { jar: fresh })).json()) as { user: { email: string } };
     const orgs = (await (await call("/auth/organization/list", { jar: fresh })).json()) as Array<{ name: string; slug: string }>;
     expect({ email: session.user.email, orgs: orgs.map((org) => `${org.name} ${org.slug}`) }).toEqual({ email: "ada@example.com", orgs: ["Acme Co acme"] });
