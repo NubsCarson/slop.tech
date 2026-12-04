@@ -1,5 +1,6 @@
 // spec/identity/index.md, "Story: Work as a team"
 import { type Reply, Transport } from "@vc/kit"
+import { Lists } from "./frames.vibe"
 import { Session, SignInRefused, type Viewer } from "./session.vibe"
 
 const noSession = Layer.succeed(Session, {
@@ -14,4 +15,8 @@ const noTransport = Layer.succeed(Transport, {
   watch: () => Stream.fail({ kind: "Forbidden" } as const),
 })
 
-export const signedOut = Layer.mergeAll(noSession, noTransport)
+const noLists = Layer.succeed(Lists, {
+  watch: () => Stream.fail({ kind: "Forbidden" } as const),
+})
+
+export const signedOut = Layer.mergeAll(noSession, noTransport, noLists)

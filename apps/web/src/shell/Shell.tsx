@@ -27,10 +27,11 @@ type Open = { readonly drawer: "running" | "bell"; readonly at: string } | undef
 export function Shell({ runtime, viewer, route, org, href, children }: ShellProps) {
   const railId = useId()
   const [open, setOpen] = useState<Open>(undefined)
-  const orgLive = useFrame(runtime, orgOf(org))
-  const projectsLive = useFrame(runtime, projectsOf(org))
+  const orgLive = useFrame(runtime, orgOf(org, viewer.id), "missing")
+  const member = orgLive.kind === "value"
+  const projectsLive = useFrame(runtime, member ? projectsOf(org) : undefined)
   const projects = valueOf(projectsLive)?.projects
-  const meter = valueOf(useFrame(runtime, meterOf(org)))
+  const meter = valueOf(useFrame(runtime, member ? meterOf(org) : undefined, "missing"))
   const waitingLive = useFrame(runtime, waitingOf(viewer.id))
   const where: Where = {
     runtime, viewer, route, org,
@@ -40,9 +41,9 @@ export function Shell({ runtime, viewer, route, org, href, children }: ShellProp
   }
   const showing = open?.at === href ? open.drawer : undefined
   const toggle = (drawer: "running" | "bell") => (next: boolean) => setOpen(next ? { drawer, at: href } : undefined)
-  const failed = [orgLive, projectsLive].flatMap((live) => (live.kind === "failed" ? [live.trouble] : []))
-  const broken = failed.includes("broken")
-  const missing = failed.includes("missing") || (projects !== undefined && route.params.project !== undefined && where.project === undefined)
+  const gone = orgLive.kind === "failed" && orgLive.trouble === "missing"
+  const broken = [orgLive, projectsLive].some((live) => live.kind === "failed")
+  const missing = projects !== undefined && route.params.project !== undefined && where.project === undefined
   return (
     <div className="flex h-dvh overflow-hidden pt-safe-top">
       <aside aria-label="Navigation" className="hidden w-60 shrink-0 border-r border-border lg:flex lg:flex-col">
@@ -60,12 +61,12 @@ export function Shell({ runtime, viewer, route, org, href, children }: ShellProp
         <TopBar where={where} railId={railId} meter={meter} waiting={waitingLive} openRunning={() => toggle("running")(true)} openBell={() => toggle("bell")(true)} />
         <Banner meter={meter} billing={may(where.orgFrame?.role, "billing") ? to.orgPlace(org, "billing") : undefined} />
         <main id="view" className="min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-12 md:pt-8 md:pb-16">
-          {broken ? (
-            <Alert variant="destructive">This page could not load. Reload to try again.</Alert>
-          ) : missing ? (
+          {gone || (!broken && missing) ? (
             <EmptyState title="Not found">
               <Link to={to.org(viewer.orgs[0]?.id ?? org)}>Your projects</Link>
             </EmptyState>
+          ) : broken ? (
+            <Alert variant="destructive">This page could not load. Reload to try again.</Alert>
           ) : children}
         </main>
         <TabBar where={where} />

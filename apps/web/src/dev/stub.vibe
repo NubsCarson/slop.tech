@@ -1,5 +1,6 @@
 // spec/handoff/index.md, "Story: Connect the agent I already use"; spec/chat/index.md, "Story: See what is running"; spec/prd/index.md, "Story: Edit the PRD and keep the specs in step"
 import { type CellRef, type IdemKey, type InstanceKey, type OrgId, type PersonId, type Reply, Transport } from "@vc/kit"
+import { type ListRef, Lists } from "../frames.vibe"
 import { type CodeAsk, type Door, type Entry, Session, type Viewer } from "../session.vibe"
 
 const org = (id: string) => id as OrgId
@@ -19,16 +20,28 @@ const mara: Viewer = {
 const harbor = { id: "harbor", name: "Harbor Booking", running: 2, waiting: 1 }
 
 const scene: Readonly<Record<string, unknown>> = {
-  "org:tidewater/identity/tidewater": { name: "Tidewater Studio", role: "Owner" },
-  "org:tidewater/projects/tidewater": { projects: [harbor, { id: "fieldnotes", name: "Fieldnotes", running: 0, waiting: 0 }, { id: "ledgerline", name: "Ledgerline", running: 1, waiting: 0 }] },
+  "org:tidewater/identity/mara": { name: "Tidewater Studio", role: "Owner" },
   "org:tidewater/billing/": { spentCents: 4312, capCents: 20000, month: "December" },
-  "project:tidewater/harbor/chat/harbor": {
+  "org:mara/identity/mara": { name: "Mara's trial", role: "Owner" },
+  "org:mara/billing/": { spentCents: 500, capCents: 500, month: "December", trialDaysLeft: 12 },
+  "org:portlab/identity/mara": { name: "Port Lab", role: "Admin" },
+  "org:portlab/billing/": { spentCents: 1890, capCents: 5000, month: "December", stop: { stopped: false, leftMinutes: 2472 } },
+}
+
+const listed: Readonly<Record<string, unknown>> = {
+  "projects:tidewater": { projects: [harbor, { id: "fieldnotes", name: "Fieldnotes", running: 0, waiting: 0 }, { id: "ledgerline", name: "Ledgerline", running: 1, waiting: 0 }] },
+  "projects:mara": { projects: [] },
+  "projects:portlab": { projects: [{ id: "tides", name: "Tide Tables", running: 0, waiting: 0 }] },
+  "running:tidewater/harbor": {
     running: [
       { thread: "t4", title: "Class passes checkout", harness: "Claude Code", where: "MacBook Air", minutes: 12 },
       { thread: "t5", title: "Instructor schedule export", harness: "Codex CLI", where: "Cloud box", minutes: 3 },
     ],
   },
-  "project:tidewater/harbor/prd/harbor": {
+  "running:tidewater/fieldnotes": { running: [] },
+  "running:tidewater/ledgerline": { running: [{ thread: "t2", title: "Monthly statements", harness: "Claude Code", where: "Cloud box", minutes: 41 }] },
+  "running:portlab/tides": { running: [] },
+  "sections:tidewater/harbor": {
     sections: [
       { id: "overview", title: "What this is", links: [] },
       { id: "berths", title: "Berths", links: [{ spec: "berths", story: "s1" }] },
@@ -37,16 +50,7 @@ const scene: Readonly<Record<string, unknown>> = {
       { id: "report", title: "Harbormaster daily report", links: [{ spec: "reports", story: "s5" }] },
     ],
   },
-  "project:tidewater/fieldnotes/chat/fieldnotes": { running: [] },
-  "project:tidewater/ledgerline/chat/ledgerline": { running: [{ thread: "t2", title: "Monthly statements", harness: "Claude Code", where: "Cloud box", minutes: 41 }] },
-  "org:mara/identity/mara": { name: "Mara's trial", role: "Owner" },
-  "org:mara/projects/mara": { projects: [] },
-  "org:mara/billing/": { spentCents: 500, capCents: 500, month: "December", trialDaysLeft: 12 },
-  "org:portlab/identity/portlab": { name: "Port Lab", role: "Admin" },
-  "org:portlab/projects/portlab": { projects: [{ id: "tides", name: "Tide Tables", running: 0, waiting: 0 }] },
-  "org:portlab/billing/": { spentCents: 1890, capCents: 5000, month: "December", stop: { stopped: false, leftMinutes: 2472 } },
-  "project:portlab/tides/chat/tides": { running: [] },
-  "person:mara/approvals/mara": {
+  "waiting:mara": {
     waiting: [
       { id: "w1", title: "Deposit: how many days' notice is reasonable?", project: "harbor", minutesAgo: 14 },
       { id: "w2", title: "Deploy v12 to production", project: "harbor", minutesAgo: 52 },
@@ -93,14 +97,34 @@ const stubTransport = Layer.effect(Transport, effect {
       if (fullName === "handoff_confirmCode" && typeof code === "string" && asks.has(code)) return { kind: "done", value: { code }, seq: 1 } satisfies Reply
       return { kind: "refused", why: { kind: "Rejected", event: fullName } } satisfies Reply
     },
-    watch: (cell: CellRef, area: string, key: InstanceKey) =>
-      Stream.unwrap(effect {
-        const who = try Stream.runHead(session.viewer)
-        const state = scene[`${addressOf(cell)}/${area}/${key}`]
-        if (Option.isNone(who) || who.value === undefined || state === undefined) return Stream.fail({ kind: "Forbidden" } as const)
-        return Stream.concat(Stream.make({ seq: 1, state }), Stream.never)
-      }),
+    watch: (cell: CellRef, area: string, key: InstanceKey) => served(session, () => scene[`${addressOf(cell)}/${area}/${key}`]),
   }
 })
 
-export const stub = Layer.provideMerge(stubTransport, stubSession)
+const listOf = (list: ListRef) => {
+  switch (list.kind) {
+    case "projects": return `projects:${list.org}`
+    case "running": return `running:${list.org}/${list.project}`
+    case "sections": return `sections:${list.org}/${list.project}`
+    case "waiting": return `waiting:${list.person}`
+  }
+}
+
+function served(session: { readonly viewer: Stream.Stream<Viewer | undefined> }, state: (who: Viewer) => unknown) {
+  return Stream.unwrap(effect {
+    const who = try Stream.runHead(session.viewer)
+    if (Option.isNone(who) || who.value === undefined) return Stream.fail({ kind: "Forbidden" } as const)
+    const shown = state(who.value)
+    if (shown === undefined) return Stream.fail({ kind: "Forbidden" } as const)
+    return Stream.concat(Stream.make({ seq: 1, state: shown }), Stream.never)
+  })
+}
+
+const stubLists = Layer.effect(Lists, effect {
+  const session = try Session
+  return {
+    watch: (list: ListRef) => served(session, (who) => (list.kind === "waiting" && list.person !== who.id ? undefined : listed[listOf(list)])),
+  }
+})
+
+export const stub = Layer.provideMerge(Layer.mergeAll(stubTransport, stubLists), stubSession)

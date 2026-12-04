@@ -22,8 +22,8 @@ interface TopBarProps {
 }
 
 function Right({ where, meter, waiting, openBell, extra }: Pick<TopBarProps, "where" | "meter" | "waiting" | "openBell"> & { readonly extra?: ReactNode }) {
-  const count = waiting.kind === "value" ? waiting.value.waiting.length : waiting.kind === "failed" && waiting.trouble === "missing" ? 0 : undefined
-  const words = count !== undefined ? `${count} waiting on you` : waiting.kind === "waiting" ? "Waiting on you" : "Waiting on you could not load"
+  const count = waiting.kind === "value" ? waiting.value.waiting.length : undefined
+  const words = count !== undefined ? `${count} waiting on you` : waiting.kind !== "failed" ? "Waiting on you" : waiting.trouble === "broken" ? "Waiting on you could not load" : "Waiting on you is not shown"
   return (
     <div className="ml-auto flex shrink-0 items-center gap-1.5">
       {extra}
@@ -31,7 +31,7 @@ function Right({ where, meter, waiting, openBell, extra }: Pick<TopBarProps, "wh
       <Button variant="ghost" size="icon" aria-label={words} title={words} onClick={openBell} className="relative gap-0.5">
         <Icon name="bell" />
         {count ? <span className="text-xs text-warn tabular-nums">{count}</span> : null}
-        {waiting.kind === "failed" && waiting.trouble === "broken" ? <span aria-hidden className="text-xs text-destructive">!</span> : null}
+        {waiting.kind === "failed" ? <span aria-hidden className="text-xs text-destructive">!</span> : null}
       </Button>
       <AccountMenu where={where} />
     </div>

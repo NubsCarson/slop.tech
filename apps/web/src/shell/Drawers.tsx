@@ -32,8 +32,8 @@ function RunningList({ where, project }: { readonly where: Where; readonly proje
   const live = useFrame(where.runtime, runningOf(where.org, project.id as ProjectId))
   const machines = <Link to={to.settings(where.org, project.id, "machines")} className="mt-auto self-end text-sm">Machines</Link>
   if (live.kind === "waiting") return <>{[0, 1].map((n) => <Skeleton key={n} className="h-16" />)}</>
-  if (live.kind === "failed" && live.trouble === "broken") return <><Alert variant="destructive">What is running could not load. Reload to try again.</Alert>{machines}</>
-  if (live.kind === "failed" || live.value.running.length === 0) return <><p className="text-muted-foreground">Nothing is running in {project.name}</p>{machines}</>
+  if (live.kind === "failed") return <><Alert variant="destructive">{live.trouble === "broken" ? "What is running could not load. Reload to try again." : `What is running in ${project.name} is not shown to you.`}</Alert>{machines}</>
+  if (live.value.running.length === 0) return <><p className="text-muted-foreground">Nothing is running in {project.name}</p>{machines}</>
   return (
     <>
       {live.value.running.map((r) => (
@@ -76,8 +76,8 @@ export function BellDrawer({ where, waiting, open, onOpenChange }: { readonly wh
     <Drawer title="Waiting on you" open={open} onOpenChange={onOpenChange}>
       {waiting.kind === "waiting"
         ? <Skeleton className="h-16" />
-        : waiting.kind === "failed" && waiting.trouble === "broken"
-          ? <Alert variant="destructive">What waits on you could not load. Reload to try again.</Alert>
+        : waiting.kind === "failed"
+          ? <Alert variant="destructive">{waiting.trouble === "broken" ? "What waits on you could not load. Reload to try again." : "What waits on you is not shown to you."}</Alert>
           : sorted.length === 0
             ? <p className="text-muted-foreground">Nothing waits on you</p>
             : <div className="overflow-hidden rounded-lg border border-border bg-card">{sorted.map((row) => <WaitingItem key={row.id} where={where} row={row} />)}</div>}
