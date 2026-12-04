@@ -4,13 +4,13 @@ import { Twins, startTwins } from "../src/index.ts"
 import { boatWebhookSecret } from "../src/boat.vibe"
 import { cloudflareTwinToken } from "../src/cloudflare.vibe"
 import { stripeTestCards, stripeWebhookSecret } from "../src/stripe.vibe"
-import { base64, discard, run, scratch, utf8 } from "../src/vendor.vibe"
-import { type Exchange, realFrom, twinTarget, verify, walkTwin } from "../src/verify.vibe"
+import { base64, discard, run, scratch, utf8 } from "../src/boat.vibe"
+import { type Exchange, realFrom, twinTarget, verify, walkTwin } from "./contracts.vibe"
 
 module node {
   import { createHash, createHmac, createPublicKey, verify } from "node:crypto"
   import { existsSync } from "node:fs"
-  import { createServer } from "node:http"
+  import { createServer, request as httpRequest } from "node:http"
   import { connect, createServer as createNetServer } from "node:net"
 
   export function answers(port: number): Promise<boolean> {
@@ -205,6 +205,25 @@ module node {
   }
 
   /** @throws {never} */
+  export function hostOnly(): string {
+    process.env.VC_TWIN_HOST_ONLY = "the twin's own secret"
+    return "VC_TWIN_HOST_ONLY"
+  }
+
+  export function withHost(url: string, host: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const target = new URL(url)
+      const request = httpRequest({ hostname: target.hostname, port: target.port, path: `${target.pathname}${target.search}`, headers: { host } }, (response) => {
+        const chunks: Array<Buffer> = []
+        response.on("data", (chunk: Buffer) => chunks.push(chunk))
+        response.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")))
+      })
+      request.on("error", reject)
+      request.end()
+    })
+  }
+
+  /** @throws {never} */
   export function pkce(verifier: string): string {
     return createHash("sha256").update(verifier).digest("base64url")
   }
@@ -223,7 +242,7 @@ module node {
     return createHmac("sha256", secret).update(text).digest("hex")
   }
 }
-import { alive, answers, assetHash, burst, exists, freePort, hmac, http, jsonOf, multipart, pkce, receiver, verifiedClaims, vibecloudStandIn } from node
+import { alive, answers, assetHash, burst, exists, freePort, hmac, hostOnly, http, jsonOf, multipart, pkce, receiver, verifiedClaims, vibecloudStandIn, withHost } from node
 
 effect function hooks() {
   return try acquireRelease(promise(() => receiver()), (r) => promise(() => r.close()))
@@ -346,16 +365,29 @@ it.live(`The boat twin starts, runs, meters, stops and caps sandboxes as boat.de
         { ran: ["command.finished", 3, "hello\n", "agent\n", false], frames: ["started", "stdout one", "stderr two", "exit 0"], type: "application/x-ndjson" },
       )
 
+      const begun = try Clock.currentTimeMillis
+      const slow = try call("POST", `/sandboxes/${id}/commands`, { command: "sleep 6 | cat", timeoutSeconds: 1 })
+      const slowStream = try call("POST", `/sandboxes/${id}/commands`, { command: "sleep 6 | cat", timeoutSeconds: 1, stream: true })
+      const tookMs = (try Clock.currentTimeMillis) - begun
+      const lastFrame = jsonOf(slowStream.text.trim().split("\n").at(-1) ?? "")
+      const hostEnv = try call("POST", `/sandboxes/${id}/commands`, { command: `printf %s "\${${hostOnly()}:-unset}"` })
+      try same(
+        { slow: [slow.json.timedOut, slow.json.success], slowStream: [lastFrame?.type, lastFrame?.timedOut], bothWithinTheirTimeouts: tookMs < 9_000, hostEnv: hostEnv.json.stdout },
+        { slow: [true, false], slowStream: ["exit", true], bothWithinTheirTimeouts: true, hostEnv: "unset" },
+      )
+
       const port = try promise(() => freePort())
       const server = try call("POST", `/sandboxes/${id}/commands`, { command: `node -e "require('http').createServer((q, s) => s.end('hi from the sandbox')).listen(${port}, '127.0.0.1')"`, detached: true })
+      const backgrounded = try call("POST", `/sandboxes/${id}/commands`, { command: "sleep 120 > /dev/null 2>&1 & echo $!" })
+      const background = Number(String(backgrounded.json.stdout).trim())
       try waitFor(() => promise(() => answers(port)), (up) => up)
       const unhosted = try promise(() => http("GET", `${boat}/__twin/hosted/${id}/${port}/`))
       const hosted = try call("POST", `/sandboxes/${id}/host`, { port })
       const strangerToPrivate = try promise(() => http("GET", hosted.json.url))
       const ownerToPrivate = try promise(() => http("GET", hosted.json.url, { headers: auth }))
       try same(
-        { unhosted: unhosted.status, hosted: [hosted.json.access, hosted.json.isProtected], strangerToPrivate: strangerToPrivate.status, ownerToPrivate: [ownerToPrivate.status, ownerToPrivate.text] },
-        { unhosted: 404, hosted: ["private", true], strangerToPrivate: 401, ownerToPrivate: [200, "hi from the sandbox"] },
+        { unhosted: unhosted.status, hosted: [hosted.json.access, hosted.json.isProtected], strangerToPrivate: strangerToPrivate.status, ownerToPrivate: [ownerToPrivate.status, ownerToPrivate.text], background: background > 0 && alive(background) },
+        { unhosted: 404, hosted: ["private", true], strangerToPrivate: 401, ownerToPrivate: [200, "hi from the sandbox"], background: true },
       )
 
       try promise(() => http("POST", `${controls}/clock`, { body: { advance: 30 * 60 * 1000 } }))
@@ -364,12 +396,12 @@ it.live(`The boat twin starts, runs, meters, stops and caps sandboxes as boat.de
 
       const stopped = try call("POST", `/sandboxes/${id}/stop`)
       const archived = try waitFor(() => call("GET", `/sandboxes/${id}`), (r) => r.json.sandbox.state === "archived")
-      const serverEnded = try waitFor(() => promise(async () => ({ listening: await answers(port), running: alive(server.json.pid) })), (now) => !now.listening && !now.running)
+      const serverEnded = try waitFor(() => promise(async () => ({ listening: await answers(port), running: alive(server.json.pid), background: alive(background) })), (now) => !now.listening && !now.running && !now.background)
       try promise(() => http("POST", `${controls}/clock`, { body: { advance: 60 * 60 * 1000 } }))
       const after = try call("GET", `/sandboxes/${id}/usage`)
       try same(
         { stopped: [stopped.status, stopped.json.status], archived: archived.json.sandbox.snapshotAvailable, server: serverEnded, frozen: after.json.seconds === metered.json.seconds, running: after.json.running },
-        { stopped: [202, "archiving"], archived: true, server: { listening: false, running: false }, frozen: true, running: false },
+        { stopped: [202, "archiving"], archived: true, server: { listening: false, running: false, background: false }, frozen: true, running: false },
       )
 
       const delivered = try waitFor(() => succeed(inbox.deliveries.length), (n) => n >= 2)
@@ -459,6 +491,13 @@ it.live(`The stripe twin tops up through Checkout, charges off-session, declines
       try same(
         { unauthorized: [unauthorized.status, unauthorized.json.error.type], customer: [person.json.object, person.json.metadata], session: [session.json.object, session.json.status, session.json.amount_total, /^cs_test_/.test(session.json.id)], replayed: [replayed.json.id === session.json.id, replayed.headers["idempotent-replayed"]], hosted: hosted.status, paid: [paid.status, paid.headers.location], read: [read.json.status, read.json.payment_status, read.json.payment_intent.status, read.json.payment_intent.amount_received], cards: (cards.json.data as ReadonlyArray<{ readonly id: string; readonly card: { readonly last4: string } }>).map((c) => [c.id === saved, c.card.last4]) },
         { unauthorized: [401, "invalid_request_error"], customer: ["customer", { org: "org_1" }], session: ["checkout.session", "open", 2000, true], replayed: [true, "true"], hosted: 200, paid: [303, `https://vibecloud.test/billing?paid=${session.json.id}`], read: ["complete", "paid", "succeeded", 2000], cards: [[true, "4242"]] },
+      )
+
+      const crafted = try form("POST", "/v1/checkout/sessions", { ...params, "line_items[0][price_data][currency]": "<script>alert(1)</script>" })
+      const hostile = try promise(() => withHost(session.json.url, `${new URL(stripe).host}"><script>alert(1)</script>`))
+      try same(
+        { crafted: [crafted.status, crafted.json.error.param], hostile: [hostile.includes("<script>"), hostile.includes("&quot;&gt;&lt;script&gt;")] },
+        { crafted: [400, "line_items[0][price_data][currency]"], hostile: [false, true] },
       )
 
       const oneOff = Object.fromEntries(Object.entries(params).filter(([name]) => name !== "customer" && !name.startsWith("payment_intent_data")))
@@ -563,6 +602,16 @@ it.live(`The artifacts twin keeps real git repositories behind scoped tokens, as
       { cloned: 0, anonymousPush: false, readPush: false, pushed: 0, basicClone: 0, lastPush: true, file: "# Recipe box\n", log: ["true Start the recipe box"] },
     )
 
+    const planted = `${work}/pwned-by-log`
+    const loggedOption = try call("GET", `/vc-projects/repos/prj_1/log?ref=${encodeURIComponent(`--output=${planted}`)}`)
+    const readOption = try call("GET", `/vc-projects/repos/prj_1/file?ref=${encodeURIComponent(`--output=${planted}`)}&path=README.md`)
+    const climb = encodeURIComponent(`${"../".repeat(16)}${work.slice(1)}/outside`)
+    const climbed = try promise(() => http("POST", `${accounts}/${climb}/artifacts/namespaces/default/repos`, { body: { name: "victim" }, headers: { authorization: `Bearer ${cloudflareTwinToken}` } }))
+    try same(
+      { loggedOption: [loggedOption.status, loggedOption.json.result], readOption: readOption.status, planted: exists(planted), climbed: [climbed.status, climbed.json.errors[0].code], outside: exists(`${work}/outside`) },
+      { loggedOption: [200, []], readOption: 404, planted: false, climbed: [400, 7003], outside: false },
+    )
+
     const forked = try call("POST", "/vc-projects/repos/prj_1/fork", { name: "prj_1-copy" })
     const tokens = try call("GET", "/vc-projects/repos/prj_1/tokens")
     const revoked = try call("DELETE", `/vc-projects/tokens/${(tokens.json.result as ReadonlyArray<{ scope: string; id: string }>).find((t) => t.scope === "read")?.id}`)
@@ -651,6 +700,17 @@ effect function previewsServed() {
         { name: "worker.js", content: previewWorker, type: "application/javascript+module", filename: "../../worker.js" },
       ], auth))
       try same([escaping.status, escaping.json.errors[0].code, climbing.status, climbing.json.errors[0].code], [400, 10021, 400, 10021])
+      const outsideAccount = try scoped(effect {
+        const work = try workdir("cloudflare-test")
+        const climb = encodeURIComponent(`${"../".repeat(16)}${work.slice(1)}/outside`)
+        const put = try promise(() => multipart("PUT", `${endpoints.cloudflare}/client/v4/accounts/${climb}/workers/scripts/hello`, [
+          { name: "metadata", content: JSON.stringify({ main_module: "worker.js" }), type: "application/json" },
+          { name: "worker.js", content: previewWorker, type: "application/javascript+module", filename: "worker.js" },
+        ], auth))
+        const served = try promise(() => http("GET", `${endpoints.cloudflare}/__twin/serve/${climb}/_/hello/`))
+        return { put: [put.status, put.json.errors[0].code], served: served.status, outside: exists(`${work}/outside`) }
+      })
+      try same(outsideAccount, { put: [400, 7003], served: 404, outside: false })
 
       const serve = `${endpoints.cloudflare}/__twin/serve/acc_1/vc-previews/prj-1-t-1`
       const page = try promise(() => http("GET", `${serve}/`))
@@ -747,6 +807,17 @@ it.live(`The oauth twin signs people in through GitHub, Google and Apple with PK
     const jwks = try promise(() => http("GET", discovery.json.jwks_uri))
     const claims = verifiedClaims(tokens.json.id_token, jwks.json.keys)
     const profile = try promise(() => http("GET", discovery.json.userinfo_endpoint, { headers: { authorization: `Bearer ${tokens.json.access_token}` } }))
+    const withoutRedirect = try form(discovery.json.token_endpoint, { grant_type: "authorization_code", code: codeOf((try authorize("s-3")).headers.location), client_id: "vc-web", client_secret: "secret", code_verifier: verifier })
+    const withoutClient = try form(discovery.json.token_endpoint, { grant_type: "authorization_code", code: codeOf((try authorize("s-4")).headers.location), client_secret: "secret", redirect_uri: back, code_verifier: verifier })
+    const basicCode = codeOf((try authorize("s-5")).headers.location)
+    const basicClient = try promise(() => http("POST", discovery.json.token_endpoint, {
+      raw: new URLSearchParams({ grant_type: "authorization_code", code: basicCode, redirect_uri: back, code_verifier: verifier }).toString(),
+      headers: { "content-type": "application/x-www-form-urlencoded", authorization: `Basic ${base64("vc-web:secret")}` },
+    }))
+    try same(
+      { withoutRedirect: [withoutRedirect.status, withoutRedirect.json.error], withoutClient: [withoutClient.status, withoutClient.json.error], basicClient: [basicClient.status, typeof basicClient.json.access_token] },
+      { withoutRedirect: [400, "invalid_request"], withoutClient: [400, "invalid_request"], basicClient: [200, "string"] },
+    )
     try promise(() => http("POST", `${oauth}/__twin/script`, { body: { provider: "google", deny: true } }))
     const denied = try authorize("s-2")
     try same(

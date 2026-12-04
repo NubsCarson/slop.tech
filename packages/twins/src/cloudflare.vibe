@@ -1,10 +1,25 @@
 import type { Controls, Twin } from "./twin.vibe"
-import { workerdBinary, workerdNewestDate } from "./workerd.ts"
-import { type FormPart, type Json, bearer, bodyBytes, bodyJson, formParts, fromBase64, header, iso, parseJson, query, randomToken, refusals, reply, scratchDir, segments, sha256Hex, utf8, writeTree } from "./vendor.vibe"
+import { type FormPart, type Json, bearer, bodyBytes, bodyJson, formParts, fromBase64, header, iso, parseJson, query, randomToken, refusals, reply, scratchDir, segments, sha256Hex, utf8, writeTree, lifetimeOf } from "./boat.vibe"
 
 module node {
   import { spawn } from "node:child_process"
+  import { realpathSync } from "node:fs"
+  import { createRequire } from "node:module"
+  import { join } from "node:path"
   import { createServer, connect } from "node:net"
+
+  export interface Workerd {
+    readonly binary: string
+    readonly newestDate: string
+  }
+
+  export function workerd(): Workerd {
+    const workspace = createRequire(join(process.cwd(), "workspace.js"))
+    const toolchain = createRequire(realpathSync(workspace.resolve("@alchemy.run/cloudflare/package.json")))
+    const runtime = createRequire(realpathSync(toolchain.resolve("@alchemy.run/cloudflare-runtime/package.json")))
+    const found = runtime("workerd") as { readonly default: string; readonly compatibilityDate: string }
+    return { binary: found.default, newestDate: found.compatibilityDate }
+  }
 
   export function freePort(): Promise<number> {
     return new Promise((resolve) => {
@@ -74,10 +89,11 @@ module node {
     return { status: response.status, headers: [...response.headers.entries()].filter(([name]) => name !== "content-encoding" && name !== "content-length" && name !== "transfer-encoding"), body: new Uint8Array(await response.arrayBuffer()) }
   }
 }
-import { answers, forward, freePort, halt, serve } from node
-import type { Runtime } from node
+import { answers, forward, freePort, halt, serve, workerd } from node
+import type { Runtime, Workerd } from node
 
 const workerName = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}$/
+export const identifier = /^[A-Za-z0-9_-]{1,64}$/
 
 export const cloudflareRateLimit = { requests: 1200, windowMs: 5 * 60 * 1000 } as const
 
@@ -324,6 +340,12 @@ effect function cloudflareWorld(controls: Controls) {
 export const cloudflare: Twin = {
   name: "cloudflare",
   start: (controls: Controls) => effect {
+    const lifetime = try lifetimeOf("cloudflare")
+    return try Scope.provide(cloudflareRunning(controls), lifetime)
+  },
+}
+
+effect function cloudflareRunning(controls: Controls) {
     const { root, namespaces, scripts, sessions, completions, stored, hostnames, invocations, settings, refused, tokens, ok, fail, limited, key, scriptView, stop } = try cloudflareWorld(controls)
 
     effect function upload(request: HttpServerRequest.HttpServerRequest, account: string, namespace: string, name: string) {
@@ -482,10 +504,11 @@ export const cloudflare: Twin = {
 
     effect function started(script: Script) {
       if (script.runtime !== undefined && !script.runtime.state.exited) return script.runtime
-      const dir = `${root}/${script.account}/${script.namespace || "_"}/${script.name}-${randomToken(4)}`
+      const runner: Workerd = try Effect.orDie(Effect.try(() => workerd()))
+      const dir = `${root}/${randomToken(8)}`
       const port = try promise(() => freePort())
-      try Effect.orDie(Effect.try(() => writeTree(dir, { "config.capnp": configOf(script, port, workerdNewestDate, dir), "durable/.keep": "", ...Object.fromEntries(script.modules.map((m) => [`modules/${m.name}`, m.bytes])) })))
-      const runtime = serve(workerdBinary, dir, port)
+      try Effect.orDie(Effect.try(() => writeTree(dir, { "config.capnp": configOf(script, port, runner.newestDate, dir), "durable/.keep": "", ...Object.fromEntries(script.modules.map((m) => [`modules/${m.name}`, m.bytes])) })))
+      const runtime = serve(runner.binary, dir, port)
       script.runtime = runtime
       for (let attempt = 0; attempt < 300 && !runtime.state.exited; attempt++) {
         if (try promise(() => answers(port))) return runtime
@@ -539,6 +562,7 @@ export const cloudflare: Twin = {
 
     effect function api(request: HttpServerRequest.HttpServerRequest, parts: ReadonlyArray<string>) {
       const [, , scope = "", id = "", section = "", ...rest] = parts
+      if ((scope === "accounts" || scope === "zones") && !identifier.test(id)) return try fail(400, 7003, `Could not route to /client/v4/${scope}/${id}, perhaps your object identifier is invalid?`)
       const isUpload = scope === "accounts" && section === "workers" && rest[0] === "assets" && rest[1] === "upload"
       if (isUpload) return try uploadAssets(request, id)
       if (header(request, "authorization") === undefined && header(request, "x-auth-key") === undefined) return try fail(400, 9106, "Missing X-Auth-Key, X-Auth-Email or Authorization headers")
@@ -569,5 +593,4 @@ export const cloudflare: Twin = {
     }
 
     return { answer }
-  },
 }

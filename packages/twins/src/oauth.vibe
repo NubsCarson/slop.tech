@@ -1,5 +1,5 @@
 import type { Controls, Twin } from "./twin.vibe"
-import { type Json, bodyJson, bodyText, header, origin, query, randomFrom, randomToken, reply, segments, sha256Base64url, signingKey } from "./vendor.vibe"
+import { type Json, bodyJson, bodyText, header, origin, query, randomFrom, randomToken, reply, segments, sha256Base64url, signingKey, escapeHtml, fromBase64, utf8 } from "./boat.vibe"
 
 type Provider = "github" | "google" | "apple"
 
@@ -49,13 +49,25 @@ function isProvider(value: string): value is Provider {
   return value === "github" || value === "google" || value === "apple"
 }
 
+function given(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined
+}
+
+function formDecoded(text: string): string {
+  return new URLSearchParams(`v=${text}`).get("v") ?? text
+}
+
+function basicClient(authorization: string | undefined): { readonly id: string; readonly secret: string } | undefined {
+  if (authorization === undefined || !authorization.startsWith("Basic ")) return undefined
+  const decoded = utf8(fromBase64(authorization.slice(6).trim()))
+  const colon = decoded.indexOf(":")
+  if (colon <= 0) return undefined
+  return { id: formDecoded(decoded.slice(0, colon)), secret: formDecoded(decoded.slice(colon + 1)) }
+}
+
 function withQuery(url: string, params: Readonly<Record<string, string | undefined>>): string {
   const joined = new URLSearchParams(Object.entries(params).filter((e): e is [string, string] => e[1] !== undefined)).toString()
   return `${url}${url.includes("?") ? "&" : "?"}${joined}`
-}
-
-function escapeHtml(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")
 }
 
 function formPost(action: string, fields: Readonly<Record<string, string | undefined>>): string {
@@ -128,17 +140,21 @@ export const oauth: Twin = {
         if (provider === "github") return wantsJson ? reply({ error, error_description: description, error_uri: "https://docs.github.com/apps/managing-oauth-apps/troubleshooting-oauth-app-access-token-request-errors" }) : succeed(HttpServerResponse.text(new URLSearchParams({ error, error_description: description }).toString(), { contentType: "application/x-www-form-urlencoded" }))
         return reply({ error, error_description: description }, 400)
       }
+      const basic = basicClient(header(request, "authorization"))
+      const clientId = given(input.client_id) ?? basic?.id
+      const clientSecret = given(input.client_secret) ?? basic?.secret
+      const redirectUri = given(input.redirect_uri)
+      if (provider !== "github" && input.grant_type !== "authorization_code") return try refuse("unsupported_grant_type", `Invalid grant_type: ${String(input.grant_type ?? "")}`)
+      if (clientId === undefined) return try refuse(provider === "github" ? "incorrect_client_credentials" : provider === "google" ? "invalid_request" : "invalid_client", "Could not determine client ID from request.")
+      if (clientSecret === undefined) return try refuse(provider === "github" ? "incorrect_client_credentials" : "invalid_client", "The client_secret is missing.")
+      if (provider !== "github" && redirectUri === undefined) return try refuse("invalid_request", "Missing parameter: redirect_uri")
       const code = String(input.code ?? "")
       const grant = grants.get(code)
       grants.delete(code)
       const now = try controls.now
       if (grant === undefined || grant.provider !== provider || grant.expiresAt <= now) return try refuse(provider === "github" ? "bad_verification_code" : "invalid_grant", "The code passed is incorrect or expired.")
-      if (input.client_id !== undefined && input.client_id !== grant.clientId) return try refuse(provider === "github" ? "incorrect_client_credentials" : "invalid_client", "The client_id does not match the code.")
-      if (input.redirect_uri !== undefined && input.redirect_uri !== grant.redirectUri) return try refuse(provider === "github" ? "redirect_uri_mismatch" : "invalid_grant", "The redirect_uri does not match the code.")
-      if (input.client_secret === undefined || input.client_secret === "") {
-        const basic = header(request, "authorization") ?? ""
-        if (!basic.startsWith("Basic ")) return try refuse(provider === "github" ? "incorrect_client_credentials" : "invalid_client", "The client_secret is missing.")
-      }
+      if (clientId !== grant.clientId) return try refuse(provider === "github" ? "incorrect_client_credentials" : "invalid_client", "The client_id does not match the code.")
+      if (redirectUri !== undefined && redirectUri !== grant.redirectUri) return try refuse(provider === "github" ? "redirect_uri_mismatch" : provider === "google" ? "redirect_uri_mismatch" : "invalid_grant", "The redirect_uri does not match the code.")
       if (grant.challenge !== undefined) {
         const verifier = String(input.code_verifier ?? "")
         const derived = grant.method === "S256" ? sha256Base64url(verifier) : verifier

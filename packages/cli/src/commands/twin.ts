@@ -35,7 +35,7 @@ process.exit(0)
 
 const VERIFY = `${NAMES}
 import { Effect } from "effect"
-import { realFrom, twinOnly, verify, walkTwin } from "./src/verify.vibe"
+import { realFrom, twinOnly, verify, walkTwin } from "./test/contracts.vibe"
 import { Twins, startTwins } from "./src/index.ts"
 const [name] = JSON.parse(process.argv[1])
 if (unknownTwins([name]).length > 0) refuse(unknownTwins([name]))

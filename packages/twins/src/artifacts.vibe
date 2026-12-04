@@ -1,6 +1,6 @@
 import type { Controls, Twin } from "./twin.vibe"
-import { apiTokens } from "./cloudflare.vibe"
-import { type Json, bearer, bodyBytes, bodyJson, discard, header, iso, origin, query, randomToken, refusals, reply, run, sameText, scratchDir, segments, utf8 } from "./vendor.vibe"
+import { apiTokens, identifier } from "./cloudflare.vibe"
+import { type Json, bearer, bodyBytes, bodyJson, discard, header, iso, origin, query, randomToken, refusals, reply, run, sameText, scratchDir, segments, utf8, lifetimeOf } from "./boat.vibe"
 
 interface Namespace {
   readonly account: string
@@ -73,6 +73,12 @@ function cgi(output: Uint8Array) {
 export const artifacts: Twin = {
   name: "artifacts",
   start: (controls: Controls) => effect {
+    const lifetime = try lifetimeOf("artifacts")
+    return try Scope.provide(artifactsRunning(controls), lifetime)
+  },
+}
+
+effect function artifactsRunning(controls: Controls) {
     const root = try scratchDir("artifacts")
     const namespaces = new Map<string, Namespace>()
     const repos = new Map<string, Repo>()
@@ -88,8 +94,8 @@ export const artifacts: Twin = {
       return reply({ result: null, success: false, errors: [{ code, message }], messages: [] }, status)
     }
 
-    function gitDir(account: string, ns: string, name: string) {
-      return `${root}/${account}/${ns}/${name}.git`
+    function gitDir(id: string) {
+      return `${root}/${id}.git`
     }
 
     function remote(base: string, repo: Repo) {
@@ -129,23 +135,25 @@ export const artifacts: Twin = {
       if (!repoName.test(name) || name.endsWith(".git")) return try fail(400, 10101, `Invalid repository name: ${name}`)
       if (repos.has(`${account}/${ns}/${name}`)) return try fail(409, 10201, `A repository named ${name} already exists in ${ns}`)
       const branch = typeof input.default_branch === "string" ? input.default_branch : "main"
-      const ran = try git(["init", "--bare", "--quiet", `--initial-branch=${branch}`, "--", gitDir(account, ns, name)])
+      const id = `repo_${randomToken(10)}`
+      const ran = try git(["init", "--bare", "--quiet", `--initial-branch=${branch}`, "--", gitDir(id)])
       if (ran.code !== 0) return try fail(500, 10400, ran.stderr)
-      try git(["--git-dir", gitDir(account, ns, name), "config", "http.receivepack", "true"])
+      try git(["--git-dir", gitDir(id), "config", "http.receivepack", "true"])
       const now = try controls.now
-      const repo: Repo = { id: `repo_${randomToken(10)}`, account, namespace: ns, name, description: typeof input.description === "string" ? input.description : null, defaultBranch: branch, readOnly: input.read_only === true, source: null, createdAt: now, updatedAt: now, lastPushAt: undefined }
+      const repo: Repo = { id, account, namespace: ns, name, description: typeof input.description === "string" ? input.description : null, defaultBranch: branch, readOnly: input.read_only === true, source: null, createdAt: now, updatedAt: now, lastPushAt: undefined }
       return try envelope(try made(base, repo))
     }
 
     effect function copyRepo(request: HttpServerRequest.HttpServerRequest, account: string, ns: string, from: string, base: string, label: "fork" | "import") {
       const input = try bodyJson(request)
       const name = label === "fork" ? input.name : from
-      const url = label === "fork" ? gitDir(account, ns, from) : input.url
+      const forked = label === "fork" ? repos.get(`${account}/${ns}/${from}`) : undefined
+      const url = label === "fork" ? forked === undefined ? "" : gitDir(forked.id) : input.url
       if (typeof name !== "string" || typeof url !== "string") return try fail(400, 10100, label === "fork" ? "name is required" : "url is required")
       if (label === "import" && !importable(url)) return try fail(400, 10104, "url must be an https:// git remote")
       if (!repoName.test(name)) return try fail(400, 10101, `Invalid repository name: ${name}`)
       if (repos.has(`${account}/${ns}/${name}`)) return try fail(409, 10201, `A repository named ${name} already exists in ${ns}`)
-      const source = label === "fork" ? repos.get(`${account}/${ns}/${from}`) : undefined
+      const source = forked
       if (label === "fork" && source === undefined) return try fail(404, 10200, `Repository ${from} not found`)
       const options = [
         ...(label === "fork" && input.default_branch_only === true ? ["--single-branch"] : []),
@@ -153,25 +161,28 @@ export const artifacts: Twin = {
         ...(typeof input.depth === "number" ? ["--depth", String(input.depth)] : []),
       ]
       const protocols = label === "import" ? ["-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.http.allow=always"] : []
-      const cloned = try git([...protocols, "clone", "--bare", "--quiet", ...options, "--", url, gitDir(account, ns, name)], { env: { GIT_TERMINAL_PROMPT: "0" } })
+      const id = `repo_${randomToken(10)}`
+      const cloned = try git([...protocols, "clone", "--bare", "--quiet", ...options, "--", url, gitDir(id)], { env: { GIT_TERMINAL_PROMPT: "0" } })
       if (cloned.code !== 0) return try fail(label === "import" ? 400 : 500, label === "import" ? 10104 : 10400, cloned.stderr.trim())
-      try git(["--git-dir", gitDir(account, ns, name), "config", "http.receivepack", "true"])
-      const head = utf8((try git(["--git-dir", gitDir(account, ns, name), "symbolic-ref", "--short", "HEAD"])).stdout).trim()
-      const objects = Number(utf8((try git(["--git-dir", gitDir(account, ns, name), "rev-list", "--all", "--objects", "--count"])).stdout).trim()) || 0
+      try git(["--git-dir", gitDir(id), "config", "http.receivepack", "true"])
+      const head = utf8((try git(["--git-dir", gitDir(id), "symbolic-ref", "--short", "HEAD"])).stdout).trim()
+      const objects = Number(utf8((try git(["--git-dir", gitDir(id), "rev-list", "--all", "--objects", "--count"])).stdout).trim()) || 0
       const now = try controls.now
-      const repo: Repo = { id: `repo_${randomToken(10)}`, account, namespace: ns, name, description: typeof input.description === "string" ? input.description : source?.description ?? null, defaultBranch: head || "main", readOnly: input.read_only === true, source: label === "fork" ? `${ns}/${from}` : url, createdAt: now, updatedAt: now, lastPushAt: undefined }
+      const repo: Repo = { id, account, namespace: ns, name, description: typeof input.description === "string" ? input.description : source?.description ?? null, defaultBranch: head || "main", readOnly: input.read_only === true, source: label === "fork" ? `${ns}/${from}` : url, createdAt: now, updatedAt: now, lastPushAt: undefined }
       const result = try made(base, repo)
       return try envelope(label === "fork" ? { ...result, objects } : result)
     }
 
     effect function content(request: HttpServerRequest.HttpServerRequest, repo: Repo, rest: ReadonlyArray<string>) {
-      const dir = gitDir(repo.account, repo.namespace, repo.name)
+      const dir = gitDir(repo.id)
       const params = query(request)
       const [kind = "", ...more] = rest
       if (kind === "log") {
         const limit = Math.min(500, Number(params.get("limit") ?? "50") || 50)
         const offset = Number(params.get("offset") ?? "0") || 0
-        const logged = try git(["--git-dir", dir, "log", "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%cn%x1f%ce%x1f%cI%x1f%s%x1e", `--max-count=${limit}`, `--skip=${offset}`, params.get("ref") ?? repo.defaultBranch, "--"])
+        const ref = params.get("ref") ?? repo.defaultBranch
+        if (ref.startsWith("-")) return try envelope([])
+        const logged = try git(["--git-dir", dir, "log", "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%cn%x1f%ce%x1f%cI%x1f%s%x1e", `--max-count=${limit}`, `--skip=${offset}`, "--end-of-options", ref, "--"])
         if (logged.code !== 0) return try envelope([])
         const commits = utf8(logged.stdout).split("\x1e").map((entry) => entry.trim()).filter((entry) => entry !== "").map((entry) => {
           const [sha = "", parents = "", an = "", ae = "", ad = "", cn = "", ce = "", cd = "", message = ""] = entry.split("\x1f")
@@ -181,7 +192,8 @@ export const artifacts: Twin = {
       }
       const spec = kind === "file" ? `${params.get("ref") ?? repo.defaultBranch}:${params.get("path") ?? ""}` : kind === "raw" ? `${more[0] ?? ""}:${more.slice(1).join("/")}` : kind === "blob" ? more[0] ?? "" : undefined
       if (spec === undefined) return try fail(404, 10200, `No route ${kind}`)
-      const shown = try git(["--git-dir", dir, "cat-file", "blob", spec])
+      if (spec.startsWith("-")) return try fail(404, 10200, "File not found")
+      const shown = try git(["--git-dir", dir, "cat-file", "blob", "--end-of-options", spec])
       if (shown.code !== 0) return try fail(404, 10200, "File not found")
       const type = kind === "raw" && /\.(json)$/.test(spec) ? "application/json" : kind === "raw" && /\.(md|txt|ts|tsx|js|vibe|qnt)$/.test(spec) ? "text/plain; charset=utf-8" : "application/octet-stream"
       return HttpServerResponse.uint8Array(shown.stdout, { contentType: type })
@@ -190,6 +202,7 @@ export const artifacts: Twin = {
     effect function rest(request: HttpServerRequest.HttpServerRequest, parts: ReadonlyArray<string>, base: string) {
       const [, , , account = "", , section = "", ns = "", kind = "", name = "", ...more] = parts
       if (bearer(request) === undefined) return try fail(401, 10000, "Authentication error")
+      if (!identifier.test(account)) return try fail(400, 7003, `Could not route to /client/v4/accounts/${account}, perhaps your object identifier is invalid?`)
       const grant = apiKeys.grantOf(request)
       if (grant === undefined || !apiKeys.allows(grant.accounts, account)) return try fail(403, 10000, "Authentication error")
       const refusal = try refused.take(parts.join("/"))
@@ -250,7 +263,7 @@ export const artifacts: Twin = {
       if (more.length === 0 && method === "DELETE") {
         repos.delete(inSpace(name))
         for (const token of tokens.values()) if (token.account === account && token.namespace === ns && token.repo === name) token.revoked = true
-        discard(gitDir(account, ns, name))
+        discard(gitDir(repo.id))
         return try envelope({ id: repo.id }, 202)
       }
       if (more[0] === "fork" && method === "POST") return try copyRepo(request, account, ns, name, base, "fork")
@@ -265,7 +278,7 @@ export const artifacts: Twin = {
       return try fail(404, 10200, "Not found")
     }
 
-    effect function serveGit(request: HttpServerRequest.HttpServerRequest, parts: ReadonlyArray<string>, path: string) {
+    effect function serveGit(request: HttpServerRequest.HttpServerRequest, parts: ReadonlyArray<string>) {
       const [, account = "", ns = "", file = "", ...more] = parts
       const name = file.replace(/\.git$/, "")
       const repo = repos.get(`${account}/${ns}/${name}`)
@@ -280,11 +293,10 @@ export const artifacts: Twin = {
       const challenge = { "www-authenticate": 'Basic realm="Cloudflare Artifacts"' }
       if (!valid) return HttpServerResponse.text("Authentication required", { status: 401, headers: challenge })
       if (writes && (token.scope !== "write" || repo.readOnly)) return HttpServerResponse.text("This token cannot push to this repository", { status: 403 })
-      const at = path.indexOf("/", 1)
       const input = try bodyBytes(request)
       const ran = try promise(() => run("git", ["http-backend"], {
         env: {
-          GIT_PROJECT_ROOT: root, GIT_HTTP_EXPORT_ALL: "1", REQUEST_METHOD: request.method, PATH_INFO: path.slice(at).split("?")[0],
+          GIT_PROJECT_ROOT: root, GIT_HTTP_EXPORT_ALL: "1", REQUEST_METHOD: request.method, PATH_INFO: `/${repo.id}.git/${more.join("/")}`,
           QUERY_STRING: params.toString(), CONTENT_TYPE: header(request, "content-type") ?? "", REMOTE_USER: token.id, REMOTE_ADDR: "127.0.0.1",
           GIT_PROTOCOL: writes ? "" : header(request, "git-protocol") ?? "", HTTP_CONTENT_ENCODING: header(request, "content-encoding") ?? "",
         },
@@ -302,11 +314,10 @@ export const artifacts: Twin = {
       const parts = segments(path)
       if (parts[0] === "__twin" && parts[1] === "fail") return try reply(try refused.add(request))
       if (parts[0] === "__twin" && parts[1] === "tokens" && request.method === "POST") return try reply(try apiKeys.add(request))
-      if (parts[0] === "git") return try serveGit(request, parts, path)
+      if (parts[0] === "git") return try serveGit(request, parts)
       if (parts[0] === "client" && parts[1] === "v4" && parts[2] === "accounts" && parts[4] === "artifacts") return try rest(request, parts, origin(request))
       return try fail(404, 10200, `No route ${request.method} ${path}`)
     }
 
     return { answer }
-  },
 }

@@ -1,5 +1,5 @@
-import { cloudflareTwinToken } from "./cloudflare.vibe"
-import { type TwinName, Twins, startTwins } from "./index.ts"
+import { cloudflareTwinToken } from "../src/cloudflare.vibe"
+import { type TwinName, Twins, startTwins } from "../src/index.ts"
 
 module node {
   import { Duration, Effect } from "effect"

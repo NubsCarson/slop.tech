@@ -1,5 +1,5 @@
 import type { Controls, Twin } from "./twin.vibe"
-import { type Json, type Posted, bodyJson, iso, parseJson, query, randomToken, reply, run, scratchDir, segments, send, utf8, writeTree } from "./vendor.vibe"
+import { type Json, type Posted, bodyJson, iso, parseJson, query, randomToken, reply, run, scratchDir, segments, send, utf8, writeTree } from "./boat.vibe"
 
 export type HarnessName = "claude" | "codex" | "antigravity" | "grok" | "muse"
 
