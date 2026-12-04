@@ -1,8 +1,8 @@
-// spec/delivery/index.md, "Story: A message between cells is applied once"; spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"; spec/identity/index.md, "Story: Work as a team"; spec/cache/index.md, "Story: Keep my cache mine"; spec/approvals/index.md, "Story: Step up for anything risky"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/system/index.md, "Story: Pay once for what was used"; spec/containers/index.md, "Story: Pay only for seconds that work"; spec/hosting/index.md, "Story: Keep secrets in their environment"; spec/billing/index.md, "Story: Never be surprised by a bill"
+// spec/delivery/index.md, "Story: A message between cells is applied once"; spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"; spec/identity/index.md, "Story: Work as a team"; spec/cache/index.md, "Story: Keep my cache mine"; spec/approvals/index.md, "Story: Step up for anything risky"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/system/index.md, "Story: Pay once for what was used"; spec/containers/index.md, "Story: Pay only for seconds that work"; spec/containers/index.md, "Story: Start working in seconds"; spec/hosting/index.md, "Story: Keep secrets in their environment"; spec/billing/index.md, "Story: Never be surprised by a bill"
 import { assert, it } from "@effect/vitest"
 import { Transport, cellName, ids, parseCellName, remoteMachine, resumeAsk, useTool, verifiedFrom, withInput } from "../src/index.ts"
 import type { Acting, AskId, Frame, InstanceKey, Instant, PersonId, Reply, Signal, TransportShape } from "../src/index.ts"
-import { acting, actingAs, callTool, called, crashed, drain, echoed, failing, frame, ledger, makeWorld, peeked, refs, rings, Rotated, rotateTool, rotated, routeTo, serve, state, timer, toy, toySecrets, viewerOf } from "./toy.vibe"
+import { acting, actingAs, booting, callTool, called, crashed, drain, echoed, failing, frame, ledger, makeWorld, minted, peeked, refs, rings, Rotated, rotateTool, rotated, routeTo, serve, state, timer, toy, toySecrets, viewerOf } from "./toy.vibe"
 import type { BoxState, LedgerEvent, LedgerState, PurseState, Served, SpareState, TickerState, TimerEvent, TimerState, TrialState, WalletState, World } from "./toy.vibe"
 import { parseJson, scratchDir, visitingWith } from "./sqlite.ts"
 
@@ -21,6 +21,7 @@ const chargedOnce = `spec/system/index.md, "Each reading is charged or absorbed 
 const timePasses = `spec/system/index.md, "Time passes a minute at a time, never past a lease a box is still awake on"`
 const secretsKept = `spec/hosting/index.md, "Story: Keep secrets in their environment"`
 const paySeconds = `spec/containers/index.md, "Story: Pay only for seconds that work"`
+const startSeconds = `spec/containers/index.md, "Story: Start working in seconds"`
 const secretHidden = `spec/hosting/index.md, "An Owner or an Admin sets a secret by name for the preview or for production, and its value is never shown again"`
 const neverSurprised = `spec/billing/index.md, "Story: Never be surprised by a bill"`
 const stopsWithinQuantum = `spec/system/index.md, "Once the organization may not work, every lease and every grant in flight ends within one quantum"`
@@ -166,8 +167,8 @@ it.effect(`Work runs only while the organization may pay for it: time passes by 
   try same(try state<WalletState>(org, "toy__wallet", ""), { paused: false, charged: until - start, absorbed: 0 })
 })
 
-it.effect(`Work runs only while the organization may pay for it: gated work waits for a lease, the lease's end stops it, and a job that wakes a box after its lease ended puts it back to sleep at once (${leases}; ${liveLease}; ${awakeHeld})`, () => effect {
-  const { made, container } = try world()
+it.effect(`Work runs only while the organization may pay for it: gated work waits for a lease, the lease's end stops it, a box start that outlasts its lease puts the box back to sleep at once, and a start still waiting for a permit when its lease ends never reaches the provider (${leases}; ${liveLease}; ${awakeHeld})`, () => effect {
+  const { made, container, platform } = try world()
   const key = "worker"
   const first = try callTool(container, "work", { key })
   try same(first, { kind: "refused", why: { kind: "NoLease" } } satisfies Reply)
@@ -195,12 +196,33 @@ it.effect(`Work runs only while the organization may pay for it: gated work wait
   const booted = try callTool(container, "boot", { key: spare })
   try check(booted.kind === "done", `boot was ${booted.kind}`)
   const [held] = container.db.rows<{ readonly until: number }>("select until from lease")
-  made.time.now = held!.until
-  try container.runtime.command({ kind: "alarm", now: held!.until as Instant })
-  try same(count(container, "lease"), 0)
+  booting.time = made.time
+  booting.slowMs = held!.until - made.time.now + 1000
   try drain(made)
+  try check(made.time.now > held!.until, "the box's start ended before its lease did")
   try same(try state<SpareState>(container, "toy__spare", spare), { booting: false, up: false })
   try same(count(container, "lease"), 0)
+
+  const late = ["late-1", "late-2"]
+  const started = booting.started.length
+  try same(try callTool(container, "boot", { key: late[0] }), { kind: "refused", why: { kind: "NoLease" } } satisfies Reply)
+  try drain(made)
+  const [renewed] = container.db.rows<{ readonly until: number }>("select until from lease")
+  made.time.now = renewed!.until - 500
+  for (const key of late) {
+    const reply = try callTool(container, "boot", { key })
+    try check(reply.kind === "done", `boot was ${reply.kind}`)
+  }
+  try drain(made)
+  const spares = () => Effect.forEach(late, (key) => state<SpareState>(container, "toy__spare", key))
+  try same(try spares(), [{ booting: false, up: true }, { booting: true, up: false }])
+  made.time.now = renewed!.until
+  try container.runtime.command({ kind: "alarm", now: renewed!.until as Instant })
+  try finish(made)
+  try same(booting.started.slice(started), [late[0]])
+  try same(try spares(), [{ booting: false, up: false }, { booting: false, up: false }])
+  try same([count(container, "outbox"), count(platform, "outbox")], [0, 0])
+  try same(platform.db.rows("select until from lease where holder = 'bucket:boatStart' and until >= ?", renewed!.until - 500).length, 1)
 })
 
 effect function finish(made: World) {
@@ -212,7 +234,7 @@ effect function finish(made: World) {
   }
 }
 
-it.effect(`Keep secrets in their environment: a job takes a fresh permit for every provider call it makes, a retried job too, a deferred one waits until every window of its bucket has room, and a job runs with its own area's providers and secrets and never the Worker's others (${kept}; ${secretsKept})`, () => effect {
+it.effect(`Start working in seconds: a job takes a fresh permit for every provider call it makes, a retried job too, a start the plan's caps defer waits until every window of its bucket has room, and a call that failed slowly backs off from when it failed (${startSeconds}; ${kept})`, () => effect {
   const made = makeWorld(scratchDir())
   const at = refs(made)
   const asked = new Map<string, string>()
@@ -227,7 +249,6 @@ it.effect(`Keep secrets in their environment: a job takes a fresh permit for eve
   }
   const project = try serve(made, at.project, watching)
   try serve(made, at.platform, watching)
-  const rang = rings.length
   const calls = called.length
   const start = made.time.now
   const key = "deploy"
@@ -262,14 +283,9 @@ it.effect(`Keep secrets in their environment: a job takes a fresh permit for eve
   try same(count(project, "outbox"), 0)
   try same(project.db.rows("select id from row where kind = 'permits'"), [])
   try same(project.db.rows("select id from row where kind = 'stuck'"), [])
-  try same(rings.slice(rang), [key, key, key].map((k) => ({ key: k, secrets: { TOY_BELL: toySecrets.TOY_BELL }, inputs: false })))
-  const peeks = peeked.length
-  try callTool(project, "peek", { key: "peek" })
-  try drain(made)
-  try same(peeked.slice(peeks), [{}])
 })
 
-it.effect(`Keep secrets in their environment: the log keeps redacted events that still replay to the state the cell holds, and an event or message the cell refuses is kept by its type alone (${secretsKept}; ${secretHidden})`, () => effect {
+it.effect(`Keep secrets in their environment: the log keeps redacted events that still replay to the state the cell holds, an event or message the cell refuses is kept by its type alone, a job runs with its own area's providers and secrets and never the Worker's others, and a credential a tool returns reaches its caller once and is kept nowhere, not even for a repeat of the same request (${secretsKept}; ${secretHidden}; ${kept})`, () => effect {
   const { made, at, org, project } = try world()
   const key = made.project as string
   try callTool(project, "secret", { key, note: "hunter2" })
@@ -296,10 +312,27 @@ it.effect(`Keep secrets in their environment: the log keeps redacted events that
       { kind: "stuck", body: JSON.stringify({ wire: "ledgerToTally", key: "tally", why: "not a message of this wire" }) },
     ],
   )
+  const rang = rings.length
+  try callTool(project, "request", { key: "ring" })
+  try finish(made)
+  try same(rings.slice(rang), [{ key: "ring", secrets: { TOY_BELL: toySecrets.TOY_BELL }, inputs: false }])
+  const peeks = peeked.length
+  try callTool(project, "peek", { key: "peek" })
+  try drain(made)
+  try same(peeked.slice(peeks), [{}])
+  const remote = "https://git.invalid/toy.git"
+  const idem = ids.make("Idem")
+  const mints = minted.length
+  const first = try callTool(project, "mint", { key }, idem)
+  const token = minted[mints] ?? ""
+  try same(first.kind === "done" ? first.value : first, { remote, token })
+  const again = try callTool(project, "mint", { key }, idem)
+  try same(again.kind === "done" ? again.value : again, { remote, token: "<redacted>" })
+  try same(minted.length, mints + 1)
   for (const served of [project, org]) {
     for (const { name } of served.db.rows<{ readonly name: string }>("select name from sqlite_master where type = 'table'")) {
       const rows = JSON.stringify(served.db.rows(`select * from ${name}`))
-      try check(!rows.includes("hunter2") && !rows.includes(toySecrets.TOY_BELL), `${cellName(served.ref)} keeps a secret in ${name}`)
+      try check(!rows.includes("hunter2") && !rows.includes(toySecrets.TOY_BELL) && !rows.includes(token), `${cellName(served.ref)} keeps a secret in ${name}`)
     }
   }
 })

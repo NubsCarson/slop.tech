@@ -9,7 +9,7 @@ import { atomically, cellSchema, decodeWith, fromJson, hmac, randomKey, stepUpUr
 import { cellName, ids, sameCell } from "./ids.ts"
 import { mayWatch, principalKey, verifiedFrom } from "./principal.ts"
 import { definedByArea, listenerArea } from "./compose.ts"
-import { exactForm, shownForm } from "./shown.ts"
+import { exactForm, revealed, shownForm } from "./shown.ts"
 import { loadsOnlyItsKey } from "./lens.vibe"
 
 type AnyDef = CellDef<CellKind>
@@ -30,7 +30,7 @@ export interface OutboxRow {
   readonly attempts: number
 }
 
-interface JobTarget { readonly module: string; readonly key: InstanceKey; readonly job: string }
+interface JobTarget { readonly module: string; readonly key: InstanceKey; readonly job: string; readonly lease?: string }
 
 interface Cell {
   readonly def: AnyDef
@@ -217,10 +217,12 @@ effect function step(r: Run, host: AnyHost, key: InstanceKey, event: { readonly 
     try run("insert into clock (area, key, last) values (?, ?, ?) on conflict (area, key) do nothing", area, key, r.now)
     wake(r, area, key, host.clock(after, r.now as Instant, r.now as Instant).next)
   }
-  for (const job of host.jobs) {
-    if (!job.when(after, event)) continue
+  const jobs = host.jobs.filter((job) => job.when(after, event))
+  const startsWork = jobs.length > 0 && host.lease !== undefined && host.lease.gated.includes(event.type)
+  const lease = startsWork ? (try liveLease(r))?.id ?? "" : undefined
+  for (const job of jobs) {
     const id = try nextId(r.cell)
-    const target: JobTarget = { module: area, key, job: job.name }
+    const target: JobTarget = lease === undefined ? { module: area, key, job: job.name } : { module: area, key, job: job.name, lease }
     try run("insert into outbox (id, kind, target, body, due, attempts) values (?, 'job', ?, ?, ?, 0)", id, toJson(target), toJson(after), r.now)
   }
   r.touched.push({ area, key })
@@ -480,7 +482,7 @@ effect function onTool(r: Run, c: ToolCommand, asked: Asked | undefined): Reply!
   const reply: Reply = { kind: "done", value, before: first.stepped?.before, after: first.stepped?.after, seq: first.stepped?.seq ?? 0 }
   try run("insert into commands (key, result, at) values (?, ?, ?)", key, toJson(reply), r.now)
   if (approval !== undefined) try dropAsks(r, "id = ?", approval.ask.id)
-  return reply
+  return { ...reply, value: revealed(value) }
 }
 
 effect function stepUp(r: Run, c: ToolCommand, key: string, asked: Asked | undefined) {
@@ -561,6 +563,30 @@ effect function awake(r: Run) {
   return false
 }
 
+effect function forget(job: string) {
+  try run("delete from outbox where id = ?", job)
+  try run("delete from row where area = ? and kind = 'permits' and id = ?", kitArea, job)
+  try run("delete from outbox where kind = 'signal' and json_extract(body, '$.body.kind') = 'permit' and substr(json_extract(body, '$.body.job'), 1, length(?)) = ?", `${job}#`, `${job}#`)
+}
+
+effect function waitingUnder(lease: string) {
+  const queued = try rows<{ readonly id: string }>("select id from outbox where kind = 'job' and json_extract(target, '$.lease') = ?", lease)
+  for (const { id } of queued) {
+    const held = try kept<JobPermits>("permits", id)
+    if (held !== undefined && Object.keys(held.asked).length > 0) try forget(id)
+  }
+}
+
+effect function unleased(r: Run, row: OutboxRow, target: JobTarget) {
+  const [queued] = try rows<{ readonly id: string }>("select id from outbox where id = ?", row.id)
+  if (queued === undefined) return true
+  if (target.lease === undefined) return false
+  const [held] = try rows<{ readonly id: string }>("select id from lease where id = ? and until > ?", target.lease, r.now)
+  if (held !== undefined) return false
+  try forget(row.id)
+  return true
+}
+
 effect function endLeases(r: Run) {
   if (!holdsLeases(r.cell)) return
   const ended = try rows<{ readonly id: string; readonly until: number }>("select id, until from lease where id like 'lse_%' and until > 0 and until <= ? order by until", r.now)
@@ -578,6 +604,7 @@ effect function endLeases(r: Run) {
         }
       }
     }
+    try waitingUnder(lease.id)
     try run("delete from lease where id = ?", lease.id)
   }
 }
@@ -634,8 +661,7 @@ effect function onJobDone(r: Run, c: Extract<Command, { kind: "jobDone" }>) {
       if (why !== undefined) try note("refused", `${row.id}:${i}`, { job: target.job, event: typeOf(raw), why })
     }
   }
-  try run("delete from outbox where id = ?", row.id)
-  try run("delete from row where area = ? and kind = 'permits' and id = ?", kitArea, row.id)
+  try forget(row.id)
   return ack
 }
 
@@ -846,8 +872,7 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
   effect function drop(row: OutboxRow, why: unknown) {
     try settle(try clock.now, () => effect {
       if (why !== undefined) try note("stuck", row.id, why)
-      try run("delete from outbox where id = ?", row.id)
-      try run("delete from row where area = ? and kind = 'permits' and id = ?", kitArea, row.id)
+      try forget(row.id)
     })
   }
 
@@ -861,6 +886,7 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
     const target = fromJson(row.target) as JobTarget
     const job = def.hosts.find((h) => h.module === target.module)?.jobs.find((j) => j.name === target.job)
     if (job === undefined) return try drop(row, { job: target, why: "no such job here" })
+    if (try settle(try clock.now, (r) => unleased(r, row, target))) return
     const permitted = permitsFor(row.id)
     const performed = job.perform(target.key, fromJson(row.body), row.id as IdemKey)
       |> Effect.provideService(%, Permits, permitted.permits)

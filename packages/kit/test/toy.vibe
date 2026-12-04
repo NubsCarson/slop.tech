@@ -93,7 +93,7 @@ export const timer = machine("toy__timer", { armed: false, at: 0, fired: 0 }, Sc
 const worker = machine("toy__worker", { busy: false, done: 0 }, Schema.decodeUnknownEffect(Worker), Schema.decodeUnknownEffect(WorkerEvent), (s, e) =>
   e.type === "Work" ? { busy: true, done: s.done + 1 } : (s.busy ? { ...s, busy: false } : undefined))
 const spare = machine("toy__spare", { booting: false, up: false }, Schema.decodeUnknownEffect(Spare), Schema.decodeUnknownEffect(SpareEvent), (s, e) =>
-  e.type === "Boot" ? { ...s, booting: true } : e.type === "Up" ? { booting: false, up: true } : (s.up ? { ...s, up: false } : undefined))
+  e.type === "Boot" ? { ...s, booting: true } : e.type === "Up" ? { booting: false, up: true } : (s.up || s.booting ? { booting: false, up: false } : undefined))
 const kicker = machine("toy__kicker", { kicks: 0 }, Schema.decodeUnknownEffect(Kicker), Schema.decodeUnknownEffect(Kick), (s) => ({ kicks: s.kicks + 1 }))
 const outgoing = machine("toy__outgoing", { shipped: 0 }, Schema.decodeUnknownEffect(Outgoing), Schema.decodeUnknownEffect(Ship), (s) => ({ shipped: s.shipped + 1 }))
 const incoming = machine("toy__incoming", { taken: 0 }, Schema.decodeUnknownEffect(Incoming), Schema.decodeUnknownEffect(Take), (s) => ({ taken: s.taken + 1 }))
@@ -149,10 +149,18 @@ const echoJobs: ReadonlyArray<Job<LedgerEvent, Ledger, Bell>> = [{
   },
 }]
 
-const spareJobs: ReadonlyArray<Job<SpareEvents, Spare, never>> = [{
+export const booting = { slowMs: 0, time: { now: 0 }, started: [] as Array<string> }
+
+const spareJobs: ReadonlyArray<Job<SpareEvents, Spare, Permits>> = [{
   name: "up",
   when: (_accepted, event) => event.type === "Boot",
-  perform: () => succeed([{ type: "Up" as const }]),
+  perform: (key) => effect {
+    try (try Permits).take("boatStart")
+    booting.started.push(key)
+    booting.time.now += booting.slowMs
+    booting.slowMs = 0
+    return [{ type: "Up" as const }]
+  },
 }]
 
 const peekJobs: ReadonlyArray<Job<Peek, Peeks, Permits | ProviderInputs>> = [{
@@ -231,6 +239,8 @@ export class Rotated extends Schema.Class<Rotated>("Rotated")({
 
 export const rotated: Array<string> = []
 
+export const minted: Array<string> = []
+
 const [rotating] = bindTools({ rotate: tool("rotate", "Add", "Passkey") }, { rotate: Rotated }, {
   rotate: {
     at: () => ({ cell: { kind: "platform" } as CellRef, key: "" as InstanceKey }),
@@ -259,7 +269,7 @@ const defined = defineArea({
     }),
     host(worker, { cell: "container", self, reads: builders, lease: { gated: ["Work"], onEnd: (s) => (s.busy ? [{ type: "Stop" as const }] : []) } }),
     host(kicker, { cell: "container", self, reads: builders }),
-    host(spare, { cell: "container", self, reads: builders, jobs: spareJobs, lease: { gated: ["Boot"], onEnd: (s) => (s.up ? [{ type: "Down" as const }] : []) } }),
+    host(spare, { cell: "container", self, reads: builders, jobs: spareJobs, lease: { gated: ["Boot"], onEnd: (s) => (s.up || s.booting ? [{ type: "Down" as const }] : []) } }),
     host(outgoing, { cell: "project", self, reads: builders }),
     host(incoming, { cell: "container", self, reads: builders, lease: { gated: ["Take"], onEnd: () => [] } }),
     host(box, {
@@ -316,8 +326,9 @@ const defined = defineArea({
       start: tool("start", "Start"),
       spend: tool("spend", "Spend"),
       trial: tool("trial", "Begin"),
+      mint: tool("mint", "Add"),
     },
-    { add: Noted, addThenRefuse: Noted, secret: Noted, arm: At, fireThenRefuse: Keyed, work: Keyed, rest: Keyed, kick: Keyed, boot: Keyed, ship: Keyed, request: Keyed, peek: Keyed, run: At, pause: Keyed, halt: Keyed, start: Keyed, spend: Keyed, trial: At },
+    { add: Noted, addThenRefuse: Noted, secret: Noted, arm: At, fireThenRefuse: Keyed, work: Keyed, rest: Keyed, kick: Keyed, boot: Keyed, ship: Keyed, request: Keyed, peek: Keyed, run: At, pause: Keyed, halt: Keyed, start: Keyed, spend: Keyed, trial: At, mint: Keyed },
     {
       add: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Add", note: input.note }, "person") |> Effect.as(%, input.note) },
       addThenRefuse: {
@@ -349,6 +360,14 @@ const defined = defineArea({
       start: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Start" }, "person") },
       spend: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Spend" }, "person") },
       trial: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Begin", at: input.at }, "person") },
+      mint: {
+        at: nowhere,
+        run: () => sync(() => {
+          const token = `minted-${ids.make("Idem")}`
+          minted.push(token)
+          return { remote: "https://git.invalid/toy.git", token: Redacted.make(token) }
+        }),
+      },
     },
   ), rotateTool],
   emits: [
