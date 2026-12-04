@@ -2453,13 +2453,13 @@
     },
     "spec/system/index.md": {
       "@document": [
-        "95b5a07fa184"
+        "ee9a70e60c26"
       ],
       "## Story: Work runs only while the organization may pay for it": [
         "4376a414124a"
       ],
       "Story: Work runs only while the organization may pay for it / A box asks its organization for a lease, and the organization answers each ask": [
-        "e2494e4679b6",
+        "96f90fc03ec1",
         "4770e136689f",
         "bfb443160e46"
       ],
@@ -2547,7 +2547,7 @@
         "b9b06af8379f"
       ],
       "Story: Pay once for what was used / What the platform absorbs during one stop is at most one quantum of work a box": [
-        "58df3d365095",
+        "443e50ff11b2",
         "cf70062ec7b4",
         "cc8106a4b342"
       ],

@@ -15,12 +15,34 @@ The control plane hands two of these definitions to the cell runtime:
 `quantum` is the length of a lease and `mayWork` decides each renewal,
 reading the wallet as the box's project sees it. The containers host ends a
 run and hibernates its box at the end of a lease that was not renewed, which
-is why time never passes a lease a box is still awake on. A box asks for a
-lease only once it has sent a reading of all the work it has done, and its
-organization grants one only once it has taken that reading, running one
-quantum from the moment the box asked. Nothing here waits on how fast a
-message travels: a late reading only delays a lease, so whatever a box did
-that its organization has not yet charged was done within one lease.
+is why time never passes a lease a box is still awake on.
+
+This spec requires a lease protocol the cell runtime does not run yet. A box
+must ask for a lease only once it has sent a reading of all the work it has
+done, naming the minute it asked and the number of that reading, and its
+organization must grant one only once it has taken that reading, running one
+quantum from the minute the box asked. Under that protocol nothing waits on
+how fast a message travels: a late reading only delays a lease, so whatever
+a box did that its organization has not yet charged was done within one
+lease, and a stop absorbs at most one quantum of each box's work. The kit's
+runtime today asks without a minute or a reading, may ask with work
+unreported, and grants one quantum from the minute the organization reads
+the ask without waiting for any reading; its frozen ask signal cannot carry
+what the protocol needs. Under it a late ask or a late reading lets a stop
+absorb more than one quantum of a box's work, with no bound when messages
+are late without bound.
+
+The change the kit's owner (W1-KIT) and the planner must make, sent to them
+as a message, is this. The ask signal carries the minute the box asked and
+the number of the box's last reading. The container's cell asks only in the
+commit that sends a reading of all its work so far, or when no work is
+unreported. The organization's cell refuses at once when it may not work;
+when it may, it keeps the ask until it has taken the reading the ask names,
+and then grants a lease ending one quantum after the minute the box asked,
+or after its own minute if that is earlier. `mayWork` stays the control
+plane's to decide. Until the kit makes this change, the rules below are the
+contract its leases are checked against, not a description of them, and the
+conformance driver for leases cannot pass.
 
 ## Story: Work runs only while the organization may pay for it
 
@@ -30,8 +52,9 @@ that its organization has not yet charged was done within one lease.
 
 ### A box asks its organization for a lease, and the organization answers each ask
 
-A box asks only when it has no work left unreported, and its ask names
-the minute it asked and the number of its last reading. The organization's
+This is the protocol the introduction requires and the kit's runtime does
+not run yet. A box asks only when it has no work left unreported, and its
+ask names the minute it asked and the number of its last reading. The organization's
 cell answers an ask from what its wallet and its standing say at the moment
 it reads the ask. While the organization may work, it answers only once it
 has taken the reading the ask names, and grants a lease of one quantum, ten
@@ -373,9 +396,11 @@ pure def alwaysABoxOwesAtMostAQuantum(s: System): bool = and {
 
 Billing refuses a building charge while paused, even for work done before
 the pause, so a reading that arrives after a stop is absorbed however late
-it is. Each box's absorbed work is still at most one quantum: everything it
-did before the ask its last lease answered was taken before the stop, and
-that lease lets it work one quantum at most.
+it is. Under the lease protocol this spec requires, each box's absorbed
+work is still at most one quantum: everything it did before the ask its
+last lease answered was taken before the stop, and that lease lets it work
+one quantum at most. The kit's runtime does not run that protocol yet, so
+this bound is proved of the protocol, not of the running code.
 
 ```quint
 pure def alwaysAbsorbedWithinAQuantumPerStop(s: System): bool = and {
