@@ -1,0 +1,258 @@
+module node {
+  import { spawn } from "node:child_process"
+  import { createHash, createHmac, createPublicKey, generateKeyPairSync, randomBytes, sign as signWith, timingSafeEqual } from "node:crypto"
+  import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { dirname, join } from "node:path"
+
+  export interface Ran {
+    readonly code: number
+    readonly stdout: Uint8Array
+    readonly stderr: string
+  }
+
+  export function run(command: string, args: ReadonlyArray<string>, options: { readonly cwd?: string; readonly env?: Readonly<Record<string, string>>; readonly input?: Uint8Array } = {}): Promise<Ran> {
+    return new Promise((resolve) => {
+      const child = spawn(command, [...args], { cwd: options.cwd, env: { ...process.env, ...options.env }, stdio: ["pipe", "pipe", "pipe"] })
+      const out: Array<Buffer> = []
+      const err: Array<Buffer> = []
+      child.stdout.on("data", (chunk: Buffer) => out.push(chunk))
+      child.stderr.on("data", (chunk: Buffer) => err.push(chunk))
+      child.on("error", (error) => resolve({ code: 127, stdout: new Uint8Array(), stderr: String(error) }))
+      child.on("close", (code) => resolve({ code: code ?? 1, stdout: new Uint8Array(Buffer.concat(out)), stderr: Buffer.concat(err).toString("utf8") }))
+      child.stdin.on("error", () => undefined)
+      child.stdin.end(options.input === undefined ? undefined : Buffer.from(options.input))
+    })
+  }
+
+  export function scratch(prefix: string): string {
+    return mkdtempSync(join(tmpdir(), `vc-twin-${prefix}-`))
+  }
+
+  /** @throws {never} */
+  export function discard(dir: string): void {
+    rmSync(dir, { recursive: true, force: true })
+  }
+
+  export function writeTree(root: string, files: Readonly<Record<string, string | Uint8Array>>): void {
+    for (const [path, content] of Object.entries(files)) {
+      const file = join(root, path)
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, content)
+    }
+  }
+
+  /** @throws {never} */
+  export function utf8(bytes: Uint8Array): string {
+    return Buffer.from(bytes).toString("utf8")
+  }
+
+  /** @throws {never} */
+  export function base64(bytes: Uint8Array | string): string {
+    return Buffer.from(bytes).toString("base64")
+  }
+
+  /** @throws {never} */
+  export function fromBase64(text: string): Uint8Array {
+    return new Uint8Array(Buffer.from(text, "base64"))
+  }
+
+  /** @throws {never} */
+  export function base64url(bytes: Uint8Array | string): string {
+    return Buffer.from(bytes).toString("base64url")
+  }
+
+  /** @throws {never} */
+  export function hmacHex(secret: string, text: string | Uint8Array): string {
+    return createHmac("sha256", secret).update(text).digest("hex")
+  }
+
+  /** @throws {never} */
+  export function sha256Hex(text: string | Uint8Array): string {
+    return createHash("sha256").update(text).digest("hex")
+  }
+
+  /** @throws {never} */
+  export function sha256Base64url(text: string): string {
+    return createHash("sha256").update(text).digest("base64url")
+  }
+
+  /** @throws {never} */
+  export function sameText(a: string, b: string): boolean {
+    const left = Buffer.from(a)
+    const right = Buffer.from(b)
+    return left.length === right.length && timingSafeEqual(left, right)
+  }
+
+  /** @throws {never} */
+  export function randomToken(bytes: number): string {
+    return randomBytes(bytes).toString("hex")
+  }
+
+  /** @throws {never} */
+  export function randomFrom(alphabet: string, length: number): string {
+    return [...randomBytes(length)].map((byte) => alphabet[byte % alphabet.length]).join("")
+  }
+
+  export interface SigningKey {
+    readonly kid: string
+    readonly jwk: Readonly<Record<string, string>>
+    readonly sign: (claims: Readonly<Record<string, unknown>>) => string
+  }
+
+  /** @throws {never} */
+  export function signingKey(kid: string): SigningKey {
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
+    const exported = createPublicKey(publicKey).export({ format: "jwk" })
+    const jwk = { kty: String(exported.kty), n: String(exported.n), e: String(exported.e), kid, alg: "RS256", use: "sig" }
+    return {
+      kid,
+      jwk,
+      sign: (claims) => {
+        const head = Buffer.from(JSON.stringify({ alg: "RS256", kid, typ: "JWT" })).toString("base64url")
+        const body = Buffer.from(JSON.stringify(claims)).toString("base64url")
+        const signature = signWith("RSA-SHA256", Buffer.from(`${head}.${body}`), privateKey).toString("base64url")
+        return `${head}.${body}.${signature}`
+      },
+    }
+  }
+
+  export interface FormPart {
+    readonly name: string
+    readonly filename: string | undefined
+    readonly type: string
+    readonly bytes: Uint8Array
+  }
+
+  export async function formParts(body: ArrayBuffer, contentType: string): Promise<ReadonlyArray<FormPart>> {
+    const form = await new Response(body, { headers: { "content-type": contentType } }).formData()
+    const parts: Array<FormPart> = []
+    for (const [name, value] of form.entries()) {
+      if (typeof value === "string") parts.push({ name, filename: undefined, type: "text/plain", bytes: new Uint8Array(Buffer.from(value)) })
+      else parts.push({ name, filename: value.name, type: value.type, bytes: new Uint8Array(await value.arrayBuffer()) })
+    }
+    return parts
+  }
+
+  export interface Posted {
+    readonly status: number
+    readonly body: string
+  }
+
+  export async function send(url: string, init: { readonly method: string; readonly headers: Readonly<Record<string, string>>; readonly body?: string }): Promise<Posted> {
+    const response = await fetch(url, { method: init.method, headers: init.headers, body: init.body })
+    return { status: response.status, body: await response.text() }
+  }
+
+  /** @throws {never} */
+  export function segments(path: string): ReadonlyArray<string> {
+    return path.split("?")[0].split("/").filter((part) => part !== "").map((part) => {
+      try {
+        return decodeURIComponent(part)
+      } catch {
+        return part
+      }
+    })
+  }
+
+  /** @throws {never} */
+  export function parseJson(text: string): unknown {
+    try {
+      return JSON.parse(text)
+    } catch {
+      return undefined
+    }
+  }
+}
+import { base64, base64url, discard, formParts, fromBase64, hmacHex, parseJson, randomFrom, randomToken, run, sameText, scratch, segments, send, sha256Base64url, sha256Hex, signingKey, utf8, writeTree } from node
+import type { FormPart, Ran, SigningKey } from node
+export { base64, base64url, discard, formParts, fromBase64, hmacHex, parseJson, randomFrom, randomToken, run, sameText, scratch, segments, send, sha256Base64url, sha256Hex, signingKey, utf8, writeTree }
+export type { FormPart, Ran, SigningKey }
+
+export type Json = Readonly<Record<string, unknown>>
+
+export interface Refusal {
+  readonly route: string
+  readonly times: number
+  readonly status: number
+  readonly code?: string
+}
+
+schema RefuseNext { route: string; times: number; status: number; code?: string }
+
+export interface Refusals {
+  readonly add: (request: HttpServerRequest.HttpServerRequest) => Refusal!unknown
+  readonly take: (path: string) => (Refusal | undefined)!!
+}
+
+export effect function refusals() {
+  const queued = try Ref.make<ReadonlyArray<Refusal>>([])
+  const refusals: Refusals = {
+    add: (request) => effect {
+      const refusal = try Schema.decodeUnknownEffect(RefuseNext)(try bodyJson(request))
+      try Ref.update(queued, (all) => [...all, refusal])
+      return refusal
+    },
+    take: (path) => effect {
+      const all = try Ref.get(queued)
+      const index = all.findIndex((r) => r.times > 0 && path.includes(r.route))
+      if (index < 0) return undefined
+      try Ref.set(queued, all.map((r, i) => i === index ? { ...r, times: r.times - 1 } : r))
+      return all[index]
+    },
+  }
+  return refusals
+}
+
+export function reply(body: unknown, status = 200, headers: Readonly<Record<string, string>> = {}) {
+  return HttpServerResponse.json(body, { status, headers })
+}
+
+export effect function bodyText(request: HttpServerRequest.HttpServerRequest) {
+  return request.text catch () => ""
+}
+
+export effect function bodyJson(request: HttpServerRequest.HttpServerRequest) {
+  const text = try bodyText(request)
+  const parsed = text === "" ? {} : parseJson(text)
+  return (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : {}) as Json
+}
+
+export effect function bodyBytes(request: HttpServerRequest.HttpServerRequest) {
+  const buffer = request.arrayBuffer catch () => new ArrayBuffer(0)
+  return new Uint8Array(buffer)
+}
+
+export function header(request: HttpServerRequest.HttpServerRequest, name: string): string | undefined {
+  return request.headers[name.toLowerCase()]
+}
+
+export function origin(request: HttpServerRequest.HttpServerRequest): string {
+  return `http://${header(request, "host") ?? "127.0.0.1"}`
+}
+
+export function query(request: HttpServerRequest.HttpServerRequest): URLSearchParams {
+  const at = request.url.indexOf("?")
+  return new URLSearchParams(at < 0 ? "" : request.url.slice(at + 1))
+}
+
+export function bearer(request: HttpServerRequest.HttpServerRequest): string | undefined {
+  const value = header(request, "authorization") ?? ""
+  if (value.toLowerCase().startsWith("bearer ")) return value.slice(7).trim()
+  if (value.toLowerCase().startsWith("basic ")) {
+    const decoded = utf8(fromBase64(value.slice(6).trim()))
+    const colon = decoded.indexOf(":")
+    return colon < 0 ? undefined : decoded.slice(colon + 1)
+  }
+  return undefined
+}
+
+export function iso(ms: number): string {
+  return new Date(ms).toISOString()
+}
+
+export effect function deliver(url: string | undefined, body: string, headers: Readonly<Record<string, string>>) {
+  if (url === undefined) return { delivered: false, status: 0 }
+  const posted = tryPromise(() => send(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body })) catch () => ({ status: 0, body: "" })
+  return { delivered: posted.status >= 200 && posted.status < 300, status: posted.status }
+}

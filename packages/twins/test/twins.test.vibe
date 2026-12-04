@@ -1,6 +1,93 @@
-// spec/containers/index.md, "Story: Pay only for seconds that work"
+// spec/containers/index.md, "Story: Pay only for seconds that work"; spec/containers/index.md, "Story: Start working in seconds"
 import { assert, it } from "@effect/vitest"
 import { Twins, startTwins } from "../src/index.ts"
+import { boatWebhookSecret } from "../src/boat.vibe"
+
+module node {
+  import { createHmac } from "node:crypto"
+  import { createServer } from "node:http"
+
+  export interface Answered {
+    readonly status: number
+    readonly headers: Readonly<Record<string, string>>
+    readonly text: string
+    readonly json: any
+  }
+
+  export async function http(method: string, url: string, options: { readonly body?: unknown; readonly headers?: Readonly<Record<string, string>>; readonly raw?: string } = {}): Promise<Answered> {
+    const body = options.raw ?? (options.body === undefined ? undefined : JSON.stringify(options.body))
+    const headers = { ...(options.body === undefined ? {} : { "content-type": "application/json" }), ...options.headers }
+    const response = await fetch(url, { method, headers, body, redirect: "manual" })
+    const text = await response.text()
+    let json: unknown = undefined
+    try {
+      json = JSON.parse(text)
+    } catch {
+      json = undefined
+    }
+    return { status: response.status, headers: Object.fromEntries(response.headers.entries()), text, json }
+  }
+
+  export interface Delivery {
+    readonly headers: Readonly<Record<string, string>>
+    readonly body: string
+  }
+
+  export interface Receiver {
+    readonly url: string
+    readonly deliveries: Array<Delivery>
+    readonly close: () => Promise<void>
+  }
+
+  export function receiver(): Promise<Receiver> {
+    const deliveries: Array<Delivery> = []
+    const server = createServer((request, response) => {
+      const chunks: Array<Buffer> = []
+      request.on("data", (chunk: Buffer) => chunks.push(chunk))
+      request.on("end", () => {
+        deliveries.push({ headers: Object.fromEntries(Object.entries(request.headers).map(([k, v]) => [k, String(v)])), body: Buffer.concat(chunks).toString("utf8") })
+        response.writeHead(200).end("ok")
+      })
+    })
+    return new Promise((resolve) => server.listen(0, "127.0.0.1", () => {
+      const address = server.address()
+      const port = typeof address === "object" && address !== null ? address.port : 0
+      resolve({ url: `http://127.0.0.1:${port}/hooks`, deliveries, close: () => new Promise((done) => server.close(() => done())) })
+    }))
+  }
+
+  /** @throws {never} */
+  export function jsonOf(text: string): any {
+    try {
+      return JSON.parse(text)
+    } catch {
+      return undefined
+    }
+  }
+
+  /** @throws {never} */
+  export function hmac(secret: string, text: string): string {
+    return createHmac("sha256", secret).update(text).digest("hex")
+  }
+}
+import { hmac, http, jsonOf, receiver } from node
+
+effect function hooks() {
+  return try acquireRelease(promise(() => receiver()), (r) => promise(() => r.close()))
+}
+
+effect function waitFor<A>(probe: () => A!unknown, done: (value: A) => boolean) {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const value = try probe()
+    if (done(value)) return value
+    try sleep("20 millis")
+  }
+  return try probe()
+}
+
+effect function same(actual: unknown, expected: unknown) {
+  try Effect.try(() => assert.deepStrictEqual(actual, expected))
+}
 
 const hours = 60 * 60 * 1000
 
@@ -47,5 +134,69 @@ it.live(`The clock twin moves time and fails on cue for every stage that reads i
     try near(try now(endpoints.clock), (try Clock.currentTimeMillis) - 1_000)
     const afterReset = (try call(`${controls}/calls`)).json
     try Effect.try(() => assert.deepStrictEqual(afterReset, [{ method: "GET", path: "/clock/now", at: (afterReset as ReadonlyArray<{ readonly at: number }>)[0]?.at }]))
+  }
+})
+
+it.live(`The boat twin starts, runs, meters, stops and caps sandboxes as boat.dev does (spec/containers/index.md, "Story: Start working in seconds")`, () => effect {
+  provide startTwins(["boat", "clock"]) {
+    try scoped(effect {
+      const { endpoints, webhookTo } = try Twins
+      const inbox = try hooks()
+      try webhookTo("boat", inbox.url)
+      const boat = endpoints.boat
+      const controls = endpoints.clock.replace(/\/clock$/, "/__twin")
+      const auth = { authorization: "Bearer boat_test_key" }
+      const call = (method: string, path: string, body?: unknown, headers: Readonly<Record<string, string>> = {}) => promise(() => http(method, `${boat}${path}`, { body, headers: { ...auth, ...headers } }))
+
+      const anonymous = try promise(() => http("GET", `${boat}/sandboxes`))
+      const created = try call("POST", "/sandboxes", { type: "default", name: "vc-ctr_1", ttlSeconds: 3600, labels: { org: "org_1" } }, { "idempotency-key": "ctr_1:1" })
+      const again = try call("POST", "/sandboxes", { type: "default", name: "vc-ctr_1", ttlSeconds: 3600, labels: { org: "org_1" } }, { "idempotency-key": "ctr_1:1" })
+      const reused = try call("POST", "/sandboxes", { type: "large" }, { "idempotency-key": "ctr_1:1" })
+      const id: string = created.json.sandbox.id
+      const ready = try waitFor(() => call("GET", `/sandboxes/${id}`), (r) => r.json.sandbox.state === "ready")
+      try same(
+        { anonymous: [anonymous.status, anonymous.json.code], created: [created.status, created.json.type, created.json.status, /^bx_[2-9a-hjkmnp-z]{8}$/.test(id)], again: again.json.sandbox.id, reused: [reused.status, reused.json.code], ready: [ready.json.sandbox.state, ready.json.sandbox.labels] },
+        { anonymous: [401, "unauthorized"], created: [202, "sandbox.created", "provisioning", true], again: id, reused: [409, "idempotency_key_reused"], ready: ["ready", { org: "org_1" }] },
+      )
+
+      const ran = try call("POST", `/sandboxes/${id}/commands`, { command: "echo hello && echo $WHO >&2 && exit 3", env: { WHO: "agent" } })
+      const streamed = try call("POST", `/sandboxes/${id}/commands`, { command: "printf one; printf two >&2", stream: true })
+      const frames = streamed.text.trim().split("\n").map((line: string) => jsonOf(line)).map((f: { type: string; data?: string; exitCode?: number }) => f.type === "started" ? "started" : f.type === "exit" ? `exit ${f.exitCode}` : `${f.type} ${f.data}`)
+      try same(
+        { ran: [ran.json.type, ran.json.exitCode, ran.json.stdout, ran.json.stderr, ran.json.success], frames, type: streamed.headers["content-type"] },
+        { ran: ["command.finished", 3, "hello\n", "agent\n", false], frames: ["started", "stdout one", "stderr two", "exit 0"], type: "application/x-ndjson" },
+      )
+
+      try promise(() => http("POST", `${controls}/clock`, { body: { advance: 30 * 60 * 1000 } }))
+      const metered = try call("GET", `/sandboxes/${id}/usage`)
+      try Effect.try(() => assert.isTrue(metered.json.seconds >= 1800 && metered.json.seconds < 1810 && metered.json.running === true && metered.json.secondsPerDollar === 100000, JSON.stringify(metered.json)))
+
+      const stopped = try call("POST", `/sandboxes/${id}/stop`)
+      const archived = try waitFor(() => call("GET", `/sandboxes/${id}`), (r) => r.json.sandbox.state === "archived")
+      try promise(() => http("POST", `${controls}/clock`, { body: { advance: 60 * 60 * 1000 } }))
+      const after = try call("GET", `/sandboxes/${id}/usage`)
+      try same({ stopped: [stopped.status, stopped.json.status], archived: archived.json.sandbox.snapshotAvailable, frozen: after.json.seconds === metered.json.seconds, running: after.json.running }, { stopped: [202, "archiving"], archived: true, frozen: true, running: false })
+
+      const delivered = try waitFor(() => succeed(inbox.deliveries.length), (n) => n >= 2)
+      const signed = inbox.deliveries.map((d) => {
+        const event = jsonOf(d.body)
+        const valid = d.headers["x-ascii-signature"] === `v1=${hmac(boatWebhookSecret, `${d.headers["x-ascii-delivery"]}.${d.headers["x-ascii-timestamp"]}.${d.body}`)}`
+        return `${event.type} ${event.data.previousState}->${event.data.state} ${event.data.sandbox.id === id} ${valid} ${d.headers["x-ascii-event"] === event.type}`
+      })
+      try same({ delivered, signed }, { delivered: 2, signed: ["sandbox.ready provisioning->ready true true true", "sandbox.archived archiving->archived true true true"] })
+
+      try promise(() => http("POST", `${boat}/__twin/script`, { body: { startsPerDay: 2 } }))
+      const resumed = try call("POST", `/sandboxes/${id}/resume`, { ttlSeconds: 60 })
+      const capped = try call("POST", "/sandboxes", {})
+      try promise(() => http("POST", `${controls}/clock`, { body: { advance: 2 * 60 * 1000 } }))
+      const expired = try waitFor(() => call("GET", `/sandboxes/${id}`), (r) => r.json.sandbox.state === "archived")
+      const unconfirmed = try call("DELETE", `/sandboxes/${id}`)
+      const deleted = try call("DELETE", `/sandboxes/${id}`, undefined, { "x-ascii-confirm-delete": id })
+      const gone = try call("GET", `/sandboxes/${id}`)
+      try same(
+        { resumed: [resumed.status, resumed.json.status], capped: [capped.status, capped.json.code, Number(capped.headers["retry-after"]) > 0], expired: expired.json.sandbox.state, unconfirmed: unconfirmed.status, deleted: [deleted.status, deleted.json.operation.kind], gone: gone.status },
+        { resumed: [202, "resuming"], capped: [429, "rate_limited", true], expired: "archived", unconfirmed: 409, deleted: [202, "sandbox"], gone: 404 },
+      )
+    })
   }
 })
