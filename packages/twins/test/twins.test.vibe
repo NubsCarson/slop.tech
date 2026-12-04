@@ -1,12 +1,12 @@
-// spec/containers/index.md, "Story: Pay only for seconds that work"; spec/containers/index.md, "Story: Start working in seconds"; spec/billing/index.md, "Story: Never be surprised by a bill"; spec/projects/index.md, "Story: Start a project from a prompt"
+// spec/containers/index.md, "Story: Pay only for seconds that work"; spec/containers/index.md, "Story: Start working in seconds"; spec/billing/index.md, "Story: Never be surprised by a bill"; spec/projects/index.md, "Story: Start a project from a prompt"; spec/hosting/index.md, "Story: Preview every change"
 import { assert, it } from "@effect/vitest"
 import { Twins, startTwins } from "../src/index.ts"
 import { boatWebhookSecret } from "../src/boat.vibe"
 import { stripeTestCards, stripeWebhookSecret } from "../src/stripe.vibe"
-import { discard, run, scratch, utf8 } from "../src/vendor.vibe"
+import { base64, discard, run, scratch, utf8 } from "../src/vendor.vibe"
 
 module node {
-  import { createHmac } from "node:crypto"
+  import { createHash, createHmac } from "node:crypto"
   import { createServer } from "node:http"
 
   export interface Answered {
@@ -58,6 +58,36 @@ module node {
     }))
   }
 
+  export interface Part {
+    readonly name: string
+    readonly content: string
+    readonly type: string
+    readonly filename?: string
+  }
+
+  export async function multipart(method: string, url: string, parts: ReadonlyArray<Part>, headers: Readonly<Record<string, string>>): Promise<Answered> {
+    const form = new FormData()
+    for (const part of parts) form.append(part.name, new Blob([part.content], { type: part.type }), part.filename ?? part.name)
+    const response = await fetch(url, { method, headers, body: form })
+    const text = await response.text()
+    return { status: response.status, headers: Object.fromEntries(response.headers.entries()), text, json: jsonOf(text) }
+  }
+
+  export async function burst(url: string, times: number, headers: Readonly<Record<string, string>>): Promise<Readonly<Record<string, number>>> {
+    const statuses = await Promise.all(Array.from({ length: times }, () => fetch(url, { headers }).then(async (r) => {
+      await r.arrayBuffer()
+      return r.status
+    })))
+    const counts: Record<string, number> = {}
+    for (const status of statuses) counts[status] = (counts[status] ?? 0) + 1
+    return counts
+  }
+
+  /** @throws {never} */
+  export function assetHash(content: string, extension: string): string {
+    return createHash("sha256").update(Buffer.from(content).toString("base64") + extension).digest("hex").slice(0, 32)
+  }
+
   /** @throws {never} */
   export function jsonOf(text: string): any {
     try {
@@ -72,7 +102,7 @@ module node {
     return createHmac("sha256", secret).update(text).digest("hex")
   }
 }
-import { hmac, http, jsonOf, receiver } from node
+import { assetHash, burst, hmac, http, jsonOf, multipart, receiver } from node
 
 effect function hooks() {
   return try acquireRelease(promise(() => receiver()), (r) => promise(() => r.close()))
@@ -321,5 +351,85 @@ it.live(`The artifacts twin keeps real git repositories behind scoped tokens, as
       { forked: ["prj_1-copy", true], tokens: 2, revoked: true, afterRevoke: false, limited: [429, 971] },
     )
     })
+  }
+})
+
+const previewWorker = `
+import { DurableObject } from "cloudflare:workers"
+export class Counter extends DurableObject {
+  fetch() {
+    this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS hits (n INTEGER)")
+    this.ctx.storage.sql.exec("INSERT INTO hits VALUES (1)")
+    return new Response(String(this.ctx.storage.sql.exec("SELECT COUNT(*) AS n FROM hits").one().n))
+  }
+}
+export default {
+  fetch(request, env) {
+    const url = new URL(request.url)
+    if (url.pathname === "/count") return env.COUNTER.get(env.COUNTER.idFromName("one")).fetch(request)
+    return new Response(env.GREETING + " from " + url.pathname)
+  },
+}
+`
+
+it.live(`The cloudflare twin takes a Workers for Platforms upload with assets and a Durable Object, serves it from workerd, meters it and rate-limits the API (spec/hosting/index.md, "Story: Preview every change")`, () => effect {
+  provide startTwins(["cloudflare", "clock"]) {
+    const { endpoints } = try Twins
+    const account = `${endpoints.cloudflare}/client/v4/accounts/acc_1/workers`
+    const auth = { authorization: "Bearer cf_api_token" }
+    const call = (method: string, url: string, body?: unknown) => promise(() => http(method, url, { body, headers: auth }))
+    const index = "<!doctype html><title>Recipe box</title><h1>Recipe box</h1>"
+    const hash = assetHash(index, "html")
+
+    const space = try call("POST", `${account}/dispatch/namespaces`, { name: "vc-previews" })
+    const session = try call("POST", `${account}/dispatch/namespaces/vc-previews/scripts/prj-1-t-1/assets-upload-session`, { manifest: { "/index.html": { hash, size: index.length } } })
+    const uploaded = try promise(() => multipart("POST", `${account}/assets/upload?base64=true`, [{ name: hash, content: base64(index), type: "text/html" }], { authorization: `Bearer ${session.json.result.jwt}` }))
+    const metadata = {
+      main_module: "worker.js", compatibility_date: "2026-11-01", tags: ["prj_1", "t_1"],
+      bindings: [{ type: "plain_text", name: "GREETING", text: "hello" }, { type: "durable_object_namespace", name: "COUNTER", class_name: "Counter" }],
+      assets: { jwt: uploaded.json.result.jwt, config: { html_handling: "auto-trailing-slash" } },
+    }
+    const script = try promise(() => multipart("PUT", `${account}/dispatch/namespaces/vc-previews/scripts/prj-1-t-1`, [
+      { name: "metadata", content: JSON.stringify(metadata), type: "application/json" },
+      { name: "worker.js", content: previewWorker, type: "application/javascript+module", filename: "worker.js" },
+    ], auth))
+    try same(
+      { space: space.json.result.namespace_name, buckets: session.json.result.buckets, uploaded: [uploaded.status, typeof uploaded.json.result.jwt], script: [script.status, script.json.success, script.json.result.id, script.json.result.has_assets] },
+      { space: "vc-previews", buckets: [[hash]], uploaded: [201, "string"], script: [200, true, "prj-1-t-1", true] },
+    )
+
+    const serve = `${endpoints.cloudflare}/__twin/serve/vc-previews/prj-1-t-1`
+    const page = try promise(() => http("GET", `${serve}/`))
+    const hello = try promise(() => http("GET", `${serve}/hello`))
+    const first = try promise(() => http("GET", `${serve}/count`))
+    const second = try promise(() => http("GET", `${serve}/count`))
+    const usage = try call("POST", `${endpoints.cloudflare}/client/v4/graphql`, {
+      query: "query($accountTag: string!, $filter: AccountWorkersInvocationsAdaptiveFilter_InputObject) { viewer { accounts(filter: {accountTag: $accountTag}) { workersInvocationsAdaptive(limit: 100, filter: $filter) { sum { requests errors } dimensions { scriptName } } } } }",
+      variables: { accountTag: "acc_1", filter: { scriptName: "prj-1-t-1", dispatchNamespaceName: "vc-previews" } },
+    })
+    const metered = usage.json.data.viewer.accounts[0].workersInvocationsAdaptive[0]
+    try same(
+      { page: [page.status, page.text, page.headers["content-type"]], hello: hello.text, counts: [first.text, second.text], metered: [metered.dimensions.scriptName, metered.sum.requests, metered.sum.errors] },
+      { page: [200, index, "text/html"], hello: "hello from /hello", counts: ["1", "2"], metered: ["prj-1-t-1", 3, 0] },
+    )
+
+    const zone = `${endpoints.cloudflare}/client/v4/zones/zone_1/custom_hostnames`
+    const pending = try call("POST", zone, { hostname: "recipes.example.com", ssl: { method: "http", type: "dv" } })
+    const duplicate = try call("POST", zone, { hostname: "recipes.example.com", ssl: { method: "http", type: "dv" } })
+    try promise(() => http("POST", `${endpoints.clock.replace(/\/clock$/, "/__twin")}/clock`, { body: { advance: 60_000 } }))
+    const active = try call("GET", `${zone}/${pending.json.result.id}`)
+    try same(
+      { pending: [pending.json.result.status, pending.json.result.ssl.status, pending.json.result.ownership_verification.name], duplicate: [duplicate.status, duplicate.json.errors[0].code], active: [active.json.result.status, active.json.result.ssl.status] },
+      { pending: ["pending", "pending_validation", "_cf-custom-hostname.recipes.example.com"], duplicate: [409, 1406], active: ["active", "active"] },
+    )
+
+    const statuses = try promise(() => burst(`${account}/dispatch/namespaces/vc-previews`, 1200, auth))
+    const refused = try call("GET", `${account}/dispatch/namespaces/vc-previews`)
+    try promise(() => http("POST", `${endpoints.clock.replace(/\/clock$/, "/__twin")}/clock`, { body: { advance: 5 * 60_000 } }))
+    const recovered = try call("GET", `${account}/dispatch/namespaces/vc-previews`)
+    try same(
+      { allowed: statuses["200"], limited: statuses["429"], refused: [refused.status, refused.json.errors[0].code, Number(refused.headers["retry-after"]) > 0], recovered: recovered.status },
+      { allowed: 1193, limited: 7, refused: [429, 971, true], recovered: 200 },
+    )
   }
 })
