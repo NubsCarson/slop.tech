@@ -389,8 +389,8 @@ effect function raise(r: Run, c: ToolCommand, key: string, asked: Asked) {
 }
 
 function steppedUpFor(acting: Acting, ask: Ask, now: number) {
-  const principal = acting.principal
-  return principal.kind === "person" && principal.passkeyAt !== undefined && principal.passkeyAt >= ask.at && now - principal.passkeyAt <= passkeyMs
+  const passkey = acting.principal.kind === "person" ? acting.principal.passkey : undefined
+  return passkey !== undefined && passkey.ask === ask.id && passkey.at >= ask.at && now - passkey.at <= passkeyMs
 }
 
 effect function askedFor(def: AnyDef, c: Command, key: string) {
@@ -551,7 +551,6 @@ effect function renewal(r: Run) {
 }
 
 effect function onAlarm(r: Run) {
-  try endLeases(r)
   try elapseAll(r)
   const renewAt = try renewal(r)
   if (renewAt !== undefined && r.now >= renewAt) try ask(r)
@@ -692,23 +691,32 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
     return Effect.provideService(program, CellStore, store)
   }
 
+  effect function once<A>(now: number, program: (r: Run) => A!ToolError!Store) {
+    const r = runAt(cell, now)
+    const outcome = atomically(store, inStore(effect {
+      const value = try program(r)
+      if (r.pending.ask) try ask(r)
+      store.setAlarm((try wakeAt(r)) as Instant | undefined)
+      return value
+    }))
+    if (Exit.isSuccess(outcome)) {
+      commit(r)
+      for (const { area, key } of changed(r.touched)) {
+        const frame = try inStore(frameOf(cell, area, key))
+        try PubSub.publish(frames, { area, key, frame })
+      }
+    }
+    return outcome
+  }
+
   effect function exclusive<A>(now: number, program: (r: Run) => A!ToolError!Store) {
     return try Semaphore.withPermit(lock, effect {
-      const r = runAt(cell, now)
-      const outcome = atomically(store, inStore(effect {
-        const value = try program(r)
-        if (r.pending.ask) try ask(r)
-        store.setAlarm((try wakeAt(r)) as Instant | undefined)
-        return value
-      }))
-      if (Exit.isSuccess(outcome)) {
-        commit(r)
-        for (const { area, key } of changed(r.touched)) {
-          const frame = try inStore(frameOf(cell, area, key))
-          try PubSub.publish(frames, { area, key, frame })
-        }
+      const [ended] = holdsLeases(cell) ? try inStore(rows<{ readonly id: string }>("select id from lease where id like 'lse_%' and until > 0 and until <= ? limit 1", now)) : []
+      if (ended !== undefined) {
+        const outcome = try once(now, endLeases)
+        if (Exit.isFailure(outcome)) try orDie(Effect.failCause(outcome.cause))
       }
-      return outcome
+      return try once(now, program)
     })
   }
 

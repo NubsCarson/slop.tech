@@ -2,16 +2,18 @@
 import type { AreaModule, BoundTool, CellRef, Clock, Evidence, IdemKey, InstanceKey, Reply, ReservedSlug, Surface, ToolError } from "@vc/kit"
 import { cellName, ids, parseCellName } from "@vc/kit"
 import { Cells, sure } from "./cells.vibe"
-import { Credentials, MisnamedNeeds, acting, mayStepUp, misnamedNeeds, needsNothing, offers, permits } from "./edge.auth.vibe"
+import { Credentials, MisnamedNeeds, acting, mayStepUp, misnamedNeeds, needsNothing, offers, permits, scoped } from "./edge.auth.vibe"
 import { absoluteUrl, digest, sessionTag, webHeaders } from "./edge.web.ts"
 
 type Request = HttpServerRequest.HttpServerRequest
 type Webhook = AreaModule<string>["webhooks"][number]
+type AnyHost = AreaModule<string>["hosts"][number]
 type Answer = HttpServerResponse.HttpServerResponse!!(Cells | Credentials | Clock)
 
 interface Edge {
   readonly tools: ReadonlyArray<BoundTool>
   readonly hooks: ReadonlyMap<string, Webhook>
+  readonly hosts: ReadonlyArray<AnyHost>
   readonly request: Request
   readonly url: URL
 }
@@ -209,10 +211,18 @@ const sse = (event: string, data: unknown) => sure(() => `event: ${event}\ndata:
 
 const refusedWatch = (sub: string) => Stream.fromEffect(sse("forbidden", { sub }))
 
-effect function stillActing(edge: Edge, cell: CellRef) {
+effect function watcher(edge: Edge, evidence: Evidence, { cell, area, key }: Subscription) {
+  if (!scoped(evidence)) return undefined
+  const who = try Effect.option(acting(evidence, cell))
+  if (Option.isNone(who)) return undefined
+  const host = edge.hosts.find((h) => h.cell === cell.kind && h.module === area)
+  if (host !== undefined && !permits(who.value, host.reads(key, who.value))) return undefined
+  return who.value
+}
+
+effect function stillWatching(edge: Edge, subscription: Subscription) {
   const evidence = try signedIn(edge)
-  if (evidence === undefined) return false
-  return Option.isSome(try Effect.option(acting(evidence, cell)))
+  return evidence !== undefined && (try watcher(edge, evidence, subscription)) !== undefined
 }
 
 effect function watch(edge: Edge) {
@@ -227,16 +237,17 @@ effect function watch(edge: Edge) {
   const context = try Effect.context<Cells | Credentials>()
   const streams: Array<Stream.Stream<string>> = []
   let allowed = 0
-  for (const { sub, cell, area, key } of subscriptions) {
-    const who = try Effect.option(acting(evidence, cell))
-    if (Option.isNone(who)) {
+  for (const subscription of subscriptions) {
+    const { sub, cell, area, key } = subscription
+    const who = try watcher(edge, evidence, subscription)
+    if (who === undefined) {
       streams.push(refusedWatch(sub))
       continue
     }
     allowed += 1
-    streams.push(cells.watch(cell, area, key, who.value).pipe(
+    streams.push(cells.watch(cell, area, key, who).pipe(
       Stream.mapEffect((frame) => effect {
-        if (!(try Effect.provideContext(stillActing(edge, cell), context))) throw { kind: "Forbidden" as const }
+        if (!(try Effect.provideContext(stillWatching(edge, subscription), context))) throw { kind: "Forbidden" as const }
         return try sse("frame", { sub, frame })
       }),
       Stream.catch(() => refusedWatch(sub)),
@@ -281,7 +292,7 @@ export effect function edge(areas: ReadonlyArray<AreaModule<string>>) {
   if (shared.length > 0) {
     throw new SharedVendor({ vendors: `each vendor's webhooks must belong to one area: ${shared.join("; ")}` })
   }
-  return served(tools, new Map(areas.flatMap((area) => area.webhooks.map((h) => [h.vendor, h] as const))))
+  return served(tools, new Map(areas.flatMap((area) => area.webhooks.map((h) => [h.vendor, h] as const))), areas.flatMap((area) => area.hosts))
 }
 
 function sharedVendors(areas: ReadonlyArray<AreaModule<string>>): ReadonlyArray<string> {
@@ -292,7 +303,7 @@ function sharedVendors(areas: ReadonlyArray<AreaModule<string>>): ReadonlyArray<
   return [...owners].filter(([, names]) => names.length > 1).map(([vendor, names]) => `${vendor} is claimed by ${names.join(", ")}`)
 }
 
-function served(tools: ReadonlyArray<BoundTool>, hooks: ReadonlyMap<string, Webhook>) {
+function served(tools: ReadonlyArray<BoundTool>, hooks: ReadonlyMap<string, Webhook>, hosts: ReadonlyArray<AnyHost>) {
   return effect {
     const request = try HttpServerRequest.HttpServerRequest
     const url = absoluteUrl(request.originalUrl) ?? Option.getOrUndefined(HttpServerRequest.toURL(request))
@@ -302,7 +313,7 @@ function served(tools: ReadonlyArray<BoundTool>, hooks: ReadonlyMap<string, Webh
     for (const route of routes) {
       const matched = route.under === first ? route.path.exec(rest) : null
       if (matched === null) continue
-      if (route.method === request.method) return try route.answer({ tools, hooks, request, url }, matched)
+      if (route.method === request.method) return try route.answer({ tools, hooks, hosts, request, url }, matched)
       allowed.push(route.method)
     }
     if (allowed.length > 0) return json({ error: "method not allowed" }, 405, { allow: allowed.join(", ") })

@@ -42,10 +42,13 @@ function surfacesOf(evidence: Evidence): ReadonlyArray<Surface> {
   }
 }
 
+export function scoped(evidence: Evidence): boolean {
+  return evidence.kind !== "oauth" || evidence.scopes.has(agentScope)
+}
+
 export function offers(evidence: Evidence, tool: BoundTool): boolean {
   const surfaces = surfacesOf(evidence)
-  const scoped = evidence.kind !== "oauth" || evidence.scopes.has(agentScope)
-  return scoped && tool.instance.surfaces.some((surface) => surfaces.includes(surface))
+  return scoped(evidence) && tool.instance.surfaces.some((surface) => surfaces.includes(surface))
 }
 
 function orgOf(cell: CellRef): OrgId | undefined {

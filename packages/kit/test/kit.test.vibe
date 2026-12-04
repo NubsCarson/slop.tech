@@ -1,4 +1,4 @@
-// spec/delivery/index.md, "Story: A message between cells is applied once"; spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"; spec/identity/index.md, "Story: Work as a team"; spec/cache/index.md, "Story: Keep my cache mine"; spec/approvals/index.md, "Story: Step up for anything risky"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/system/index.md, "Story: Pay once for what was used"; spec/containers/index.md, "Story: Start working in seconds"; spec/containers/index.md, "Story: Pay only for seconds that work"; spec/hosting/index.md, "Story: Keep secrets in their environment"; spec/billing/index.md, "Story: Never be surprised by a bill"; spec/chat/index.md, "Story: Talk to one chat per project"
+// spec/delivery/index.md, "Story: A message between cells is applied once"; spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"; spec/identity/index.md, "Story: Work as a team"; spec/cache/index.md, "Story: Keep my cache mine"; spec/approvals/index.md, "Story: Step up for anything risky"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/system/index.md, "Story: Pay once for what was used"; spec/containers/index.md, "Story: Pay only for seconds that work"; spec/hosting/index.md, "Story: Keep secrets in their environment"; spec/billing/index.md, "Story: Never be surprised by a bill"; spec/chat/index.md, "Story: Talk to one chat per project"
 import { assert, it } from "@effect/vitest"
 import { Transport, cellName, ids, parseCellName, remoteMachine, resumeAsk, useTool, verifiedFrom, withInput } from "../src/index.ts"
 import type { Acting, AskId, Frame, InstanceKey, Instant, PersonId, Reply, Signal, TransportShape } from "../src/index.ts"
@@ -18,8 +18,8 @@ const awakeHeld = `spec/system/index.md, "Every awake box holds a live lease"`
 const paidOnce = `spec/system/index.md, "Story: Pay once for what was used"`
 const reportsWork = `spec/system/index.md, "A box reports its work since its last report under a new number, one report at a time"`
 const chargedOnce = `spec/system/index.md, "Each reading is charged or absorbed once, and what was read is all charged, absorbed or still in flight"`
-const idleSleeps = `spec/containers/index.md, "A container at its idle limit is put to sleep"`
-const provisioned = `spec/containers/index.md, "A container being provisioned becomes ready"`
+const timePasses = `spec/system/index.md, "Time passes a minute at a time, never past a lease a box is still awake on"`
+const secretsKept = `spec/hosting/index.md, "Story: Keep secrets in their environment"`
 const paySeconds = `spec/containers/index.md, "Story: Pay only for seconds that work"`
 const secretHidden = `spec/hosting/index.md, "An Owner or an Admin sets a secret by name for the preview or for production, and its value is never shown again"`
 const neverSurprised = `spec/billing/index.md, "Story: Never be surprised by a bill"`
@@ -120,14 +120,34 @@ it.effect(`A signal to a cell that cannot be reached stays in the outbox and is 
   try same(count(again, "outbox"), 0)
 })
 
-it.effect(`A clock wakes the cell at the instant its machine asked for (${idleSleeps})`, () => effect {
-  const { made, project } = try world()
-  const key = "timer"
-  try callTool(project, "arm", { key, at: made.time.now + 5_000 })
-  try same(project.db.alarm(), made.time.now + 5_000)
+it.effect(`Time passes by each cell's clock: it wakes the cell at the instant a machine asked for, a refused command leaves it waiting where it was, and it never runs a box past its lease, even when a command comes before the lease's end was handled (${timePasses}; ${awakeHeld})`, () => effect {
+  const { made, org, project, container } = try world()
+  const at = made.time.now + 5_000
+  try callTool(project, "arm", { key: "first", at })
+  const refused = try callTool(project, "fireThenRefuse", { key: "first" })
+  try same(refused, { kind: "refused", why: { kind: "NotPermitted", needs: "Owner" } } satisfies Reply)
+  try same(try state(project, "toy__timer", "first"), { armed: true, at, fired: 0 })
+  try callTool(project, "arm", { key: "second", at: at + 10_000 })
+  try same(project.db.alarm(), at)
   try same(try alarm(made, project), { kind: "ack" })
-  try same(try state(project, "toy__timer", key), { armed: false, at: made.time.now, fired: 1 })
+  try same(try state(project, "toy__timer", "first"), { armed: false, at, fired: 1 })
+  try same(project.db.alarm(), at + 10_000)
+  try alarm(made, project)
+  try same(try state(project, "toy__timer", "second"), { armed: false, at: at + 10_000, fired: 1 })
   try same(project.db.alarm(), undefined)
+
+  const start = made.time.now
+  const key = "box"
+  try callTool(container, "run", { key, at: start })
+  try drain(made)
+  const until = leaseUntil(container)!
+  try check((try callTool(container, "run", { key, at: start })).kind === "done", "the box did not run on its lease")
+  made.time.now = until + 120_000
+  try same(try callTool(container, "halt", { key }), { kind: "refused", why: { kind: "Rejected", event: "Halt" } } satisfies Reply)
+  try same(try state<BoxState>(container, "toy__box", key), { running: false, since: until, worked: until - start })
+  try same(try callTool(container, "run", { key, at: made.time.now }), { kind: "refused", why: { kind: "NoLease" } } satisfies Reply)
+  try drain(made)
+  try same(try state<WalletState>(org, "toy__wallet", ""), { paused: false, charged: until - start, absorbed: 0 })
 })
 
 it.effect(`Gated work waits for a lease, and the lease's end stops it (${liveLease}; ${awakeHeld})`, () => effect {
@@ -152,7 +172,7 @@ it.effect(`Gated work waits for a lease, and the lease's end stops it (${liveLea
   try same(third, { kind: "refused", why: { kind: "NoLease" } } satisfies Reply)
 })
 
-it.effect(`A job waits for its permit, a deferred one runs when the bucket refills, and a job runs with its own area's providers and secrets and never the Worker's others (${provisioned})`, () => effect {
+it.effect(`A job waits for its permit, a deferred one runs when the bucket refills, and a job runs with its own area's providers and secrets and never the Worker's others (${kept}; ${secretsKept})`, () => effect {
   const { made, project } = try world()
   const rang = rings.length
   const key = "deploy"
@@ -199,18 +219,6 @@ it.effect(`Two people who send the same tool with the same idempotency key each 
   try same(try callTool(project, "add", { key, note: "again" }, "shared-key"), mine)
 })
 
-it.effect(`A refused command leaves the clock waiting where it was (${idleSleeps})`, () => effect {
-  const { made, project } = try world()
-  const at = made.time.now + 5_000
-  try callTool(project, "arm", { key: "first", at })
-  const refused = try callTool(project, "fireThenRefuse", { key: "first" })
-  try same(refused, { kind: "refused", why: { kind: "NotPermitted", needs: "Owner" } } satisfies Reply)
-  try same(try state(project, "toy__timer", "first"), { armed: true, at, fired: 0 })
-  try callTool(project, "arm", { key: "second", at: at + 10_000 })
-  try same(project.db.alarm(), at)
-  try same(try alarm(made, project), { kind: "ack" })
-  try same(try state(project, "toy__timer", "first"), { armed: false, at, fired: 1 })
-})
 
 it.effect(`An idle box with a live lease sleeps until the lease ends instead of asking to renew it (${leases}; ${paySeconds})`, () => effect {
   const { made, container } = try world()
@@ -456,8 +464,8 @@ it.effect(`A web control runs its tool, and a step-up tool runs only the request
   const { made, project } = try world()
   const person = (acting.principal as { readonly person: PersonId }).person
   const session: { acting: Acting } = { acting: viewerOf(project.ref) }
-  const passkeyAt = (at: number) => {
-    session.acting = { ...viewerOf(project.ref), principal: verifiedFrom({ kind: "session", person, via: "web", passkeyAt: at as Instant }) }
+  const passkeyFor = (ask: AskId, at: number) => {
+    session.acting = { ...viewerOf(project.ref), principal: verifiedFrom({ kind: "session", person, via: "web", passkey: { ask, at: at as Instant } }) }
   }
   const runtime = ManagedRuntime.make(Layer.succeed(Transport, transportTo(project, () => session.acting)))
   const bound = (name: string) => toy.tools.find((t) => t.instance.fullName === name)!
@@ -500,7 +508,7 @@ it.effect(`A web control runs its tool, and a step-up tool runs only the request
   try check([token, label, String(pin), hop].every((secret) => !kept().includes(secret)), "the cell kept the step-up tool's raw input")
 
   try same(urlOf(try resume(page!.ask)), visited[0])
-  passkeyAt(made.time.now - 1)
+  passkeyFor(page!.ask, made.time.now - 1)
   try same(urlOf(try resume(page!.ask)), visited[0])
   try same(try state(project, "toy__ledger", made.project), { count: 1, secrets: 0 })
 
@@ -515,7 +523,9 @@ it.effect(`A web control runs its tool, and a step-up tool runs only the request
     |> Stream.runDrain(%))
   try Deferred.await(first)
   made.time.now += 1_000
-  passkeyAt(made.time.now)
+  passkeyFor(ids.make("AskId"), made.time.now)
+  try same(urlOf(try resume(page!.ask)), visited[0])
+  passkeyFor(page!.ask, made.time.now)
   const before = rotated.length
   const approved = try resume(page!.ask)
   try check(approved.kind === "done", `the approved request was ${JSON.stringify(approved)}`)
@@ -537,7 +547,7 @@ it.effect(`A web control runs its tool, and a step-up tool runs only the request
   try check(a !== undefined && b !== undefined && a.ask !== b.ask && a.digest !== b.digest, `two requests that differ only in hidden fields kept one digest: ${JSON.stringify([a, b])}`)
   try check(["tok-a", "tok-b", "lbl-a", "lbl-b", "31337421", "hop-a", "hop-b"].every((secret) => !kept().includes(secret)), "the cell kept a hidden field")
   made.time.now += 1_000
-  const fresh = { ...viewerOf(project.ref), principal: verifiedFrom({ kind: "session", person, via: "web", passkeyAt: made.time.now as Instant }) }
+  const fresh = { ...viewerOf(project.ref), principal: verifiedFrom({ kind: "session", person, via: "web", passkey: { ask: b!.ask as AskId, at: made.time.now as Instant } }) }
   const swapped = [
     { key: "elsewhere", token: "tok-b", label: "lbl-b", pin: 31337421, route: ["eu", "hop-b"] },
     { key: made.project, token: "tok-a", label: "lbl-b", pin: 31337421, route: ["eu", "hop-b"] },
@@ -570,7 +580,7 @@ it.effect(`A web control runs its tool, and a step-up tool runs only the request
   try same(asked().map((row) => row.ask), [lateAsk])
   try alarm(made, project)
   try same(asked(), [])
-  passkeyAt(made.time.now)
+  passkeyFor(lateAsk!, made.time.now)
   const expired = try resume(lateAsk!)
   const renewed = approvalPage(urlOf(expired) ?? "")
   try check(renewed !== undefined && renewed.ask !== lateAsk, `a request whose ask expired answered ${JSON.stringify(expired)}, not a new ask`)

@@ -48,10 +48,11 @@ const self = Effect.succeed("platform" as unknown)
 const probe = defineArea({
   name: "probe",
   hosts: [
-    host(counter, { cell: "org", self }),
+    host(counter, { cell: "org", self, reads: () => "Build" }),
     host(echo, {
       cell: "project",
       self,
+      reads: () => "Build",
       jobs: [{ name: "chime", when: () => true, perform: (key: InstanceKey) => effect {
         try (try Chime).ring(key)
         return []

@@ -47,8 +47,10 @@ export type Channel = "web" | "push" | "telegram" | "email"
 export type ServiceName = "scheduler" | "platform" | "repo" | "checks" | "sweeper"
 export type AgentClient = "claude-code" | "codex" | "antigravity" | "grok-build" | "muse" | "vibecloud-cli" | "hosted-connector"
 
+export interface Passkey { readonly ask: AskId; readonly at: Instant }
+
 export type Principal =
-  | { readonly kind: "person"; readonly person: PersonId; readonly via: Channel; readonly passkeyAt?: Instant }
+  | { readonly kind: "person"; readonly person: PersonId; readonly via: Channel; readonly passkey?: Passkey }
   | { readonly kind: "agent"; readonly person: PersonId; readonly client: AgentClient; readonly scopes: ReadonlySet<string> }
   | { readonly kind: "reviewer"; readonly link: string; readonly name?: string }
   | { readonly kind: "run"; readonly org: OrgId; readonly project: ProjectId; readonly container: ContainerId; readonly lease: LeaseId; readonly trusted: boolean }
@@ -59,7 +61,7 @@ declare const verified: unique symbol
 export type Verified<P extends Principal = Principal> = P & { readonly [verified]: true }
 
 export type Evidence =
-  | { readonly kind: "session"; readonly person: PersonId; readonly via: Channel; readonly passkeyAt?: Instant }
+  | { readonly kind: "session"; readonly person: PersonId; readonly via: Channel; readonly passkey?: Passkey }
   | { readonly kind: "oauth"; readonly person: PersonId; readonly client: AgentClient; readonly scopes: ReadonlySet<string> }
   | { readonly kind: "review"; readonly link: string; readonly name?: string }
   | { readonly kind: "runToken"; readonly org: OrgId; readonly project: ProjectId; readonly container: ContainerId; readonly lease: LeaseId; readonly trusted: boolean }
@@ -196,6 +198,7 @@ export interface Host<S, Ev extends { readonly type: string }, By, Proof, Detail
   readonly apply: (current: S, event: Ev, by: By) => Effect.Effect<Proof, { readonly kind: "Rejected" }>
   readonly decodeEvent: (raw: unknown) => Effect.Effect<Ev, unknown>
   readonly self: Effect.Effect<By>
+  /** @throws {never} */ readonly reads: (key: InstanceKey, viewer: Acting) => string
   /** @throws {never} */ readonly clock?: (state: S, last: Instant, now: Instant) => { readonly events: ReadonlyArray<Ev>; readonly next?: Instant }
   readonly jobs: ReadonlyArray<Job<Ev, Proof, R>>
   readonly lease?: {
@@ -222,7 +225,7 @@ export interface GenMachine<S, Ev, By, Proof> {
 /** @throws {never} */
 export const host: <S, Ev extends { readonly type: string }, By, Proof, Detail = void, R = never>(
   gen: GenMachine<S, Ev, By, Proof>,
-  options: Pick<Host<S, Ev, By, Proof, Detail, R>, "cell" | "self"> & Partial<Pick<Host<S, Ev, By, Proof, Detail, R>, "lens" | "clock" | "jobs" | "lease" | "redact">>,
+  options: Pick<Host<S, Ev, By, Proof, Detail, R>, "cell" | "self" | "reads"> & Partial<Pick<Host<S, Ev, By, Proof, Detail, R>, "lens" | "clock" | "jobs" | "lease" | "redact">>,
 ) => Host<S, Ev, By, Proof, Detail, R> = hosting
 
 export interface AreaModule<Name extends string> {

@@ -1,3 +1,5 @@
+import { readdirSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { Providers } from "@alchemy.run/cloudflare/Providers";
@@ -11,14 +13,16 @@ import * as Scope from "effect/Scope";
 import { expect } from "vitest";
 import { resolveStage, workerOnlyProviders } from "vibestack/alchemy";
 import { controlWorker } from "../src/durable.vibe";
-import { cellName } from "@vc/kit";
-import { capped, cappedContainer, clockTwin, container, everyCell, misnamed, notesKey, org, owner, project, stubAreas, stubCredentials } from "../test/stub.vibe";
+import { cellName, ids } from "@vc/kit";
+import { capped, cappedContainer, clockTwin, container, everyCell, misnamed, notesKey, org, outsider, owner, payer, project, stubAreas, stubCredentials } from "../test/stub.vibe";
 import { prebuild } from "./build.ts";
 import { control } from "./control.ts";
 
 const twinScope = Effect.runSync(Scope.make());
 const endpoints = await Effect.runPromise(clockTwin(twinScope));
 process.env.VC_ENDPOINTS = JSON.stringify(endpoints);
+
+const localCells = path.resolve(import.meta.dirname, "..", ".alchemy", "local");
 
 const stage = resolveStage({ mode: "test", cwd: path.resolve(import.meta.dirname, "..") }).stage;
 const providers = await workerOnlyProviders<Providers>({ from: import.meta.url });
@@ -86,7 +90,7 @@ const openWatch = (watched: URL, headers: Record<string, string>, signal: AbortS
   });
 });
 
-test("A crash loses what a cell held in memory, never its tables: the control Worker answers its routes in local workerd, and each of the seven cells keeps what was written in its own SQLite (spec/delivery/index.md, \"A crash loses what a cell held in memory, never its tables\")", Effect.gen(function* () {
+test("Connect the agent I already use: in local workerd the control Worker answers its routes, sends an agent that has not signed in to where it signs in, and a signed-in CLI's tool call reaches each of the seven cells, which keeps it in its own SQLite (spec/handoff/index.md, \"Story: Connect the agent I already use\")", Effect.gen(function* () {
   const { control: url, stub } = yield* urls;
   expect(url).toMatch(/^http:\/\/(?:localhost|127\.0\.0\.1):/);
   const health = yield* Effect.promise(() => fetch(`${url}/api/v1/health`));
@@ -99,14 +103,28 @@ test("A crash loses what a cell held in memory, never its tables: the control Wo
 
   const jotted = [];
   for (const cell of everyCell) {
-    const headers = cell.kind === "platform" ? as(`staff:${owner}`) : session;
+    const headers = cell.kind === "platform" ? as(`staff:${owner}`) : as(`agent:vibecloud-cli:mcp:${owner}`);
     const reply = yield* Effect.promise(() => fetch(`${stub}/api/v1/tools/notes_jot`, { method: "POST", headers, body: JSON.stringify({ cell: cellName(cell), text: "booted" }) }).then((r) => r.json()));
     jotted.push([cell.kind, reply]);
   }
   expect(jotted).toEqual(everyCell.map((cell) => [cell.kind, { kind: "done", value: { notes: ["booted"] }, before: { notes: [] }, after: { notes: ["booted"] }, seq: 1 }]));
 }));
 
-test("See what is running: what a cell commits reaches every watcher live, through a hibernatable WebSocket and an SSE watch, and its alarm commits on time (spec/chat/index.md, \"Story: See what is running\")", Effect.gen(function* () {
+test("Work runs only while the organization may pay for it: in workerd a box asks its organization for a lease through the courier, works once granted, and a project at its cap gets none (spec/system/index.md, \"Story: Work runs only while the organization may pay for it\")", Effect.gen(function* () {
+  const { stub: url } = yield* urls;
+  const start = (inProject: string, box: string) => call(url, "containers_start", { org, project: inProject, container: box });
+  const asked = yield* start(project, container);
+  const cappedAsked = yield* start(capped, cappedContainer);
+  expect([asked.status, asked.body.why?.kind, cappedAsked.status, cappedAsked.body.why?.kind]).toEqual([409, "NoLease", 409, "NoLease"]);
+  const working = yield* start(project, container).pipe(
+    Effect.flatMap((answered) => (answered.status === 200 ? Effect.succeed(answered) : Effect.fail(answered))),
+    Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 200 }),
+  );
+  const cappedLater = yield* start(capped, cappedContainer);
+  expect([working.body.value, cappedLater.status, cappedLater.body.why?.kind]).toEqual([{ running: true }, 409, "NoLease"]);
+}));
+
+test("Work as a team: in workerd a member's web session and their agent watch their project live through a hibernatable WebSocket and SSE, a watch the cell refuses ends forbidden beside the ones it allows, a Billing member may not watch the project's work, and watches of organizations that were never made leave no cell behind (spec/identity/index.md, \"Story: Work as a team\"; spec/identity/index.md, \"Each role may do what its row of the permission table says, and nothing else\")", Effect.gen(function* () {
   const { stub: url } = yield* urls;
   const add = (text: string, headers: Record<string, string> = session) =>
     Effect.promise(() => fetch(`${url}/api/v1/tools/notes_add`, { method: "POST", headers, body: note(text) }).then((r) => r.json()));
@@ -126,35 +144,36 @@ test("See what is running: what a cell commits reaches every watcher live, throu
   yield* add("later");
   expect(yield* frame()).toEqual({ seq: 3, state: { notes: ["first", "second", "later"] } });
   expect(yield* frame()).toEqual({ seq: 4, state: { notes: ["first", "second", "later", "tick"] } });
-  controller.abort();
-
   expect(yield* add("first", { ...session, "idempotency-key": "k1" })).toEqual(added);
-}));
 
-test("Work runs only while the organization may pay for it: in workerd a box asks its organization for a lease through the courier, works once granted, and a project at its cap gets none (spec/system/index.md, \"Story: Work runs only while the organization may pay for it\")", Effect.gen(function* () {
-  const { stub: url } = yield* urls;
-  const start = (inProject: string, box: string) => call(url, "containers_start", { org, project: inProject, container: box });
-  const asked = yield* start(project, container);
-  const cappedAsked = yield* start(capped, cappedContainer);
-  expect([asked.status, asked.body.why?.kind, cappedAsked.status, cappedAsked.body.why?.kind]).toEqual([409, "NoLease", 409, "NoLease"]);
-  const working = yield* start(project, container).pipe(
-    Effect.flatMap((answered) => (answered.status === 200 ? Effect.succeed(answered) : Effect.fail(answered))),
-    Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 200 }),
-  );
-  const cappedLater = yield* start(capped, cappedContainer);
-  expect([working.body.value, cappedLater.status, cappedLater.body.why?.kind]).toEqual([{ running: true }, 409, "NoLease"]);
-}));
-
-test("Work as a team: in workerd a watch the cell refuses ends with a forbidden event beside the ones it allows (spec/identity/index.md, \"Story: Work as a team\")", Effect.gen(function* () {
-  const { stub: url } = yield* urls;
   const unknown = `${cellName({ kind: "project", org, project })}/nothing/${notesKey}`;
-  const controller = new AbortController();
   const refused = yield* openWatch(watchOf(url, unknown), session, controller.signal);
   expect([yield* refused(), yield* refused()]).toEqual([{ event: "forbidden", sub: unknown }, undefined]);
   const mixed = yield* openWatch(watchOf(url, unknown, projectNotes), session, controller.signal);
   const events = [yield* mixed(), yield* mixed()].map((event) => [event?.event, event?.sub]).sort();
   expect(events).toEqual([["forbidden", unknown], ["frame", projectNotes]]);
   controller.abort();
+
+  const status = (watched: URL, credential: string) => Effect.promise(async () => {
+    const answered = await fetch(watched, { headers: as(credential) });
+    await answered.body?.cancel();
+    return answered.status;
+  });
+  const holdsTables = (file: string) => {
+    const db = new DatabaseSync(file, { readOnly: true });
+    const held = (db.prepare("select count(*) as n from sqlite_master").get() as { readonly n: number }).n > 0;
+    db.close();
+    return held;
+  };
+  const orgCells = () => readdirSync(localCells, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name.endsWith("-OrgCell"))
+    .flatMap((entry) => readdirSync(path.join(localCells, entry.name)).filter((file) => /^[0-9a-f]{64}\.sqlite$/.test(file)).map((file) => path.join(localCells, entry.name, file)))
+    .filter(holdsTables);
+  const before = orgCells();
+  const neverMade = Array.from({ length: 8 }, () => ids.make("OrgId"));
+  const forged = [yield* status(watchOf(url, ...neverMade.map((made) => `${cellName({ kind: "org", org: made })}/identity/${outsider}`)), `session:${outsider}`)];
+  for (const made of neverMade.slice(0, 2)) forged.push((yield* call(url, "billing_checkout", { org: made }, as(`session:${outsider}`))).status);
+  expect([yield* status(watchOf(url, projectNotes), `session:${payer}`), forged, orgCells()]).toEqual([403, [403, 403, 403], before]);
 }));
 
 test("Work runs only while the organization may pay for it: in workerd every cell keeps time by the endpoints' clock, so a clock twin moved a day ahead wakes a cell at that time (spec/system/index.md, \"Time passes a minute at a time, never past a lease a box is still awake on\")", Effect.gen(function* () {

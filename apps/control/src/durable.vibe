@@ -1,7 +1,7 @@
 // spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/identity/index.md, "Story: Work as a team"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import type { RawWebSocket } from "@alchemy.run/cloudflare"
-import type { AreaModule, CellDef, CellKind, CellRef, CellRuntime, ClockShape, Command, CourierShape, Endpoints, Frame, InstanceKey, Acting, ProviderInputsShape, Reply, Signal } from "@vc/kit"
+import type { AreaModule, CellDef, CellKind, CellRef, CellRuntime, ClockShape, Command, CourierShape, Endpoints, Frame, InstanceKey, Acting, ProviderInputsShape, Reply, Signal, SqlDriver } from "@vc/kit"
 import { CellStore, Clock, Courier, ProviderInputs, cellName, cellsOf, parseCellName, serveCell } from "@vc/kit"
 import { Cells, firstFrame, sure } from "./cells.vibe"
 import { followed, systemClock, twinClock } from "./clock.vibe"
@@ -25,6 +25,8 @@ export class CacheCell extends Cloudflare.DurableObject<CacheCell, CellShape>()(
 export class PlatformCell extends Cloudflare.DurableObject<PlatformCell, CellShape>()("PlatformCell") {}
 
 const refusedWatch = 4403
+
+const unwritten: SqlDriver = { rows: () => [], run: () => undefined, transaction: (body) => body(), setAlarm: () => undefined }
 
 schema Wired {
   readonly stripe: string; readonly boat: string; readonly artifacts: string; readonly github: string
@@ -106,32 +108,42 @@ export function lower(def: CellDef<CellKind>, wired: Wiring, reach: Reach) {
       const time = followed(wired.clock)
       const store = sqlDriver(state.raw, time.wall)
       const courier = courierOver(reach)
-      try sure(() => store.run("create table if not exists cell (name text primary key)"))
       let running: CellRuntime | undefined = undefined
       const forwarding = new Map<RawWebSocket, Fiber.Fiber<void>>()
       const follow = (runtime: CellRuntime, socket: RawWebSocket, watch: Watching) => effect {
         forwarding.set(socket, fork.detached forward(runtime, socket, watch))
       }
-      effect function runtimeFor(name: string) {
-        if (running !== undefined) return running
+      effect function cellRef(name: string) {
         const ref = try sure(() => parseCellName(name))
         if (ref === undefined || ref.kind !== def.kind) return try Effect.die(`${name} is not a ${def.kind} cell`)
-        try sure(() => store.run("insert or ignore into cell (name) values (?)", name))
-        provide CellStore = store, Courier = courier, Clock = time.clock, ProviderInputs = wired.inputs {
-          const runtime = try serveCell(def, ref as never, policies)
-          running = runtime
-          for (const { socket, watch } of watching(state.raw)) try follow(runtime, socket, watch)
-          return runtime
+        return ref
+      }
+      effect function served(ref: CellRef, over: SqlDriver) {
+        provide CellStore = over, Courier = courier, Clock = time.clock, ProviderInputs = wired.inputs {
+          return try serveCell(def, ref as never, policies)
         }
       }
-      const named = () => sure(() => store.rows<{ readonly name: string }>("select name from cell")[0]?.name)
+      effect function runtimeFor(name: string) {
+        if (running !== undefined) return running
+        const ref = try cellRef(name)
+        try sure(() => store.run("create table if not exists cell (name text primary key)"))
+        try sure(() => store.run("insert or ignore into cell (name) values (?)", name))
+        const runtime = try served(ref, store)
+        running = runtime
+        for (const { socket, watch } of watching(state.raw)) try follow(runtime, socket, watch)
+        return runtime
+      }
+      const named = () => sure(() => store.rows<{ readonly name: string }>("select name from sqlite_master where type = 'table' and name = 'cell'").length === 0
+        ? undefined
+        : store.rows<{ readonly name: string }>("select name from cell")[0]?.name)
       return {
         command: (name: string, command: Command) => effect {
           const runtime = try runtimeFor(name)
           return try runtime.command(command)
         },
         read: (name: string, area: string, key: InstanceKey, viewer: Acting) => effect {
-          const runtime = try runtimeFor(name)
+          const made = running !== undefined || (try named()) === name
+          const runtime = made ? try runtimeFor(name) : try served(try cellRef(name), unwritten)
           return try firstFrame(runtime.watch(area, key, viewer))
         },
         fetch: effect {

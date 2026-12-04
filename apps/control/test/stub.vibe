@@ -1,6 +1,6 @@
 // spec/identity/index.md, "Story: Work as a team"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/system/index.md, "Story: Pay once for what was used"
 import { Twins, startTwins } from "@vc/twins"
-import type { AgentClient, AreaModule, CellKind, CellRef, ContainerId, Endpoints, Evidence, GenMachine, Instant, InstanceKey, LeaseId, Listener, OrgId, PersonId, ProjectId, ThreadId, ToolInstance } from "@vc/kit"
+import type { Acting, AgentClient, AreaModule, CellKind, CellRef, ContainerId, Endpoints, Evidence, GenMachine, Instant, InstanceKey, LeaseId, Listener, OrgId, PersonId, ProjectId, ThreadId, ToolInstance } from "@vc/kit"
 import { bindTools, cellName, defineArea, host, ids, parseCellName } from "@vc/kit"
 import { initial as walletInitial } from "../gen/billing.effect.vibe"
 import type { Wallet } from "../gen/billing.effect.vibe"
@@ -21,11 +21,13 @@ export const cappedContainer = fixed("ctr_", 2) as ContainerId
 export const owner = fixed("per_", 1) as PersonId
 export const outsider = fixed("per_", 2) as PersonId
 export const member = fixed("per_", 3) as PersonId
+export const payer = fixed("per_", 4) as PersonId
+export const developer = fixed("per_", 5) as PersonId
 export const notesKey = "notes" as InstanceKey
 const jotsKey = "jots" as InstanceKey
 
 const wholeKey = "" as InstanceKey
-export const roster: Record<string, Role> = { [owner]: "Owner" }
+export const roster: Record<string, Role> = { [owner]: "Owner", [payer]: "Billing", [developer]: "Developer" }
 const rejected = { kind: "Rejected" as const }
 const never = () => fail(rejected)
 
@@ -43,9 +45,15 @@ const tool = (fullName: string, needs: string, surfaces: ToolInstance["surfaces"
   name: fullName.split("_")[1] ?? fullName, fullName, does: { tag: "Unmodeled", value: "a stub" }, as: [`stub ${fullName}`], needs, surfaces, stepUp,
 })
 
+const personOf = (viewer: Acting) => match (viewer.principal) {
+  when { kind: "person", let person }: person as string;
+  when { kind: "agent", let person }: person as string;
+  default: undefined;
+}
+
 const members = host<Org, { readonly type: "none" }, unknown, Org>(
   { module: "identity", initial: orgInitial, apply: never, decodeEvent: never, decodeState: never },
-  { cell: "org", self: succeed(undefined), lens: { load: (key) => succeed({ ...orgInitial, watched: roster[key] ?? "Outsider" }), write: () => Effect.void } },
+  { cell: "org", self: succeed(undefined), reads: (key, viewer) => (personOf(viewer) === key ? needsNothing : "ManageMembers"), lens: { load: (key) => succeed({ ...orgInitial, developers: 1, billers: 1, watched: roster[key] ?? "Outsider" }), write: () => Effect.void } },
 )
 
 const walletOf = (atItsCap: boolean): Wallet => ({
@@ -54,7 +62,7 @@ const walletOf = (atItsCap: boolean): Wallet => ({
 
 const wallets = host<Wallet, { readonly type: "none" }, unknown, Wallet>(
   { module: "billing", initial: walletInitial, apply: never, decodeEvent: never, decodeState: never },
-  { cell: "org", self: succeed(undefined), lens: { load: (key) => succeed(walletOf(key === (capped as string))), write: () => Effect.void } },
+  { cell: "org", self: succeed(undefined), reads: () => "SeeUsage", lens: { load: (key) => succeed(walletOf(key === (capped as string))), write: () => Effect.void } },
 )
 
 schema OrgInput { readonly org: string }
@@ -100,7 +108,7 @@ const projectAt = (input: { readonly org: string; readonly project: string }) =>
 
 const notes = defineArea({
   name: "notes",
-  hosts: kinds.map((cell) => host(noted, { cell, self: succeed("notes"), ...(cell === "project" ? { clock: later } : {}) })),
+  hosts: kinds.map((cell) => host(noted, { cell, self: succeed("notes"), reads: () => (cell === "person" ? needsNothing : "Build"), ...(cell === "project" ? { clock: later } : {}) })),
   tools: bindTools(
     {
       add: tool("notes_add", "Build", ["Web", "Cli", "Agent"]),
@@ -137,7 +145,7 @@ const boxes = host<Box, typeof BoxEvent.Type, unknown, Box>(
     decodeEvent: (raw) => Schema.decodeUnknownEffect(BoxEvent)(raw),
     decodeState: (raw) => Schema.decodeUnknownEffect(Box)(raw),
   },
-  { cell: "container", self: succeed("containers"), lease: { gated: ["start"], onEnd: (state) => state.running ? [{ type: "stop" }] : [] } },
+  { cell: "container", self: succeed("containers"), reads: () => "Build", lease: { gated: ["start"], onEnd: (state) => state.running ? [{ type: "stop" }] : [] } },
 )
 
 const containers = defineArea({
@@ -198,7 +206,7 @@ effect function paidIn(headers: Headers, body: Uint8Array) {
 
 export const ledger = defineArea({
   name: "ledger",
-  hosts: [host({ ...noted, module: "ledger" }, { cell: "project", self: succeed("ledger") })],
+  hosts: [host({ ...noted, module: "ledger" }, { cell: "project", self: succeed("ledger"), reads: () => "Build" })],
   tools: [], emits: [], accepts: [], listens: [receipts], webhooks: [{ vendor: ledgerVendor, verify: paidIn }], secrets: [], providers: () => Layer.empty,
 })
 
@@ -212,7 +220,8 @@ function evidenceOf(credential: string): Evidence | undefined {
   const [kind = "", ...parts] = credential.split(":")
   const person = ids.parse("PersonId", parts.at(-1))
   if (kind === "session" && person !== undefined) return { kind, person, via: "web" }
-  if (kind === "passkey" && person !== undefined) return { kind: "session", person, via: "web", passkeyAt: Number(parts[0]) as Instant }
+  const ask = ids.parse("AskId", parts[0])
+  if (kind === "passkey" && person !== undefined && ask !== undefined) return { kind: "session", person, via: "web", passkey: { ask, at: Number(parts[1]) as Instant } }
   if (kind === "staff" && person !== undefined) return { kind: "access", person }
   if (kind === "review") return { kind, link: parts.join(":") }
   const client = clients.find((c) => c === parts[0])

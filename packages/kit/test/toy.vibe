@@ -103,6 +103,8 @@ const deploy = machine("toy__deploy", { requested: 0, done: 0 }, Schema.decodeUn
 
 const self = Effect.succeed("platform" as unknown)
 
+const builders = () => "Build"
+
 export service Bell {
   ring(key: InstanceKey): void!!
 }
@@ -191,34 +193,34 @@ const nowhere = () => ({ cell: { kind: "platform" } as CellRef, key: "" as Insta
 const defined = defineArea({
   name: "toy",
   hosts: [
-    host(ledger, { cell: "project", self, redact: (e) => (e.type === "Secret" ? { ...e, token: "redacted" } : e) }),
-    host(mirror, { cell: "project", self }),
-    host(tally, { cell: "org", self }),
-    host(stash, { cell: "cache", self }),
+    host(ledger, { cell: "project", self, reads: builders, redact: (e) => (e.type === "Secret" ? { ...e, token: "redacted" } : e) }),
+    host(mirror, { cell: "project", self, reads: builders }),
+    host(tally, { cell: "org", self, reads: builders }),
+    host(stash, { cell: "cache", self, reads: builders }),
     host(timer, {
       cell: "project",
-      self,
+      self, reads: builders,
       clock: (s, _last, now) => (s.armed && now >= s.at ? { events: [{ type: "Fire" as const }] } : s.armed ? { events: [], next: s.at as Instant } : { events: [] }),
     }),
-    host(worker, { cell: "container", self, lease: { gated: ["Work"], onEnd: (s) => (s.busy ? [{ type: "Stop" as const }] : []) } }),
-    host(kicker, { cell: "container", self }),
-    host(outgoing, { cell: "project", self }),
-    host(incoming, { cell: "container", self, lease: { gated: ["Take"], onEnd: () => [] } }),
+    host(worker, { cell: "container", self, reads: builders, lease: { gated: ["Work"], onEnd: (s) => (s.busy ? [{ type: "Stop" as const }] : []) } }),
+    host(kicker, { cell: "container", self, reads: builders }),
+    host(outgoing, { cell: "project", self, reads: builders }),
+    host(incoming, { cell: "container", self, reads: builders, lease: { gated: ["Take"], onEnd: () => [] } }),
     host(box, {
       cell: "container",
-      self,
+      self, reads: builders,
       clock: (s, _last, now) => ({ events: s.running && now > s.since ? [{ type: "Meter" as const, at: now }] : [] }),
       lease: { gated: ["Run"], onEnd: (s) => (s.running ? [{ type: "Halt" as const }] : []) },
     }),
-    host(wallet, { cell: "org", self }),
+    host(wallet, { cell: "org", self, reads: builders }),
     host(ticker, {
       cell: "container",
-      self,
+      self, reads: builders,
       clock: (s, last, now) => (s.running ? { events: now > last ? [{ type: "Tick" as const, ms: now - last }] : [], next: (now + 60_000) as Instant } : { events: [] }),
     }),
     host(purse, {
       cell: "org",
-      self,
+      self, reads: builders,
       lens: lifted({
         view: (shared: PurseShared, own: PurseOwn) => ({ spent: shared.spent, mine: own.mine }),
         split: (whole: Purse) => ({ shared: { spent: whole.spent }, own: { mine: whole.mine } }),
@@ -229,7 +231,7 @@ const defined = defineArea({
     }),
     host(deploy, {
       cell: "project",
-      self,
+      self, reads: builders,
       jobs: deployJobs,
     }),
   ],
@@ -319,7 +321,7 @@ const defined = defineArea({
   }),
 })
 
-export const toy: AreaModule<"toy"> = { ...defined, hosts: [...defined.hosts, host(peek, { cell: "project", self, jobs: peekJobs })] }
+export const toy: AreaModule<"toy"> = { ...defined, hosts: [...defined.hosts, host(peek, { cell: "project", self, reads: builders, jobs: peekJobs })] }
 
 const someone = ids.make("PersonId")
 
