@@ -165,6 +165,12 @@ export const misnamed = defineArea({
   emits: [], accepts: [], listens: [], webhooks: [], secrets: [], providers: () => Layer.empty,
 })
 
+const unsigned = { vendor: "stripe", verify: () => Effect.fail({ kind: "Unsigned" as const }) }
+
+export const stripeTwice = ["charges", "refunds"].map((name) => defineArea({
+  name, hosts: [], tools: [], emits: [], accepts: [], listens: [], webhooks: [unsigned], secrets: [], providers: () => Layer.empty,
+}))
+
 const clients: ReadonlyArray<AgentClient> = ["claude-code", "codex", "antigravity", "grok-build", "muse", "vibecloud-cli", "hosted-connector"]
 
 function evidenceOf(credential: string): Evidence | undefined {

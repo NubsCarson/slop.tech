@@ -1,4 +1,4 @@
-// spec/identity/index.md, "Story: Work as a team"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"
+// spec/identity/index.md, "Story: Work as a team"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/system/index.md, "Story: Pay once for what was used"
 import { assert, it } from "@effect/vitest"
 import { cellName } from "@vc/kit"
 import type { CellRef } from "@vc/kit"
@@ -7,9 +7,10 @@ import { Twins, startTwins } from "@vc/twins"
 import { twinClock } from "../src/clock.vibe"
 import { MisnamedNeeds } from "../src/edge.auth.vibe"
 import { serveLocal } from "../src/local.vibe"
+import { SharedVendor } from "../src/worker.vibe"
 import { policies } from "../src/policies.vibe"
 import { sendTo, sseEvents } from "./http.ts"
-import { capped, cappedContainer, container, everyCell, misnamed, org, outsider, owner, project, stubAreas, stubCredentials } from "./stub.vibe"
+import { capped, cappedContainer, container, everyCell, misnamed, org, outsider, owner, project, stripeTwice, stubAreas, stubCredentials } from "./stub.vibe"
 
 type Handler = (request: Request) => Promise<Response>
 
@@ -194,5 +195,12 @@ it.live(`Work as a team: an edge with a tool whose needs names no permission is 
   provide startTwins(["clock"]) {
     const refused = try Effect.flip(served([...stubAreas, misnamed]))
     try Effect.try(() => assert.match(refused instanceof MisnamedNeeds ? refused.tools : String(refused), /misnamed_build needs "build"/))
+  }
+})
+
+it.live(`Pay once for what was used: an edge where two areas claim one vendor's webhooks is refused when it is built, so each event of a delivery has its own id and a repeat changes nothing (spec/system/index.md, "A reading is taken once; a repeat changes nothing; a reading the wallet refuses is absorbed")`, () => effect {
+  provide startTwins(["clock"]) {
+    const refused = try Effect.flip(served([...stubAreas, ...stripeTwice]))
+    try Effect.try(() => assert.match(refused instanceof SharedVendor ? refused.vendors : String(refused), /stripe is claimed by charges, refunds/))
   }
 })

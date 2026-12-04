@@ -195,7 +195,7 @@ function cellLayers(areas: ReadonlyArray<AreaModule<string>>, reach: Reach) {
 
 export function controlWorker(areas: ReadonlyArray<AreaModule<string>>, credentials: Credentials.Shape) {
   const reach: Reach = { namespaces: undefined }
-  return Effect.flatMap(Effect.orDie(Effect.mapError(edge(areas), (refused) => new Error(refused.tools))), (app) => Effect.provide(effect {
+  return Effect.flatMap(Effect.orDie(Effect.mapError(edge(areas), (refused) => new Error(refused._tag === "MisnamedNeeds" ? refused.tools : refused.vendors))), (app) => Effect.provide(effect {
     const namespaces = try cellNamespaces()
     reach.namespaces = namespaces
     const wired = try wiring(areas)

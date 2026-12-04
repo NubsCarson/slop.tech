@@ -6,11 +6,12 @@ import { Credentials, MisnamedNeeds, acting, freshPasskey, misnamedNeeds, needsN
 import { absoluteUrl, digest, sessionTag, webHeaders } from "./edge.web.ts"
 
 type Request = HttpServerRequest.HttpServerRequest
+type Webhook = AreaModule<string>["webhooks"][number]
 type Answer = HttpServerResponse.HttpServerResponse!!(Cells | Credentials | Clock)
 
 interface Edge {
   readonly tools: ReadonlyArray<BoundTool>
-  readonly hooks: AreaModule<string>["webhooks"]
+  readonly hooks: ReadonlyMap<string, Webhook>
   readonly request: Request
   readonly url: URL
 }
@@ -33,6 +34,8 @@ interface Rpc {
   readonly method: string
   readonly params?: { readonly name?: string; readonly arguments?: unknown; readonly protocolVersion?: string }
 }
+
+export error SharedVendor { vendors: string }
 
 const listedSurfaces: ReadonlyArray<Surface> = ["Web", "Cli", "Agent"]
 const mcpVersions = ["2025-06-18", "2025-03-26"]
@@ -237,21 +240,16 @@ effect function watch(edge: Edge) {
 
 effect function hook(edge: Edge, matched: ReadonlyArray<string>) {
   const vendor = matched[1] ?? ""
-  const hooks = edge.hooks.filter((h) => h.vendor === vendor)
-  if (hooks.length === 0) return json({ error: `no webhook for ${vendor}` }, 404)
+  const owner = edge.hooks.get(vendor)
+  if (owner === undefined) return json({ error: `no webhook for ${vendor}` }, 404)
   const bytes = new Uint8Array(edge.request.arrayBuffer catch () => new ArrayBuffer(0))
-  const headers = webHeaders(edge.request.headers)
+  const events = owner.verify(webHeaders(edge.request.headers), bytes) catch () => undefined
+  if (events === undefined) return json({ error: "unsigned" }, 401)
   const delivery = try sure(() => digest(vendor, bytes))
-  let accepted = 0
-  for (const h of hooks) {
-    const events = h.verify(headers, bytes) catch () => undefined
-    if (events === undefined) return json({ error: "unsigned" }, 401)
-    for (const [index, event] of events.entries()) {
-      try (try Cells).command(event.cell, { kind: "outside", type: event.type, body: event.body, id: `${delivery}/${index}` })
-      accepted += 1
-    }
+  for (const [index, event] of events.entries()) {
+    try (try Cells).command(event.cell, { kind: "outside", type: event.type, body: event.body, id: `${delivery}/${index}` })
   }
-  return json({ accepted })
+  return json({ accepted: events.length })
 }
 
 export const routes: ReadonlyArray<Route> = [
@@ -266,15 +264,26 @@ export const routes: ReadonlyArray<Route> = [
 
 export effect function edge(areas: ReadonlyArray<AreaModule<string>>) {
   const tools = areas.flatMap((area) => area.tools)
-  const hooks = areas.flatMap((area) => area.webhooks)
   const misnamed = misnamedNeeds(tools)
   if (misnamed.length > 0) {
     throw new MisnamedNeeds({ tools: `a tool must need a permission of identity's table or ${JSON.stringify(needsNothing)}: ${misnamed.join("; ")}` })
   }
-  return served(tools, hooks)
+  const shared = sharedVendors(areas)
+  if (shared.length > 0) {
+    throw new SharedVendor({ vendors: `each vendor's webhooks must belong to one area: ${shared.join("; ")}` })
+  }
+  return served(tools, new Map(areas.flatMap((area) => area.webhooks.map((h) => [h.vendor, h] as const))))
 }
 
-function served(tools: ReadonlyArray<BoundTool>, hooks: AreaModule<string>["webhooks"]) {
+function sharedVendors(areas: ReadonlyArray<AreaModule<string>>): ReadonlyArray<string> {
+  const owners = new Map<string, Array<string>>()
+  for (const area of areas) {
+    for (const h of area.webhooks) owners.set(h.vendor, [...(owners.get(h.vendor) ?? []), area.name])
+  }
+  return [...owners].filter(([, names]) => names.length > 1).map(([vendor, names]) => `${vendor} is claimed by ${names.join(", ")}`)
+}
+
+function served(tools: ReadonlyArray<BoundTool>, hooks: ReadonlyMap<string, Webhook>) {
   return effect {
     const request = try HttpServerRequest.HttpServerRequest
     const url = absoluteUrl(request.originalUrl) ?? Option.getOrUndefined(HttpServerRequest.toURL(request))
