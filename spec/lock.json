@@ -2453,65 +2453,65 @@
     },
     "spec/system/index.md": {
       "@document": [
-        "e4c5f8a0b41c"
+        "2b547934d98a"
       ],
       "## Story: Work runs only while the organization may pay for it": [
         "4376a414124a"
       ],
       "Story: Work runs only while the organization may pay for it / A box asks its organization for a lease, and the organization answers each ask": [
         "f1069c263dc3",
-        "129c3504644c",
+        "1ad02eebfd9e",
         "bfb443160e46"
       ],
       "Story: Work runs only while the organization may pay for it / A grant only ever extends a lease, and a refusal leaves it to run out": [
         "e3b0c44298fc",
         "6bff7f262bb2",
-        "ed24b818b2e7"
+        "e683261b3a54"
       ],
       "Story: Work runs only while the organization may pay for it / A box starts, wakes or takes a run only on a live lease": [
         "7bb25dd04187",
         "04ba6ee779bf",
-        "049b117a788b"
+        "23b6a9588d5f"
       ],
-      "Story: Work runs only while the organization may pay for it / Time passes a minute at a time, never past a lease a box is still awake on, nor past a quantum of unreported work": [
-        "40e6d435b4f1",
-        "a506765ed43d",
-        "ed24b818b2e7"
+      "Story: Work runs only while the organization may pay for it / Time passes a minute at a time, never past a lease a box is still awake on, nor past half a quantum of unreported work": [
+        "12bca0578f79",
+        "33217f3ca327",
+        "e683261b3a54"
       ],
       "Story: Work runs only while the organization may pay for it / The world: an email verified, a card added, a top-up, a cap changed, another project spending, a suspension": [
         "c8fba8eeee9c",
         "dde960d44420",
-        "e4b4b651c66d"
+        "773ebd7c72c1"
       ],
       "Story: Work runs only while the organization may pay for it / The network repeats any message and delivers in any order": [
         "e3b0c44298fc",
         "8183a658f844",
-        "ed24b818b2e7"
+        "e683261b3a54"
       ],
       "Story: Work runs only while the organization may pay for it / Every awake box holds a live lease": [
         "e3b0c44298fc",
         "67ce6db9643f",
-        "7002f48a1a49"
+        "21087283c467"
       ],
       "Story: Work runs only while the organization may pay for it / No lease reaches more than one quantum past now": [
         "337644a15a35",
         "d2766f3fa9fb",
-        "ed24b818b2e7"
+        "e683261b3a54"
       ],
       "Story: Work runs only while the organization may pay for it / The organization has stopped exactly when it may not work, since a minute that has passed": [
         "2cdf7cb047dd",
         "1b532b1d23a7",
-        "ed24b818b2e7"
+        "e683261b3a54"
       ],
       "Story: Work runs only while the organization may pay for it / Once the organization may not work, every lease and every grant in flight ends within one quantum": [
         "e3b0c44298fc",
         "e3d2b867f1bc",
-        "ed24b818b2e7"
+        "e683261b3a54"
       ],
       "Story: Work runs only while the organization may pay for it / A quantum after a stop, no box is awake": [
         "e3b0c44298fc",
         "9738f599d4b2",
-        "7002f48a1a49"
+        "21087283c467"
       ],
       "## Story: Pay once for what was used": [
         "4b0f056bdde4"
@@ -2519,42 +2519,42 @@
       "Story: Pay once for what was used / A box reports its work since its last report under a new number, one report at a time": [
         "760a396d63f3",
         "1e7efc62e6dd",
-        "7002f48a1a49"
+        "21087283c467"
       ],
       "Story: Pay once for what was used / A reading is taken once; a repeat changes nothing; a reading the wallet refuses is absorbed": [
         "44e1993ee5c0",
         "f95cba6b0c76",
-        "8d0044cd4ebf"
+        "c6039233cf56"
       ],
       "Story: Pay once for what was used / Each reading is charged or absorbed once, and what was read is all charged, absorbed or still in flight": [
         "e3b0c44298fc",
         "a1e25398068c",
-        "3c9a566ac8cd"
+        "9b1e93ac37cf"
       ],
-      "Story: Pay once for what was used / A reading reports some work, and at most one quantum of it": [
+      "Story: Pay once for what was used / A reading reports some work, and at most half a quantum of it": [
         "e3b0c44298fc",
-        "00a219d7fdf8",
-        "3c9a566ac8cd"
+        "f31a3e5d7862",
+        "9b1e93ac37cf"
       ],
-      "Story: Pay once for what was used / During a stop, what was absorbed and what may still be is at most three quanta of work a box": [
-        "89aa17ead40b",
-        "b34291769960",
-        "3c9a566ac8cd"
+      "Story: Pay once for what was used / During a stop, what was absorbed and what may still be is at most two quanta of work a box": [
+        "ddd307e6aaf9",
+        "331e40ef1517",
+        "9b1e93ac37cf"
       ],
-      "Story: Pay once for what was used / What the platform absorbs during one stop is at most three quanta of work a box": [
-        "d827eb47cd9b",
-        "aabd0917c4b6",
-        "ed24b818b2e7"
+      "Story: Pay once for what was used / What the platform absorbs during one stop is at most two quanta of work a box": [
+        "c9fc37eb392b",
+        "83fe34faebfb",
+        "e683261b3a54"
       ],
       "Story: Pay once for what was used / Each part keeps its own rules": [
         "339ea9c39580",
         "a2cb3a3fc992",
-        "901bbb5af188"
+        "7f79af4220ae"
       ],
-      "Story: Pay once for what was used / Sometimes: work paused and slept, a repeated reading was ignored, a reading was absorbed, work resumed after a stop, time waited for a report, a stop absorbed more than a quantum of work a box": [
+      "Story: Pay once for what was used / Sometimes: work paused and slept, a repeated reading was ignored, a reading was absorbed, work resumed after a stop, time waited for a report, one box's work absorbed in a stop came to more than a quantum": [
         "e3b0c44298fc",
-        "dd4d503a9cff",
-        "7002f48a1a49"
+        "a559e49b9385",
+        "21087283c467"
       ]
     }
   },

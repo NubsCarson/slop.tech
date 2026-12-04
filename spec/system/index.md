@@ -18,8 +18,8 @@ run and hibernates its box at the end of a lease that was not renewed, which
 is why time never passes a lease a box is still awake on. The containers
 host also sends a reading of the work since its last one with every
 renewal, which the cell runtime asks for halfway through each lease, and
-when the lease ends, which is why time never passes a quantum of work a box
-has not reported.
+when the lease ends, which is why time never passes half a quantum of work a
+box has not reported.
 
 ## Story: Work runs only while the organization may pay for it
 
@@ -50,6 +50,7 @@ type System = {
 }
 
 pure val quantum = 10
+pure val reportEvery = 5
 pure val minute = 60
 pure val noBox: Box = { worked: 0, until: 0, asking: false, reported: 0, readings: 0, pending: 0 }
 pure val noMsg: Msg = { kind: Reading, box: -1, until: 0, reading: 0 }
@@ -119,12 +120,14 @@ pure def canDestroy(s: System, i: int): bool = isBox(i) and (if (i == 0) C::canD
 pure def destroy(s: System, i: int): System = if (i == 0) { ...s, c0: C::destroy(s.c0) } else { ...s, c1: C::destroy(s.c1) }
 ```
 
-### Time passes a minute at a time, never past a lease a box is still awake on, nor past a quantum of unreported work
+### Time passes a minute at a time, never past a lease a box is still awake on, nor past half a quantum of unreported work
 
 At the end of a lease that was not renewed, the container's cell ends the
-run and puts the box to sleep before time moves on. Each minute a box is
-ready or busy counts as a minute worked: at least what the container's own
-rule bills for it, so a bound on worked minutes bounds the bill.
+run and puts the box to sleep before time moves on. A box reports its work
+at least every five minutes, half a quantum, with each renewal. Each minute
+a box is ready or busy counts as a minute worked: at least what the
+container's own rule bills for it, so a bound on worked minutes bounds the
+bill.
 
 ```quint
 pure def awake(s: System, i: int): bool =
@@ -135,8 +138,8 @@ pure def unread(s: System, i: int): int = boxAt(s, i).worked - boxAt(s, i).repor
 pure def canPassAMinute(s: System): bool = and {
   not(awake(s, 0)) or s.box0.until > s.now + 1,
   not(awake(s, 1)) or s.box1.until > s.now + 1,
-  unread(s, 0) + minute <= quantum * minute,
-  unread(s, 1) + minute <= quantum * minute,
+  unread(s, 0) + minute <= reportEvery * minute,
+  unread(s, 1) + minute <= reportEvery * minute,
 }
 pure def working(s: System, i: int): bool =
   if (i == 0) s.c0.phase == C::Ready or s.c0.phase == C::Busy else s.c1.phase == C::Ready or s.c1.phase == C::Busy
@@ -301,45 +304,49 @@ pure def alwaysEachReadingCountedOnce(s: System): bool = and {
 }
 ```
 
-### A reading reports some work, and at most one quantum of it
+### A reading reports some work, and at most half a quantum of it
 
 ```quint
-pure def alwaysAReadingCoversAtMostAQuantum(s: System): bool = and {
+pure def alwaysAReadingCoversAtMostHalfAQuantum(s: System): bool = and {
   not(reporting(s, 0)) or s.box0.pending > 0,
   not(reporting(s, 1)) or s.box1.pending > 0,
-  0 <= unread(s, 0), unread(s, 0) <= quantum * minute,
-  0 <= unread(s, 1), unread(s, 1) <= quantum * minute,
-  0 <= s.box0.pending, s.box0.pending <= quantum * minute,
-  0 <= s.box1.pending, s.box1.pending <= quantum * minute,
+  0 <= unread(s, 0), unread(s, 0) <= reportEvery * minute,
+  0 <= unread(s, 1), unread(s, 1) <= reportEvery * minute,
+  0 <= s.box0.pending, s.box0.pending <= reportEvery * minute,
+  0 <= s.box1.pending, s.box1.pending <= reportEvery * minute,
 }
 ```
 
-### During a stop, what was absorbed and what may still be is at most three quanta of work a box
+### During a stop, what was absorbed and what may still be is at most two quanta of work a box
 
 What may still be absorbed is the reading each box has in flight, the
 work it has not reported yet, and the work it can still do before the
-quantum after the stop runs out. Discovered by the proof: without this
-budget the bound on what was absorbed is true but not inductive.
+quantum after the stop runs out: at the stop, at most half a quantum, half
+a quantum and a quantum. Discovered by the proof: without this budget the
+bound on what was absorbed is true but not inductive.
 
 ```quint
 pure def atLeastZero(x: int): int = if (x > 0) x else 0
 pure def stillOwed(s: System, i: int): int =
   inFlight(s, i) + unread(s, i) + minute * atLeastZero(s.stoppedSince + quantum - s.now)
-pure def alwaysAStopCostsAtMostThreeQuantaABox(s: System): bool =
-  s.stoppedSince < 0 or s.absorbedThisStop + stillOwed(s, 0) + stillOwed(s, 1) <= 2 * 3 * quantum * minute
+pure def alwaysAStopCostsAtMostTwoQuantaABox(s: System): bool =
+  s.stoppedSince < 0 or s.absorbedThisStop + stillOwed(s, 0) + stillOwed(s, 1) <= 2 * 2 * quantum * minute
 ```
 
-### What the platform absorbs during one stop is at most three quanta of work a box
+### What the platform absorbs during one stop is at most two quanta of work a box
 
-One quantum a box is not enough. At the stop a box can have a reading of
-up to a quantum still in flight, up to a quantum more it has not reported,
-and a lease that lets it work one quantum after the stop: all three arrive
-after the stop and are absorbed. A bound of one quantum a box would need
-the box to report its work before the stop, which no box can know is
-coming.
+One quantum a box, the bound the design asks for, does not hold. At the
+stop a box can have a reading of up to half a quantum still in flight, up
+to half a quantum more it has not reported, and a lease that lets it work
+one quantum after the stop: all three arrive after the stop and are
+absorbed. Billing refuses a building charge while paused, even for work
+done before the pause. One quantum a box would need billing to take a late
+reading of work done before the stop; a box reporting every minute would
+come within two minutes of it. Which of these to pay for is the owner's
+decision; until then the bound is two quanta.
 
 ```quint
-pure def alwaysAbsorbedWithinThreeQuantaABox(s: System): bool = s.absorbedThisStop <= 2 * 3 * quantum * minute
+pure def alwaysAbsorbedWithinTwoQuantaABox(s: System): bool = s.absorbedThisStop <= 2 * 2 * quantum * minute
 ```
 
 ### Each part keeps its own rules
@@ -358,7 +365,7 @@ pure def alwaysEachPartKeepsItsRules(s: System): bool = and {
 }
 ```
 
-### Sometimes: work paused and slept, a repeated reading was ignored, a reading was absorbed, work resumed after a stop, time waited for a report, a stop absorbed more than a quantum of work a box
+### Sometimes: work paused and slept, a repeated reading was ignored, a reading was absorbed, work resumed after a stop, time waited for a report, one box's work absorbed in a stop came to more than a quantum
 
 ```quint
 pure def sometimesPausedWorkSlept(s: System): bool =
@@ -368,7 +375,8 @@ pure def sometimesAReadingWasAbsorbed(s: System): bool = s.absorbed > 0
 pure def sometimesWorkResumedAfterAStop(s: System): bool = s.stops >= 2 and s.stoppedSince < 0 and s.c0.phase == C::Busy
 pure def sometimesTimeWaitedForAReport(s: System): bool =
   awake(s, 0) and s.box0.until > s.now + 1 and not(canPassAMinute(s))
-pure def sometimesAStopAbsorbedMoreThanAQuantumABox(s: System): bool = s.absorbedThisStop > 2 * quantum * minute
+pure def sometimesOneBoxAbsorbedMoreThanAQuantumInAStop(s: System): bool =
+  s.absorbedThisStop > quantum * minute and s.c1.phase == C::Cold
 
 pure val eval_witness_sometimesAReadingWasAbsorbed = ("verifyEmail", ("ask", 0), ("answer", 0), ("take", 0),
   ("provision", 0), ("restore", 0), ("startRun", 0), "passAMinute", ("meter", 0), ("spendElsewhere", 500), ("chargeReading", 0))
@@ -382,11 +390,10 @@ pure val eval_witness_sometimesARepeatedReadingWasIgnored = ("verifyEmail", ("as
   ("provision", 0), ("restore", 0), ("startRun", 0), "passAMinute", ("meter", 0), ("repeat", 0), ("chargeReading", 0),
   ("chargeReading", 0))
 pure val eval_witness_sometimesTimeWaitedForAReport = ("verifyEmail", ("ask", 0), ("answer", 0), ("take", 0),
+  ("provision", 0), ("restore", 0), ("startRun", 0), "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute")
+pure val eval_witness_sometimesOneBoxAbsorbedMoreThanAQuantumInAStop = ("verifyEmail", ("ask", 0), ("answer", 0), ("take", 0),
   ("provision", 0), ("restore", 0), ("startRun", 0), "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute",
-  ("ask", 0), ("answer", 0), ("take", 0), "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute")
-pure val eval_witness_sometimesAStopAbsorbedMoreThanAQuantumABox = ("verifyEmail", ("ask", 0), ("answer", 0), ("take", 0),
-  ("provision", 0), ("restore", 0), ("startRun", 0), "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute",
-  ("meter", 0), ("ask", 0), ("answer", 1), ("take", 1), "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute",
+  ("meter", 0), ("ask", 0), ("answer", 1), ("take", 1), "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute",
   ("ask", 0), ("answer", 1), ("take", 1), ("spendElsewhere", 500), ("chargeReading", 0), ("meter", 0), ("chargeReading", 0),
-  "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", ("meter", 0), ("chargeReading", 0))
+  "passAMinute", ("meter", 0), ("chargeReading", 0))
 ```

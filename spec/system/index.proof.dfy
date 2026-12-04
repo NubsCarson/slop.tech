@@ -5,9 +5,9 @@ lemma verifyEmail_ensures(s: System)
   ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysLeasesEndWithinAQuantumOfAStop(verifyEmail(s)))
   ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysNothingAwakeAQuantumAfterAStop(verifyEmail(s)))
   ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysEachReadingCountedOnce(verifyEmail(s)))
-  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysAReadingCoversAtMostAQuantum(verifyEmail(s)))
-  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysAStopCostsAtMostThreeQuantaABox(verifyEmail(s)))
-  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysAbsorbedWithinThreeQuantaABox(verifyEmail(s)))
+  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysAReadingCoversAtMostHalfAQuantum(verifyEmail(s)))
+  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysAStopCostsAtMostTwoQuantaABox(verifyEmail(s)))
+  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysAbsorbedWithinTwoQuantaABox(verifyEmail(s)))
   ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysEachPartKeepsItsRules(verifyEmail(s)))
 {
   if inv(s) && canVerifyEmail(s) {
@@ -22,9 +22,9 @@ lemma addCard_ensures(s: System, card: int)
   ensures (inv(s) ==> canAddCard(s, card) ==> alwaysLeasesEndWithinAQuantumOfAStop(addCard(s, card)))
   ensures (inv(s) ==> canAddCard(s, card) ==> alwaysNothingAwakeAQuantumAfterAStop(addCard(s, card)))
   ensures (inv(s) ==> canAddCard(s, card) ==> alwaysEachReadingCountedOnce(addCard(s, card)))
-  ensures (inv(s) ==> canAddCard(s, card) ==> alwaysAReadingCoversAtMostAQuantum(addCard(s, card)))
-  ensures (inv(s) ==> canAddCard(s, card) ==> alwaysAStopCostsAtMostThreeQuantaABox(addCard(s, card)))
-  ensures (inv(s) ==> canAddCard(s, card) ==> alwaysAbsorbedWithinThreeQuantaABox(addCard(s, card)))
+  ensures (inv(s) ==> canAddCard(s, card) ==> alwaysAReadingCoversAtMostHalfAQuantum(addCard(s, card)))
+  ensures (inv(s) ==> canAddCard(s, card) ==> alwaysAStopCostsAtMostTwoQuantaABox(addCard(s, card)))
+  ensures (inv(s) ==> canAddCard(s, card) ==> alwaysAbsorbedWithinTwoQuantaABox(addCard(s, card)))
   ensures (inv(s) ==> canAddCard(s, card) ==> alwaysEachPartKeepsItsRules(addCard(s, card)))
 {
   if inv(s) && canAddCard(s, card) {
@@ -39,9 +39,9 @@ lemma topUp_ensures(s: System, amount: int)
   ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysLeasesEndWithinAQuantumOfAStop(topUp(s, amount)))
   ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysNothingAwakeAQuantumAfterAStop(topUp(s, amount)))
   ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysEachReadingCountedOnce(topUp(s, amount)))
-  ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysAReadingCoversAtMostAQuantum(topUp(s, amount)))
-  ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysAStopCostsAtMostThreeQuantaABox(topUp(s, amount)))
-  ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysAbsorbedWithinThreeQuantaABox(topUp(s, amount)))
+  ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysAReadingCoversAtMostHalfAQuantum(topUp(s, amount)))
+  ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysAStopCostsAtMostTwoQuantaABox(topUp(s, amount)))
+  ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysAbsorbedWithinTwoQuantaABox(topUp(s, amount)))
   ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysEachPartKeepsItsRules(topUp(s, amount)))
 {
   if inv(s) && canTopUp(s, amount) {
@@ -56,9 +56,9 @@ lemma changeCap_ensures(s: System, cap: int)
   ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysLeasesEndWithinAQuantumOfAStop(changeCap(s, cap)))
   ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysNothingAwakeAQuantumAfterAStop(changeCap(s, cap)))
   ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysEachReadingCountedOnce(changeCap(s, cap)))
-  ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysAReadingCoversAtMostAQuantum(changeCap(s, cap)))
-  ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysAStopCostsAtMostThreeQuantaABox(changeCap(s, cap)))
-  ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysAbsorbedWithinThreeQuantaABox(changeCap(s, cap)))
+  ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysAReadingCoversAtMostHalfAQuantum(changeCap(s, cap)))
+  ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysAStopCostsAtMostTwoQuantaABox(changeCap(s, cap)))
+  ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysAbsorbedWithinTwoQuantaABox(changeCap(s, cap)))
   ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysEachPartKeepsItsRules(changeCap(s, cap)))
 {
   if inv(s) && canChangeCap(s, cap) {
@@ -73,9 +73,9 @@ lemma spendElsewhere_ensures(s: System, cost: int)
   ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysLeasesEndWithinAQuantumOfAStop(spendElsewhere(s, cost)))
   ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysNothingAwakeAQuantumAfterAStop(spendElsewhere(s, cost)))
   ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysEachReadingCountedOnce(spendElsewhere(s, cost)))
-  ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysAReadingCoversAtMostAQuantum(spendElsewhere(s, cost)))
-  ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysAStopCostsAtMostThreeQuantaABox(spendElsewhere(s, cost)))
-  ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysAbsorbedWithinThreeQuantaABox(spendElsewhere(s, cost)))
+  ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysAReadingCoversAtMostHalfAQuantum(spendElsewhere(s, cost)))
+  ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysAStopCostsAtMostTwoQuantaABox(spendElsewhere(s, cost)))
+  ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysAbsorbedWithinTwoQuantaABox(spendElsewhere(s, cost)))
   ensures (inv(s) ==> canSpendElsewhere(s, cost) ==> alwaysEachPartKeepsItsRules(spendElsewhere(s, cost)))
 {
   if inv(s) && canSpendElsewhere(s, cost) {
@@ -91,9 +91,9 @@ lemma suspend_ensures(s: System)
   ensures (inv(s) ==> canSuspend(s) ==> alwaysLeasesEndWithinAQuantumOfAStop(suspend(s)))
   ensures (inv(s) ==> canSuspend(s) ==> alwaysNothingAwakeAQuantumAfterAStop(suspend(s)))
   ensures (inv(s) ==> canSuspend(s) ==> alwaysEachReadingCountedOnce(suspend(s)))
-  ensures (inv(s) ==> canSuspend(s) ==> alwaysAReadingCoversAtMostAQuantum(suspend(s)))
-  ensures (inv(s) ==> canSuspend(s) ==> alwaysAStopCostsAtMostThreeQuantaABox(suspend(s)))
-  ensures (inv(s) ==> canSuspend(s) ==> alwaysAbsorbedWithinThreeQuantaABox(suspend(s)))
+  ensures (inv(s) ==> canSuspend(s) ==> alwaysAReadingCoversAtMostHalfAQuantum(suspend(s)))
+  ensures (inv(s) ==> canSuspend(s) ==> alwaysAStopCostsAtMostTwoQuantaABox(suspend(s)))
+  ensures (inv(s) ==> canSuspend(s) ==> alwaysAbsorbedWithinTwoQuantaABox(suspend(s)))
   ensures (inv(s) ==> canSuspend(s) ==> alwaysEachPartKeepsItsRules(suspend(s)))
 {
   if inv(s) && canSuspend(s) {
@@ -108,9 +108,9 @@ lemma chargeReading_ensures(s: System, j: int)
   ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysLeasesEndWithinAQuantumOfAStop(chargeReading(s, j)))
   ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysNothingAwakeAQuantumAfterAStop(chargeReading(s, j)))
   ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysEachReadingCountedOnce(chargeReading(s, j)))
-  ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysAReadingCoversAtMostAQuantum(chargeReading(s, j)))
-  ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysAStopCostsAtMostThreeQuantaABox(chargeReading(s, j)))
-  ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysAbsorbedWithinThreeQuantaABox(chargeReading(s, j)))
+  ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysAReadingCoversAtMostHalfAQuantum(chargeReading(s, j)))
+  ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysAStopCostsAtMostTwoQuantaABox(chargeReading(s, j)))
+  ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysAbsorbedWithinTwoQuantaABox(chargeReading(s, j)))
   ensures (inv(s) ==> canChargeReading(s, j) ==> alwaysEachPartKeepsItsRules(chargeReading(s, j)))
 {
   if inv(s) && canChargeReading(s, j) {
@@ -185,7 +185,7 @@ lemma InitialLeasesHold()
 }
 
 lemma InitialReadingsHold()
-  ensures alwaysEachReadingCountedOnce(initial) && alwaysAReadingCoversAtMostAQuantum(initial)
+  ensures alwaysEachReadingCountedOnce(initial) && alwaysAReadingCoversAtMostHalfAQuantum(initial)
 {
   ReadingsHoldAtRest(initial);
 }
@@ -193,14 +193,14 @@ lemma InitialReadingsHold()
 lemma ReadingsHoldAtRest(s: System)
   requires s.box0 == noBox && s.box1 == noBox && s.taken0 == 0 && s.taken1 == 0
   requires s.charged == 0 && s.absorbed == 0 && s.metered == 0
-  ensures alwaysEachReadingCountedOnce(s) && alwaysAReadingCoversAtMostAQuantum(s)
+  ensures alwaysEachReadingCountedOnce(s) && alwaysAReadingCoversAtMostHalfAQuantum(s)
 {
   assert !reporting(s, 0) && !reporting(s, 1);
 }
 
 lemma InitialStopHolds()
   ensures alwaysStoppedExactlyWhenItMayNotWork(initial)
-  ensures alwaysAStopCostsAtMostThreeQuantaABox(initial) && alwaysAbsorbedWithinThreeQuantaABox(initial)
+  ensures alwaysAStopCostsAtMostTwoQuantaABox(initial) && alwaysAbsorbedWithinTwoQuantaABox(initial)
 {
   assert initial.wallet == billing_initial;
   StopHoldsAtRest(initial);
@@ -210,7 +210,7 @@ lemma StopHoldsAtRest(s: System)
   requires s.wallet.buildsPaused && s.now == 0 && s.stoppedSince == 0 && s.absorbedThisStop == 0
   requires s.box0 == noBox && s.box1 == noBox && s.taken0 == 0 && s.taken1 == 0
   ensures alwaysStoppedExactlyWhenItMayNotWork(s)
-  ensures alwaysAStopCostsAtMostThreeQuantaABox(s) && alwaysAbsorbedWithinThreeQuantaABox(s)
+  ensures alwaysAStopCostsAtMostTwoQuantaABox(s) && alwaysAbsorbedWithinTwoQuantaABox(s)
 {
   assert !mayWork(s.wallet, s.org);
   assert !reporting(s, 0) && !reporting(s, 1);
