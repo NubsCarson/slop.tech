@@ -5,9 +5,9 @@ import type {
 } from "./kit.ts"
 import { CellStore, Clock, Courier, CurrentArea } from "./services.ts"
 import type { CellStore as Store } from "./services.ts"
-import { atomically, cellSchema, decodeWith, fromJson, toJson } from "./store.ts"
+import { atomically, cellSchema, decodeWith, fromJson, stepUpUrl, toJson } from "./store.ts"
 import { cellName, ids, sameCell } from "./ids.ts"
-import { verifiedFrom } from "./principal.ts"
+import { mayWatch, principalKey, verifiedFrom } from "./principal.ts"
 import { listenerArea } from "./compose.ts"
 
 type AnyDef = CellDef<CellKind>
@@ -39,10 +39,16 @@ interface Cell {
   readonly asked: { at: number }
 }
 
+interface Pending {
+  readonly wakes: Map<string, number | undefined>
+  asked?: number
+}
+
 interface Run {
   readonly cell: Cell
   readonly now: number
   readonly touched: Array<{ readonly area: string; readonly key: InstanceKey }>
+  readonly pending: Pending
 }
 
 interface Stepped { readonly before: unknown; readonly after: unknown; readonly seq: number }
@@ -84,6 +90,31 @@ function holdsLeases(cell: Cell) {
 
 function wakeKey(area: string, key: string) {
   return `${area}\u0000${key}`
+}
+
+function runAt(cell: Cell, now: number): Run {
+  return { cell, now, touched: [], pending: { wakes: new Map() } }
+}
+
+function wake(r: Run, area: string, key: string, next: number | undefined) {
+  r.pending.wakes.set(wakeKey(area, key), next)
+}
+
+function wakesOfRun(r: Run): ReadonlyArray<number> {
+  const kept = [...r.cell.wakes].filter(([k]) => !r.pending.wakes.has(k)).map(([, at]) => at)
+  return [...kept, ...[...r.pending.wakes.values()].filter((at): at is number => at !== undefined)]
+}
+
+function askedAt(r: Run) {
+  return r.pending.asked ?? r.cell.asked.at
+}
+
+function commit(r: Run) {
+  for (const [k, at] of r.pending.wakes) {
+    if (at === undefined) r.cell.wakes.delete(k)
+    else r.cell.wakes.set(k, at)
+  }
+  if (r.pending.asked !== undefined) r.cell.asked.at = r.pending.asked
 }
 
 function delivered(service: ServiceName, cause: LogPosition): Delivered {
@@ -138,9 +169,7 @@ effect function step(r: Run, host: AnyHost, key: InstanceKey, event: { readonly 
   const seq = try logged(r, area, key, host.redact(event), by, cause)
   if (host.clock !== undefined) {
     try run("insert into clock (area, key, last) values (?, ?, ?) on conflict (area, key) do nothing", area, key, r.now)
-    const next = host.clock(after, r.now as Instant, r.now as Instant).next
-    if (next === undefined) r.cell.wakes.delete(wakeKey(area, key))
-    else r.cell.wakes.set(wakeKey(area, key), next)
+    wake(r, area, key, host.clock(after, r.now as Instant, r.now as Instant).next)
   }
   for (const job of host.jobs) {
     if (!job.when(after, event)) continue
@@ -155,8 +184,16 @@ effect function step(r: Run, host: AnyHost, key: InstanceKey, event: { readonly 
     const msg = rule.payload(after, before, detail, key)
     if (msg === undefined) continue
     const target = rule.to(msg, r.cell.ref)
-    if (sameCell(target.cell, r.cell.ref)) try acceptWire(r, rule.wire.name, msg, target.key, here, `${r.cell.name}:${area}:${key}:${seq}:${rule.wire.name}`)
-    else try signal(r, target.cell, target.key, { kind: "wire", wire: rule.wire.name, msg }, here)
+    const body: Signal["body"] = { kind: "wire", wire: rule.wire.name, msg }
+    if (!sameCell(target.cell, r.cell.ref)) {
+      try signal(r, target.cell, target.key, body, here)
+      continue
+    }
+    const outcome = try acceptWire(r, rule.wire.name, msg, target.key, here, `${r.cell.name}:${area}:${key}:${seq}:${rule.wire.name}`)
+    if (outcome === "noLease") {
+      try signal(r, r.cell.ref, target.key, body, here)
+      try ask(r)
+    }
   }
   return { before, after, seq }
 }
@@ -189,8 +226,8 @@ effect function acceptWire(r: Run, wire: string, msg: unknown, key: InstanceKey,
 
 effect function ask(r: Run) {
   const ref = r.cell.ref
-  if (ref.kind !== "container" || r.now - r.cell.asked.at < quietMs) return
-  r.cell.asked.at = r.now
+  if (ref.kind !== "container" || r.now - askedAt(r) < quietMs) return
+  r.pending.asked = r.now
   const [held] = try rows<{ readonly id: string }>("select id from lease where id like 'lse_%' order by until desc limit 1")
   const lease = held?.id ?? ids.make("LeaseId")
   if (held === undefined) try run("insert into lease (id, holder, until, epoch) values (?, ?, 0, 0)", lease, cellName({ kind: "org", org: ref.org }))
@@ -274,15 +311,15 @@ effect function freshPasskey(acting: Acting, now: number) {
 }
 
 effect function onTool(r: Run, c: Extract<Command, { kind: "tool" }>): Reply!ToolError!Store {
-  const key = `${c.tool}:${c.idem}`
+  const key = `${principalKey(c.acting.principal)}:${c.tool}:${c.idem}`
   const [done] = try rows<{ readonly result: string }>("select result from commands where key = ?", key)
   if (done !== undefined) return fromJson(done.result) as Reply
   const bound = r.cell.def.tools.find((t) => t.instance.fullName === c.tool)
   if (bound === undefined) return try fail({ kind: "NotAnInput", issues: `no tool ${c.tool} in this cell` })
-  const input = decodeWith(bound.input, c.input) catch effect (error) => { try fail({ kind: "NotAnInput", issues: String(error) }) }
   if (bound.instance.stepUp === "Passkey" && !(try freshPasskey(c.acting, r.now))) {
-    try fail({ kind: "NeedsBrowser", url: `/approve?tool=${encodeURIComponent(c.tool)}` })
+    try fail({ kind: "NeedsBrowser", url: stepUpUrl(c.tool) })
   }
+  const input = decodeWith(bound.input, c.input) catch effect (error) => { try fail({ kind: "NotAnInput", issues: String(error) }) }
   const store = try CellStore
   const hosts = hostsOfArea(r.cell, c.tool.split("_")[0] ?? "")
   const cause = position(r.cell, "~tool", c.idem, 0)
@@ -346,8 +383,7 @@ effect function elapse(r: Run, host: AnyHost, key: InstanceKey, to: number) {
   }
   try run("update clock set last = ? where area = ? and key = ?", to, host.module, key)
   const next = clock(try inArea(host.module, host.lens.load(key)), to as Instant, to as Instant).next
-  if (next === undefined) r.cell.wakes.delete(wakeKey(host.module, key))
-  else r.cell.wakes.set(wakeKey(host.module, key), next)
+  wake(r, host.module, key, next)
 }
 
 effect function awake(r: Run) {
@@ -383,11 +419,11 @@ effect function endLeases(r: Run) {
 }
 
 effect function renewal(r: Run) {
-  if (!holdsLeases(r.cell)) return undefined
+  if (r.cell.ref.kind !== "container" || !holdsLeases(r.cell)) return undefined
   const held = try liveLease(r)
-  if (held === undefined) return undefined
+  if (held === undefined || !(try awake(r))) return undefined
   const lease = r.cell.policy.lease
-  return Math.max(held.until - lease.quantumMs * lease.renewAtFraction, r.cell.asked.at + quietMs)
+  return Math.max(held.until - lease.quantumMs * lease.renewAtFraction, askedAt(r) + quietMs)
 }
 
 effect function onAlarm(r: Run) {
@@ -398,7 +434,7 @@ effect function onAlarm(r: Run) {
     if (host !== undefined) try elapse(r, host, row.key, r.now)
   }
   const renewAt = try renewal(r)
-  if (renewAt !== undefined && r.now >= renewAt && (try awake(r))) try ask(r)
+  if (renewAt !== undefined && r.now >= renewAt) try ask(r)
   try run("delete from inbox where at < ?", r.now - inboxMs)
   try run("delete from commands where at < ?", r.now - commandsMs)
   return ack
@@ -439,7 +475,7 @@ effect function wakeAt(r: Run) {
   const [out] = try rows<{ readonly due: number | null }>("select min(due) as due from outbox")
   const [ending] = holdsLeases(r.cell) ? try rows<{ readonly until: number | null }>("select min(until) as until from lease where id like 'lse_%' and until > 0") : []
   const renewAt = try renewal(r)
-  const times = [out?.due, ending?.until, renewAt, ...r.cell.wakes.values()].filter((t): t is number => typeof t === "number")
+  const times = [out?.due, ending?.until, renewAt, ...wakesOfRun(r)].filter((t): t is number => typeof t === "number")
   return times.length === 0 ? undefined : Math.min(...times)
 }
 
@@ -497,13 +533,14 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
 
   effect function exclusive<A>(now: number, program: (r: Run) => A!ToolError!Store) {
     return try Semaphore.withPermit(lock, effect {
-      const r: Run = { cell, now, touched: [] }
+      const r = runAt(cell, now)
       const outcome = atomically(store, inStore(effect {
         const value = try program(r)
         store.setAlarm((try wakeAt(r)) as Instant | undefined)
         return value
       }))
       if (Exit.isSuccess(outcome)) {
+        commit(r)
         const seen = new Set<string>()
         for (const { area, key } of r.touched) {
           if (seen.has(wakeKey(area, key))) continue
@@ -597,8 +634,8 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
     }
   }
 
-  function watch(area: string, key: InstanceKey, _viewer: Acting) {
-    if (hostOf(cell, area) === undefined) return Stream.fail({ kind: "Forbidden" as const })
+  function watch(area: string, key: InstanceKey, viewer: Acting) {
+    if (hostOf(cell, area) === undefined || !mayWatch(cell.ref, viewer)) return Stream.fail({ kind: "Forbidden" as const })
     return Stream.unwrap(effect {
       const subscription = try PubSub.subscribe(frames)
       const current = try Semaphore.withPermit(lock, inStore(frameOf(cell, area, key)))
@@ -612,7 +649,7 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
   const opened = atomically(store, inStore(effect {
     try migrate()
     try wakesOf(cell)
-    store.setAlarm((try wakeAt({ cell, now: 0, touched: [] })) as Instant | undefined)
+    store.setAlarm((try wakeAt(runAt(cell, 0))) as Instant | undefined)
   }))
   if (Exit.isFailure(opened)) try orDie(Effect.failCause(opened.cause))
 

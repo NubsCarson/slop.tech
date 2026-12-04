@@ -53,6 +53,11 @@ export function sameValue(a: unknown, b: unknown): boolean {
   return keys.length === Object.keys(b).length && keys.every((k) => sameValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
 }
 
+/** The page where a person approves a step-up tool with a fresh passkey. @throws {never} */
+export function stepUpUrl(tool: string): string {
+  return `/approve?tool=${encodeURIComponent(tool)}`
+}
+
 /** @throws {never} */
 export function navigate(url: string): void {
   (globalThis as { readonly location?: { readonly assign: (to: string) => void } }).location?.assign(url)

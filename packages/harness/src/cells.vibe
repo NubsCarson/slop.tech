@@ -29,9 +29,22 @@ export interface CellsOptions {
   readonly policy?: Policies
 }
 
+const minute = 60_000
+const day = 24 * 60 * minute
+/** The system spec's `quantum`, in minutes. */
+const quantum = 10
+/** A stand-in for the boat plan's daily start cap, which control's policies set from the plan. */
+const boatStartsPerDay = 1_000
+
+/** The system spec's timing: a lease lasts one quantum and is renewed when half of it is left. */
 export const defaultPolicy: Policies = {
-  lease: { quantumMs: 15 * 60_000, renewAtFraction: 0.25, mayWork: () => succeed(true) },
-  permits: { buckets: { boatStart: { capacity: 10, refillPerMs: 10 / 60_000 }, cloudflare: { capacity: 1_200, refillPerMs: 1_200 / 300_000 } } },
+  lease: { quantumMs: quantum * minute, renewAtFraction: 0.5, mayWork: () => succeed(true) },
+  permits: {
+    buckets: {
+      boatStart: { capacity: boatStartsPerDay, refillPerMs: boatStartsPerDay / day },
+      cloudflare: { capacity: 1_200, refillPerMs: 1_200 / (5 * minute) },
+    },
+  },
 }
 
 schema Now { now: number }

@@ -1,5 +1,10 @@
 // spec/delivery/index.md, "Story: A message between cells is applied once"
 import { ids, verifiedFrom } from "@vc/kit"
-import type { Acting } from "@vc/kit"
+import type { Acting, OrgId } from "@vc/kit"
 
-export const acting: Acting = { principal: verifiedFrom({ kind: "session", person: ids.make("PersonId"), via: "web" }), role: "Developer" }
+const person = ids.make("PersonId")
+
+/** A developer of the organization, signed in on the web. */
+export function memberOf(org: OrgId): Acting {
+  return { principal: verifiedFrom({ kind: "session", person, via: "web" }), org, role: "Developer" }
+}

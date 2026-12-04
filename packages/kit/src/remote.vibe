@@ -2,7 +2,7 @@
 import type { BoundTool, CellRef, IdemKey, InstanceKey, Reply, useTool as frozenUseTool } from "./kit.ts"
 import { Transport } from "./services.ts"
 import { ids } from "./ids.ts"
-import { navigate, sameValue } from "./store.ts"
+import { navigate, sameValue, stepUpUrl } from "./store.ts"
 
 interface RemoteArgs<S, Ev extends { readonly type: string }, By, Proof, MachineId, MachineShape> {
   readonly tag: Context.Key<MachineId, MachineShape>
@@ -75,13 +75,7 @@ export const useTool: typeof frozenUseTool = <T extends BoundTool>(runtime: Mana
   const call = (input: unknown) => Transport.use((transport) => transport.tool(tool.instance.fullName, input, ids.make("Idem") as unknown as IdemKey))
     |> Effect.catch(%, (why) => Effect.succeed({ kind: "refused", why } satisfies Reply as Reply))
   if (tool.instance.stepUp === "Passkey") {
-    const opener = {
-      open: () => {
-        void runtime.runPromise(call({}) |> Effect.map(%, (reply) => {
-          if (reply.kind === "refused" && reply.why.kind === "NeedsBrowser") navigate(reply.why.url)
-        }))
-      },
-    }
+    const opener = { open: () => navigate(stepUpUrl(tool.instance.fullName)) }
     return opener as never
   }
   const runner = { run: (input: unknown) => runtime.runPromise(call(input)) }

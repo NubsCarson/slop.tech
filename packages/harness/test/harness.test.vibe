@@ -4,7 +4,7 @@ import { Transport, accept, bindTools, defineArea, emit, host, ids, remoteMachin
 import type { CellRef, GenMachine, InstanceKey, OrgId, ProjectId, WireInstance } from "@vc/kit"
 import { startTwins } from "@vc/twins"
 import { inCells } from "../src/index.ts"
-import { acting } from "./session.auth.vibe"
+import { memberOf } from "./session.auth.vibe"
 
 const story = `spec/delivery/index.md, "Story: A message between cells is applied once"`
 const kept = `spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"`
@@ -76,7 +76,8 @@ effect function same(actual: unknown, expected: unknown) {
 
 effect function heard(cells: Effect.Success<ReturnType<typeof inCells>>, ref: CellRef) {
   const runtime = try cells.at(ref)
-  const frames = try (runtime.watch("probe__echo", "echo" as InstanceKey, acting) |> Stream.take(%, 1) |> Stream.runCollect(%))
+  const viewer = memberOf((ref as Extract<CellRef, { kind: "project" }>).org)
+  const frames = try (runtime.watch("probe__echo", "echo" as InstanceKey, viewer) |> Stream.take(%, 1) |> Stream.runCollect(%))
   return (frames[0]?.state as EchoState | undefined)?.heard ?? 0
 }
 
@@ -94,7 +95,7 @@ it.live(`A remote machine round-trips an accepted event and a refused one throug
       apply: applyCounter,
       toolFor: () => "probe_bump",
     })
-    const transport = Layer.succeed(Transport, cells.transport(acting))
+    const transport = Layer.succeed(Transport, cells.transport(memberOf(org)))
     provide Layer.provide(machine, transport) {
       const counted = try Counter
       try same(try counted.get(), { count: 0 })
@@ -117,7 +118,7 @@ it.live(`A manual network holds messages until delivered, repeats them, and surv
     const sender: CellRef = { kind: "org", org }
     const toFirst: CellRef = { kind: "project", org, project: first }
     const toSecond: CellRef = { kind: "project", org, project: second }
-    const transport = cells.transport(acting)
+    const transport = cells.transport(memberOf(org))
 
     try transport.tool("probe_bump", { org, key: first }, ids.make("Idem") as never)
     try same(cells.inFlight().length, 1)
