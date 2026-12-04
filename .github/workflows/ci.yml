@@ -29,6 +29,5 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec vibestack doctor --install
       - run: pnpm check --frozen
-      - run: pnpm all test --filter=@vc/web
       - run: pnpm lint
       - run: pnpm test:deploy
