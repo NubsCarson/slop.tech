@@ -56,7 +56,8 @@ export function remoteMachine<S, Ev extends { readonly type: string }, By, Proof
         try args.apply(before, event, who)
         return try die(new Error(`the cell refused ${event.type}, which this machine accepts`))
       }
-      return try die(new Error(`the cell answered ${event.type} with ${reply.kind === "refused" ? reply.why.kind : reply.kind}`))
+      if (reply.kind === "refused") throw reply.why
+      return try die(new Error(`the cell answered ${event.type} with ${reply.kind}`))
     }
 
     const changes = SubscriptionRef.changes(current) |> Stream.filter(%, (state): state is S => state !== undefined)
