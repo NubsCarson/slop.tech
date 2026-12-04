@@ -1,5 +1,5 @@
 // spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else"
-import type { AreaModule, BoundTool, CellRef, Clock, Evidence, IdemKey, InstanceKey, Reply, Surface, ToolError } from "@vc/kit"
+import type { AreaModule, BoundTool, CellRef, Clock, Evidence, IdemKey, InstanceKey, Reply, ReservedSlug, Surface, ToolError } from "@vc/kit"
 import { cellName, ids, parseCellName } from "@vc/kit"
 import { Cells, sure } from "./cells.vibe"
 import { Credentials, MisnamedNeeds, acting, mayStepUp, misnamedNeeds, needsNothing, offers, permits } from "./edge.auth.vibe"
@@ -18,6 +18,7 @@ interface Edge {
 
 interface Route {
   readonly method: string
+  readonly under: ReservedSlug
   readonly path: RegExp
   readonly answer: (edge: Edge, matched: ReadonlyArray<string>) => Answer
 }
@@ -261,13 +262,13 @@ effect function hook(edge: Edge, matched: ReadonlyArray<string>) {
 }
 
 export const routes: ReadonlyArray<Route> = [
-  { method: "GET", path: /^\/api\/v1\/health$/, answer: () => health() },
-  { method: "GET", path: /^\/api\/v1\/tools$/, answer: (edge) => listTools(edge) },
-  { method: "POST", path: /^\/api\/v1\/tools\/([^/]+)$/, answer: (edge, matched) => runTool(edge, matched) },
-  { method: "POST", path: /^\/mcp$/, answer: (edge) => mcp(edge) },
-  { method: "GET", path: /^\/api\/v1\/watch$/, answer: (edge) => watch(edge) },
-  { method: "GET", path: /^\/\.well-known\/oauth-protected-resource(?:\/mcp)?$/, answer: (edge) => protectedResource(edge) },
-  { method: "POST", path: /^\/hooks\/([^/]+)$/, answer: (edge, matched) => hook(edge, matched) },
+  { method: "GET", under: "api", path: /^\/v1\/health$/, answer: () => health() },
+  { method: "GET", under: "api", path: /^\/v1\/tools$/, answer: (edge) => listTools(edge) },
+  { method: "POST", under: "api", path: /^\/v1\/tools\/([^/]+)$/, answer: (edge, matched) => runTool(edge, matched) },
+  { method: "POST", under: "mcp", path: /^$/, answer: (edge) => mcp(edge) },
+  { method: "GET", under: "api", path: /^\/v1\/watch$/, answer: (edge) => watch(edge) },
+  { method: "GET", under: ".well-known", path: /^\/oauth-protected-resource(?:\/mcp)?$/, answer: (edge) => protectedResource(edge) },
+  { method: "POST", under: "hooks", path: /^\/([^/]+)$/, answer: (edge, matched) => hook(edge, matched) },
 ]
 
 export effect function edge(areas: ReadonlyArray<AreaModule<string>>) {
@@ -297,8 +298,9 @@ function served(tools: ReadonlyArray<BoundTool>, hooks: ReadonlyMap<string, Webh
     const url = absoluteUrl(request.originalUrl) ?? Option.getOrUndefined(HttpServerRequest.toURL(request))
     if (url === undefined) return json({ error: "not a URL" }, 400)
     const allowed: Array<string> = []
+    const [, first, rest = ""] = /^\/([^/]*)(\/.*)?$/.exec(url.pathname) ?? []
     for (const route of routes) {
-      const matched = route.path.exec(url.pathname)
+      const matched = route.under === first ? route.path.exec(rest) : null
       if (matched === null) continue
       if (route.method === request.method) return try route.answer({ tools, hooks, request, url }, matched)
       allowed.push(route.method)

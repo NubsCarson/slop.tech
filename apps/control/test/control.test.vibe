@@ -251,9 +251,16 @@ it.live(`Work runs only while the organization may pay for it: a project at its 
   }
 })
 
-it(`Work as a team: every address the control Worker answers lies under a name no org may take (spec/identity/index.md, "Story: Work as a team")`, () => {
-  const firstNames = routes.map((route) => /^\^\\\/((?:\\\.|[a-z0-9-])+)(?:\\\/|\$|\(|\[)/.exec(route.path.source)?.[1]?.replaceAll("\\.", "."))
-  assert.deepStrictEqual(firstNames.filter((name) => name === undefined || !isReservedSlug(name)), [])
+it.live(`Work as a team: an org's address is never one the control Worker answers, since every route lies under a name no org may take (spec/identity/index.md, "Story: Work as a team")`, () => effect {
+  provide startTwins(["clock"]) {
+    const { handler } = try served()
+    const health = try ask(handler, "/api/v1/health")
+    const underOrg = try Effect.forEach(["/tidewater", "/tidewater/api/v1/health", "/tidewater/mcp", "/tidewater/hooks/stripe", "/apis/v1/health"], (path) => Effect.map(ask(handler, path), (answered) => answered.status))
+    try Effect.try(() => {
+      assert.deepStrictEqual(routes.filter((route) => !isReservedSlug(route.under)), [])
+      assert.deepStrictEqual([health.status, underOrg], [200, [404, 404, 404, 404, 404]])
+    })
+  }
 })
 
 it.live(`Work as a team: an edge with a tool whose needs names no permission is refused when it is built, and never serves a request (spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else")`, () => effect {
