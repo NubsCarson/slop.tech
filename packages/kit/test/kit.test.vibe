@@ -1,9 +1,9 @@
-// spec/delivery/index.md, "Story: A message between cells is applied once"; spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"; spec/identity/index.md, "Story: Work as a team"; spec/cache/index.md, "Story: Keep my cache mine"; spec/approvals/index.md, "Story: Step up for anything risky"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/system/index.md, "Story: Pay once for what was used"; spec/containers/index.md, "Story: Pay only for seconds that work"; spec/hosting/index.md, "Story: Keep secrets in their environment"; spec/billing/index.md, "Story: Never be surprised by a bill"; spec/chat/index.md, "Story: Talk to one chat per project"
+// spec/delivery/index.md, "Story: A message between cells is applied once"; spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"; spec/identity/index.md, "Story: Work as a team"; spec/cache/index.md, "Story: Keep my cache mine"; spec/approvals/index.md, "Story: Step up for anything risky"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/system/index.md, "Story: Pay once for what was used"; spec/containers/index.md, "Story: Pay only for seconds that work"; spec/hosting/index.md, "Story: Keep secrets in their environment"; spec/billing/index.md, "Story: Never be surprised by a bill"
 import { assert, it } from "@effect/vitest"
 import { Transport, cellName, ids, parseCellName, remoteMachine, resumeAsk, useTool, verifiedFrom, withInput } from "../src/index.ts"
 import type { Acting, AskId, Frame, InstanceKey, Instant, PersonId, Reply, Signal, TransportShape } from "../src/index.ts"
 import { acting, actingAs, callTool, drain, frame, ledger, makeWorld, peeked, refs, rings, Rotated, rotateTool, rotated, routeTo, serve, state, timer, toy, toySecrets, viewerOf } from "./toy.vibe"
-import type { BoxState, LedgerEvent, LedgerState, PurseState, Served, TickerState, TimerEvent, TimerState, WalletState, World } from "./toy.vibe"
+import type { BoxState, LedgerEvent, LedgerState, PurseState, Served, TickerState, TimerEvent, TimerState, TrialState, WalletState, World } from "./toy.vibe"
 import { parseJson, scratchDir, visitingWith } from "./sqlite.ts"
 
 const story = `spec/delivery/index.md, "Story: A message between cells is applied once"`
@@ -23,7 +23,7 @@ const secretsKept = `spec/hosting/index.md, "Story: Keep secrets in their enviro
 const paySeconds = `spec/containers/index.md, "Story: Pay only for seconds that work"`
 const secretHidden = `spec/hosting/index.md, "An Owner or an Admin sets a secret by name for the preview or for production, and its value is never shown again"`
 const neverSurprised = `spec/billing/index.md, "Story: Never be surprised by a bill"`
-const oneChat = `spec/chat/index.md, "Story: Talk to one chat per project"`
+const stopsWithinQuantum = `spec/system/index.md, "Once the organization may not work, every lease and every grant in flight ends within one quantum"`
 
 function approvalPage(url: string) {
   const at = new URL(url, "https://vibecloud.invalid")
@@ -62,7 +62,7 @@ effect function alarm(made: World, served: Served) {
   return try served.runtime.command({ kind: "alarm", now: at! })
 }
 
-it.effect(`A step commits with its outbox row, and the message is applied once however often it arrives (${story}; ${kept})`, () => effect {
+it.effect(`A message between cells is applied once: a step commits with its outbox row, and the message is applied once however often it arrives (${story}; ${kept})`, () => effect {
   const { made, at, org, project } = try world()
   const key = made.project as string
 
@@ -102,7 +102,7 @@ it.effect(`A step commits with its outbox row, and the message is applied once h
   try same((try frame(reopened, "toy__ledger", key)).seq, 2)
 })
 
-it.effect(`A signal to a cell that cannot be reached stays in the outbox and is sent again later (${story})`, () => effect {
+it.effect(`A message between cells is applied once: a signal to a cell that cannot be reached stays in the outbox and is sent again later (${story})`, () => effect {
   const made = makeWorld(scratchDir())
   const at = refs(made)
   const project = try serve(made, at.project, { deliver: () => Effect.fail({ kind: "Unreachable" as const }) })
@@ -120,10 +120,26 @@ it.effect(`A signal to a cell that cannot be reached stays in the outbox and is 
   try same(count(again, "outbox"), 0)
 })
 
-it.effect(`Time passes by each cell's clock: it wakes the cell at the instant a machine asked for, a refused command leaves it waiting where it was, and it never runs a box past its lease, even when a command comes before the lease's end was handled (${timePasses}; ${awakeHeld})`, () => effect {
+it.effect(`Work runs only while the organization may pay for it: time passes by each cell's clock, so a timer a page's machine armed through its cell wakes the cell at that instant, a refused event or command leaves it waiting where it was, and it never runs a box past its lease, even when a command comes before the lease's end was handled (${leases}; ${timePasses}; ${awakeHeld})`, () => effect {
   const { made, org, project, container } = try world()
   const at = made.time.now + 5_000
-  try callTool(project, "arm", { key: "first", at })
+  const machine = remoteMachine({
+    tag: Timed,
+    cell: project.ref,
+    area: "toy__timer",
+    key: "first" as InstanceKey,
+    decodeState: (raw) => Schema.decodeUnknownEffect(Schema.Struct({ armed: Schema.Boolean, at: Schema.Number, fired: Schema.Number }))(raw),
+    apply: timer.apply,
+    toolFor: () => "toy_arm",
+  })
+  provide Layer.provide(machine, Layer.succeed(Transport, transportTo(project, () => viewerOf(project.ref)))) {
+    const timed = try Timed
+    try same(try timed.get(), { armed: false, at: 0, fired: 0 })
+    try same(try timed.send({ type: "Arm", at }), { armed: true, at, fired: 0 })
+    const again = timed.send({ type: "Arm", at: at + 1 }) |> Effect.map(%, () => "accepted") catch (error) => error
+    try same(again, { kind: "Rejected" })
+    try same(try timed.get(), { armed: true, at, fired: 0 })
+  }
   const refused = try callTool(project, "fireThenRefuse", { key: "first" })
   try same(refused, { kind: "refused", why: { kind: "NotPermitted", needs: "Owner" } } satisfies Reply)
   try same(try state(project, "toy__timer", "first"), { armed: true, at, fired: 0 })
@@ -150,7 +166,7 @@ it.effect(`Time passes by each cell's clock: it wakes the cell at the instant a 
   try same(try state<WalletState>(org, "toy__wallet", ""), { paused: false, charged: until - start, absorbed: 0 })
 })
 
-it.effect(`Gated work waits for a lease, and the lease's end stops it (${liveLease}; ${awakeHeld})`, () => effect {
+it.effect(`Work runs only while the organization may pay for it: gated work waits for a lease, and the lease's end stops it (${leases}; ${liveLease}; ${awakeHeld})`, () => effect {
   const { made, container } = try world()
   const key = "worker"
   const first = try callTool(container, "work", { key })
@@ -172,7 +188,7 @@ it.effect(`Gated work waits for a lease, and the lease's end stops it (${liveLea
   try same(third, { kind: "refused", why: { kind: "NoLease" } } satisfies Reply)
 })
 
-it.effect(`A job waits for its permit, a deferred one runs when the bucket refills, and a job runs with its own area's providers and secrets and never the Worker's others (${kept}; ${secretsKept})`, () => effect {
+it.effect(`Keep secrets in their environment: a job waits for its permit, a deferred one runs when the bucket refills, and a job runs with its own area's providers and secrets and never the Worker's others (${kept}; ${secretsKept})`, () => effect {
   const { made, project } = try world()
   const rang = rings.length
   const key = "deploy"
@@ -194,7 +210,7 @@ it.effect(`A job waits for its permit, a deferred one runs when the bucket refil
   try same(peeked.slice(peeks), [{}])
 })
 
-it.effect(`The log keeps redacted events that still replay to the state the cell holds (${secretHidden})`, () => effect {
+it.effect(`Keep secrets in their environment: the log keeps redacted events that still replay to the state the cell holds (${secretsKept}; ${secretHidden})`, () => effect {
   const { made, project } = try world()
   const key = made.project as string
   try callTool(project, "secret", { key, note: "hunter2" })
@@ -208,7 +224,7 @@ it.effect(`The log keeps redacted events that still replay to the state the cell
   try same(replayed, try state(project, "toy__ledger", key))
 })
 
-it.effect(`Two people who send the same tool with the same idempotency key each get their own result (${team})`, () => effect {
+it.effect(`Work as a team: two people who send the same tool with the same idempotency key each get their own result (${team})`, () => effect {
   const { made, project } = try world()
   const key = made.project as string
   const mine = try callTool(project, "add", { key, note: "mine" }, "shared-key")
@@ -220,7 +236,7 @@ it.effect(`Two people who send the same tool with the same idempotency key each 
 })
 
 
-it.effect(`An idle box with a live lease sleeps until the lease ends instead of asking to renew it (${leases}; ${paySeconds})`, () => effect {
+it.effect(`Pay only for seconds that work: an idle box with a live lease sleeps until the lease ends instead of asking to renew it (${leases}; ${paySeconds})`, () => effect {
   const { made, container } = try world()
   const key = "worker"
   try callTool(container, "work", { key })
@@ -245,7 +261,7 @@ it.effect(`An idle box with a live lease sleeps until the lease ends instead of 
   try check((container.db.alarm() ?? 0) > made.time.now, "the box kept waking after its lease was renewed")
 })
 
-it.effect(`A message to a machine in the same cell that needs a lease waits in the outbox until the lease comes (${story}; ${kept})`, () => effect {
+it.effect(`A message between cells is applied once: a message to a machine in the same cell that needs a lease waits in the outbox until the lease comes (${story}; ${kept})`, () => effect {
   const { made, container } = try world()
   const kicked = try callTool(container, "kick", { key: "kicker" })
   try check(kicked.kind === "done", `kick was ${kicked.kind}`)
@@ -279,7 +295,7 @@ function leaseUntil(served: Served) {
   return served.db.rows<{ readonly until: number }>("select until from lease where id like 'lse_%'")[0]?.until
 }
 
-it.effect(`A box asks with the minute it asked and the number of its last reading, its organization grants one quantum from that minute only once it took that reading, and a stop absorbs at most one quantum of the box's work (${leases}; ${absorbedPerStop})`, () => effect {
+it.effect(`Work runs only while the organization may pay for it: a box asks with the minute it asked and the number of its last reading, its organization grants one quantum from that minute only once it took that reading, a stop absorbs at most one quantum of the box's work, and an organization answers an ask from what its trial says at that minute, even before its own alarm ran (${leases}; ${absorbedPerStop}; ${stopsWithinQuantum})`, () => effect {
   const { made, org, container } = try world()
   const quantum = 600_000
   const key = "box"
@@ -317,9 +333,18 @@ it.effect(`A box asks with the minute it asked and the number of its last readin
   try same(try state<BoxState>(container, "toy__box", key), { running: false, since: renewal + quantum, worked: renewal + quantum - start })
   try same(try state<WalletState>(org, "toy__wallet", ""), { paused: true, charged: renewal - start, absorbed: quantum })
   try same(try callTool(container, "run", { key, at: made.time.now }), noLease)
+
+  const trial = try world()
+  const ends = trial.made.time.now + 60_000
+  try callTool(trial.org, "trial", { key: "", at: ends })
+  try same(trial.org.db.alarm(), ends)
+  trial.made.time.now = ends + 120_000
+  try same(try callTool(trial.container, "run", { key, at: trial.made.time.now }), noLease)
+  try drain(trial.made)
+  try same([leaseUntil(trial.container), try state<TrialState>(trial.org, "toy__trial", ""), try callTool(trial.container, "run", { key, at: trial.made.time.now })], [0, { ends, over: true }, noLease])
 })
 
-it.effect(`A box's work up to an event that ends it is read before the event, so every second it worked is on the bill once (${paidOnce}; ${reportsWork})`, () => effect {
+it.effect(`Pay once for what was used: a box's work up to an event that ends it is read before the event, so every second it worked is on the bill once (${paidOnce}; ${reportsWork})`, () => effect {
   const { made, org, container } = try world()
   const start = made.time.now
   const key = "box"
@@ -336,7 +361,7 @@ it.effect(`A box's work up to an event that ends it is read before the event, so
   try same(try state<WalletState>(org, "toy__wallet", ""), { paused: false, charged: 240_000, absorbed: 0 })
 })
 
-it.effect(`Time a box's clock has read is never read again, even when what it read waits for a lease the box then asks for (${paidOnce}; ${chargedOnce})`, () => effect {
+it.effect(`Pay once for what was used: time a box's clock has read is never read again, even when what it read waits for a lease the box then asks for (${paidOnce}; ${chargedOnce})`, () => effect {
   const { made, container } = try world()
   const key = "ticker"
   const started = try callTool(container, "start", { key })
@@ -347,7 +372,7 @@ it.effect(`Time a box's clock has read is never read again, even when what it re
   try same(asksOf(container).length, 1)
 })
 
-it.effect(`A watcher of one project's slice of the wallet sees what another project's spending did to the part they share (${neverSurprised})`, () => effect {
+it.effect(`Never be surprised by a bill: a watcher of one project's slice of the wallet sees what another project's spending did to the part they share (${neverSurprised})`, () => effect {
   const { org } = try world()
   const frames: Array<Frame> = []
   const first = try Deferred.make<void>()
@@ -372,7 +397,7 @@ effect function watched(served: Served, area: string, key: string, viewer: Actin
   return outcome
 }
 
-it.effect(`A cell streams its machines only to viewers of its own tenant, and a run token only its own project and container (${team}; ${cacheMine})`, () => effect {
+it.effect(`Work as a team: a cell streams its machines only to viewers of its own tenant, and a run token only its own project and container (${team}; ${cacheMine})`, () => effect {
   const { made, at, org, project, container } = try world()
   const cache = try serve(made, at.cache)
   const otherProject = try serve(made, { kind: "project", org: made.org, project: ids.make("ProjectId") })
@@ -420,29 +445,6 @@ function sameRef(a: unknown, b: unknown) {
   return cellName(a as Served["ref"]) === cellName(b as Served["ref"])
 }
 
-it.effect(`A page's machine round-trips an accepted event and a refused one through its cell (${oneChat})`, () => effect {
-  const { made, project } = try world()
-  const machine = remoteMachine({
-    tag: Timed,
-    cell: project.ref,
-    area: "toy__timer",
-    key: "remote" as InstanceKey,
-    decodeState: (raw) => Schema.decodeUnknownEffect(Schema.Struct({ armed: Schema.Boolean, at: Schema.Number, fired: Schema.Number }))(raw),
-    apply: timer.apply,
-    toolFor: () => "toy_arm",
-  })
-  provide Layer.provide(machine, Layer.succeed(Transport, transportTo(project, () => viewerOf(project.ref)))) {
-    const timed = try Timed
-    const at = made.time.now + 5_000
-    try same(try timed.get(), { armed: false, at: 0, fired: 0 })
-    try same(try timed.send({ type: "Arm", at }), { armed: true, at, fired: 0 })
-    try same(try timed.get(), { armed: true, at, fired: 0 })
-    const refused = timed.send({ type: "Arm", at: at + 1 }) |> Effect.map(%, () => "accepted") catch (error) => error
-    try same(refused, { kind: "Rejected" })
-    try same(try timed.get(), { armed: true, at, fired: 0 })
-  }
-})
-
 function urlOf(reply: Reply) {
   return reply.kind === "refused" && reply.why.kind === "NeedsBrowser" ? reply.why.url : undefined
 }
@@ -460,7 +462,7 @@ function visits(n: number, start: () => void) {
   }))
 }
 
-it.effect(`A web control runs its tool, and a step-up tool runs only the request its approval page approved, for one day (${story}; ${stepUp})`, () => effect {
+it.effect(`Step up for anything risky: a web control runs its tool, and a step-up tool runs only the request its approval page approved, for one day (${stepUp}; ${story})`, () => effect {
   const { made, project } = try world()
   const person = (acting.principal as { readonly person: PersonId }).person
   const session: { acting: Acting } = { acting: viewerOf(project.ref) }

@@ -63,6 +63,8 @@ schema Box { running: boolean; since: number; worked: number }
 const WalletEvent = Schema.Union([Schema.Struct({ type: Schema.Literal("Use"), ms: Schema.Number }), Schema.Struct({ type: Schema.Literal("Pause") })])
 schema Wallet { paused: boolean; charged: number; absorbed: number }
 schema Used { ms: number }
+const TrialEvent = Schema.Union([Schema.Struct({ type: Schema.Literal("Begin"), at: Schema.Number }), Schema.Struct({ type: Schema.Literal("End") })])
+schema Trial { ends: number; over: boolean }
 const TickerEvent = Schema.Union([Schema.Struct({ type: Schema.Literal("Start") }), Schema.Struct({ type: Schema.Literal("Tick"), ms: Schema.Number })])
 schema Ticker { running: boolean; metered: number }
 schema Spend { type: "Spend" }
@@ -73,6 +75,7 @@ export type TickerState = Ticker
 export type PurseState = Purse
 export type BoxState = Box
 export type WalletState = Wallet
+export type TrialState = Trial
 export type TimerState = Timer
 export type TimerEvent = typeof TimerEvents.Type
 
@@ -95,6 +98,8 @@ const box = machine("toy__box", { running: false, since: 0, worked: 0 }, Schema.
   : (s.running ? { ...s, running: false } : undefined))
 const wallet = machine("toy__wallet", { paused: false, charged: 0, absorbed: 0 }, Schema.decodeUnknownEffect(Wallet), Schema.decodeUnknownEffect(WalletEvent), (s, e) =>
   e.type === "Pause" ? { ...s, paused: true } : s.paused ? { ...s, absorbed: s.absorbed + e.ms } : { ...s, charged: s.charged + e.ms })
+const trial = machine("toy__trial", { ends: 0, over: false }, Schema.decodeUnknownEffect(Trial), Schema.decodeUnknownEffect(TrialEvent), (s, e) =>
+  e.type === "Begin" ? { ends: e.at, over: false } : (s.over ? undefined : { ...s, over: true }))
 const ticker = machine("toy__ticker", { running: false, metered: 0 }, Schema.decodeUnknownEffect(Ticker), Schema.decodeUnknownEffect(TickerEvent), (s, e) =>
   e.type === "Start" ? { ...s, running: true } : (s.running ? { ...s, metered: s.metered + e.ms } : undefined))
 const purse = machine("toy__purse", { spent: 0, mine: 0 }, Schema.decodeUnknownEffect(Purse), Schema.decodeUnknownEffect(Spend), (s) => ({ spent: s.spent + 1, mine: s.mine + 1 }))
@@ -213,6 +218,11 @@ const defined = defineArea({
       lease: { gated: ["Run"], onEnd: (s) => (s.running ? [{ type: "Halt" as const }] : []) },
     }),
     host(wallet, { cell: "org", self, reads: builders }),
+    host(trial, {
+      cell: "org",
+      self, reads: builders,
+      clock: (s, _last, now) => (s.over || s.ends === 0 ? { events: [] } : now >= s.ends ? { events: [{ type: "End" as const }] } : { events: [], next: s.ends as Instant }),
+    }),
     host(ticker, {
       cell: "container",
       self, reads: builders,
@@ -253,8 +263,9 @@ const defined = defineArea({
       halt: tool("halt", "Halt"),
       start: tool("start", "Start"),
       spend: tool("spend", "Spend"),
+      trial: tool("trial", "Begin"),
     },
-    { add: Noted, addThenRefuse: Noted, secret: Noted, arm: At, fireThenRefuse: Keyed, work: Keyed, rest: Keyed, kick: Keyed, ship: Keyed, request: Keyed, peek: Keyed, run: At, pause: Keyed, halt: Keyed, start: Keyed, spend: Keyed },
+    { add: Noted, addThenRefuse: Noted, secret: Noted, arm: At, fireThenRefuse: Keyed, work: Keyed, rest: Keyed, kick: Keyed, ship: Keyed, request: Keyed, peek: Keyed, run: At, pause: Keyed, halt: Keyed, start: Keyed, spend: Keyed, trial: At },
     {
       add: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Add", note: input.note }, "person") |> Effect.as(%, input.note) },
       addThenRefuse: {
@@ -284,6 +295,7 @@ const defined = defineArea({
       halt: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Halt" }, "person") },
       start: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Start" }, "person") },
       spend: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Spend" }, "person") },
+      trial: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Begin", at: input.at }, "person") },
     },
   ), rotateTool],
   emits: [
@@ -370,7 +382,8 @@ export function policyOf(world: World): Policies {
     lease: {
       quantumMs: 600_000,
       renewAtFraction: 0.25,
-      mayWork: (read) => read("toy__wallet", "" as InstanceKey) |> Effect.map(%, (held) => world.allow.value && (held as Wallet | undefined)?.paused !== true),
+      mayWork: (read) => Effect.zipWith(read("toy__wallet", "" as InstanceKey), read("toy__trial", "" as InstanceKey), (held, trial) =>
+        world.allow.value && (held as Wallet | undefined)?.paused !== true && (trial as Trial | undefined)?.over !== true),
     },
     permits: { buckets: { boatStart: { capacity: 1, refillPerMs: 1 / 1024 }, cloudflare: { capacity: 10, refillPerMs: 1 / 1000 } } },
   }

@@ -33,7 +33,7 @@ const authFor = (env: SpikeEnv, origin: string) =>
       origin,
       secret: env.AUTH_SECRET,
       sendMagicLink: async ({ email, url }) => {
-        await env.DB.prepare("INSERT INTO spike_mail (email, url) VALUES (?, ?)").bind(email, url).run();
+        await env.DB.batch([env.DB.prepare("DELETE FROM spike_mail WHERE email = ?").bind(email), env.DB.prepare("INSERT INTO spike_mail (email, url) VALUES (?, ?)").bind(email, url)]);
       },
     }),
   ).then(async (auth) => {
@@ -81,7 +81,8 @@ const identityRoles: ReadonlyMap<string, Role> = new Map(Object.entries(memberRo
 
 const rolesIn = async (env: SpikeEnv, subject: string, org: string) => {
   const member = await env.DB.prepare("SELECT m.role AS role FROM member m JOIN organization o ON o.id = m.organizationId WHERE o.slug = ? AND m.userId = ?").bind(org, subject).first<{ role: string }>();
-  return (member?.role ?? "").split(",").flatMap((stored) => identityRoles.get(stored.trim()) ?? []);
+  const role = identityRoles.get(member?.role ?? "");
+  return role === undefined ? [] : [role];
 };
 
 const noSuchProject = (repo: RepoRef) => Response.json({ error: `there is no project ${repo.org}/${repo.project} you can use` }, { status: 404 });
@@ -138,8 +139,9 @@ export default {
     if (url.pathname === "/spike/mail" || url.pathname === "/spike/pushes") {
       if (!(await isOperator(env, request))) return Response.json({ error: "operator only" }, { status: 401 });
       if (url.pathname === "/spike/pushes") return Response.json(await ledger(env).list());
-      const mail = await env.DB.prepare("SELECT url FROM spike_mail WHERE email = ? ORDER BY rowid DESC LIMIT 1").bind(url.searchParams.get("email")).first<{ url: string }>();
-      return Response.json(mail);
+      const email = url.searchParams.get("email");
+      const [mail] = await env.DB.batch<{ url: string }>([env.DB.prepare("SELECT url FROM spike_mail WHERE email = ? ORDER BY rowid DESC LIMIT 1").bind(email), env.DB.prepare("DELETE FROM spike_mail WHERE email = ?").bind(email)]);
+      return Response.json(mail?.results[0] ?? null);
     }
     const git = url.pathname.match(gitRoute);
     if (git && isSlug(git[1]!) && isSlug(git[2]!)) {

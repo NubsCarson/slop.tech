@@ -124,6 +124,14 @@ it.live(`Work as a team: each credential reaches only its own tenant and the too
     const unscopedSession = try ask(handler, "/mcp", { as: `agent:claude-code:openid:${owner}`, body: rpc(1, "initialize") })
     const unscoped = try ask(handler, "/mcp", { as: `agent:claude-code:openid:${owner}`, body: rpc(2, "tools/list"), headers: { "mcp-session-id": unscopedSession.headers["mcp-session-id"] ?? "" } })
     const streamed = try ask(handler, "/mcp", { as: claude })
+    const olderClient = try ask(handler, "/mcp", { as: claude, body: rpc(1, "initialize", { protocolVersion: "2025-03-26" }) })
+    const olderSession = { "mcp-session-id": olderClient.headers["mcp-session-id"] ?? "" }
+    const ready = { jsonrpc: "2.0", method: "notifications/initialized" }
+    const batched = try ask(handler, "/mcp", { as: claude, body: [rpc(5, "tools/list"), ready, rpc(6, "tools/call", { name: "notes_add", arguments: note("batched") }), { jsonrpc: "2.0", method: "ping" }], headers: olderSession })
+    const notified = try ask(handler, "/mcp", { as: claude, body: [ready], headers: olderSession })
+    const batchedInitialize = try ask(handler, "/mcp", { as: claude, body: [rpc(7, "initialize")], headers: olderSession })
+    const emptyBatch = try ask(handler, "/mcp", { as: claude, body: [], headers: olderSession })
+    const sessionlessBatch = try ask(handler, "/mcp", { as: claude, body: [rpc(8, "tools/list")] })
 
     const reviewed = try ask(handler, "/api/v1/tools/notes_add", { as: "review:link-1", body: note("looks good") })
     const reviewerWatch = try ask(handler, watchOf(subOf({ kind: "org", org })), { as: "review:link-1" })
@@ -214,6 +222,12 @@ it.live(`Work as a team: each credential reaches only its own tenant and the too
       assert.deepStrictEqual(resultOf(paidOverMcp).isError, true)
       assert.deepStrictEqual(namesOf(unscoped), [])
       assert.deepStrictEqual([streamed.status, streamed.headers["allow"]], [405, "POST"])
+      const answers = batched.body as ReadonlyArray<{ readonly id: unknown; readonly result?: { readonly tools?: ReadonlyArray<{ readonly name: string }>; readonly structuredContent?: { readonly value?: { readonly notes: ReadonlyArray<string> } } }; readonly error?: { readonly code: number } }>
+      assert.deepStrictEqual(
+        [(olderClient.body as { readonly result: { readonly protocolVersion: string } }).result.protocolVersion, batched.status, answers.map((answer) => [answer.id, answer.error?.code]), answers[0]?.result?.tools?.map((t) => t.name), answers[1]?.result?.structuredContent?.value?.notes.at(-1)],
+        ["2025-03-26", 200, [[5, undefined], [6, undefined], [null, -32600]], ["notes_add", "containers_start"], "batched"],
+      )
+      assert.deepStrictEqual([notified.status, batchedInitialize.status, emptyBatch.status, sessionlessBatch.status], [202, 400, 400, 400])
       assert.deepStrictEqual(
         [reviewed.status, reviewerWatch.status, reviewerRemark.status, reviewerElsewhere.status, ownerRemark.status, ownRun.status, otherRun.status],
         [403, 403, 403, 403, 200, 200, 403],
@@ -225,7 +239,7 @@ it.live(`Work as a team: each credential reaches only its own tenant and the too
       assert.deepStrictEqual([unknownArea.status, unknownEvents], [200, [["forbidden", { sub: subOf({ kind: "project", org, project }, "nothing") }]]])
       assert.deepStrictEqual(
         [multiplexed.status, multiplexedEvents.map(([name, data]) => [name, data.sub, data.frame?.state]).sort()],
-        [200, [["forbidden", elsewhere, undefined], ["frame", ownProject, { notes: ["hello", "ship", "from the cli", "from mcp", "text id", "remarked"] }]]],
+        [200, [["forbidden", elsewhere, undefined], ["frame", ownProject, { notes: ["hello", "ship", "from the cli", "from mcp", "text id", "batched", "remarked"] }]]],
       )
       assert.deepStrictEqual([unparsed.status, bare.status], [400, 400])
     })

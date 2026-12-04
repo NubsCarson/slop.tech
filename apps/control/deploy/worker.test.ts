@@ -124,7 +124,7 @@ test("Work runs only while the organization may pay for it: in workerd a box ask
   expect([working.body.value, cappedLater.status, cappedLater.body.why?.kind]).toEqual([{ running: true }, 409, "NoLease"]);
 }));
 
-test("Work as a team: in workerd a member's web session and their agent watch their project live through a hibernatable WebSocket and SSE, a watch the cell refuses ends forbidden beside the ones it allows, a Billing member may not watch the project's work, and watches of organizations that were never made leave no cell behind (spec/identity/index.md, \"Story: Work as a team\"; spec/identity/index.md, \"Each role may do what its row of the permission table says, and nothing else\")", Effect.gen(function* () {
+test("Work as a team: in workerd a member's web session and their agent watch their project live through a hibernatable WebSocket and SSE, a watch the cell refuses ends forbidden beside the ones it allows, a Billing member may not watch the project's work, and watches of organizations and projects that were never made leave no cell behind (spec/identity/index.md, \"Story: Work as a team\"; spec/identity/index.md, \"Each role may do what its row of the permission table says, and nothing else\")", Effect.gen(function* () {
   const { stub: url } = yield* urls;
   const add = (text: string, headers: Record<string, string> = session) =>
     Effect.promise(() => fetch(`${url}/api/v1/tools/notes_add`, { method: "POST", headers, body: note(text) }).then((r) => r.json()));
@@ -165,32 +165,52 @@ test("Work as a team: in workerd a member's web session and their agent watch th
     db.close();
     return held;
   };
-  const orgCells = () => readdirSync(localCells, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && entry.name.endsWith("-OrgCell"))
+  const cellsOf = (kind: string) => readdirSync(localCells, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name.endsWith(`-${kind}`))
     .flatMap((entry) => readdirSync(path.join(localCells, entry.name)).filter((file) => /^[0-9a-f]{64}\.sqlite$/.test(file)).map((file) => path.join(localCells, entry.name, file)))
     .filter(holdsTables);
+  const orgCells = () => cellsOf("OrgCell");
+  const projectCells = () => cellsOf("ProjectCell");
   const before = orgCells();
+  const projectsBefore = projectCells();
   const neverMade = Array.from({ length: 8 }, () => ids.make("OrgId"));
   const forged = [yield* status(watchOf(url, ...neverMade.map((made) => `${cellName({ kind: "org", org: made })}/identity/${outsider}`)), `session:${outsider}`)];
   for (const made of neverMade.slice(0, 2)) forged.push((yield* call(url, "billing_checkout", { org: made }, as(`session:${outsider}`))).status);
   expect([yield* status(watchOf(url, projectNotes), `session:${payer}`), forged, orgCells()]).toEqual([403, [403, 403, 403], before]);
+
+  const invented = `${cellName({ kind: "project", org, project: ids.make("ProjectId") })}/notes/${notesKey}`;
+  const watching = new AbortController();
+  const unmade = yield* openWatch(watchOf(url, invented), session, watching.signal);
+  const seen = yield* unmade();
+  watching.abort();
+  expect([seen?.event, seen?.frame, projectCells()]).toEqual(["frame", { seq: 0, state: { notes: [] } }, projectsBefore]);
 }));
 
-test("Work runs only while the organization may pay for it: in workerd every cell keeps time by the endpoints' clock, so a clock twin moved a day ahead wakes a cell at that time (spec/system/index.md, \"Time passes a minute at a time, never past a lease a box is still awake on\")", Effect.gen(function* () {
+test("Work runs only while the organization may pay for it: in workerd every cell keeps time by the endpoints' clock, so a clock twin moved a day ahead wakes a cell at that time, whether its alarm was set before or after the move (spec/system/index.md, \"Time passes a minute at a time, never past a lease a box is still awake on\")", Effect.gen(function* () {
   const { stub: url } = yield* urls;
   const day = 24 * 60 * 60 * 1000;
-  const moved = yield* Effect.promise(() =>
-    fetch(endpoints.clock.replace(/\/clock$/, "/__twin/clock"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ advance: day }) }).then((r) => r.json() as Promise<{ readonly now: number }>));
+  const twin = (body?: unknown) => Effect.promise(() =>
+    fetch(endpoints.clock.replace(/\/clock$/, "/__twin/clock"), body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json() as Promise<{ readonly now: number }>));
+  const lastNote = (prefix: string) => Effect.gen(function* () {
+    const controller = new AbortController();
+    const next = yield* openWatch(watchOf(url, projectNotes), session, controller.signal);
+    const last = yield* next().pipe(
+      Effect.map((event) => event?.frame?.state.notes.at(-1) ?? ""),
+      Effect.repeat({ until: (note) => note.startsWith(prefix) }),
+    );
+    controller.abort();
+    return Number(last.slice(prefix.length));
+  });
+
+  const before = yield* twin();
+  const due = before.now + 60 * 60 * 1000;
+  yield* call(url, "notes_add", { org, project, text: `wake at ${due}` });
+  const moved = yield* twin({ advance: day });
+  const woke = yield* lastNote("woke at ").pipe(Effect.timeout("20 seconds"));
+  expect([woke >= moved.now, moved.now - Date.now() > day - 60_000]).toEqual([true, true]);
+
   yield* call(url, "notes_add", { org, project, text: "when" });
-  const controller = new AbortController();
-  const next = yield* openWatch(watchOf(url, projectNotes), session, controller.signal);
-  const woken = yield* next().pipe(
-    Effect.map((event) => event?.frame?.state.notes.at(-1) ?? ""),
-    Effect.repeat({ until: (last) => last.startsWith("at ") }),
-  );
-  controller.abort();
-  expect(Number(woken.slice("at ".length))).toBeGreaterThanOrEqual(moved.now);
-  expect(moved.now - Date.now()).toBeGreaterThan(day - 60_000);
+  expect(yield* lastNote("at ")).toBeGreaterThanOrEqual(moved.now);
 }));
 
 test.provider("Work as a team: a deploy with a tool whose needs names no permission is refused while Alchemy plans it, before any Worker is uploaded (spec/identity/index.md, \"Each role may do what its row of the permission table says, and nothing else\")", (scratch) => Effect.gen(function* () {

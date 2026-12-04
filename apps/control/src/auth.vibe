@@ -53,6 +53,11 @@ function slugAllowed(slug: string | undefined) {
   return Promise.resolve(undefined)
 }
 
+function oneRole(role: string) {
+  if (Object.hasOwn(memberRoles, role)) return Promise.resolve(undefined)
+  return Promise.reject(new APIError("BAD_REQUEST", { message: "a member holds exactly one role: owner, admin, developer or billing" }))
+}
+
 type StoredSlug = (organizationId: string) => Promise<string | undefined>
 
 async function slugNeverFreed(slug: string | undefined, organizationId: string, storedSlug: StoredSlug) {
@@ -71,13 +76,16 @@ function options(setup: AuthSetup, storedSlug: StoredSlug) {
     disabledPaths: ["/token"],
     plugins: [
       passkey({ rpID: new URL(setup.origin).hostname, rpName: "VibeCloud", origin: setup.origin }),
-      magicLink({ sendMagicLink: ({ email, url }) => setup.sendMagicLink({ email, url }) }),
+      magicLink({ storeToken: "hashed", sendMagicLink: ({ email, url }) => setup.sendMagicLink({ email, url }) }),
       organization({
         roles: orgRoles,
         disableOrganizationDeletion: true,
         organizationHooks: {
           beforeCreateOrganization: ({ organization }) => slugAllowed(organization.slug),
           beforeUpdateOrganization: ({ organization, member }) => slugNeverFreed(organization.slug, member.organizationId, storedSlug),
+          beforeAddMember: ({ member }) => oneRole(member.role),
+          beforeUpdateMemberRole: ({ newRole }) => oneRole(newRole),
+          beforeCreateInvitation: ({ invitation }) => oneRole(invitation.role),
         },
       }),
       jwt({ disableSettingJwtHeader: true }),

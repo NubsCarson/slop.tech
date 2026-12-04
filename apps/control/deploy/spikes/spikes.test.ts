@@ -39,7 +39,7 @@ const journeyTimeout = 300_000;
 const createRepo = async (name: string) =>
   (await fetch(`${targets.artifactsUrl}/client/v4/accounts/${accountId}/artifacts/namespaces/${artifactsNamespace}/repos`, { method: "POST", headers: { authorization: `Bearer ${reposToken}`, "content-type": "application/json" }, body: JSON.stringify({ name }) })).status;
 
-test("Work as a team: a person signs up, registers a passkey and signs back in with it, on D1 in workerd, and no org takes a name the site's own pages use (spec/identity/index.md, \"Story: Work as a team\")", Effect.gen(function* () {
+test("Work as a team: a person signs up from a sign-in link that works once, registers a passkey and signs back in with it, on D1 in workerd, no org takes a name the site's own pages use, and a member holds exactly one role, which an Admin can change but never widen into two (spec/identity/index.md, \"Each role may do what its row of the permission table says, and nothing else\"; spec/identity/index.md, \"Story: Work as a team\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const { call, jar, device } = await signUpWithPasskey(url, operator, "ada@example.com");
@@ -53,6 +53,17 @@ test("Work as a team: a person signs up, registers a passkey and signs back in w
     const reserved: Array<number> = [];
     for (const slug of reservedSlugs) reserved.push(await create(slug));
     expect(reserved).toEqual(reservedSlugs.map(() => 400));
+    expect(await (await call("/spike/mail?email=ada%40example.com", { headers: { authorization: `Bearer ${operator}` } })).json()).toBeNull();
+    const owner = { call, jar, orgId: acme.id };
+    const invite = (role: unknown) => statusOf("/auth/organization/invite-member", { email: "bo@example.com", role, organizationId: acme.id });
+    expect([await invite(["admin", "billing"]), await invite("admin,billing")]).toEqual([400, 400]);
+    const admin = await invitedAs(url, operator, owner, "bo@example.com", "admin");
+    const members = (await (await call(`/auth/organization/list-members?organizationId=${acme.id}`, { jar })).json()) as { members: Array<{ id: string; role: string; user: { email: string } }> };
+    const bo = members.members.find((member) => member.user.email === "bo@example.com")!;
+    const asAdmin = async (role: unknown) => (await admin.call("/auth/organization/update-member-role", { jar: admin.jar, json: { memberId: bo.id, role, organizationId: acme.id } })).status;
+    expect([await asAdmin(["admin", "billing"]), await asAdmin("admin,billing"), await asAdmin("developer")]).toEqual([400, 400, 200]);
+    const roles = (await (await call(`/auth/organization/list-members?organizationId=${acme.id}`, { jar })).json()) as typeof members;
+    expect(roles.members.map((member) => member.role).sort()).toEqual(["developer", "owner"]);
     expect((await call("/auth/sign-out", { jar, json: {} })).status).toBe(200);
     const fresh: Jar = new Map();
     const loginOptions = (await (await call("/auth/passkey/generate-authenticate-options", { jar: fresh })).json()) as { challenge: string };

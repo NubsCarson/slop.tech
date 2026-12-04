@@ -22,16 +22,20 @@ export interface Followed {
   readonly wall: (at: number) => number
 }
 
-export function followed(source: ClockShape): Followed {
+export const twinPollMs = 1_000
+
+export function followed(source: ClockShape, pollMs?: number): Followed {
   let skew = 0
+  let seen = 0
   return {
     clock: {
       now: effect {
         const at = try source.now
-        skew = at - (try Clock.currentTimeMillis)
+        seen = try Clock.currentTimeMillis
+        skew = at - seen
         return at
       },
     },
-    wall: (at) => at - skew,
+    wall: (at) => (pollMs === undefined ? at - skew : Math.min(at - skew, seen + pollMs)),
   }
 }

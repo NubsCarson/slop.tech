@@ -95,10 +95,16 @@ const noted: GenMachine<Notes, Added, unknown, Notes> = {
   decodeState: (raw) => Schema.decodeUnknownEffect(Notes)(raw),
 }
 
-const later = (state: Notes, _last: Instant, now: Instant) => match (state.notes.at(-1)) {
-  when "later": { events: [{ type: "add" as const, text: "tick" }], next: now };
-  when "when": { events: [{ type: "add" as const, text: `at ${now}` }], next: now };
-  default: { events: [] };
+const wakeAt = (note: string | undefined) => (note?.startsWith("wake at ") ? Number(note.slice("wake at ".length)) : undefined)
+
+const later = (state: Notes, _last: Instant, now: Instant) => {
+  const due = wakeAt(state.notes.at(-1))
+  if (due !== undefined) return now >= due ? { events: [{ type: "add" as const, text: `woke at ${now}` }] } : { events: [], next: due as Instant }
+  return match (state.notes.at(-1)) {
+    when "later": { events: [{ type: "add" as const, text: "tick" }], next: now };
+    when "when": { events: [{ type: "add" as const, text: `at ${now}` }], next: now };
+    default: { events: [] };
+  }
 }
 
 const kinds: ReadonlyArray<CellKind> = ["org", "project", "thread", "container", "person", "cache", "platform"]

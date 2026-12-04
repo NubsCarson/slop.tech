@@ -4,7 +4,7 @@ import type { RawWebSocket } from "@alchemy.run/cloudflare"
 import type { AreaModule, CellDef, CellKind, CellRef, CellRuntime, ClockShape, Command, CourierShape, Endpoints, Frame, InstanceKey, Acting, ProviderInputsShape, Reply, Signal, SqlDriver } from "@vc/kit"
 import { CellStore, Clock, Courier, ProviderInputs, cellName, cellsOf, parseCellName, serveCell } from "@vc/kit"
 import { Cells, firstFrame, sure } from "./cells.vibe"
-import { followed, systemClock, twinClock } from "./clock.vibe"
+import { followed, systemClock, twinClock, twinPollMs } from "./clock.vibe"
 import type { Watching } from "./durable.platform.ts"
 import { hangUp, messages, remember, say, socketOf, sqlDriver, watchRequest, watching } from "./durable.platform.ts"
 import { Credentials, viewerFromJson, viewerJson } from "./edge.auth.vibe"
@@ -42,6 +42,7 @@ const unwired: Endpoints = {
 
 interface Wiring {
   readonly clock: ClockShape
+  readonly pollMs: number | undefined
   readonly inputs: ProviderInputsShape
 }
 
@@ -68,6 +69,7 @@ effect function wiring(areas: ReadonlyArray<AreaModule<string>>) {
   }
   return {
     clock: endpoints.clock === "" ? systemClock : twinClock(endpoints.clock),
+    pollMs: endpoints.clock === "" ? undefined : twinPollMs,
     inputs: { secrets, endpoints },
   } satisfies Wiring
 }
@@ -105,7 +107,7 @@ export function lower(def: CellDef<CellKind>, wired: Wiring, reach: Reach) {
   return effect {
     const state = try Cloudflare.DurableObjectState
     return effect {
-      const time = followed(wired.clock)
+      const time = followed(wired.clock, wired.pollMs)
       const store = sqlDriver(state.raw, time.wall)
       const courier = courierOver(reach)
       let running: CellRuntime | undefined = undefined
@@ -136,15 +138,19 @@ export function lower(def: CellDef<CellKind>, wired: Wiring, reach: Reach) {
       const named = () => sure(() => store.rows<{ readonly name: string }>("select name from sqlite_master where type = 'table' and name = 'cell'").length === 0
         ? undefined
         : store.rows<{ readonly name: string }>("select name from cell")[0]?.name)
+      effect function made(name: string) {
+        return running !== undefined || (try named()) === name
+      }
+      effect function readable(name: string) {
+        return (try made(name)) ? try runtimeFor(name) : try served(try cellRef(name), unwritten)
+      }
       return {
         command: (name: string, command: Command) => effect {
           const runtime = try runtimeFor(name)
           return try runtime.command(command)
         },
         read: (name: string, area: string, key: InstanceKey, viewer: Acting) => effect {
-          const made = running !== undefined || (try named()) === name
-          const runtime = made ? try runtimeFor(name) : try served(try cellRef(name), unwritten)
-          return try firstFrame(runtime.watch(area, key, viewer))
+          return try firstFrame((try readable(name)).watch(area, key, viewer))
         },
         fetch: effect {
           const request = try HttpServerRequest.HttpServerRequest
@@ -152,12 +158,15 @@ export function lower(def: CellDef<CellKind>, wired: Wiring, reach: Reach) {
           const name = url?.searchParams.get("cell") ?? undefined
           const watch = try readWatch(request.headers["x-watch"])
           if (name === undefined || watch === undefined) return HttpServerResponse.empty({ status: 400 })
-          const runtime = try runtimeFor(name)
+          const live = try made(name)
+          const runtime = try readable(name)
           const opened = try Effect.exit(Stream.runHead(runtime.watch(watch.area, watch.key, watch.viewer)))
           if (Exit.isFailure(opened)) return HttpServerResponse.empty({ status: 403 })
           const [response, socket] = try Cloudflare.upgrade({ tags: [`${watch.area}/${watch.key}`] })
           remember(socket.ws, watch)
-          try follow(runtime, socket.ws, watch)
+          const head = Option.getOrUndefined(opened.value)
+          if (live) try follow(runtime, socket.ws, watch)
+          else if (head !== undefined) try sure(() => say(socket.ws, JSON.stringify(head)))
           return response
         },
         alarm: () => effect {

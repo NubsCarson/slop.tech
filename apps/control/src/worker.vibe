@@ -141,19 +141,65 @@ effect function runTool(edge: Edge, matched: ReadonlyArray<string>) {
 const isRpc = (value: unknown): value is Rpc =>
   typeof value === "object" && value !== null && "method" in value && typeof value.method === "string"
 
-const rpcError = (id: Rpc["id"], code: number, message: string, status = 200) =>
-  json({ jsonrpc: "2.0", id: id ?? null, error: { code, message } }, status)
+const rpcMessage = (id: Rpc["id"], code: number, message: string) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } })
+
+const rpcError = (id: Rpc["id"], code: number, message: string, status = 200) => json(rpcMessage(id, code, message), status)
 
 const isRequestId = (id: Rpc["id"]): id is string | number => typeof id === "string" || Number.isInteger(id)
 
-effect function mcp(edge: Edge) {
+const idless = "a request needs an id, a string or an integer"
+
+effect function mcpSession(edge: Edge, subject: string, rpcId: Rpc["id"]) {
+  const session = edge.request.headers["mcp-session-id"]
+  if (session === undefined) return { kind: "refused" as const, answer: rpcError(rpcId, -32600, "no mcp-session-id: initialize first", 400) }
+  const [id = "", tag = ""] = session.split(".")
+  if (ids.parse("McpSession", id) === undefined || tag !== (try promise(() => sessionTag(subject, id)))) {
+    return { kind: "refused" as const, answer: rpcError(rpcId, -32001, "no such session", 404) }
+  }
+  return { kind: "open" as const, id }
+}
+
+effect function answerRpc(edge: Edge, evidence: Evidence, session: string, rpc: Rpc) {
+  const answer = (result: unknown) => ({ jsonrpc: "2.0", id: rpc.id ?? null, result })
+  const tools = onAgentSurface(offeredTo(edge.tools, evidence))
+  if (rpc.method === "ping") return answer({})
+  if (rpc.method === "tools/list") {
+    const entries = try manifest(tools)
+    return answer({ tools: entries.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) })
+  }
+  if (rpc.method === "tools/call") {
+    const idem = `mcp/${subjectOf(evidence)}/${session}/${typeof rpc.id}:${String(rpc.id)}` as IdemKey
+    const called = try call(tools, rpc.params?.name ?? "", rpc.params?.arguments ?? {}, evidence, idem)
+    const text = try sure(() => JSON.stringify(called.reply))
+    return answer({ content: [{ type: "text", text }], structuredContent: called.reply, isError: called.reply.kind === "refused" })
+  }
+  return rpcMessage(rpc.id, -32601, `no method ${rpc.method}`)
+}
+
+effect function mcpBatch(edge: Edge, evidence: Evidence, batch: ReadonlyArray<unknown>): HttpServerResponse.HttpServerResponse!!(Cells | Credentials) {
+  if (batch.length === 0) return rpcError(null, -32600, "a batch holds at least one request", 400)
+  if (batch.some((rpc) => isRpc(rpc) && rpc.method === "initialize")) return rpcError(null, -32600, "initialize is never part of a batch", 400)
+  const session = try mcpSession(edge, subjectOf(evidence), null)
+  if (session.kind === "refused") return session.answer
+  const answers: Array<unknown> = []
+  for (const rpc of batch) {
+    if (!isRpc(rpc)) answers.push(rpcMessage(null, -32600, "not a JSON-RPC request"))
+    else if (rpc.method.startsWith("notifications/")) answers.push(undefined)
+    else if (!isRequestId(rpc.id)) answers.push(rpcMessage(null, -32600, idless))
+    else answers.push(try answerRpc(edge, evidence, session.id, rpc))
+  }
+  const replies = answers.filter((answer) => answer !== undefined)
+  return replies.length === 0 ? HttpServerResponse.empty({ status: 202 }) : json(replies)
+}
+
+effect function mcp(edge: Edge): HttpServerResponse.HttpServerResponse!!(Cells | Credentials) {
   const evidence = try signedIn(edge)
   if (evidence === undefined) return unauthorized(edge.url)
   const rpc = try body(edge)
+  if (Array.isArray(rpc)) return try mcpBatch(edge, evidence, rpc)
   if (!isRpc(rpc)) return rpcError(null, -32700, "not a JSON-RPC request", 400)
   const notification = rpc.method.startsWith("notifications/")
-  const requestId = rpc.id
-  if (!notification && !isRequestId(requestId)) return rpcError(null, -32600, "a request needs an id, a string or an integer", 400)
+  if (!notification && !isRequestId(rpc.id)) return rpcError(null, -32600, idless, 400)
   const subject = subjectOf(evidence)
   if (rpc.method === "initialize") {
     const session = try sure(() => ids.make("McpSession"))
@@ -168,27 +214,10 @@ effect function mcp(edge: Edge) {
       },
     }, 200, { "mcp-session-id": `${session}.${try promise(() => sessionTag(subject, session))}` })
   }
-  const session = edge.request.headers["mcp-session-id"]
-  if (session === undefined) return rpcError(rpc.id, -32600, "no mcp-session-id: initialize first", 400)
-  const [id = "", tag = ""] = session.split(".")
-  if (ids.parse("McpSession", id) === undefined || tag !== (try promise(() => sessionTag(subject, id)))) {
-    return rpcError(rpc.id, -32001, "no such session", 404)
-  }
+  const session = try mcpSession(edge, subject, rpc.id)
+  if (session.kind === "refused") return session.answer
   if (notification) return HttpServerResponse.empty({ status: 202 })
-  const answer = (result: unknown) => json({ jsonrpc: "2.0", id: rpc.id ?? null, result })
-  const tools = onAgentSurface(offeredTo(edge.tools, evidence))
-  if (rpc.method === "ping") return answer({})
-  if (rpc.method === "tools/list") {
-    const entries = try manifest(tools)
-    return answer({ tools: entries.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) })
-  }
-  if (rpc.method === "tools/call") {
-    const idem = `mcp/${subject}/${id}/${typeof requestId}:${String(requestId)}` as IdemKey
-    const called = try call(tools, rpc.params?.name ?? "", rpc.params?.arguments ?? {}, evidence, idem)
-    const text = try sure(() => JSON.stringify(called.reply))
-    return answer({ content: [{ type: "text", text }], structuredContent: called.reply, isError: called.reply.kind === "refused" })
-  }
-  return rpcError(rpc.id, -32601, `no method ${rpc.method}`)
+  return json(try answerRpc(edge, evidence, session.id, rpc))
 }
 
 effect function protectedResource(edge: Edge) {

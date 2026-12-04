@@ -279,6 +279,7 @@ effect function took(r: Run, s: Signal) {
 }
 
 effect function answerAsk(r: Run, s: Signal, asked: AskBodyOf) {
+  try elapseAll(r)
   const store = try CellStore
   const read = (area: string, key: InstanceKey) => {
     const host = hostOf(r.cell, area)
