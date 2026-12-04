@@ -1,0 +1,23 @@
+// spec/system/index.md, "Story: Work runs only while the organization may pay for it"
+import type { Acting, CellKind, CellRef, Command, Frame, InstanceKey, Reply } from "@vc/kit"
+
+export type Forbidden = { readonly kind: "Forbidden" }
+
+export service Cells {
+  command(ref: CellRef, command: Command): Reply!!
+  readonly watch: (ref: CellRef, area: string, key: InstanceKey, viewer: Acting) => Stream.Stream<Frame, Forbidden>
+}
+
+export function sure<A>(f: () => A): A!! {
+  return Effect.orDie(Effect.try(f))
+}
+
+export const cellClasses = {
+  org: "OrgCell",
+  project: "ProjectCell",
+  thread: "ThreadCell",
+  container: "ContainerCell",
+  person: "PersonCell",
+  cache: "CacheCell",
+  platform: "PlatformCell",
+} as const satisfies Record<CellKind, string>

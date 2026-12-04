@@ -1,0 +1,27 @@
+// spec/system/index.md, "Story: Work runs only while the organization may pay for it"
+import type { InstanceKey, Policies } from "@vc/kit"
+import { parseState as walletOf } from "../gen/billing.effect.vibe"
+import { parseState as orgOf } from "../gen/identity.effect.vibe"
+import { mayWork, minute, quantum } from "../gen/system.effect.vibe"
+
+export const orgKey = "org" as InstanceKey
+
+const secondMs = 1000
+
+export const policies: Policies = {
+  lease: {
+    quantumMs: quantum * minute * secondMs,
+    renewAtFraction: 0.5,
+    mayWork: (read) => effect {
+      const wallet = walletOf(try read("billing", orgKey))
+      const org = orgOf(try read("identity", orgKey))
+      return wallet !== undefined && org !== undefined && mayWork(wallet, org)
+    },
+  },
+  permits: {
+    buckets: {
+      boatStart: { capacity: 30, refillPerMs: 30 / 60_000 },
+      cloudflare: { capacity: 1200, refillPerMs: 1200 / 300_000 },
+    },
+  },
+}

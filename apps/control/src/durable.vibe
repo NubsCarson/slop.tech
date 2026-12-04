@@ -1,0 +1,136 @@
+// spec/system/index.md, "Story: Work runs only while the organization may pay for it"
+import * as Cloudflare from "@alchemy.run/cloudflare"
+import type { RawWebSocket } from "@alchemy.run/cloudflare"
+import type { AreaModule, CellDef, CellKind, CellRef, CellRuntime, Command, CourierShape, Frame, InstanceKey, Acting, Reply } from "@vc/kit"
+import { CellStore, Clock, Courier, cellName, cellsOf, parseCellName, serveCell } from "@vc/kit"
+import { Cells, sure } from "./cells.vibe"
+import { systemClock } from "./clock.vibe"
+import type { Watching } from "./durable.platform.ts"
+import { messages, remember, say, sqlDriver, watchRequest, watching } from "./durable.platform.ts"
+import { Credentials } from "./edge.auth.vibe"
+import { policies } from "./policies.vibe"
+import { edge } from "./worker.vibe"
+
+export interface CellShape {
+  readonly command: (name: string, command: Command) => Reply!!
+}
+
+export class OrgCell extends Cloudflare.DurableObject<OrgCell, CellShape>()("OrgCell") {}
+export class ProjectCell extends Cloudflare.DurableObject<ProjectCell, CellShape>()("ProjectCell") {}
+export class ThreadCell extends Cloudflare.DurableObject<ThreadCell, CellShape>()("ThreadCell") {}
+export class ContainerCell extends Cloudflare.DurableObject<ContainerCell, CellShape>()("ContainerCell") {}
+export class PersonCell extends Cloudflare.DurableObject<PersonCell, CellShape>()("PersonCell") {}
+export class CacheCell extends Cloudflare.DurableObject<CacheCell, CellShape>()("CacheCell") {}
+export class PlatformCell extends Cloudflare.DurableObject<PlatformCell, CellShape>()("PlatformCell") {}
+
+const unreachable: CourierShape = { deliver: () => fail({ kind: "Unreachable" as const }) }
+
+effect function forward(runtime: CellRuntime, socket: RawWebSocket, watch: Watching) {
+  const frames = runtime.watch(watch.area, watch.key, watch.viewer)
+  Stream.runForEach(frames, (frame) => sure(() => say(socket, JSON.stringify(frame)))) catch () => undefined
+}
+
+effect function readWatch(header: string | undefined) {
+  if (header === undefined) return undefined
+  return Effect.try(() => JSON.parse(header) as Watching) catch () => undefined
+}
+
+export function lower(def: CellDef<CellKind>) {
+  return effect {
+    const state = try Cloudflare.DurableObjectState
+    return effect {
+      const store = sqlDriver(state.raw)
+      try sure(() => store.run("create table if not exists cell (name text primary key)"))
+      let running: CellRuntime | undefined = undefined
+      effect function runtimeFor(name: string) {
+        if (running !== undefined) return running
+        const ref = try sure(() => parseCellName(name))
+        if (ref === undefined || ref.kind !== def.kind) return try Effect.die(`${name} is not a ${def.kind} cell`)
+        try sure(() => store.run("insert or ignore into cell (name) values (?)", name))
+        provide CellStore = store, Courier = unreachable, Clock = systemClock {
+          const runtime = try serveCell(def, ref as never, policies)
+          running = runtime
+          for (const { socket, watch } of watching(state.raw)) fork.detached forward(runtime, socket, watch)
+          return runtime
+        }
+      }
+      const named = () => sure(() => store.rows<{ readonly name: string }>("select name from cell")[0]?.name)
+      return {
+        command: (name: string, command: Command) => effect {
+          const runtime = try runtimeFor(name)
+          return try runtime.command(command)
+        },
+        fetch: effect {
+          const request = try HttpServerRequest.HttpServerRequest
+          const url = Option.getOrUndefined(HttpServerRequest.toURL(request))
+          const name = url?.searchParams.get("cell") ?? undefined
+          const watch = try readWatch(request.headers["x-watch"])
+          if (name === undefined || watch === undefined) return HttpServerResponse.empty({ status: 400 })
+          const runtime = try runtimeFor(name)
+          const [response, socket] = try Cloudflare.upgrade({ tags: [`${watch.area}/${watch.key}`] })
+          remember(socket.ws, watch)
+          fork.detached forward(runtime, socket.ws, watch)
+          return response
+        },
+        alarm: () => effect {
+          const name = try named()
+          if (name === undefined) return
+          const runtime = try runtimeFor(name)
+          try runtime.command({ kind: "alarm", now: try systemClock.now })
+          try runtime.pump
+        },
+        webSocketMessage: (socket: Cloudflare.WebSocket, message: string | ArrayBuffer) => effect {
+          const name = try named()
+          if (name !== undefined) try runtimeFor(name)
+          if (message === "ping") try socket.send("pong")
+        },
+        webSocketClose: (socket: Cloudflare.WebSocket, code: number, reason: string) => socket.close(code, reason),
+      }
+    }
+  }
+}
+
+function cellLayers(areas: ReadonlyArray<AreaModule<string>>) {
+  return Layer.unwrap(effect {
+    const defs = try sure(() => cellsOf(areas))
+    return Layer.mergeAll(
+      OrgCell.make(lower(defs.org)),
+      ProjectCell.make(lower(defs.project)),
+      ThreadCell.make(lower(defs.thread)),
+      ContainerCell.make(lower(defs.container)),
+      PersonCell.make(lower(defs.person)),
+      CacheCell.make(lower(defs.cache)),
+      PlatformCell.make(lower(defs.platform)),
+    )
+  })
+}
+
+export function controlWorker(areas: ReadonlyArray<AreaModule<string>>, credentials: Credentials.Shape) {
+  return Effect.provide(effect {
+    const namespaces = {
+      org: try OrgCell, project: try ProjectCell, thread: try ThreadCell, container: try ContainerCell,
+      person: try PersonCell, cache: try CacheCell, platform: try PlatformCell,
+    }
+    const stubOf = (ref: CellRef) => effect {
+      const name = try sure(() => cellName(ref))
+      return { name, stub: try sure(() => namespaces[ref.kind].getByName(name)) }
+    }
+    const cells: Cells.Shape = {
+      command: (ref: CellRef, command: Command) => effect {
+        const { name, stub } = try stubOf(ref)
+        return try stub.command(name, command)
+      },
+      watch: (ref: CellRef, area: string, key: InstanceKey, viewer: Acting) => Stream.unwrap(effect {
+        const { name, stub } = try stubOf(ref)
+        const response = stub.fetch(watchRequest(name, { area, key, viewer })) catch () => undefined
+        if (response === undefined) return Stream.fail({ kind: "Forbidden" as const })
+        return Stream.fromReadableStream({ evaluate: () => messages(response), onError: () => ({ kind: "Forbidden" as const }) }).pipe(
+          Stream.filter((text) => text.startsWith("{")),
+          Stream.mapEffect((text) => Effect.orDie(Effect.try((): Frame => JSON.parse(text)))),
+        )
+      }),
+    }
+    const app = edge(areas)
+    return { fetch: Effect.provideService(Effect.provideService(app, Cells, cells), Credentials, credentials) }
+  }, cellLayers(areas))
+}

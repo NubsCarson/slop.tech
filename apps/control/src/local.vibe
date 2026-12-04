@@ -1,0 +1,48 @@
+// spec/system/index.md, "Story: Work runs only while the organization may pay for it"
+import type { AreaModule, CellDef, CellKind, CellRef, CellRuntime, ClockShape, CourierShape, Signal, SqlDriver } from "@vc/kit"
+import { CellStore, Clock, Courier, cellName, cellsOf, serveCell } from "@vc/kit"
+import { Cells, sure } from "./cells.vibe"
+import { Credentials } from "./edge.auth.vibe"
+import { policies } from "./policies.vibe"
+import { edge } from "./worker.vibe"
+
+export interface Local {
+  readonly store: (ref: CellRef) => SqlDriver
+  readonly clock: ClockShape
+  readonly credentials: Credentials.Shape
+}
+
+export effect function localCells(areas: ReadonlyArray<AreaModule<string>>, local: Local) {
+  const defs = try sure(() => cellsOf(areas))
+  const running = new Map<string, CellRuntime>()
+  const courier: CourierShape = {
+    deliver: (signal: Signal) => effect {
+      const runtime = try runtimeOf(signal.to)
+      return try runtime.command({ kind: "signal", signal })
+    },
+  }
+  effect function runtimeOf(ref: CellRef) {
+    const name = try sure(() => cellName(ref))
+    const known = running.get(name)
+    if (known !== undefined) return known
+    const def = defs[ref.kind] as CellDef<CellKind>
+    provide CellStore = local.store(ref), Courier = courier, Clock = local.clock {
+      const runtime = try serveCell(def, ref as never, policies)
+      running.set(name, runtime)
+      return runtime
+    }
+  }
+  return {
+    command: (ref, command) => effect {
+      const runtime = try runtimeOf(ref)
+      return try runtime.command(command)
+    },
+    watch: (ref, area, key, viewer) => Stream.unwrap(Effect.map(runtimeOf(ref), (runtime) => runtime.watch(area, key, viewer))),
+  } satisfies Cells.Shape
+}
+
+export effect function serveLocal(areas: ReadonlyArray<AreaModule<string>>, local: Local) {
+  const cells = try localCells(areas, local)
+  const context = Context.make(Cells, cells).pipe(Context.add(Credentials, local.credentials))
+  return HttpEffect.toWebHandlerWith<Cells | Credentials, Cells | Credentials | HttpServerRequest.HttpServerRequest>(context)(edge(areas))
+}

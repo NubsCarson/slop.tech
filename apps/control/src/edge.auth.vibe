@@ -1,0 +1,64 @@
+// spec/system/index.md, "Story: Work runs only while the organization may pay for it"
+import type { Acting, Evidence, IdemKey, OrgId, PersonId, Verified } from "@vc/kit"
+import { ids, verifiedFrom } from "@vc/kit"
+import type { Permission, Role } from "../gen/identity.effect.vibe"
+import { Schemas, may } from "../gen/identity.effect.vibe"
+import { Cells, sure } from "./cells.vibe"
+
+export service Credentials {
+  readonly evidence: (request: HttpServerRequest.HttpServerRequest) => (Evidence | undefined)!!
+}
+
+export error NotAMember { org: OrgId }
+
+export const roleTool = "identity.roleOf"
+
+type ActingRole = NonNullable<Acting["role"]>
+
+const memberRoles: ReadonlyArray<Role> = ["Owner", "Admin", "Developer", "Billing", "Reviewer", "Staff"]
+
+const isMemberRole = (role: Role | undefined): role is ActingRole & Role => role !== undefined && memberRoles.includes(role)
+
+const isPermission = (needs: string): needs is Permission => Schema.is(Schemas.Permission)(needs)
+
+const edgePrincipal = verifiedFrom({
+  kind: "delivered",
+  service: "platform",
+  cause: { cell: { kind: "platform" }, area: "control", key: "edge" as never, seq: 0 },
+})
+
+effect function roleOf(org: OrgId, person: PersonId) {
+  const cells = try Cells
+  const reply = try cells.command({ kind: "org", org }, {
+    kind: "tool",
+    tool: roleTool,
+    acting: { principal: edgePrincipal, org },
+    input: { person },
+    idem: try sure(() => ids.make("IdemKey") as IdemKey),
+  })
+  return reply.kind === "done" && Schema.is(Schemas.Role)(reply.value) ? reply.value : undefined
+}
+
+effect function member(principal: Verified, org: OrgId, person: PersonId) {
+  const role = try roleOf(org, person)
+  if (!isMemberRole(role)) throw new NotAMember({ org })
+  return { principal, org, role } satisfies Acting
+}
+
+export effect function acting(evidence: Evidence, org: OrgId | undefined) {
+  const principal = try sure(() => verifiedFrom(evidence))
+  if (org === undefined) return { principal } satisfies Acting
+  return try match (principal) {
+    when { kind: "person", let person }: member(principal, org, person);
+    when { kind: "agent", let person }: member(principal, org, person);
+    when { kind: "staff" }: succeed({ principal, org, role: "Staff" } satisfies Acting);
+    when { kind: "reviewer" }: succeed({ principal, org, role: "Reviewer" } satisfies Acting);
+    when { kind: "run" }: principal.org === org ? succeed({ principal, org } satisfies Acting) : fail(new NotAMember({ org }));
+    when { kind: "service" }: succeed({ principal, org } satisfies Acting);
+  }
+}
+
+export function permits(who: Acting, needs: string): boolean {
+  if (!isPermission(needs)) return true
+  return who.role !== undefined && may(who.role, needs)
+}
