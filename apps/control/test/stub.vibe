@@ -20,11 +20,12 @@ export const container = fixed("ctr_", 1) as ContainerId
 export const cappedContainer = fixed("ctr_", 2) as ContainerId
 export const owner = fixed("per_", 1) as PersonId
 export const outsider = fixed("per_", 2) as PersonId
+export const member = fixed("per_", 3) as PersonId
 export const notesKey = "notes" as InstanceKey
 const jotsKey = "jots" as InstanceKey
 
 const wholeKey = "" as InstanceKey
-const roster: Readonly<Record<string, Role>> = { [owner]: "Owner" }
+export const roster: Record<string, Role> = { [owner]: "Owner" }
 const rejected = { kind: "Rejected" as const }
 const never = () => fail(rejected)
 

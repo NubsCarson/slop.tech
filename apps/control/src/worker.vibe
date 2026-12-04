@@ -208,6 +208,12 @@ const sse = (event: string, data: unknown) => sure(() => `event: ${event}\ndata:
 
 const refusedWatch = (sub: string) => Stream.fromEffect(sse("forbidden", { sub }))
 
+effect function stillActing(edge: Edge, cell: CellRef) {
+  const evidence = try signedIn(edge)
+  if (evidence === undefined) return false
+  return Option.isSome(try Effect.option(acting(evidence, cell)))
+}
+
 effect function watch(edge: Edge) {
   const evidence = try signedIn(edge)
   if (evidence === undefined) return unauthorized(edge.url)
@@ -217,6 +223,7 @@ effect function watch(edge: Edge) {
     return json({ error: `watch needs 1 to ${mostSubscriptions} sub=<cell>/<area>/<key>` }, 400)
   }
   const cells = try Cells
+  const context = try Effect.context<Cells | Credentials>()
   const streams: Array<Stream.Stream<string>> = []
   let allowed = 0
   for (const { sub, cell, area, key } of subscriptions) {
@@ -227,7 +234,10 @@ effect function watch(edge: Edge) {
     }
     allowed += 1
     streams.push(cells.watch(cell, area, key, who.value).pipe(
-      Stream.mapEffect((frame) => sse("frame", { sub, frame })),
+      Stream.mapEffect((frame) => effect {
+        if (!(try Effect.provideContext(stillActing(edge, cell), context))) throw { kind: "Forbidden" as const }
+        return try sse("frame", { sub, frame })
+      }),
       Stream.catch(() => refusedWatch(sub)),
     ))
   }

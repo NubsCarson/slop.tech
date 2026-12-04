@@ -1,4 +1,4 @@
-// spec/identity/index.md, "Story: Work as a team"; spec/approvals/index.md, "Story: Step up for anything risky"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/system/index.md, "Story: Pay once for what was used"
+// spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Story: Remove someone completely"; spec/approvals/index.md, "Story: Step up for anything risky"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/system/index.md, "Story: Pay once for what was used"
 import { assert, it } from "@effect/vitest"
 import { cellName, isReservedSlug } from "@vc/kit"
 import type { CellRef } from "@vc/kit"
@@ -9,8 +9,8 @@ import { MisnamedNeeds } from "../src/edge.auth.vibe"
 import { serveLocal } from "../src/local.vibe"
 import { SharedVendor, routes } from "../src/worker.vibe"
 import { policies } from "../src/policies.vibe"
-import { hmacOf, sendTo, sseEvents } from "./http.ts"
-import { capped, cappedContainer, container, everyCell, ledger, ledgerSecret, ledgerSignature, ledgerVendor, misnamed, org, outsider, owner, project, stripeTwice, stubAreas, stubCredentials } from "./stub.vibe"
+import { hmacOf, openEvents, sendTo, sseEvents } from "./http.ts"
+import { capped, cappedContainer, container, everyCell, ledger, ledgerSecret, ledgerSignature, ledgerVendor, member, misnamed, org, outsider, owner, project, roster, stripeTwice, stubAreas, stubCredentials } from "./stub.vibe"
 
 type Handler = (request: Request) => Promise<Response>
 
@@ -126,6 +126,10 @@ it.live(`Work as a team: each credential reaches only its own tenant and the too
     const ownerRemark = try ask(handler, "/api/v1/tools/notes_remark", { as: session, body: note("remarked") })
     const ownRun = try ask(handler, "/api/v1/tools/notes_jot", { as: `run:${org}:${project}:${container}`, body: { cell: cellName({ kind: "project", org, project }), text: "from the box" } })
     const otherRun = try ask(handler, "/api/v1/tools/notes_jot", { as: `run:${org}:${capped}:${cappedContainer}`, body: { cell: cellName({ kind: "project", org, project }), text: "from another project" } })
+    const runBeyond: Array<number> = []
+    for (const cell of [{ kind: "org", org }, { kind: "cache", scope: org }] as const) {
+      runBeyond.push((try ask(handler, "/api/v1/tools/notes_jot", { as: `run:${org}:${project}:${container}`, body: { cell: cellName(cell), text: "from the box" } })).status)
+    }
 
     const jotted: Array<readonly [string, number]> = []
     for (const cell of everyCell) {
@@ -192,6 +196,7 @@ it.live(`Work as a team: each credential reaches only its own tenant and the too
         [reviewed.status, reviewerWatch.status, reviewerRemark.status, reviewerElsewhere.status, ownerRemark.status, ownRun.status, otherRun.status],
         [403, 403, 403, 403, 200, 200, 403],
       )
+      assert.deepStrictEqual(runBeyond, [403, 403])
       assert.deepStrictEqual(jotted, everyCell.map((cell) => [cell.kind, 200]))
       assert.deepStrictEqual([staffInOrg.status, watches], [403, [200, 403, 403, 200, 403]])
       assert.deepStrictEqual([unknownArea.status, unknownEvents], [200, [["forbidden", { sub: subOf({ kind: "project", org, project }, "nothing") }]]])
@@ -200,6 +205,31 @@ it.live(`Work as a team: each credential reaches only its own tenant and the too
         [200, [["forbidden", elsewhere, undefined], ["frame", ownProject, { notes: ["hello", "ship", "from the cli", "from mcp", "text id", "remarked"] }]]],
       )
       assert.deepStrictEqual([unparsed.status, bare.status], [400, 400])
+    })
+  }
+})
+
+it.live(`Remove someone completely: a member removed while watching gets no frame committed after the removal, and the watch ends forbidden (spec/identity/index.md, "Story: Remove someone completely")`, () => effect {
+  provide startTwins(["clock"]) {
+    const { handler } = try served()
+    const sub = subOf({ kind: "project", org, project })
+    const open = (who: string) => promise(() => openEvents(handler, `${base}${watchOf(sub)}`, { method: "GET", headers: { authorization: `Bearer session:${who}` } }))
+    roster[member] = "Owner"
+    const watching = try open(member)
+    const ownerWatching = try open(owner)
+    const opened = try promise(() => watching.next())
+    try promise(() => ownerWatching.next())
+    roster[member] = "Outsider"
+    const added = try ask(handler, "/api/v1/tools/notes_add", { as: `session:${owner}`, body: note("after the removal") })
+    const after = try promise(() => watching.next())
+    const ownerAfter = try promise(() => ownerWatching.next())
+    const ended = try promise(() => watching.next())
+    try promise(() => ownerWatching.close())
+    const named = (text: string | undefined) => Effect.map(eventsOf({ body: text ?? "" }), (events) => events.map(([name, data]) => [name, data.frame?.state ?? data.sub]))
+    const seen = [try named(opened), try named(after), try named(ownerAfter), ended]
+    try Effect.try(() => {
+      assert.deepStrictEqual([watching.status, ownerWatching.status, added.status], [200, 200, 200])
+      assert.deepStrictEqual(seen, [[["frame", { notes: [] }]], [["forbidden", sub]], [["frame", { notes: ["after the removal"] }]], undefined])
     })
   }
 })

@@ -86,7 +86,7 @@ const openWatch = (watched: URL, headers: Record<string, string>, signal: AbortS
   });
 });
 
-test("Work as a team: the control Worker answers its routes in local workerd, and each of the seven cells keeps what a member wrote in its own SQLite (spec/identity/index.md, \"Story: Work as a team\")", Effect.gen(function* () {
+test("A crash loses what a cell held in memory, never its tables: the control Worker answers its routes in local workerd, and each of the seven cells keeps what was written in its own SQLite (spec/delivery/index.md, \"A crash loses what a cell held in memory, never its tables\")", Effect.gen(function* () {
   const { control: url, stub } = yield* urls;
   expect(url).toMatch(/^http:\/\/(?:localhost|127\.0\.0\.1):/);
   const health = yield* Effect.promise(() => fetch(`${url}/api/v1/health`));
@@ -106,7 +106,7 @@ test("Work as a team: the control Worker answers its routes in local workerd, an
   expect(jotted).toEqual(everyCell.map((cell) => [cell.kind, { kind: "done", value: { notes: ["booted"] }, before: { notes: [] }, after: { notes: ["booted"] }, seq: 1 }]));
 }));
 
-test("Work as a team: a member's notes live in a Durable Object cell with SQLite state, a hibernatable WebSocket, an SSE watch and an alarm (spec/identity/index.md, \"Story: Work as a team\")", Effect.gen(function* () {
+test("See what is running: what a cell commits reaches every watcher live, through a hibernatable WebSocket and an SSE watch, and its alarm commits on time (spec/chat/index.md, \"Story: See what is running\")", Effect.gen(function* () {
   const { stub: url } = yield* urls;
   const add = (text: string, headers: Record<string, string> = session) =>
     Effect.promise(() => fetch(`${url}/api/v1/tools/notes_add`, { method: "POST", headers, body: note(text) }).then((r) => r.json()));

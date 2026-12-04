@@ -31,6 +31,37 @@ export async function sendTo(handler: (request: Request) => Promise<Response>, u
   return { status: response.status, text, headers };
 }
 
+export interface Opened {
+  readonly status: number;
+  readonly next: () => Promise<string | undefined>;
+  readonly close: () => Promise<void>;
+}
+
+/** @throws {never} */
+export async function openEvents(handler: (request: Request) => Promise<Response>, url: string, sent: Sent): Promise<Opened> {
+  const response = await handler(new Request(url, sent));
+  const reader = response.body?.getReader();
+  const decoder = new TextDecoder();
+  let buffered = "";
+  return {
+    status: response.status,
+    next: async () => {
+      while (!buffered.includes("\n\n")) {
+        const read = await reader?.read();
+        if (read === undefined || read.done) return undefined;
+        buffered += decoder.decode(read.value, { stream: true });
+      }
+      const end = buffered.indexOf("\n\n") + 2;
+      const event = buffered.slice(0, end);
+      buffered = buffered.slice(end);
+      return event;
+    },
+    close: async () => {
+      await reader?.cancel();
+    },
+  };
+}
+
 export interface Sse { readonly sub: string; readonly frame?: { readonly state: unknown } }
 
 /** @throws {SyntaxError} */
