@@ -20,7 +20,7 @@ import { type Viewer, viewer as viewerStream } from "./session.vibe"
 import { Settle } from "./Settle.tsx"
 import { Outline } from "./shell/Outline.tsx"
 import { Shell } from "./shell/Shell.tsx"
-import { type AppRuntime, runningFacts } from "./shell/watches.ts"
+import { type AppRuntime, runningFacts, sectionFacts } from "./shell/watches.ts"
 
 const homeOf = (viewer: Viewer) => (viewer.orgs[0] ? `/${encodeURIComponent(viewer.orgs[0].id)}` : "/start")
 
@@ -82,8 +82,12 @@ function AppPage({ runtime, viewer, route, here }: { readonly runtime: AppRuntim
   const waits = awaited(route, here.hash)
   return (
     <Shell key={org} runtime={runtime} viewer={viewer} route={route} org={org} href={here.href}>
-      {waits?.fact === "running" ? (
-        <Settle runtime={runtime} id={`running/${waits.org}/${waits.project}`} facts={() => runningFacts(waits.org as OrgId, waits.project as ProjectId)} />
+      {waits !== undefined && waits.fact !== "home" ? (
+        <Settle
+          runtime={runtime}
+          id={`${waits.fact}/${waits.org}/${waits.project}`}
+          facts={() => (waits.fact === "running" ? runningFacts : sectionFacts)(waits.org as OrgId, waits.project as ProjectId)}
+        />
       ) : null}
       <Outline route={route} />
     </Shell>

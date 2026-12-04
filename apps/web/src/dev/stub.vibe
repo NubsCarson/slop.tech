@@ -1,4 +1,4 @@
-// spec/handoff/index.md, "Story: Connect the agent I already use"; spec/chat/index.md, "Story: See what is running"
+// spec/handoff/index.md, "Story: Connect the agent I already use"; spec/chat/index.md, "Story: See what is running"; spec/prd/index.md, "Story: Edit the PRD and keep the specs in step"
 import { type CellRef, type IdemKey, type InstanceKey, type OrgId, type PersonId, type Reply, Transport } from "@vc/kit"
 import { type Door, type Entry, Session, type Viewer } from "../session.vibe"
 
@@ -26,6 +26,15 @@ const scene: Readonly<Record<string, unknown>> = {
     running: [
       { thread: "t4", title: "Class passes checkout", harness: "Claude Code", where: "MacBook Air", minutes: 12 },
       { thread: "t5", title: "Instructor schedule export", harness: "Codex CLI", where: "Cloud box", minutes: 3 },
+    ],
+  },
+  "project:tidewater/harbor/prd/harbor": {
+    sections: [
+      { id: "overview", title: "What this is", links: [] },
+      { id: "berths", title: "Berths", links: [{ spec: "berths", story: "s1" }] },
+      { id: "booking", title: "Booking a stay", links: [{ spec: "booking", story: "s2" }, { spec: "booking", story: "s3" }] },
+      { id: "deposits", title: "Deposits and refunds", links: [{ spec: "payments", story: "s4" }] },
+      { id: "report", title: "Harbormaster daily report", links: [{ spec: "reports", story: "s5" }] },
     ],
   },
   "project:tidewater/fieldnotes/chat/fieldnotes": { running: [] },

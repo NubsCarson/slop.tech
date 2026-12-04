@@ -108,12 +108,19 @@ export function href(pattern: Pattern, params: Params = {}, query: Record<string
 
 export const placePattern = (place: Place): Pattern => (Object.keys(routes) as Pattern[]).find((pattern) => routes[pattern].place === place)!
 
+export interface SectionLinks {
+  readonly id: string
+  readonly links: ReadonlyArray<{ readonly spec: string; readonly story: string }>
+}
+
 export interface AliasFacts {
   readonly running?: ReadonlyArray<{ readonly thread: string; readonly minutes: number }>
+  readonly sections?: ReadonlyArray<SectionLinks>
   readonly home?: string
 }
 
 interface Hash {
+  readonly raw: string
   readonly name: string
   readonly segs: ReadonlyArray<string>
   readonly params: Record<string, string>
@@ -123,12 +130,12 @@ const parseHash = (hash: string): Hash => {
   const raw = hash.replace(/^#/, "")
   const q = raw.indexOf("?")
   const [name = "", ...segs] = (q < 0 ? raw : raw.slice(0, q)).split("/")
-  return { name, segs: segs.filter(Boolean), params: Object.fromEntries(new URLSearchParams(q < 0 ? "" : raw.slice(q + 1))) }
+  return { raw, name, segs: segs.filter(Boolean), params: Object.fromEntries(new URLSearchParams(q < 0 ? "" : raw.slice(q + 1))) }
 }
 
 const deviceTarget: Record<string, string> = { ios: "ios", android: "android", browser: "web", desktop: "macos" }
 
-type Where = { readonly org?: string; readonly project?: string }
+type Where = { readonly org?: string; readonly project?: string; readonly routed: boolean }
 type Resolve = (h: Hash, at: Where, facts: AliasFacts) => string | undefined
 
 const inProject = (place: string, rest: (h: Hash) => ReadonlyArray<string> = (h) => h.segs, query: (h: Hash) => Record<string, string> = (h) => h.params): Resolve =>
@@ -137,19 +144,33 @@ const inProject = (place: string, rest: (h: Hash) => ReadonlyArray<string> = (h)
 const inOrg = (place: string): Resolve => (h, at) => (at.org ? `${href("/:org", { org: at.org })}/${[place, ...h.segs].map(encodeURIComponent).join("/")}` : undefined)
 
 const top = (pattern: Pattern, param?: Param): Resolve => (h) => {
-  const query = new URLSearchParams(h.params)
+  const query = `${new URLSearchParams(h.params)}`
   const path = href(pattern, param && h.segs[0] ? { [param]: h.segs[0] } : {})
-  return `${path}${query.size ? `?${query}` : ""}`
+  return `${path}${query ? `?${query}` : ""}`
 }
+
+const awaiting = (place: string): Resolve => (h, at, facts) =>
+  at.routed ? undefined : inProject(place, () => [], () => ({}))(h, at, facts)?.concat(`#${h.raw}`)
 
 const newest = (running: NonNullable<AliasFacts["running"]>) => running.reduce<(typeof running)[number] | undefined>((best, row) => (best === undefined || row.minutes < best.minutes ? row : best), undefined)
 
+const sectionOf = (sections: ReadonlyArray<SectionLinks>, key: string) =>
+  sections.find((section) => section.links.some((link) => link.spec === key || link.story === key))?.id
+
+const storyOf = (h: Hash): string | undefined => h.params.story ?? h.segs[0]
+
 const aliases: Readonly<Record<string, Resolve>> = {
-  specs: inProject("prd", () => [], (h): Record<string, string> => (h.segs[0] ? { story: h.params.story ?? h.segs[0] } : {})),
+  specs: (h, at, facts) => {
+    const story = storyOf(h)
+    if (story === undefined) return inProject("prd", () => [], () => ({}))(h, at, facts)
+    if (facts.sections === undefined) return awaiting("prd")(h, at, facts)
+    const section = sectionOf(facts.sections, h.segs[0] ?? story)
+    return inProject("prd", () => (section ? [section] : []), (): Record<string, string> => (section ? { story } : {}))(h, at, facts)
+  },
   runs: (h, at, facts) => {
     const device = h.params.device
     if (device) return inProject("ship", () => [deviceTarget[device] ?? "web"], () => ({ session: device }))(h, at, facts)
-    if (facts.running === undefined) return inProject("chat", () => [], () => ({}))(h, at, facts)?.concat(`#${h.name}`)
+    if (facts.running === undefined) return awaiting("chat")(h, at, facts)
     const thread = newest(facts.running)?.thread
     return inProject("chat", () => (thread ? [thread] : []), (): Record<string, string> => (thread ? { panel: "checks" } : {}))(h, at, facts)
   },
@@ -190,12 +211,13 @@ const addressOf = (to: string): Address => {
 
 const signinOnly = (route: Route | undefined) => route?.place === "signin" && !route.query.has("code") && !route.query.has("device")
 
-export type Awaited = { readonly fact: "running"; readonly org: string; readonly project: string } | { readonly fact: "home" }
+export type Awaited = { readonly fact: "running" | "sections"; readonly org: string; readonly project: string } | { readonly fact: "home" }
 
 export function awaited(route: Route | undefined, hash: string): Awaited | undefined {
   const { org, project } = route?.params ?? {}
   const h = aliasOf(hash)?.h
   if (h?.name === "runs" && !h.params.device && org && project) return { fact: "running", org, project }
+  if (h?.name === "specs" && storyOf(h) !== undefined && org && project) return { fact: "sections", org, project }
   return signinOnly(route) ? { fact: "home" } : undefined
 }
 
@@ -203,7 +225,7 @@ export function canonical(url: Address, facts: AliasFacts = {}): string | undefi
   const route = match(url.pathname, url.search)
   const segments = segmentsOf(url.pathname)
   const bareProject = route === undefined && segments.length === 2 && !reservedProjectNames.has(segments[1])
-  const at: Where = bareProject ? { org: segments[0], project: segments[1] } : { org: route?.params.org, project: route?.params.project }
+  const at: Where = bareProject ? { org: segments[0], project: segments[1], routed: false } : { org: route?.params.org, project: route?.params.project, routed: route !== undefined }
   const alias = aliasOf(url.hash)
   const to = alias?.resolve(alias.h, at, facts) ?? (bareProject ? `${url.pathname.replace(/\/$/, "")}/chat${url.search}` : undefined)
   const landed = to === undefined ? url : addressOf(to)

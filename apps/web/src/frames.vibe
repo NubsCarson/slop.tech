@@ -1,4 +1,4 @@
-// spec/chat/index.md, "Story: See what is running"; spec/chat/index.md, "Story: Decide what waits on me"; spec/billing/index.md, "Story: Never be surprised by a bill"
+// spec/chat/index.md, "Story: See what is running"; spec/prd/index.md, "Story: Edit the PRD and keep the specs in step"; spec/chat/index.md, "Story: Decide what waits on me"; spec/billing/index.md, "Story: Never be surprised by a bill"
 import { type CellRef, type InstanceKey, Transport } from "@vc/kit"
 
 export schema OrgFrame {
@@ -51,6 +51,21 @@ export schema RunningRow {
 
 export schema RunningFrame {
   readonly running: ReadonlyArray<RunningRow>
+}
+
+export schema PrdLink {
+  readonly spec: string
+  readonly story: string
+}
+
+export schema PrdSection {
+  readonly id: string
+  readonly title: string
+  readonly links: ReadonlyArray<PrdLink>
+}
+
+export schema PrdFrame {
+  readonly sections: ReadonlyArray<PrdSection>
 }
 
 export error Forbidden
