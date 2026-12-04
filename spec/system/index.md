@@ -331,6 +331,13 @@ pure def alwaysAStopCostsAtMostThreeQuantaABox(s: System): bool =
 
 ### What the platform absorbs during one stop is at most three quanta of work a box
 
+One quantum a box is not enough. At the stop a box can have a reading of
+up to a quantum still in flight, up to a quantum more it has not reported,
+and a lease that lets it work one quantum after the stop: all three arrive
+after the stop and are absorbed. A bound of one quantum a box would need
+the box to report its work before the stop, which no box can know is
+coming.
+
 ```quint
 pure def alwaysAbsorbedWithinThreeQuantaABox(s: System): bool = s.absorbedThisStop <= 2 * 3 * quantum * minute
 ```
@@ -351,7 +358,7 @@ pure def alwaysEachPartKeepsItsRules(s: System): bool = and {
 }
 ```
 
-### Sometimes: work paused and slept, a repeated reading was ignored, a reading was absorbed, work resumed after a stop, time waited for a report
+### Sometimes: work paused and slept, a repeated reading was ignored, a reading was absorbed, work resumed after a stop, time waited for a report, a stop absorbed more than a quantum of work a box
 
 ```quint
 pure def sometimesPausedWorkSlept(s: System): bool =
@@ -361,6 +368,7 @@ pure def sometimesAReadingWasAbsorbed(s: System): bool = s.absorbed > 0
 pure def sometimesWorkResumedAfterAStop(s: System): bool = s.stops >= 2 and s.stoppedSince < 0 and s.c0.phase == C::Busy
 pure def sometimesTimeWaitedForAReport(s: System): bool =
   awake(s, 0) and s.box0.until > s.now + 1 and not(canPassAMinute(s))
+pure def sometimesAStopAbsorbedMoreThanAQuantumABox(s: System): bool = s.absorbedThisStop > 2 * quantum * minute
 
 pure val eval_witness_sometimesAReadingWasAbsorbed = ("verifyEmail", ("ask", 0), ("answer", 0), ("take", 0),
   ("provision", 0), ("restore", 0), ("startRun", 0), "passAMinute", ("meter", 0), ("spendElsewhere", 500), ("chargeReading", 0))
@@ -376,4 +384,9 @@ pure val eval_witness_sometimesARepeatedReadingWasIgnored = ("verifyEmail", ("as
 pure val eval_witness_sometimesTimeWaitedForAReport = ("verifyEmail", ("ask", 0), ("answer", 0), ("take", 0),
   ("provision", 0), ("restore", 0), ("startRun", 0), "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute",
   ("ask", 0), ("answer", 0), ("take", 0), "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute")
+pure val eval_witness_sometimesAStopAbsorbedMoreThanAQuantumABox = ("verifyEmail", ("ask", 0), ("answer", 0), ("take", 0),
+  ("provision", 0), ("restore", 0), ("startRun", 0), "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute",
+  ("meter", 0), ("ask", 0), ("answer", 1), ("take", 1), "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute",
+  ("ask", 0), ("answer", 1), ("take", 1), ("spendElsewhere", 500), ("chargeReading", 0), ("meter", 0), ("chargeReading", 0),
+  "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", ("meter", 0), ("chargeReading", 0))
 ```

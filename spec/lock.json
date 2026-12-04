@@ -2542,7 +2542,7 @@
         "3c9a566ac8cd"
       ],
       "Story: Pay once for what was used / What the platform absorbs during one stop is at most three quanta of work a box": [
-        "e3b0c44298fc",
+        "d827eb47cd9b",
         "aabd0917c4b6",
         "ed24b818b2e7"
       ],
@@ -2551,9 +2551,9 @@
         "a2cb3a3fc992",
         "901bbb5af188"
       ],
-      "Story: Pay once for what was used / Sometimes: work paused and slept, a repeated reading was ignored, a reading was absorbed, work resumed after a stop, time waited for a report": [
+      "Story: Pay once for what was used / Sometimes: work paused and slept, a repeated reading was ignored, a reading was absorbed, work resumed after a stop, time waited for a report, a stop absorbed more than a quantum of work a box": [
         "e3b0c44298fc",
-        "ef6ee6c73a46",
+        "dd4d503a9cff",
         "7002f48a1a49"
       ]
     }
