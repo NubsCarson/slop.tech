@@ -1,12 +1,13 @@
 // spec/identity/index.md, "Story: Work as a team"; spec/handoff/index.md, "Story: Connect the agent I already use"
 import { EmptyState } from "@repo/ui"
-import type { OrgId } from "@vc/kit"
+import type { OrgId, ProjectId } from "@vc/kit"
+import { Stream } from "effect"
 import type { ReactNode } from "react"
 import { Icon } from "./Icon.tsx"
 import { Link } from "./Link.tsx"
 import { useLive } from "./live.ts"
 import { type Here, type Kept, navigate, useHere } from "./location.ts"
-import type { Route } from "./routes.ts"
+import { awaited, type Route } from "./routes.ts"
 import { isCode } from "./screens/public/code.ts"
 import { BadCode, Device, EnterCode } from "./screens/public/Device.tsx"
 import { Connect } from "./screens/public/Connect.tsx"
@@ -16,9 +17,10 @@ import { PublicLayout } from "./screens/public/PublicLayout.tsx"
 import { type Mode, SignIn } from "./screens/public/SignIn.tsx"
 import { Start } from "./screens/public/Start.tsx"
 import { type Viewer, viewer as viewerStream } from "./session.vibe"
+import { Settle } from "./Settle.tsx"
 import { Outline } from "./shell/Outline.tsx"
 import { Shell } from "./shell/Shell.tsx"
-import type { AppRuntime } from "./shell/watches.ts"
+import { type AppRuntime, runningFacts } from "./shell/watches.ts"
 
 const homeOf = (viewer: Viewer) => (viewer.orgs[0] ? `/${encodeURIComponent(viewer.orgs[0].id)}` : "/start")
 
@@ -32,23 +34,13 @@ function NotFound({ viewer }: { readonly viewer: Viewer | undefined }) {
   )
 }
 
-function SignedInAlready({ viewer }: { readonly viewer: Viewer }) {
-  return (
-    <div className="mx-auto flex max-w-sm flex-col gap-4 pt-2 sm:pt-12">
-      <h1 className="text-2xl font-semibold tracking-tight">Sign in</h1>
-      <p>Signed in as <strong>{viewer.name}</strong></p>
-      <Link to={homeOf(viewer)} className="self-start">Open app</Link>
-    </div>
-  )
-}
-
 function SignInPage({ runtime, viewer, route, kept }: { readonly runtime: AppRuntime; readonly viewer: Viewer | undefined; readonly route: Route; readonly kept: Kept }) {
   const code = route.query.get("code")
   const agent = route.query.get("agent")
   const back = route.query.get("back")
   if (code !== null) return isCode(code) ? <Device runtime={runtime} viewer={viewer} code={code} agent={agent} back={back} kept={kept} /> : <BadCode />
   if (route.query.get("device") !== null) return <EnterCode agent={agent} back={back} kept={kept} />
-  if (viewer) return <SignedInAlready viewer={viewer} />
+  if (viewer) return <Settle runtime={runtime} id="home" facts={() => Stream.make({ home: homeOf(viewer) })} />
   const mode = modeOf(route)
   const entered = (who: Viewer) => navigate(mode === "join" ? "/start" : homeOf(who), { replace: true, kept })
   return <SignIn runtime={runtime} mode={mode} kept={kept} onEntered={entered} />
@@ -83,13 +75,16 @@ const orgFor = (route: Route, viewer: Viewer): OrgId | undefined =>
   route.params.org !== undefined ? (route.params.org as OrgId) : viewer.orgs[0]?.id
 
 function AppPage({ runtime, viewer, route, here }: { readonly runtime: AppRuntime; readonly viewer: Viewer; readonly route: Route; readonly here: Here }) {
-  if (route.shell === "bare") return <Bare><Outline route={route} /></Bare>
   const org = orgFor(route, viewer)
   if (org === undefined || (route.place === "staff" && !viewer.staff)) {
     return <PublicLayout place={route.place} signinMode={null} viewer={viewer}><NotFound viewer={viewer} /></PublicLayout>
   }
+  const waits = awaited(route, here.hash)
   return (
     <Shell key={org} runtime={runtime} viewer={viewer} route={route} org={org} href={here.href}>
+      {waits?.fact === "running" ? (
+        <Settle runtime={runtime} id={`running/${waits.org}/${waits.project}`} facts={() => runningFacts(waits.org as OrgId, waits.project as ProjectId)} />
+      ) : null}
       <Outline route={route} />
     </Shell>
   )
@@ -98,10 +93,11 @@ function AppPage({ runtime, viewer, route, here }: { readonly runtime: AppRuntim
 function Page({ runtime, viewer, here }: { readonly runtime: AppRuntime; readonly viewer: Viewer | undefined; readonly here: Here }) {
   const route = here.route
   if (route === undefined) return <PublicLayout place="home" signinMode={null} viewer={viewer}><NotFound viewer={viewer} /></PublicLayout>
+  const signIn = <SignIn runtime={runtime} mode="in" kept={here.kept} onEntered={() => undefined} />
+  if (route.shell === "bare") return <Bare>{route.who === "person" && !viewer ? signIn : <Outline route={route} />}</Bare>
   if (route.shell !== "public" && viewer) return <AppPage runtime={runtime} viewer={viewer} route={route} here={here} />
   const layout = (page: ReactNode) => <PublicLayout place={route.place} signinMode={route.query.get("mode")} viewer={viewer}>{page}</PublicLayout>
-  if (route.shell !== "public") return layout(<SignIn runtime={runtime} mode="in" kept={here.kept} onEntered={() => undefined} />)
-  return layout(<PublicPage runtime={runtime} viewer={viewer} route={route} here={here} />)
+  return layout(route.who === "person" ? signIn : <PublicPage runtime={runtime} viewer={viewer} route={route} here={here} />)
 }
 
 export function App({ runtime }: { readonly runtime: AppRuntime }) {

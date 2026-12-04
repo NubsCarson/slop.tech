@@ -4,35 +4,38 @@ export type Place =
 
 export type Shell = "public" | "bare" | "org" | "project"
 
+export type Who = "anyone" | "reviewer" | "person"
+
 export type Param = "org" | "project" | "thread" | "section" | "target" | "link" | "ask"
 export type Params = Partial<Record<Param, string>>
 
 interface RouteDef {
   readonly place: Place
   readonly shell: Shell
+  readonly who: Who
   readonly title: string
   readonly watches: ReadonlyArray<string>
 }
 
 export const routes = {
-  "/": { place: "home", shell: "public", title: "", watches: [] },
-  "/pricing": { place: "pricing", shell: "public", title: "Pricing", watches: [] },
-  "/connect": { place: "connect", shell: "public", title: "Use your agent", watches: [] },
-  "/start": { place: "start", shell: "public", title: "Connect your agent", watches: [] },
-  "/signin": { place: "signin", shell: "public", title: "Sign in", watches: [] },
-  "/r/:link": { place: "review", shell: "bare", title: "Review", watches: ["project › review"] },
-  "/approve/:ask": { place: "approve", shell: "bare", title: "Approve", watches: ["person › approvals"] },
-  "/:org": { place: "projects", shell: "org", title: "Projects", watches: ["org › billing", "D1 projects of the org"] },
-  "/:org/:project/chat/:thread?": { place: "chat", shell: "project", title: "Chat", watches: ["project › projects, pool", "thread › chat, checks, handoff"] },
-  "/:org/:project/prd/:section?": { place: "prd", shell: "project", title: "PRD", watches: ["project › prd"] },
-  "/:org/:project/design": { place: "design", shell: "project", title: "Design", watches: ["project › review"] },
-  "/:org/:project/ship/:target?": { place: "ship", shell: "project", title: "Ship", watches: ["project › hosting, builds"] },
-  "/:org/:project/settings/:section?": { place: "settings", shell: "org", title: "Project settings", watches: ["project › projects, hosting, pool", "container › containers"] },
-  "/:org/agents": { place: "agents", shell: "org", title: "Agents", watches: ["person › agents"] },
-  "/:org/billing": { place: "billing", shell: "org", title: "Billing", watches: ["org › billing, keys"] },
-  "/:org/team/:section?": { place: "team", shell: "org", title: "Team", watches: ["org › identity"] },
-  "/account/:section?": { place: "account", shell: "org", title: "Your account", watches: ["person › approvals"] },
-  "/staff/:section?": { place: "staff", shell: "org", title: "Staff console", watches: ["platform › keys", "D1 margins, sweeps"] },
+  "/": { place: "home", shell: "public", who: "anyone", title: "", watches: [] },
+  "/pricing": { place: "pricing", shell: "public", who: "anyone", title: "Pricing", watches: [] },
+  "/connect": { place: "connect", shell: "public", who: "anyone", title: "Use your agent", watches: [] },
+  "/start": { place: "start", shell: "public", who: "anyone", title: "Connect your agent", watches: [] },
+  "/signin": { place: "signin", shell: "public", who: "anyone", title: "Sign in", watches: [] },
+  "/r/:link": { place: "review", shell: "bare", who: "reviewer", title: "Review", watches: ["project › review"] },
+  "/approve/:ask": { place: "approve", shell: "bare", who: "person", title: "Approve", watches: ["person › approvals"] },
+  "/:org": { place: "projects", shell: "org", who: "person", title: "Projects", watches: ["org › billing", "D1 projects of the org"] },
+  "/:org/:project/chat/:thread?": { place: "chat", shell: "project", who: "person", title: "Chat", watches: ["project › projects, pool", "thread › chat, checks, handoff"] },
+  "/:org/:project/prd/:section?": { place: "prd", shell: "project", who: "person", title: "PRD", watches: ["project › prd"] },
+  "/:org/:project/design": { place: "design", shell: "project", who: "person", title: "Design", watches: ["project › review"] },
+  "/:org/:project/ship/:target?": { place: "ship", shell: "project", who: "person", title: "Ship", watches: ["project › hosting, builds"] },
+  "/:org/:project/settings/:section?": { place: "settings", shell: "org", who: "person", title: "Project settings", watches: ["project › projects, hosting, pool", "container › containers"] },
+  "/:org/agents": { place: "agents", shell: "org", who: "person", title: "Agents", watches: ["person › agents"] },
+  "/:org/billing": { place: "billing", shell: "org", who: "person", title: "Billing", watches: ["org › billing, keys"] },
+  "/:org/team/:section?": { place: "team", shell: "org", who: "person", title: "Team", watches: ["org › identity"] },
+  "/account/:section?": { place: "account", shell: "org", who: "person", title: "Your account", watches: ["person › approvals"] },
+  "/staff/:section?": { place: "staff", shell: "org", who: "person", title: "Staff console", watches: ["platform › keys", "D1 margins, sweeps"] },
 } as const satisfies Record<string, RouteDef>
 
 export type Pattern = keyof typeof routes
@@ -106,8 +109,8 @@ export function href(pattern: Pattern, params: Params = {}, query: Record<string
 export const placePattern = (place: Place): Pattern => (Object.keys(routes) as Pattern[]).find((pattern) => routes[pattern].place === place)!
 
 export interface AliasFacts {
-  readonly sectionOf?: (spec: string) => string | undefined
-  readonly newestRunningThread?: () => string | undefined
+  readonly running?: ReadonlyArray<{ readonly thread: string; readonly minutes: number }>
+  readonly home?: string
 }
 
 interface Hash {
@@ -139,15 +142,15 @@ const top = (pattern: Pattern, param?: Param): Resolve => (h) => {
   return `${path}${query.size ? `?${query}` : ""}`
 }
 
-export const aliases: Readonly<Record<string, Resolve>> = {
-  specs: (h, at, facts) => {
-    const section = h.segs[0] === undefined ? undefined : facts.sectionOf?.(h.segs[0])
-    return inProject("prd", () => (section ? [section] : []), (): Record<string, string> => (section && h.segs[0] ? { story: h.params.story ?? h.segs[0] } : {}))(h, at, facts)
-  },
+const newest = (running: NonNullable<AliasFacts["running"]>) => running.reduce<(typeof running)[number] | undefined>((best, row) => (best === undefined || row.minutes < best.minutes ? row : best), undefined)
+
+const aliases: Readonly<Record<string, Resolve>> = {
+  specs: inProject("prd", () => [], (h): Record<string, string> => (h.segs[0] ? { story: h.params.story ?? h.segs[0] } : {})),
   runs: (h, at, facts) => {
     const device = h.params.device
     if (device) return inProject("ship", () => [deviceTarget[device] ?? "web"], () => ({ session: device }))(h, at, facts)
-    const thread = facts.newestRunningThread?.()
+    if (facts.running === undefined) return inProject("chat", () => [], () => ({}))(h, at, facts)?.concat(`#${h.name}`)
+    const thread = newest(facts.running)?.thread
     return inProject("chat", () => (thread ? [thread] : []), (): Record<string, string> => (thread ? { panel: "checks" } : {}))(h, at, facts)
   },
   containers: inProject("settings", () => ["machines"], () => ({})),
@@ -172,15 +175,38 @@ export const aliases: Readonly<Record<string, Resolve>> = {
   team: inOrg("team"),
 }
 
-export function canonical(url: { readonly pathname: string; readonly search: string; readonly hash: string }, facts: AliasFacts = {}): string | undefined {
+const aliasOf = (hash: string) => {
+  if (hash.length < 2) return undefined
+  const h = parseHash(hash)
+  return Object.hasOwn(aliases, h.name) ? { h, resolve: aliases[h.name] } : undefined
+}
+
+type Address = { readonly pathname: string; readonly search: string; readonly hash: string }
+
+const addressOf = (to: string): Address => {
+  const { pathname, search, hash } = new URL(to, "http://vibecloud.invalid")
+  return { pathname, search, hash }
+}
+
+const signinOnly = (route: Route | undefined) => route?.place === "signin" && !route.query.has("code") && !route.query.has("device")
+
+export type Awaited = { readonly fact: "running"; readonly org: string; readonly project: string } | { readonly fact: "home" }
+
+export function awaited(route: Route | undefined, hash: string): Awaited | undefined {
+  const { org, project } = route?.params ?? {}
+  const h = aliasOf(hash)?.h
+  if (h?.name === "runs" && !h.params.device && org && project) return { fact: "running", org, project }
+  return signinOnly(route) ? { fact: "home" } : undefined
+}
+
+export function canonical(url: Address, facts: AliasFacts = {}): string | undefined {
   const route = match(url.pathname, url.search)
   const segments = segmentsOf(url.pathname)
   const bareProject = route === undefined && segments.length === 2 && !reservedProjectNames.has(segments[1])
   const at: Where = bareProject ? { org: segments[0], project: segments[1] } : { org: route?.params.org, project: route?.params.project }
-  if (url.hash.length > 1) {
-    const h = parseHash(url.hash)
-    const to = aliases[h.name]?.(h, at, facts)
-    if (to !== undefined) return to
-  }
-  return bareProject ? `${url.pathname.replace(/\/$/, "")}/chat${url.search}` : undefined
+  const alias = aliasOf(url.hash)
+  const to = alias?.resolve(alias.h, at, facts) ?? (bareProject ? `${url.pathname.replace(/\/$/, "")}/chat${url.search}` : undefined)
+  const landed = to === undefined ? url : addressOf(to)
+  const settled = facts.home !== undefined && signinOnly(match(landed.pathname, landed.search)) ? facts.home : to
+  return settled === `${url.pathname}${url.search}${url.hash}` ? undefined : settled
 }

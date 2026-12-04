@@ -1,7 +1,8 @@
 import type { InstanceKey, OrgId, PersonId, ProjectId, Transport } from "@vc/kit"
-import type { ManagedRuntime } from "effect"
+import { type ManagedRuntime, Stream } from "effect"
 import { MeterFrame, OrgFrame, ProjectsFrame, RunningFrame, type Watch, WaitingFrame, watched } from "../frames.vibe"
 import { useLive } from "../live.ts"
+import type { AliasFacts } from "../routes.ts"
 import type { Session } from "../session.vibe"
 
 export type AppRuntime = ManagedRuntime.ManagedRuntime<Session | Transport, never>
@@ -13,6 +14,9 @@ export const projectsOf = (org: OrgId) => ({ schema: ProjectsFrame, cell: { kind
 export const meterOf = (org: OrgId) => ({ schema: MeterFrame, cell: { kind: "org", org }, area: "billing", key: key("") }) satisfies Watch<MeterFrame>
 export const waitingOf = (person: PersonId) => ({ schema: WaitingFrame, cell: { kind: "person", person }, area: "approvals", key: key(person) }) satisfies Watch<WaitingFrame>
 export const runningOf = (org: OrgId, project: ProjectId) => ({ schema: RunningFrame, cell: { kind: "project", org, project }, area: "chat", key: key(project) }) satisfies Watch<RunningFrame>
+
+export const runningFacts = (org: OrgId, project: ProjectId): Stream.Stream<AliasFacts, never, Transport> =>
+  Stream.orElseSucceed(Stream.map(watched(runningOf(org, project)), (frame): AliasFacts => ({ running: frame.running })), (): AliasFacts => ({ running: [] }))
 
 export const useFrame = <A>(runtime: AppRuntime, watch: Watch<A>) =>
   useLive(runtime, `${JSON.stringify(watch.cell)}/${watch.area}/${watch.key}`, () => watched(watch))

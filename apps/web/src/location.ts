@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react"
-import { canonical, match, type Route } from "./routes.ts"
+import { type AliasFacts, canonical, match, type Route } from "./routes.ts"
 
 export interface Kept {
   readonly prompt?: string
@@ -7,6 +7,7 @@ export interface Kept {
 
 export interface Here {
   readonly href: string
+  readonly hash: string
   readonly route: Route | undefined
   readonly kept: Kept
 }
@@ -21,12 +22,17 @@ function read(): Here {
   const to = canonical(window.location)
   if (to !== undefined) window.history.replaceState(window.history.state, "", to)
   const { pathname, search, hash } = window.location
-  return { href: `${pathname}${search}${hash}`, route: match(pathname, search), kept: keptOf(window.history.state) }
+  return { href: `${pathname}${search}${hash}`, hash, route: match(pathname, search), kept: keptOf(window.history.state) }
 }
 
 function changed() {
   here = read()
   for (const listener of [...listeners]) listener()
+}
+
+export function settle(facts: AliasFacts) {
+  const to = canonical(window.location, facts)
+  if (to !== undefined) navigate(to, { replace: true, kept: keptOf(window.history.state) })
 }
 
 export function navigate(to: string, options: { readonly replace?: boolean; readonly kept?: Kept } = {}) {
