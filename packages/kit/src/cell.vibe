@@ -10,6 +10,7 @@ import { cellName, ids, sameCell } from "./ids.ts"
 import { mayWatch, principalKey, verifiedFrom } from "./principal.ts"
 import { definedByArea, listenerArea } from "./compose.ts"
 import { exactForm, shownForm } from "./shown.ts"
+import { loadsOnlyItsKey } from "./lens.vibe"
 
 type AnyDef = CellDef<CellKind>
 type AnyHost = AnyDef["hosts"][number]
@@ -41,6 +42,7 @@ interface Cell {
 
 interface Pending {
   readonly wakes: Map<string, number | undefined>
+  ask: boolean
 }
 
 interface Run {
@@ -106,7 +108,7 @@ function wakeKey(area: string, key: string) {
 }
 
 function runAt(cell: Cell, now: number): Run {
-  return { cell, now, touched: [], pending: { wakes: new Map() } }
+  return { cell, now, touched: [], pending: { wakes: new Map(), ask: false } }
 }
 
 function wake(r: Run, area: string, key: string, next: number | undefined) {
@@ -183,6 +185,7 @@ effect function logged(r: Run, area: string, key: InstanceKey, event: unknown, b
 
 effect function step(r: Run, host: AnyHost, key: InstanceKey, event: { readonly type: string }, by: unknown, cause: LogPosition, detail: unknown, gated: boolean): Stepped!ToolError!Store {
   const area = host.module
+  try elapse(r, host, key, r.now)
   const before = try inArea(area, host.lens.load(key))
   if (gated && host.lease !== undefined && host.lease.gated.includes(event.type) && (try liveLease(r)) === undefined) {
     try fail({ kind: "NoLease" })
@@ -215,7 +218,7 @@ effect function step(r: Run, host: AnyHost, key: InstanceKey, event: { readonly 
     const outcome = try acceptWire(r, rule.wire.name, msg, target.key, here, `${r.cell.name}:${area}:${key}:${seq}:${rule.wire.name}`)
     if (outcome === "noLease") {
       try signal(r, r.cell.ref, target.key, body, here)
-      try ask(r)
+      r.pending.ask = true
     }
   }
   return { before, after, seq }
@@ -489,10 +492,10 @@ effect function elapse(r: Run, host: AnyHost, key: InstanceKey, to: number) {
   const state = try inArea(host.module, host.lens.load(key))
   const by = try host.self
   const cause = position(r.cell, "~clock", key, to)
+  try run("update clock set last = ? where area = ? and key = ?", to, host.module, key)
   for (const event of clock(state, row.last as Instant, to as Instant).events) {
     (step(at, host, key, event, by, cause, undefined, true) |> Effect.map(%, () => undefined)) catch () => undefined
   }
-  try run("update clock set last = ? where area = ? and key = ?", to, host.module, key)
   const next = clock(try inArea(host.module, host.lens.load(key)), to as Instant, to as Instant).next
   wake(r, host.module, key, next)
 }
@@ -518,7 +521,7 @@ effect function awake(r: Run) {
 
 effect function endLeases(r: Run) {
   if (!holdsLeases(r.cell)) return
-  const ended = try rows<{ readonly id: string; readonly until: number }>("select id, until from lease where id like 'lse_%' and until > 0 and until <= ?", r.now)
+  const ended = try rows<{ readonly id: string; readonly until: number }>("select id, until from lease where id like 'lse_%' and until > 0 and until <= ? order by until", r.now)
   for (const lease of ended) {
     for (const host of r.cell.def.hosts) {
       const ending = host.lease
@@ -659,6 +662,31 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
   const lock = try Semaphore.make(1)
   const frames = try PubSub.unbounded<Published>()
   const sending = new Set<string>()
+  const watchers = new Map<string, Map<InstanceKey, number>>()
+
+  function follow(area: string, key: InstanceKey, by: number) {
+    const keys = watchers.get(area) ?? new Map<InstanceKey, number>()
+    const n = (keys.get(key) ?? 0) + by
+    if (n > 0) keys.set(key, n)
+    else keys.delete(key)
+    if (keys.size > 0) watchers.set(area, keys)
+    else watchers.delete(area)
+  }
+
+  function sharesState(area: string) {
+    const host = area === kitArea ? undefined : hostOf(cell, area)
+    return host !== undefined && !loadsOnlyItsKey(host.lens)
+  }
+
+  function changed(touched: Run["touched"]) {
+    const all = new Map<string, { readonly area: string; readonly key: InstanceKey }>()
+    for (const { area, key } of touched) {
+      all.set(wakeKey(area, key), { area, key })
+      if (!sharesState(area)) continue
+      for (const other of watchers.get(area)?.keys() ?? []) all.set(wakeKey(area, other), { area, key: other })
+    }
+    return all.values()
+  }
 
   function inStore<A, E>(program: A!E!Store) {
     return Effect.provideService(program, CellStore, store)
@@ -669,15 +697,13 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
       const r = runAt(cell, now)
       const outcome = atomically(store, inStore(effect {
         const value = try program(r)
+        if (r.pending.ask) try ask(r)
         store.setAlarm((try wakeAt(r)) as Instant | undefined)
         return value
       }))
       if (Exit.isSuccess(outcome)) {
         commit(r)
-        const seen = new Set<string>()
-        for (const { area, key } of r.touched) {
-          if (seen.has(wakeKey(area, key))) continue
-          seen.add(wakeKey(area, key))
+        for (const { area, key } of changed(r.touched)) {
           const frame = try inStore(frameOf(cell, area, key))
           try PubSub.publish(frames, { area, key, frame })
         }
@@ -786,13 +812,14 @@ export effect function serveCell<K extends CellKind>(def: CellDef<K>, ref: Extra
       const subscription = try PubSub.subscribe(frames)
       const current = try Semaphore.withPermit(lock, effect {
         if (!(try mayRead(area, key, viewer))) return undefined
+        follow(area, key, 1)
         return try inStore(frameOf(cell, area, key))
       })
       if (current === undefined) return Stream.fail({ kind: "Forbidden" as const })
       const later = Stream.fromSubscription(subscription)
         |> Stream.filter(%, (published) => published.area === area && published.key === key)
         |> Stream.map(%, (published) => published.frame)
-      return Stream.concat(Stream.succeed(current), later)
+      return Stream.concat(Stream.succeed(current), later) |> Stream.ensuring(%, sync(() => follow(area, key, -1)))
     })
   }
 

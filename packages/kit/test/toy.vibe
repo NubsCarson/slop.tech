@@ -1,6 +1,6 @@
 // spec/delivery/index.md, "Story: A message between cells is applied once"
 import {
-  CellStore, Clock, Courier, ProviderInputs, accept, bindTools, cellName, cellsOf, defineArea, emit, host, ids, Permits, serveCell, shown, verifiedFrom,
+  CellStore, Clock, Courier, ProviderInputs, accept, bindTools, cellName, cellsOf, defineArea, emit, host, ids, lifted, Permits, serveCell, shown, verifiedFrom,
 } from "../src/index.ts"
 import type {
   Acting, AreaModule, CellRef, CellRuntime, ContainerId, CourierShape, Endpoints, GenMachine, Instant, InstanceKey, Job, OrgId, PersonId, Policies, ProjectId, Signal, ToolInstance, WireInstance,
@@ -63,6 +63,14 @@ schema Box { running: boolean; since: number; worked: number }
 const WalletEvent = Schema.Union([Schema.Struct({ type: Schema.Literal("Use"), ms: Schema.Number }), Schema.Struct({ type: Schema.Literal("Pause") })])
 schema Wallet { paused: boolean; charged: number; absorbed: number }
 schema Used { ms: number }
+const TickerEvent = Schema.Union([Schema.Struct({ type: Schema.Literal("Start") }), Schema.Struct({ type: Schema.Literal("Tick"), ms: Schema.Number })])
+schema Ticker { running: boolean; metered: number }
+schema Spend { type: "Spend" }
+schema Purse { spent: number; mine: number }
+schema PurseShared { spent: number }
+schema PurseOwn { mine: number }
+export type TickerState = Ticker
+export type PurseState = Purse
 export type BoxState = Box
 export type WalletState = Wallet
 export type TimerState = Timer
@@ -87,6 +95,9 @@ const box = machine("toy__box", { running: false, since: 0, worked: 0 }, Schema.
   : (s.running ? { ...s, running: false } : undefined))
 const wallet = machine("toy__wallet", { paused: false, charged: 0, absorbed: 0 }, Schema.decodeUnknownEffect(Wallet), Schema.decodeUnknownEffect(WalletEvent), (s, e) =>
   e.type === "Pause" ? { ...s, paused: true } : s.paused ? { ...s, absorbed: s.absorbed + e.ms } : { ...s, charged: s.charged + e.ms })
+const ticker = machine("toy__ticker", { running: false, metered: 0 }, Schema.decodeUnknownEffect(Ticker), Schema.decodeUnknownEffect(TickerEvent), (s, e) =>
+  e.type === "Start" ? { ...s, running: true } : (s.running ? { ...s, metered: s.metered + e.ms } : undefined))
+const purse = machine("toy__purse", { spent: 0, mine: 0 }, Schema.decodeUnknownEffect(Purse), Schema.decodeUnknownEffect(Spend), (s) => ({ spent: s.spent + 1, mine: s.mine + 1 }))
 const deploy = machine("toy__deploy", { requested: 0, done: 0 }, Schema.decodeUnknownEffect(Deploy), Schema.decodeUnknownEffect(DeployEvent), (s, e) =>
   e.type === "Request" ? { ...s, requested: s.requested + 1 } : (s.done < s.requested ? { ...s, done: s.done + 1 } : undefined))
 
@@ -141,6 +152,8 @@ const shipBase = { name: "shipToIncoming", from: "toy__outgoing", after: ["Ship"
 const toIncoming = { emit: { ...shipBase, side: "Emit" as const } satisfies WireInstance, accept: { ...shipBase, side: "Accept" as const } satisfies WireInstance }
 const usedBase = { name: "boxUsed", from: "toy__box", after: ["Meter"], to: "toy__wallet", does: "Use", as: "platform", onRefused: "Absorb" as const }
 const boxUsed = { emit: { ...usedBase, side: "Emit" as const } satisfies WireInstance, accept: { ...usedBase, side: "Accept" as const } satisfies WireInstance }
+const tickBase = { name: "tickToIncoming", from: "toy__ticker", after: ["Tick"], to: "toy__incoming", does: "Take", as: "platform", onRefused: "Alert" as const }
+const tickToIncoming = { emit: { ...tickBase, side: "Emit" as const } satisfies WireInstance, accept: { ...tickBase, side: "Accept" as const } satisfies WireInstance }
 const toWorker = { emit: { ...kickBase, side: "Emit" as const } satisfies WireInstance, accept: { ...kickBase, side: "Accept" as const } satisfies WireInstance }
 schema Counted { project: string }
 
@@ -198,6 +211,22 @@ const defined = defineArea({
       lease: { gated: ["Run"], onEnd: (s) => (s.running ? [{ type: "Halt" as const }] : []) },
     }),
     host(wallet, { cell: "org", self }),
+    host(ticker, {
+      cell: "container",
+      self,
+      clock: (s, last, now) => (s.running ? { events: now > last ? [{ type: "Tick" as const, ms: now - last }] : [], next: (now + 60_000) as Instant } : { events: [] }),
+    }),
+    host(purse, {
+      cell: "org",
+      self,
+      lens: lifted({
+        view: (shared: PurseShared, own: PurseOwn) => ({ spent: shared.spent, mine: own.mine }),
+        split: (whole: Purse) => ({ shared: { spent: whole.spent }, own: { mine: whole.mine } }),
+        decodeShared: Schema.decodeUnknownEffect(PurseShared),
+        decodeOwn: Schema.decodeUnknownEffect(PurseOwn),
+        initial: { spent: 0, mine: 0 },
+      }),
+    }),
     host(deploy, {
       cell: "project",
       self,
@@ -219,8 +248,11 @@ const defined = defineArea({
       peek: tool("peek", "Peek"),
       run: tool("run", "Run"),
       pause: tool("pause", "Pause"),
+      halt: tool("halt", "Halt"),
+      start: tool("start", "Start"),
+      spend: tool("spend", "Spend"),
     },
-    { add: Noted, addThenRefuse: Noted, secret: Noted, arm: At, fireThenRefuse: Keyed, work: Keyed, rest: Keyed, kick: Keyed, ship: Keyed, request: Keyed, peek: Keyed, run: At, pause: Keyed },
+    { add: Noted, addThenRefuse: Noted, secret: Noted, arm: At, fireThenRefuse: Keyed, work: Keyed, rest: Keyed, kick: Keyed, ship: Keyed, request: Keyed, peek: Keyed, run: At, pause: Keyed, halt: Keyed, start: Keyed, spend: Keyed },
     {
       add: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Add", note: input.note }, "person") |> Effect.as(%, input.note) },
       addThenRefuse: {
@@ -247,6 +279,9 @@ const defined = defineArea({
       peek: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Peek" }, "person") },
       run: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Run", at: input.at }, "person") },
       pause: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Pause" }, "person") },
+      halt: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Halt" }, "person") },
+      start: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Start" }, "person") },
+      spend: { at: nowhere, run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Spend" }, "person") },
     },
   ), rotateTool],
   emits: [
@@ -257,6 +292,7 @@ const defined = defineArea({
       return { cell: { kind: "container", org: project.org, project: project.project, container: msg.container as ContainerId }, key: "incoming" as InstanceKey }
     }),
     emit(toWorker.emit, () => ({ project: "" }), (_msg, from) => ({ cell: from, key: "worker" as InstanceKey })),
+    emit(tickToIncoming.emit, (_accepted, _before, _detail, key) => ({ container: key as string }), (_msg, from) => ({ cell: from, key: "incoming" as InstanceKey })),
     emit(boxUsed.emit, (after, before) => ({ ms: after.worked - (before as Box).worked }), (_msg, from) =>
       ({ cell: { kind: "org", org: (from as Extract<CellRef, { kind: "container" }>).org }, key: "" as InstanceKey })),
   ],
@@ -264,6 +300,7 @@ const defined = defineArea({
     accept(toTally.accept, Counted, () => ({ event: { type: "Count" as const }, detail: undefined }), () => self),
     accept(toMirror.accept, Counted, () => ({ event: { type: "Seen" as const }, detail: undefined }), () => self),
     accept(toIncoming.accept, Shipped, () => ({ event: { type: "Take" as const }, detail: undefined }), () => self),
+    accept(tickToIncoming.accept, Shipped, () => ({ event: { type: "Take" as const }, detail: undefined }), () => self),
     accept(toWorker.accept, Counted, () => ({ event: { type: "Work" as const }, detail: undefined }), () => self),
     accept(boxUsed.accept, Used, (used) => ({ event: { type: "Use" as const, ms: used.ms }, detail: undefined }), () => self),
   ],

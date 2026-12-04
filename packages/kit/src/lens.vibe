@@ -4,6 +4,12 @@ import { fromJson, toJson } from "./store.ts"
 
 const sharedKey = "~shared"
 
+const keyedAlone = new WeakSet<object>()
+
+export function loadsOnlyItsKey(lens: object) {
+  return keyedAlone.has(lens)
+}
+
 effect function stored(key: string) {
   const store = try CellStore
   const area = try CurrentArea
@@ -26,10 +32,12 @@ effect function decoded<S>(key: string, decode: (raw: unknown) => S!unknown, ini
 }
 
 export function wholeState<S, Proof>(decodeState: (raw: unknown) => S!unknown, initial: S): Lens<S, Proof, void> {
-  return {
+  const lens: Lens<S, Proof, void> = {
     load: (key: InstanceKey) => decoded(key, decodeState, initial),
     write: (key: InstanceKey, accepted: Proof) => keep(key, accepted),
   }
+  keyedAlone.add(lens)
+  return lens
 }
 
 export function lifted<S, Shared, Own, Proof>(defs: {

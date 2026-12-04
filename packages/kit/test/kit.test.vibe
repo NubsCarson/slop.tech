@@ -1,9 +1,9 @@
-// spec/delivery/index.md, "Story: A message between cells is applied once"; spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"; spec/identity/index.md, "Story: Work as a team"; spec/cache/index.md, "Story: Keep my cache mine"; spec/approvals/index.md, "Story: Step up for anything risky"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"
+// spec/delivery/index.md, "Story: A message between cells is applied once"; spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"; spec/identity/index.md, "Story: Work as a team"; spec/cache/index.md, "Story: Keep my cache mine"; spec/approvals/index.md, "Story: Step up for anything risky"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/system/index.md, "Story: Pay once for what was used"; spec/containers/index.md, "Story: Start working in seconds"; spec/containers/index.md, "Story: Pay only for seconds that work"; spec/hosting/index.md, "Story: Keep secrets in their environment"; spec/billing/index.md, "Story: Never be surprised by a bill"; spec/chat/index.md, "Story: Talk to one chat per project"
 import { assert, it } from "@effect/vitest"
 import { Transport, cellName, ids, parseCellName, remoteMachine, resumeAsk, useTool, verifiedFrom, withInput } from "../src/index.ts"
 import type { Acting, AskId, Frame, InstanceKey, Instant, PersonId, Reply, Signal, TransportShape } from "../src/index.ts"
 import { acting, actingAs, callTool, drain, frame, ledger, makeWorld, peeked, refs, rings, Rotated, rotateTool, rotated, routeTo, serve, state, timer, toy, toySecrets, viewerOf } from "./toy.vibe"
-import type { BoxState, LedgerEvent, LedgerState, Served, TimerEvent, TimerState, WalletState, World } from "./toy.vibe"
+import type { BoxState, LedgerEvent, LedgerState, PurseState, Served, TickerState, TimerEvent, TimerState, WalletState, World } from "./toy.vibe"
 import { parseJson, scratchDir, visitingWith } from "./sqlite.ts"
 
 const story = `spec/delivery/index.md, "Story: A message between cells is applied once"`
@@ -13,6 +13,17 @@ const cacheMine = `spec/cache/index.md, "Story: Keep my cache mine"`
 const stepUp = `spec/approvals/index.md, "Story: Step up for anything risky"`
 const leases = `spec/system/index.md, "Story: Work runs only while the organization may pay for it"`
 const absorbedPerStop = `spec/system/index.md, "What the platform absorbs during one stop is at most one quantum of work a box"`
+const liveLease = `spec/system/index.md, "A box starts, wakes or takes a run only on a live lease"`
+const awakeHeld = `spec/system/index.md, "Every awake box holds a live lease"`
+const paidOnce = `spec/system/index.md, "Story: Pay once for what was used"`
+const reportsWork = `spec/system/index.md, "A box reports its work since its last report under a new number, one report at a time"`
+const chargedOnce = `spec/system/index.md, "Each reading is charged or absorbed once, and what was read is all charged, absorbed or still in flight"`
+const idleSleeps = `spec/containers/index.md, "A container at its idle limit is put to sleep"`
+const provisioned = `spec/containers/index.md, "A container being provisioned becomes ready"`
+const paySeconds = `spec/containers/index.md, "Story: Pay only for seconds that work"`
+const secretHidden = `spec/hosting/index.md, "An Owner or an Admin sets a secret by name for the preview or for production, and its value is never shown again"`
+const neverSurprised = `spec/billing/index.md, "Story: Never be surprised by a bill"`
+const oneChat = `spec/chat/index.md, "Story: Talk to one chat per project"`
 
 function approvalPage(url: string) {
   const at = new URL(url, "https://vibecloud.invalid")
@@ -109,7 +120,7 @@ it.effect(`A signal to a cell that cannot be reached stays in the outbox and is 
   try same(count(again, "outbox"), 0)
 })
 
-it.effect(`A clock wakes the cell at the instant its machine asked for (${story})`, () => effect {
+it.effect(`A clock wakes the cell at the instant its machine asked for (${idleSleeps})`, () => effect {
   const { made, project } = try world()
   const key = "timer"
   try callTool(project, "arm", { key, at: made.time.now + 5_000 })
@@ -119,7 +130,7 @@ it.effect(`A clock wakes the cell at the instant its machine asked for (${story}
   try same(project.db.alarm(), undefined)
 })
 
-it.effect(`Gated work waits for a lease, and the lease's end stops it (${story})`, () => effect {
+it.effect(`Gated work waits for a lease, and the lease's end stops it (${liveLease}; ${awakeHeld})`, () => effect {
   const { made, container } = try world()
   const key = "worker"
   const first = try callTool(container, "work", { key })
@@ -141,7 +152,7 @@ it.effect(`Gated work waits for a lease, and the lease's end stops it (${story})
   try same(third, { kind: "refused", why: { kind: "NoLease" } } satisfies Reply)
 })
 
-it.effect(`A job waits for its permit, a deferred one runs when the bucket refills, and a job runs with its own area's providers and secrets and never the Worker's others (${story})`, () => effect {
+it.effect(`A job waits for its permit, a deferred one runs when the bucket refills, and a job runs with its own area's providers and secrets and never the Worker's others (${provisioned})`, () => effect {
   const { made, project } = try world()
   const rang = rings.length
   const key = "deploy"
@@ -163,7 +174,7 @@ it.effect(`A job waits for its permit, a deferred one runs when the bucket refil
   try same(peeked.slice(peeks), [{}])
 })
 
-it.effect(`The log keeps redacted events that still replay to the state the cell holds (${story})`, () => effect {
+it.effect(`The log keeps redacted events that still replay to the state the cell holds (${secretHidden})`, () => effect {
   const { made, project } = try world()
   const key = made.project as string
   try callTool(project, "secret", { key, note: "hunter2" })
@@ -177,7 +188,7 @@ it.effect(`The log keeps redacted events that still replay to the state the cell
   try same(replayed, try state(project, "toy__ledger", key))
 })
 
-it.effect(`Two people who send the same tool with the same idempotency key each get their own result (${story})`, () => effect {
+it.effect(`Two people who send the same tool with the same idempotency key each get their own result (${team})`, () => effect {
   const { made, project } = try world()
   const key = made.project as string
   const mine = try callTool(project, "add", { key, note: "mine" }, "shared-key")
@@ -188,7 +199,7 @@ it.effect(`Two people who send the same tool with the same idempotency key each 
   try same(try callTool(project, "add", { key, note: "again" }, "shared-key"), mine)
 })
 
-it.effect(`A refused command leaves the clock waiting where it was (${story})`, () => effect {
+it.effect(`A refused command leaves the clock waiting where it was (${idleSleeps})`, () => effect {
   const { made, project } = try world()
   const at = made.time.now + 5_000
   try callTool(project, "arm", { key: "first", at })
@@ -201,7 +212,7 @@ it.effect(`A refused command leaves the clock waiting where it was (${story})`, 
   try same(try state(project, "toy__timer", "first"), { armed: false, at, fired: 1 })
 })
 
-it.effect(`An idle box with a live lease sleeps until the lease ends instead of asking to renew it (${story})`, () => effect {
+it.effect(`An idle box with a live lease sleeps until the lease ends instead of asking to renew it (${leases}; ${paySeconds})`, () => effect {
   const { made, container } = try world()
   const key = "worker"
   try callTool(container, "work", { key })
@@ -300,6 +311,53 @@ it.effect(`A box asks with the minute it asked and the number of its last readin
   try same(try callTool(container, "run", { key, at: made.time.now }), noLease)
 })
 
+it.effect(`A box's work up to an event that ends it is read before the event, so every second it worked is on the bill once (${paidOnce}; ${reportsWork})`, () => effect {
+  const { made, org, container } = try world()
+  const start = made.time.now
+  const key = "box"
+  try callTool(container, "run", { key, at: start })
+  try drain(made)
+  const ran = try callTool(container, "run", { key, at: start })
+  try check(ran.kind === "done", `run was ${ran.kind}`)
+  made.time.now = start + 240_000
+  const halted = try callTool(container, "halt", { key })
+  try check(halted.kind === "done", `halt was ${halted.kind}`)
+  try same(readingsOf(container).map((reading) => reading.msg), [{ ms: 240_000 }])
+  try same(try state<BoxState>(container, "toy__box", key), { running: false, since: start + 240_000, worked: 240_000 })
+  try drain(made)
+  try same(try state<WalletState>(org, "toy__wallet", ""), { paused: false, charged: 240_000, absorbed: 0 })
+})
+
+it.effect(`Time a box's clock has read is never read again, even when what it read waits for a lease the box then asks for (${paidOnce}; ${chargedOnce})`, () => effect {
+  const { made, container } = try world()
+  const key = "ticker"
+  const started = try callTool(container, "start", { key })
+  try check(started.kind === "done", `start was ${started.kind}`)
+  made.time.now += 60_000
+  try container.runtime.command({ kind: "alarm", now: made.time.now as Instant })
+  try same(try state<TickerState>(container, "toy__ticker", key), { running: true, metered: 60_000 })
+  try same(asksOf(container).length, 1)
+})
+
+it.effect(`A watcher of one project's slice of the wallet sees what another project's spending did to the part they share (${neverSurprised})`, () => effect {
+  const { org } = try world()
+  const frames: Array<Frame> = []
+  const first = try Deferred.make<void>()
+  const watching = fork.detached (org.runtime.watch("toy__purse", "q" as InstanceKey, viewerOf(org.ref))
+    |> Stream.tap(%, (frame) => effect {
+      frames.push(frame)
+      try Deferred.succeed(first, undefined)
+    })
+    |> Stream.take(%, 2)
+    |> Stream.runDrain(%))
+  try Deferred.await(first)
+  const spent = try callTool(org, "spend", { key: "p" })
+  try check(spent.kind === "done", `spend was ${spent.kind}`)
+  try Fiber.join(watching)
+  try same(frames.map((frame) => frame.state as PurseState), [{ spent: 0, mine: 0 }, { spent: 1, mine: 0 }])
+  try same(try state<PurseState>(org, "toy__purse", "p"), { spent: 1, mine: 1 })
+})
+
 effect function watched(served: Served, area: string, key: string, viewer: Acting) {
   const frames = served.runtime.watch(area, key as InstanceKey, viewer) |> Stream.take(%, 1) |> Stream.runCollect(%)
   const outcome: string = (frames |> Effect.map(%, () => "streamed")) catch (error) => error.kind
@@ -354,7 +412,7 @@ function sameRef(a: unknown, b: unknown) {
   return cellName(a as Served["ref"]) === cellName(b as Served["ref"])
 }
 
-it.effect(`A page's machine round-trips an accepted event and a refused one through its cell (${story})`, () => effect {
+it.effect(`A page's machine round-trips an accepted event and a refused one through its cell (${oneChat})`, () => effect {
   const { made, project } = try world()
   const machine = remoteMachine({
     tag: Timed,

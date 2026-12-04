@@ -1,4 +1,4 @@
-// spec/delivery/index.md, "Story: A message between cells is applied once"; spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"
+// spec/delivery/index.md, "Story: A message between cells is applied once"; spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"; spec/containers/index.md, "Story: Start working in seconds"
 import { assert, it } from "@effect/vitest"
 import { Transport, accept, bindTools, defineArea, emit, host, ids, remoteMachine } from "@vc/kit"
 import type { CellRef, GenMachine, InstanceKey, OrgId, ProjectId, WireInstance } from "@vc/kit"
@@ -8,6 +8,7 @@ import { memberOf } from "./session.auth.vibe"
 
 const story = `spec/delivery/index.md, "Story: A message between cells is applied once"`
 const kept = `spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"`
+const provisioned = `spec/containers/index.md, "A container being provisioned becomes ready"`
 
 schema Bump { type: "Bump" }
 schema Heard { type: "Heard" }
@@ -97,7 +98,7 @@ effect function heard(cells: Effect.Success<ReturnType<typeof inCells>>, ref: Ce
   return (frames[0]?.state as EchoState | undefined)?.heard ?? 0
 }
 
-it.live(`A remote machine round-trips an accepted event and a refused one through the cells, whose jobs run with their area's providers (${story})`, () => effect {
+it.live(`A remote machine round-trips an accepted event and a refused one through the cells, whose jobs run with their area's providers (${story}; ${provisioned})`, () => effect {
   provide startTwins(["clock"]) {
     const cells = try inCells([probe])
     const org = ids.make("OrgId")
