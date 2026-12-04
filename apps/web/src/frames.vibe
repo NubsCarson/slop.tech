@@ -70,6 +70,10 @@ export schema PrdFrame {
 
 export error Forbidden
 
+export error WatchFailed { cause: unknown }
+
+const forbidden = (error: unknown) => typeof error === "object" && error !== null && "kind" in error && error.kind === "Forbidden"
+
 export interface Watch<A> {
   readonly schema: Schema.Codec<A, unknown>
   readonly cell: CellRef
@@ -80,6 +84,6 @@ export interface Watch<A> {
 export function watched<A>(watch: Watch<A>) {
   const decode = Schema.decodeUnknownEffect(watch.schema)
   return Stream.unwrap(Transport.use((transport) => succeed(transport.watch(watch.cell, watch.area, watch.key))))
-    |> Stream.mapError(%, () => new Forbidden())
+    |> Stream.mapError(%, (error: unknown) => (forbidden(error) ? new Forbidden() : new WatchFailed({ cause: error })))
     |> Stream.mapEffect(%, (frame) => decode(frame.state))
 }

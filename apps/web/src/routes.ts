@@ -99,7 +99,7 @@ export function match(pathname: string, search = ""): Route | undefined {
 export function href(pattern: Pattern, params: Params = {}, query: Record<string, string | undefined> = {}): string {
   const path = segmentsOf(pattern)
     .map((part) => (part.startsWith(":") ? params[part.slice(1).replace(/\?$/, "") as Param] : part))
-    .filter((part): part is string => part !== undefined)
+    .filter((part): part is string => part !== undefined && part !== "")
     .map(encodeURIComponent)
     .join("/")
   const pairs = Object.entries(query).filter((pair): pair is [string, string] => pair[1] !== undefined)
@@ -126,11 +126,15 @@ interface Hash {
   readonly params: Record<string, string>
 }
 
-const parseHash = (hash: string): Hash => {
+const dotSegment = (segment: string) => segment === "." || segment === ".."
+
+const parseHash = (hash: string): Hash | undefined => {
   const raw = hash.replace(/^#/, "")
   const q = raw.indexOf("?")
-  const [name = "", ...segs] = (q < 0 ? raw : raw.slice(0, q)).split("/")
-  return { raw, name, segs: segs.filter(Boolean).map(decodeSegment), params: Object.fromEntries(new URLSearchParams(q < 0 ? "" : raw.slice(q + 1))) }
+  const [name = "", ...rest] = (q < 0 ? raw : raw.slice(0, q)).split("/")
+  const segs = rest.filter(Boolean).map(decodeSegment)
+  if (segs.some(dotSegment)) return undefined
+  return { raw, name, segs, params: Object.fromEntries(new URLSearchParams(q < 0 ? "" : raw.slice(q + 1))) }
 }
 
 const deviceTarget: Record<string, string> = { ios: "ios", android: "android", browser: "web", desktop: "macos" }
@@ -202,7 +206,7 @@ const aliases: Readonly<Record<string, Resolve>> = {
 const aliasOf = (hash: string) => {
   if (hash.length < 2) return undefined
   const h = parseHash(hash)
-  return Object.hasOwn(aliases, h.name) ? { h, resolve: aliases[h.name] } : undefined
+  return h !== undefined && Object.hasOwn(aliases, h.name) ? { h, resolve: aliases[h.name] } : undefined
 }
 
 type Address = { readonly pathname: string; readonly search: string; readonly hash: string }
@@ -227,12 +231,12 @@ export function awaited(route: Route | undefined, hash: string): Awaited | undef
 export function canonical(url: Address, facts: AliasFacts = {}): string | undefined {
   const route = match(url.pathname, url.search)
   const segments = segmentsOf(url.pathname)
-  const bareProject = route === undefined && segments.length === 2 && !reservedProjectNames.has(segments[1])
+  const bareProject = route === undefined && segments.length === 2 && !reservedProjectNames.has(segments[1]) && !segments.some(dotSegment)
   const at: Where = bareProject
     ? { org: segments[0], project: segments[1], routed: false, search: url.search }
     : { org: route?.params.org, project: route?.params.project, routed: route !== undefined, search: url.search }
   const alias = aliasOf(url.hash)
-  const to = alias?.resolve(alias.h, at, facts) ?? (bareProject ? `${url.pathname.replace(/\/$/, "")}/chat${url.search}` : undefined)
+  const to = alias?.resolve(alias.h, at, facts) ?? (bareProject ? `${href("/:org/:project/chat/:thread?", { org: segments[0], project: segments[1] })}${url.search}` : undefined)
   const landed = to === undefined ? url : addressOf(to)
   const settled = facts.home !== undefined && signinOnly(match(landed.pathname, landed.search)) ? facts.home : to
   return settled === `${url.pathname}${url.search}${url.hash}` ? undefined : settled

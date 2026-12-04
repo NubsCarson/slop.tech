@@ -1,5 +1,5 @@
 import type { InstanceKey, OrgId, PersonId, ProjectId, Transport } from "@vc/kit"
-import { Effect, type ManagedRuntime, Stream } from "effect"
+import { Cause, Effect, type ManagedRuntime, Option, Schema, Stream } from "effect"
 import { Forbidden, MeterFrame, OrgFrame, PrdFrame, ProjectsFrame, RunningFrame, type Watch, WaitingFrame, watched } from "../frames.vibe"
 import { useLive } from "../live.ts"
 import type { AliasFacts } from "../routes.ts"
@@ -17,11 +17,16 @@ export const runningOf = (org: OrgId, project: ProjectId) => ({ schema: RunningF
 
 export const prdOf = (org: OrgId, project: ProjectId) => ({ schema: PrdFrame, cell: { kind: "project", org, project }, area: "prd", key: key(project) }) satisfies Watch<PrdFrame>
 
+const failure = (area: string, cause: Cause.Cause<unknown>) => {
+  const error = Option.getOrUndefined(Cause.findErrorOption(cause))
+  if (error instanceof Forbidden && !Cause.hasDies(cause)) return Effect.void
+  if (Schema.isSchemaError(error) && !Cause.hasDies(cause)) return Effect.logError("frame does not match frames.vibe", { area, issue: error.message })
+  return Effect.logError("watch failed", { area, cause: Cause.pretty(cause) })
+}
+
 const factsOf = <A>(watch: Watch<A>, facts: (frame: A) => AliasFacts, none: AliasFacts): Stream.Stream<AliasFacts, never, Transport> =>
   Stream.map(watched(watch), facts).pipe(
-    Stream.tapError((error) =>
-      error instanceof Forbidden ? Effect.void : Effect.logError("frame does not match frames.vibe", { area: watch.area, issue: error.message })),
-    Stream.orElseSucceed(() => none),
+    Stream.catchCause((cause) => Stream.concat(Stream.fromEffectDrain(failure(watch.area, cause)), Stream.succeed(none))),
   )
 
 export const sectionFacts = (org: OrgId, project: ProjectId) => factsOf(prdOf(org, project), (frame) => ({ sections: frame.sections }), { sections: [] })

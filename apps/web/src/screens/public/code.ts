@@ -13,5 +13,5 @@ const parsed = (back: string, origin: string) => {
 
 export const safeBack = (back: string | null, origin = window.location.origin) => {
   const url = back === null ? undefined : parsed(back, origin)
-  return url?.origin === origin ? `${url.pathname}${url.search}${url.hash}` : undefined
+  return url?.origin === origin && !url.pathname.startsWith("//") ? `${url.pathname}${url.search}${url.hash}` : undefined
 }
