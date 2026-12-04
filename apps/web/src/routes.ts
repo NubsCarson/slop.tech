@@ -167,7 +167,7 @@ export const aliases: Readonly<Record<string, Resolve>> = {
 export function canonical(url: { readonly pathname: string; readonly search: string; readonly hash: string }, facts: AliasFacts = {}): string | undefined {
   const route = match(url.pathname, url.search)
   const segments = segmentsOf(url.pathname)
-  const bareProject = route === undefined && segments.length === 2 && !reservedProjectNames.has(segments[1]!)
+  const bareProject = route === undefined && segments.length === 2 && !reservedProjectNames.has(segments[1])
   const at: Where = bareProject ? { org: segments[0], project: segments[1] } : { org: route?.params.org, project: route?.params.project }
   if (url.hash.length > 1) {
     const h = parseHash(url.hash)
