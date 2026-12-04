@@ -179,7 +179,7 @@ export interface Refusal {
   readonly code?: string
 }
 
-schema RefuseNext { route: string; times: number; status: number; code?: string }
+schema RefuseNext { route: string; times?: number; status: number; code?: string }
 
 export interface Refusals {
   readonly add: (request: HttpServerRequest.HttpServerRequest) => Refusal!unknown
@@ -190,7 +190,8 @@ export effect function refusals() {
   const queued = try Ref.make<ReadonlyArray<Refusal>>([])
   const refusals: Refusals = {
     add: (request) => effect {
-      const refusal = try Schema.decodeUnknownEffect(RefuseNext)(try bodyJson(request))
+      const asked = try Schema.decodeUnknownEffect(RefuseNext)(try bodyJson(request))
+      const refusal = { ...asked, times: asked.times ?? 1 }
       try Ref.update(queued, (all) => [...all, refusal])
       return refusal
     },

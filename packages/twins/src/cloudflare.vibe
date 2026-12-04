@@ -1,6 +1,6 @@
 import type { Controls, Twin } from "./twin.vibe"
 import { workerdBinary, workerdNewestDate } from "./workerd.ts"
-import { type FormPart, type Json, base64, bearer, bodyBytes, bodyJson, formParts, fromBase64, header, iso, parseJson, query, randomToken, refusals, reply, scratch, segments, sha256Hex, utf8, writeTree } from "./vendor.vibe"
+import { type FormPart, type Json, bearer, bodyBytes, bodyJson, formParts, fromBase64, header, iso, parseJson, query, randomToken, refusals, reply, scratch, segments, sha256Hex, utf8, writeTree } from "./vendor.vibe"
 
 module node {
   import { spawn } from "node:child_process"
@@ -203,55 +203,86 @@ function assetPath(script: Script, path: string): string | undefined {
   return undefined
 }
 
+effect function graphql(request: HttpServerRequest.HttpServerRequest, invocations: ReadonlyArray<Invocation>) {
+  const input = try bodyJson(request)
+  const text = typeof input.query === "string" ? input.query : ""
+  if (!text.includes("workersInvocationsAdaptive")) return try reply({ data: null, errors: [{ message: "the cloudflare twin answers workersInvocationsAdaptive only", path: null, extensions: { code: "unsupported" } }] })
+  const variables = (input.variables ?? {}) as Json
+  const filter = (variables.filter ?? {}) as Json
+  const inline = (field: string) => text.match(new RegExp(`${field}\\s*:\\s*"([^"]+)"`))?.[1]
+  const scriptName = typeof filter.scriptName === "string" ? filter.scriptName : inline("scriptName")
+  const dispatch = typeof filter.dispatchNamespaceName === "string" ? filter.dispatchNamespaceName : inline("dispatchNamespaceName")
+  const from = Date.parse(String(filter.datetime_geq ?? inline("datetime_geq") ?? "1970-01-01T00:00:00Z"))
+  const to = Date.parse(String(filter.datetime_leq ?? filter.datetime_lt ?? inline("datetime_leq") ?? "2999-01-01T00:00:00Z"))
+  const chosen = invocations.filter((i) => (scriptName === undefined || i.script === scriptName) && (dispatch === undefined || i.namespace === dispatch) && i.at >= from && i.at <= to)
+  const groups = new Map<string, Array<Invocation>>()
+  for (const i of chosen) groups.set(`${i.namespace}/${i.script}`, [...(groups.get(`${i.namespace}/${i.script}`) ?? []), i])
+  const rows = [...groups.values()].map((group) => {
+    const walls = group.map((i) => i.wallMs * 1000).sort((a, b) => a - b)
+    const at = (q: number) => walls[Math.min(walls.length - 1, Math.floor(q * walls.length))] ?? 0
+    return {
+      dimensions: { scriptName: group[0].script, dispatchNamespaceName: group[0].namespace, date: iso(group[0].at).slice(0, 10) },
+      sum: { requests: group.length, errors: group.filter((i) => i.status >= 500).length, subrequests: 0, duration: walls.reduce((a, b) => a + b, 0) / 1e6, wallTime: walls.reduce((a, b) => a + b, 0) },
+      quantiles: { cpuTimeP50: at(0.5), cpuTimeP99: at(0.99), wallTimeP50: at(0.5), wallTimeP99: at(0.99) },
+    }
+  })
+  return try reply({ data: { viewer: { accounts: [{ workersInvocationsAdaptive: rows }] } }, errors: null })
+}
+
+effect function cloudflareWorld(controls: Controls) {
+  const root = try Effect.orDie(Effect.try(() => scratch("cloudflare")))
+  const namespaces = new Map<string, { readonly id: string; readonly createdAt: number }>()
+  const scripts = new Map<string, Script>()
+  const sessions = new Map<string, Session>()
+  const completions = new Map<string, Readonly<Record<string, Asset>>>()
+  const stored = new Map<string, Stored>()
+  const hostnames = new Map<string, Hostname>()
+  const invocations: Array<Invocation> = []
+  const calls: Array<number> = []
+  const settings = { hostnameActivationMs: 60_000 }
+  const refused = try refusals()
+
+  function ok(result: unknown, status = 200, extra: Json = {}) {
+    return reply({ success: true, errors: [], messages: [], result, ...extra }, status)
+  }
+
+  function fail(status: number, code: number, message: string, headers: Readonly<Record<string, string>> = {}) {
+    return reply({ success: false, errors: [{ code, message }], messages: [], result: null }, status, headers)
+  }
+
+  effect function limited() {
+    const now = try controls.now
+    while (calls.length > 0 && calls[0] <= now - cloudflareRateLimit.windowMs) calls.shift()
+    if (calls.length >= cloudflareRateLimit.requests) {
+      const retry = Math.max(1, Math.ceil((calls[0] + cloudflareRateLimit.windowMs - now) / 1000))
+      return try fail(429, 971, "Please wait and consider throttling your request speed", { "retry-after": String(retry) })
+    }
+    calls.push(now)
+    return undefined
+  }
+
+  function key(namespace: string, name: string) {
+    return `${namespace}/${name}`
+  }
+
+  function scriptView(script: Script) {
+    return {
+      id: script.name, tag: sha256Hex(key(script.namespace, script.name)).slice(0, 32), etag: script.etag, handlers: ["fetch"], compatibility_date: script.compatibilityDate,
+      compatibility_flags: script.compatibilityFlags, usage_model: "standard", has_assets: Object.keys(script.assets).length > 0, has_modules: true,
+      created_on: iso(script.createdOn), modified_on: iso(script.modifiedOn), startup_time_ms: 1, tags: script.tags, placement_mode: null,
+    }
+  }
+
+  function stop(script: Script | undefined) {
+    halt(script?.runtime)
+  }
+  return { root, namespaces, scripts, sessions, completions, stored, hostnames, invocations, calls, settings, refused, ok, fail, limited, key, scriptView, stop }
+}
+
 export const cloudflare: Twin = {
   name: "cloudflare",
   start: (controls: Controls) => effect {
-    const root = try Effect.orDie(Effect.try(() => scratch("cloudflare")))
-    const namespaces = new Map<string, { readonly id: string; readonly createdAt: number }>()
-    const scripts = new Map<string, Script>()
-    const sessions = new Map<string, Session>()
-    const completions = new Map<string, Readonly<Record<string, Asset>>>()
-    const stored = new Map<string, Stored>()
-    const hostnames = new Map<string, Hostname>()
-    const invocations: Array<Invocation> = []
-    const calls: Array<number> = []
-    const settings = { hostnameActivationMs: 60_000 }
-    const refused = try refusals()
-
-    function ok(result: unknown, status = 200, extra: Json = {}) {
-      return reply({ success: true, errors: [], messages: [], result, ...extra }, status)
-    }
-
-    function fail(status: number, code: number, message: string, headers: Readonly<Record<string, string>> = {}) {
-      return reply({ success: false, errors: [{ code, message }], messages: [], result: null }, status, headers)
-    }
-
-    effect function limited() {
-      const now = try controls.now
-      while (calls.length > 0 && calls[0] <= now - cloudflareRateLimit.windowMs) calls.shift()
-      if (calls.length >= cloudflareRateLimit.requests) {
-        const retry = Math.max(1, Math.ceil((calls[0] + cloudflareRateLimit.windowMs - now) / 1000))
-        return try fail(429, 971, "Please wait and consider throttling your request speed", { "retry-after": String(retry) })
-      }
-      calls.push(now)
-      return undefined
-    }
-
-    function key(namespace: string, name: string) {
-      return `${namespace}/${name}`
-    }
-
-    function scriptView(script: Script) {
-      return {
-        id: script.name, tag: sha256Hex(key(script.namespace, script.name)).slice(0, 32), etag: script.etag, handlers: ["fetch"], compatibility_date: script.compatibilityDate,
-        compatibility_flags: script.compatibilityFlags, usage_model: "standard", has_assets: Object.keys(script.assets).length > 0, has_modules: true,
-        created_on: iso(script.createdOn), modified_on: iso(script.modifiedOn), startup_time_ms: 1, tags: script.tags, placement_mode: null,
-      }
-    }
-
-    function stop(script: Script | undefined) {
-      halt(script?.runtime)
-    }
+    const { root, namespaces, scripts, sessions, completions, stored, hostnames, invocations, settings, refused, ok, fail, limited, key, scriptView, stop } = try cloudflareWorld(controls)
 
     effect function upload(request: HttpServerRequest.HttpServerRequest, namespace: string, name: string) {
       const type = header(request, "content-type") ?? ""
@@ -366,32 +397,6 @@ export const cloudflare: Twin = {
       return try fail(405, 10000, "Method not allowed")
     }
 
-    effect function graphql(request: HttpServerRequest.HttpServerRequest) {
-      const input = try bodyJson(request)
-      const text = typeof input.query === "string" ? input.query : ""
-      if (!text.includes("workersInvocationsAdaptive")) return try reply({ data: null, errors: [{ message: "the cloudflare twin answers workersInvocationsAdaptive only", path: null, extensions: { code: "unsupported" } }] })
-      const variables = (input.variables ?? {}) as Json
-      const filter = (variables.filter ?? {}) as Json
-      const inline = (field: string) => text.match(new RegExp(`${field}\\s*:\\s*"([^"]+)"`))?.[1]
-      const scriptName = typeof filter.scriptName === "string" ? filter.scriptName : inline("scriptName")
-      const dispatch = typeof filter.dispatchNamespaceName === "string" ? filter.dispatchNamespaceName : inline("dispatchNamespaceName")
-      const from = Date.parse(String(filter.datetime_geq ?? inline("datetime_geq") ?? "1970-01-01T00:00:00Z"))
-      const to = Date.parse(String(filter.datetime_leq ?? filter.datetime_lt ?? inline("datetime_leq") ?? "2999-01-01T00:00:00Z"))
-      const chosen = invocations.filter((i) => (scriptName === undefined || i.script === scriptName) && (dispatch === undefined || i.namespace === dispatch) && i.at >= from && i.at <= to)
-      const groups = new Map<string, Array<Invocation>>()
-      for (const i of chosen) groups.set(`${i.namespace}/${i.script}`, [...(groups.get(`${i.namespace}/${i.script}`) ?? []), i])
-      const rows = [...groups.values()].map((group) => {
-        const walls = group.map((i) => i.wallMs * 1000).sort((a, b) => a - b)
-        const at = (q: number) => walls[Math.min(walls.length - 1, Math.floor(q * walls.length))] ?? 0
-        return {
-          dimensions: { scriptName: group[0].script, dispatchNamespaceName: group[0].namespace, date: iso(group[0].at).slice(0, 10) },
-          sum: { requests: group.length, errors: group.filter((i) => i.status >= 500).length, subrequests: 0, duration: walls.reduce((a, b) => a + b, 0) / 1e6, wallTime: walls.reduce((a, b) => a + b, 0) },
-          quantiles: { cpuTimeP50: at(0.5), cpuTimeP99: at(0.99), wallTimeP50: at(0.5), wallTimeP99: at(0.99) },
-        }
-      })
-      return try reply({ data: { viewer: { accounts: [{ workersInvocationsAdaptive: rows }] } }, errors: null })
-    }
-
     effect function namespacesApi(request: HttpServerRequest.HttpServerRequest, name: string | undefined) {
       const now = try controls.now
       const view = (n: string) => ({ namespace_id: namespaces.get(n)?.id, namespace_name: n, created_on: iso(namespaces.get(n)?.createdAt ?? now), modified_on: iso(namespaces.get(n)?.createdAt ?? now), script_count: [...scripts.values()].filter((s) => s.namespace === n).length, trusted_workers: false })
@@ -496,7 +501,7 @@ export const cloudflare: Twin = {
       const refusal = try refused.take(parts.join("/"))
       if (refusal !== undefined) return try fail(refusal.status, refusal.status === 429 ? 971 : 10013, refusal.status === 429 ? "Please wait and consider throttling your request speed" : "Refused by /cloudflare/__twin/fail", refusal.status === 429 ? { "retry-after": "60" } : {})
       const [, , scope = "", , section = "", ...rest] = parts
-      if (scope === "graphql") return try graphql(request)
+      if (scope === "graphql") return try graphql(request, invocations)
       if (scope === "zones" && section === "custom_hostnames") return try customHostnames(request, parts[3] ?? "", rest[0])
       if (scope !== "accounts" || section !== "workers") return try fail(404, 7003, "Could not route to the requested resource")
       if (isUpload) return try uploadAssets(request)

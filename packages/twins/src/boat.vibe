@@ -238,91 +238,96 @@ function instantOf(value: string | null, fallback: number): number {
 
 const listParams = new Set(["org", "limit", "cursor", "sort", "state", "name", "namePrefix", "stoppedBefore", "dataExpired", "label", "include"])
 
+effect function boatWorld(controls: Controls) {
+  const sandboxes = new Map<string, Sandbox>()
+  const saved = new Map<string, Saved>()
+  const remembered = new Map<string, Remembered>()
+  const starts: Array<number> = []
+  const plan = { startsPerDay: 200, maxActive: 100 }
+  const hook = { url: undefined as string | undefined }
+  const refused = try refusals()
+
+  function fail(status: number, code: string, message: string, headers: Readonly<Record<string, string>> = {}, details?: Json) {
+    const error = details === undefined ? { code, message, status } : { code, message, status, details }
+    return reply({ ok: false, type: "sandbox.error", status, code, message, requestId: `req_${randomToken(8)}`, error }, status, headers)
+  }
+
+  effect function emit(type: string, sandbox: Sandbox, data: Json) {
+    const target = hook.url ?? (try controls.webhookUrl("boat"))
+    const delivery = `evt_${randomToken(12)}`
+    const timestamp = String(Math.floor((try controls.now) / 1000))
+    const body = JSON.stringify({ id: delivery, type, createdAt: iso(try controls.now), data: { sandbox: { id: sandbox.id, name: sandbox.name }, ...data } })
+    return try deliver(target, body, {
+      "x-ascii-event": type,
+      "x-ascii-delivery": delivery,
+      "x-ascii-timestamp": timestamp,
+      "x-ascii-signature": `v1=${hmacHex(boatWebhookSecret, `${delivery}.${timestamp}.${body}`)}`,
+      "x-ascii-attempt": "1",
+    })
+  }
+
+  effect function become(sandbox: Sandbox, state: State) {
+    const previousState = sandbox.state
+    const now = try controls.now
+    sandbox.state = state
+    sandbox.updatedAt = now
+    if (state === "ready") {
+      sandbox.hydratedAt = now
+      return try emit("sandbox.ready", sandbox, { previousState, state })
+    }
+    if (state === "archived") {
+      sandbox.stoppedAt = now
+      sandbox.archiveAfter = undefined
+      sandbox.intervals = sandbox.intervals.map((i) => i.to === undefined ? { ...i, to: now } : i)
+      return try emit("sandbox.archived", sandbox, { previousState, state })
+    }
+    return { delivered: false, status: 0 }
+  }
+
+  effect function sweep() {
+    const now = try controls.now
+    for (const sandbox of sandboxes.values()) {
+      if (running(sandbox) && sandbox.archiveAfter !== undefined && sandbox.archiveAfter <= now) {
+        sandbox.stopId = `stop_${randomToken(8)}`
+        try become(sandbox, "archived")
+      }
+    }
+  }
+
+  effect function readyLater(sandbox: Sandbox) {
+    try fork.detached effect {
+      try sleep("10 millis")
+      if (sandbox.state === "provisioning") try become(sandbox, "ready")
+    }
+  }
+
+  effect function startAllowed() {
+    const now = try controls.now
+    while (starts.length > 0 && starts[0] <= now - 86_400_000) starts.shift()
+    const active = [...sandboxes.values()].filter((s) => !s.deleted && running(s)).length
+    const policy = `"ip";q=600;w=60, "starts-day";q=${plan.startsPerDay};w=86400`
+    if (starts.length >= plan.startsPerDay) {
+      const retry = Math.max(1, Math.ceil((starts[0] + 86_400_000 - now) / 1000))
+      return try fail(429, "rate_limited", `Start limit reached: ${plan.startsPerDay} starts per day`, { "retry-after": String(retry), "ratelimit-policy": policy, "ratelimit": `"starts-day";r=0;t=${retry}` }, { window: "starts-day", limit: plan.startsPerDay, startLimitsWithWallet: null })
+    }
+    if (active >= plan.maxActive) return try fail(429, "limit_reached", `Concurrent sandbox limit reached: ${plan.maxActive}`, { "retry-after": "30" }, { limit: plan.maxActive })
+    starts.push(now)
+    return undefined
+  }
+
+  effect function vendorRefusal(path: string) {
+    const refusal = try refused.take(path)
+    if (refusal === undefined) return undefined
+    const code = refusal.code ?? (refusal.status === 429 ? "rate_limited" : refusal.status === 503 ? "service_unavailable" : refusal.status === 402 ? "billing_required" : "internal_error")
+    return try fail(refusal.status, code, `refused by /boat/__twin/fail`, refusal.status === 429 ? { "retry-after": "60" } : {})
+  }
+  return { sandboxes, saved, remembered, starts, plan, hook, refused, fail, emit, become, sweep, readyLater, startAllowed, vendorRefusal }
+}
+
 export const boat: Twin = {
   name: "boat",
   start: (controls: Controls) => effect {
-    const sandboxes = new Map<string, Sandbox>()
-    const saved = new Map<string, Saved>()
-    const remembered = new Map<string, Remembered>()
-    const starts: Array<number> = []
-    const plan = { startsPerDay: 200, maxActive: 100 }
-    const hook = { url: undefined as string | undefined }
-    const refused = try refusals()
-
-    function fail(status: number, code: string, message: string, headers: Readonly<Record<string, string>> = {}, details?: Json) {
-      const error = details === undefined ? { code, message, status } : { code, message, status, details }
-      return reply({ ok: false, type: "sandbox.error", status, code, message, requestId: `req_${randomToken(8)}`, error }, status, headers)
-    }
-
-    effect function emit(type: string, sandbox: Sandbox, data: Json) {
-      const target = hook.url ?? (try controls.webhookUrl("boat"))
-      const delivery = `evt_${randomToken(12)}`
-      const timestamp = String(Math.floor((try controls.now) / 1000))
-      const body = JSON.stringify({ id: delivery, type, createdAt: iso(try controls.now), data: { sandbox: { id: sandbox.id, name: sandbox.name }, ...data } })
-      return try deliver(target, body, {
-        "x-ascii-event": type,
-        "x-ascii-delivery": delivery,
-        "x-ascii-timestamp": timestamp,
-        "x-ascii-signature": `v1=${hmacHex(boatWebhookSecret, `${delivery}.${timestamp}.${body}`)}`,
-        "x-ascii-attempt": "1",
-      })
-    }
-
-    effect function become(sandbox: Sandbox, state: State) {
-      const previousState = sandbox.state
-      const now = try controls.now
-      sandbox.state = state
-      sandbox.updatedAt = now
-      if (state === "ready") {
-        sandbox.hydratedAt = now
-        return try emit("sandbox.ready", sandbox, { previousState, state })
-      }
-      if (state === "archived") {
-        sandbox.stoppedAt = now
-        sandbox.archiveAfter = undefined
-        sandbox.intervals = sandbox.intervals.map((i) => i.to === undefined ? { ...i, to: now } : i)
-        return try emit("sandbox.archived", sandbox, { previousState, state })
-      }
-      return { delivered: false, status: 0 }
-    }
-
-    effect function sweep() {
-      const now = try controls.now
-      for (const sandbox of sandboxes.values()) {
-        if (running(sandbox) && sandbox.archiveAfter !== undefined && sandbox.archiveAfter <= now) {
-          sandbox.stopId = `stop_${randomToken(8)}`
-          try become(sandbox, "archived")
-        }
-      }
-    }
-
-    effect function readyLater(sandbox: Sandbox) {
-      try fork.detached effect {
-        try sleep("10 millis")
-        if (sandbox.state === "provisioning") try become(sandbox, "ready")
-      }
-    }
-
-    effect function startAllowed() {
-      const now = try controls.now
-      while (starts.length > 0 && starts[0] <= now - 86_400_000) starts.shift()
-      const active = [...sandboxes.values()].filter((s) => !s.deleted && running(s)).length
-      const policy = `"ip";q=600;w=60, "starts-day";q=${plan.startsPerDay};w=86400`
-      if (starts.length >= plan.startsPerDay) {
-        const retry = Math.max(1, Math.ceil((starts[0] + 86_400_000 - now) / 1000))
-        return try fail(429, "rate_limited", `Start limit reached: ${plan.startsPerDay} starts per day`, { "retry-after": String(retry), "ratelimit-policy": policy, "ratelimit": `"starts-day";r=0;t=${retry}` }, { window: "starts-day", limit: plan.startsPerDay, startLimitsWithWallet: null })
-      }
-      if (active >= plan.maxActive) return try fail(429, "limit_reached", `Concurrent sandbox limit reached: ${plan.maxActive}`, { "retry-after": "30" }, { limit: plan.maxActive })
-      starts.push(now)
-      return undefined
-    }
-
-    effect function vendorRefusal(path: string) {
-      const refusal = try refused.take(path)
-      if (refusal === undefined) return undefined
-      const code = refusal.code ?? (refusal.status === 429 ? "rate_limited" : refusal.status === 503 ? "service_unavailable" : refusal.status === 402 ? "billing_required" : "internal_error")
-      return try fail(refusal.status, code, `refused by /boat/__twin/fail`, refusal.status === 429 ? { "retry-after": "60" } : {})
-    }
+    const { sandboxes, saved, remembered, plan, hook, refused, fail, emit, become, sweep, readyLater, startAllowed, vendorRefusal } = try boatWorld(controls)
 
     effect function create(request: HttpServerRequest.HttpServerRequest, base: string) {
       const input = try bodyJson(request)
@@ -526,7 +531,7 @@ export const boat: Twin = {
       return HttpServerResponse.uint8Array(answered.body, { status: answered.status, contentType: answered.type })
     }
 
-    effect function control(request: HttpServerRequest.HttpServerRequest, name: string, base: string) {
+    effect function control(request: HttpServerRequest.HttpServerRequest, name: string) {
       if (name === "fail") return try reply(try refused.add(request))
       if (name === "script") {
         const input = try Schema.decodeUnknownEffect(Plan)(try bodyJson(request))
@@ -557,7 +562,7 @@ export const boat: Twin = {
       const base = origin(request)
       const parts = segments(path)
       if (parts[0] === "__twin" && parts[1] === "hosted") return try hosted(request, parts)
-      if (parts[0] === "__twin") return try control(request, parts[1] ?? "", base)
+      if (parts[0] === "__twin") return try control(request, parts[1] ?? "")
       const token = bearer(request)
       if (token === undefined || !token.startsWith("boat_")) return try fail(401, "unauthorized", "Missing or invalid bearer token")
       try sweep()

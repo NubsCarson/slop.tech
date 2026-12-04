@@ -72,52 +72,57 @@ function page(session: StripeObject, action: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pay ${amount} ${String(session.currency).toUpperCase()}</title></head><body><main><h1>Pay ${amount} ${String(session.currency).toUpperCase()}</h1><form method="post" action="${action}"><label>Card number <input name="card" value="${stripeTestCards.visa}"></label><button type="submit">Pay</button></form></main></body></html>`
 }
 
+effect function stripeWorld(controls: Controls) {
+  const objects = new Map<string, StripeObject>()
+  const remembered = new Map<string, Remembered>()
+  const hook = { url: undefined as string | undefined }
+  const refused = try refusals()
+
+  effect function now() {
+    return Math.floor((try controls.now) / 1000)
+  }
+
+  function idOf(prefix: string) {
+    return `${prefix}_${randomFrom(idChars, 24)}`
+  }
+
+  function fail(status: number, error: Json) {
+    return reply({ error: { ...error, request_log_url: `https://dashboard.stripe.com/test/logs/req_${randomToken(7)}` } }, status, { "request-id": `req_${randomToken(7)}` })
+  }
+
+  function invalid(message: string, param?: string, code?: string) {
+    return fail(400, { type: "invalid_request_error", message, ...(param === undefined ? {} : { param }), ...(code === undefined ? {} : { code, doc_url: `https://stripe.com/docs/error-codes/${code.replace(/_/g, "-")}` }) })
+  }
+
+  function missing(kind: string, id: string, param = "id") {
+    return fail(404, { type: "invalid_request_error", code: "resource_missing", doc_url: "https://stripe.com/docs/error-codes/resource-missing", message: `No such ${kind}: '${id}'`, param })
+  }
+
+  function keep<T extends StripeObject>(object: T): T {
+    objects.set(object.id, object)
+    return object
+  }
+
+  function find(id: string, kind: string): StripeObject | undefined {
+    const object = objects.get(id)
+    return object?.object === kind ? object : undefined
+  }
+
+  effect function emit(type: string, object: StripeObject) {
+    const target = hook.url ?? (try controls.webhookUrl("stripe"))
+    const created = try now()
+    const event = keep({ id: idOf("evt"), object: "event", api_version: apiVersion, created, data: { object }, livemode: false, pending_webhooks: target === undefined ? 0 : 1, request: { id: null, idempotency_key: null }, type })
+    const body = JSON.stringify(event)
+    const delivered = try deliver(target, body, { "stripe-signature": `t=${created},v1=${hmacHex(stripeWebhookSecret, `${created}.${body}`)}` })
+    return { event: event.id, type, ...delivered }
+  }
+  return { objects, remembered, hook, refused, now, idOf, fail, invalid, missing, keep, find, emit }
+}
+
 export const stripe: Twin = {
   name: "stripe",
   start: (controls: Controls) => effect {
-    const objects = new Map<string, StripeObject>()
-    const remembered = new Map<string, Remembered>()
-    const hook = { url: undefined as string | undefined }
-    const refused = try refusals()
-
-    effect function now() {
-      return Math.floor((try controls.now) / 1000)
-    }
-
-    function idOf(prefix: string) {
-      return `${prefix}_${randomFrom(idChars, 24)}`
-    }
-
-    function fail(status: number, error: Json) {
-      return reply({ error: { ...error, request_log_url: `https://dashboard.stripe.com/test/logs/req_${randomToken(7)}` } }, status, { "request-id": `req_${randomToken(7)}` })
-    }
-
-    function invalid(message: string, param?: string, code?: string) {
-      return fail(400, { type: "invalid_request_error", message, ...(param === undefined ? {} : { param }), ...(code === undefined ? {} : { code, doc_url: `https://stripe.com/docs/error-codes/${code.replace(/_/g, "-")}` }) })
-    }
-
-    function missing(kind: string, id: string, param = "id") {
-      return fail(404, { type: "invalid_request_error", code: "resource_missing", doc_url: "https://stripe.com/docs/error-codes/resource-missing", message: `No such ${kind}: '${id}'`, param })
-    }
-
-    function keep<T extends StripeObject>(object: T): T {
-      objects.set(object.id, object)
-      return object
-    }
-
-    function find(id: string, kind: string): StripeObject | undefined {
-      const object = objects.get(id)
-      return object?.object === kind ? object : undefined
-    }
-
-    effect function emit(type: string, object: StripeObject) {
-      const target = hook.url ?? (try controls.webhookUrl("stripe"))
-      const created = try now()
-      const event = keep({ id: idOf("evt"), object: "event", api_version: apiVersion, created, data: { object }, livemode: false, pending_webhooks: target === undefined ? 0 : 1, request: { id: null, idempotency_key: null }, type })
-      const body = JSON.stringify(event)
-      const delivered = try deliver(target, body, { "stripe-signature": `t=${created},v1=${hmacHex(stripeWebhookSecret, `${created}.${body}`)}` })
-      return { event: event.id, type, ...delivered }
-    }
+    const { objects, remembered, hook, refused, now, idOf, fail, invalid, missing, keep, find, emit } = try stripeWorld(controls)
 
     effect function charge(intent: StripeObject, method: StripeObject) {
       return keep({

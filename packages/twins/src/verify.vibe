@@ -1,0 +1,213 @@
+import { Twins } from "./server.vibe"
+
+module node {
+  export type Environment = Readonly<Record<string, string | undefined>>
+
+  export interface Probe {
+    readonly label: string
+    readonly method: "GET" | "POST"
+    readonly twin: string
+    readonly real: string
+    readonly signed: boolean
+    readonly form?: Readonly<Record<string, string>>
+    readonly json?: unknown
+    readonly keep?: string
+  }
+
+  export interface Contract {
+    readonly twin: string
+    readonly credentials: (environment: Environment) => { readonly key: string; readonly slots: Readonly<Record<string, string>> } | string | undefined
+    readonly twinKey: string
+    readonly twinSlots: Readonly<Record<string, string>>
+    readonly authorize: (key: string) => Readonly<Record<string, string>>
+    readonly probes: (slots: Readonly<Record<string, string>>) => ReadonlyArray<Probe>
+  }
+
+  export interface Side { readonly status: number; readonly shape: unknown }
+  export interface Checked { readonly label: string; readonly twin: Side; readonly real?: Side; readonly diffs: ReadonlyArray<string> }
+  export interface Verdict {
+    readonly twin: string
+    readonly credentials: boolean
+    readonly message: string
+    readonly agrees: boolean | null
+    readonly probes: ReadonlyArray<Checked>
+  }
+
+  const bearer = (key: string) => ({ authorization: `Bearer ${key}` })
+  const cloudflareCredentials = (environment: Environment) => {
+    const key = environment.CLOUDFLARE_API_TOKEN
+    const account = environment.CLOUDFLARE_ACCOUNT_ID
+    return key && account ? { key, slots: { account, zone: environment.CLOUDFLARE_ZONE_ID ?? "" } } : undefined
+  }
+  const day = (offset: number) => new Date(Date.now() + offset).toISOString().replace(/\.\d+Z$/, "Z")
+
+  export const contracts: Readonly<Record<string, Contract>> = {
+    stripe: {
+      twin: "stripe",
+      credentials: (environment) => {
+        const key = environment.STRIPE_SECRET_KEY
+        if (!key) return undefined
+        return key.startsWith("sk_test_") || key.startsWith("rk_test_") ? { key, slots: {} } : "STRIPE_SECRET_KEY is not a test-mode key; twin verify only talks to Stripe test mode"
+      },
+      twinKey: "sk_test_twin_verify",
+      twinSlots: {},
+      authorize: bearer,
+      probes: (): ReadonlyArray<Probe> => [
+        { label: "create a customer", method: "POST", twin: "/v1/customers", real: "https://api.stripe.com/v1/customers", signed: true, form: { email: "twin-verify@example.com", "metadata[source]": "twin verify" }, keep: "customer" },
+        { label: "retrieve the customer", method: "GET", twin: "/v1/customers/{customer}", real: "https://api.stripe.com/v1/customers/{customer}", signed: true },
+        {
+          label: "create a checkout session", method: "POST", twin: "/v1/checkout/sessions", real: "https://api.stripe.com/v1/checkout/sessions", signed: true,
+          form: { mode: "payment", customer: "{customer}", success_url: "https://example.com/paid?session={CHECKOUT_SESSION_ID}", cancel_url: "https://example.com/cancelled", "line_items[0][price_data][currency]": "usd", "line_items[0][price_data][unit_amount]": "500", "line_items[0][price_data][product_data][name]": "Credit", "line_items[0][quantity]": "1" },
+        },
+        { label: "refuse a request without a key", method: "GET", twin: "/v1/customers/{customer}", real: "https://api.stripe.com/v1/customers/{customer}", signed: false },
+      ],
+    },
+    boat: {
+      twin: "boat",
+      credentials: (environment) => environment.BOAT_API_KEY ? { key: environment.BOAT_API_KEY, slots: {} } : undefined,
+      twinKey: "boat_twin_verify",
+      twinSlots: {},
+      authorize: bearer,
+      probes: (): ReadonlyArray<Probe> => [
+        { label: "list sandboxes", method: "GET", twin: "/sandboxes", real: "https://boat.dev/api/v1/sandboxes", signed: true },
+        { label: "refuse a request without a key", method: "GET", twin: "/sandboxes", real: "https://boat.dev/api/v1/sandboxes", signed: false },
+      ],
+    },
+    cloudflare: {
+      twin: "cloudflare",
+      credentials: cloudflareCredentials,
+      twinKey: "cf_twin_verify",
+      twinSlots: { account: "acc_twin_verify", zone: "zone_twin_verify" },
+      authorize: bearer,
+      probes: (slots): ReadonlyArray<Probe> => [
+        { label: "list dispatch namespaces", method: "GET", twin: "/client/v4/accounts/{account}/workers/dispatch/namespaces", real: "https://api.cloudflare.com/client/v4/accounts/{account}/workers/dispatch/namespaces", signed: true },
+        {
+          label: "read invocation usage", method: "POST", twin: "/client/v4/graphql", real: "https://api.cloudflare.com/client/v4/graphql", signed: true,
+          json: {
+            query: "query Usage($account: string!, $filter: AccountWorkersInvocationsAdaptiveFilter_InputObject) { viewer { accounts(filter: { accountTag: $account }) { workersInvocationsAdaptive(limit: 100, filter: $filter) { dimensions { scriptName dispatchNamespaceName date } sum { requests errors subrequests duration wallTime } quantiles { cpuTimeP50 cpuTimeP99 wallTimeP50 wallTimeP99 } } } } }",
+            variables: { account: "{account}", filter: { datetime_geq: day(-86_400_000), datetime_leq: day(0) } },
+          },
+        },
+        ...(slots.zone ? [{ label: "list custom hostnames", method: "GET" as const, twin: "/client/v4/zones/{zone}/custom_hostnames", real: "https://api.cloudflare.com/client/v4/zones/{zone}/custom_hostnames", signed: true }] : []),
+        { label: "refuse a request without a token", method: "GET", twin: "/client/v4/accounts/{account}/workers/dispatch/namespaces", real: "https://api.cloudflare.com/client/v4/accounts/{account}/workers/dispatch/namespaces", signed: false },
+      ],
+    },
+    artifacts: {
+      twin: "artifacts",
+      credentials: cloudflareCredentials,
+      twinKey: "cf_twin_verify",
+      twinSlots: { account: "acc_twin_verify" },
+      authorize: bearer,
+      probes: (): ReadonlyArray<Probe> => [
+        { label: "list namespaces", method: "GET", twin: "/client/v4/accounts/{account}/artifacts/namespaces", real: "https://api.cloudflare.com/client/v4/accounts/{account}/artifacts/namespaces", signed: true },
+        { label: "refuse a request without a token", method: "GET", twin: "/client/v4/accounts/{account}/artifacts/namespaces", real: "https://api.cloudflare.com/client/v4/accounts/{account}/artifacts/namespaces", signed: false },
+      ],
+    },
+    oauth: {
+      twin: "oauth",
+      credentials: () => ({ key: "", slots: {} }),
+      twinKey: "",
+      twinSlots: {},
+      authorize: () => ({}),
+      probes: (): ReadonlyArray<Probe> => [
+        { label: "Google discovery", method: "GET", twin: "/google/.well-known/openid-configuration", real: "https://accounts.google.com/.well-known/openid-configuration", signed: false },
+        { label: "Google signing keys", method: "GET", twin: "/google/oauth2/v3/certs", real: "https://www.googleapis.com/oauth2/v3/certs", signed: false },
+        { label: "Apple discovery", method: "GET", twin: "/apple/.well-known/openid-configuration", real: "https://appleid.apple.com/.well-known/openid-configuration", signed: false },
+        { label: "Apple signing keys", method: "GET", twin: "/apple/auth/keys", real: "https://appleid.apple.com/auth/keys", signed: false },
+      ],
+    },
+  }
+
+  export function shapeOf(value: unknown): unknown {
+    if (value === null) return "null"
+    if (Array.isArray(value)) return value.length === 0 ? [] : [shapeOf(value[0])]
+    if (typeof value === "object") return Object.fromEntries(Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)).map(([key, inner]) => [key, shapeOf(inner)]))
+    return typeof value
+  }
+
+  export function diffShapes(real: unknown, twin: unknown, at = "$"): ReadonlyArray<string> {
+    if (Array.isArray(real) && Array.isArray(twin)) return real.length === 0 || twin.length === 0 ? [] : diffShapes(real[0], twin[0], `${at}[]`)
+    const isObject = (value: unknown) => typeof value === "object" && value !== null && !Array.isArray(value)
+    if (isObject(real) && isObject(twin)) {
+      const r = real as Record<string, unknown>
+      const t = twin as Record<string, unknown>
+      return [
+        ...Object.keys(r).filter((key) => !(key in t)).map((key) => `${at}.${key}: missing in twin`),
+        ...Object.keys(t).filter((key) => !(key in r)).map((key) => `${at}.${key}: only in twin`),
+        ...Object.keys(r).filter((key) => key in t).flatMap((key) => diffShapes(r[key], t[key], `${at}.${key}`)),
+      ]
+    }
+    if (real === "null" || twin === "null") return []
+    return JSON.stringify(real) === JSON.stringify(twin) ? [] : [`${at}: real ${JSON.stringify(real)}, twin ${JSON.stringify(twin)}`]
+  }
+
+  function fill(template: string, slots: Readonly<Record<string, string>>): string {
+    return template.replace(/\{(\w+)\}/g, (whole, name: string) => name in slots ? encodeURIComponent(slots[name] ?? "") : whole)
+  }
+
+  function fillValue(value: unknown, slots: Readonly<Record<string, string>>): unknown {
+    if (typeof value === "string") return value.replace(/\{(\w+)\}/g, (whole, name: string) => slots[name] ?? whole)
+    if (Array.isArray(value)) return value.map((inner) => fillValue(inner, slots))
+    if (typeof value === "object" && value !== null) return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, fillValue(inner, slots)]))
+    return value
+  }
+
+  async function ask(url: string, probe: Probe, headers: Readonly<Record<string, string>>, slots: Readonly<Record<string, string>>): Promise<{ readonly status: number; readonly body: unknown }> {
+    const form = probe.form === undefined ? undefined : new URLSearchParams(fillValue(probe.form, slots) as Record<string, string>).toString()
+    const json = probe.json === undefined ? undefined : JSON.stringify(fillValue(probe.json, slots))
+    const type = form !== undefined ? { "content-type": "application/x-www-form-urlencoded" } : json !== undefined ? { "content-type": "application/json" } : {}
+    try {
+      const response = await fetch(fill(url, slots), { method: probe.method, headers: { accept: "application/json", "user-agent": "twin-verify", ...headers, ...type }, body: form ?? json, signal: AbortSignal.timeout(20_000) })
+      const text = await response.text()
+      try {
+        return { status: response.status, body: JSON.parse(text) }
+      } catch {
+        return { status: response.status, body: text.slice(0, 200) }
+      }
+    } catch (error) {
+      return { status: 0, body: String(error) }
+    }
+  }
+
+  async function walk(contract: Contract, base: string, key: string, start: Readonly<Record<string, string>>, real: boolean): Promise<ReadonlyArray<{ readonly status: number; readonly body: unknown }>> {
+    const slots: Record<string, string> = { ...start }
+    const answers: Array<{ readonly status: number; readonly body: unknown }> = []
+    for (const probe of contract.probes(start)) {
+      const answer = await ask(real ? probe.real : `${base}${probe.twin}`, probe, probe.signed ? contract.authorize(key) : {}, slots)
+      if (probe.keep !== undefined && typeof answer.body === "object" && answer.body !== null && "id" in answer.body) slots[probe.keep] = String(answer.body.id)
+      answers.push(answer)
+    }
+    return answers
+  }
+
+  /** @throws {never} */
+  export async function check(name: string, base: string, environment: Environment, realBase?: string): Promise<Verdict> {
+    const contract = contracts[name]
+    if (contract === undefined) return { twin: name, credentials: false, message: `the ${name} twin has no real service to diff against, shape diff skipped`, agrees: null, probes: [] }
+    const found = contract.credentials(environment)
+    const twinSide = await walk(contract, base, contract.twinKey, contract.twinSlots, false)
+    const labels = contract.probes(typeof found === "object" ? found.slots : contract.twinSlots).map((probe) => probe.label)
+    const twinOnly = labels.map((label, i) => ({ label, twin: { status: twinSide[i]?.status ?? 0, shape: shapeOf(twinSide[i]?.body) }, diffs: [] }))
+    if (found === undefined) return { twin: name, credentials: false, message: "no credentials, shape diff skipped", agrees: null, probes: twinOnly }
+    if (typeof found === "string") return { twin: name, credentials: false, message: `${found}, shape diff skipped`, agrees: null, probes: twinOnly }
+    const realContract = realBase === undefined ? contract : { ...contract, probes: (slots: Readonly<Record<string, string>>) => contract.probes(slots).map((probe) => ({ ...probe, real: `${realBase}${probe.twin}` })) }
+    const realSide = await walk(realContract, base, found.key, found.slots, true)
+    const probes = twinOnly.map((probe, i) => {
+      const real = { status: realSide[i]?.status ?? 0, shape: shapeOf(realSide[i]?.body) }
+      const status = real.status === probe.twin.status ? [] : [`status: real ${real.status}, twin ${probe.twin.status}`]
+      return { ...probe, real, diffs: [...status, ...diffShapes(real.shape, probe.twin.shape)] }
+    })
+    const agrees = probes.every((probe) => probe.diffs.length === 0)
+    return { twin: name, credentials: true, message: agrees ? "the twin's shapes match the real service" : "the twin's shapes differ from the real service", agrees, probes }
+  }
+}
+
+import { check } from node
+import type { Environment, Verdict } from node
+export type { Environment, Verdict }
+
+export effect function verify(name: string, environment: Environment, realBase?: string) {
+  const { endpoints } = try Twins
+  const base = (endpoints as unknown as Readonly<Record<string, string>>)[name] ?? ""
+  return try promise(() => check(name, base, environment, realBase))
+}

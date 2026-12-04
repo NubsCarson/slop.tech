@@ -4,6 +4,7 @@ import { Twins, startTwins } from "../src/index.ts"
 import { boatWebhookSecret } from "../src/boat.vibe"
 import { stripeTestCards, stripeWebhookSecret } from "../src/stripe.vibe"
 import { base64, discard, run, scratch, utf8 } from "../src/vendor.vibe"
+import { verify } from "../src/verify.vibe"
 
 module node {
   import { createHash, createHmac, createPublicKey, verify } from "node:crypto"
@@ -21,13 +22,7 @@ module node {
     const headers = { ...(options.body === undefined ? {} : { "content-type": "application/json" }), ...options.headers }
     const response = await fetch(url, { method, headers, body: method === "GET" || method === "HEAD" ? undefined : body, redirect: "manual" })
     const text = await response.text()
-    let json: unknown = undefined
-    try {
-      json = JSON.parse(text)
-    } catch {
-      json = undefined
-    }
-    return { status: response.status, headers: Object.fromEntries(response.headers.entries()), text, json }
+    return { status: response.status, headers: Object.fromEntries(response.headers.entries()), text, json: jsonOf(text) }
   }
 
   export interface Delivery {
@@ -74,12 +69,17 @@ module node {
   }
 
   export async function burst(url: string, times: number, headers: Readonly<Record<string, string>>): Promise<Readonly<Record<string, number>>> {
-    const statuses = await Promise.all(Array.from({ length: times }, () => fetch(url, { headers }).then(async (r) => {
-      await r.arrayBuffer()
-      return r.status
-    })))
     const counts: Record<string, number> = {}
-    for (const status of statuses) counts[status] = (counts[status] ?? 0) + 1
+    let left = times
+    const worker = async () => {
+      while (left > 0) {
+        left -= 1
+        const response = await fetch(url, { headers })
+        await response.arrayBuffer()
+        counts[response.status] = (counts[response.status] ?? 0) + 1
+      }
+    }
+    await Promise.all(Array.from({ length: 32 }, worker))
     return counts
   }
 
@@ -335,7 +335,7 @@ it.live(`The stripe twin tops up through Checkout, charges off-session, declines
       )
 
       const offSession = try form("POST", "/v1/payment_intents", { amount: "500", currency: "usd", customer: person.json.id, off_session: "true", confirm: "true" })
-      try promise(() => http("POST", `${stripe}/__twin/fail`, { body: { route: "payment_intents", times: 1, status: 402, code: "insufficient_funds" } }))
+      try promise(() => http("POST", `${stripe}/__twin/fail`, { body: { route: "payment_intents", status: 402, code: "insufficient_funds" } }))
       const declined = try form("POST", "/v1/payment_intents", { amount: "500", currency: "usd", customer: person.json.id, off_session: "true", confirm: "true" })
       const refunded = try form("POST", "/v1/refunds", { payment_intent: offSession.json.id, amount: "200" })
       const tooMuch = try form("POST", "/v1/refunds", { payment_intent: offSession.json.id, amount: "400" })
@@ -360,6 +360,18 @@ it.live(`The stripe twin tops up through Checkout, charges off-session, declines
             "charge.succeeded charge true", "payment_intent.succeeded payment_intent true", "payment_intent.payment_failed payment_intent true",
             "refund.created refund true", "charge.refunded charge true", "checkout.session.completed session true",
           ],
+        },
+      )
+
+      const unverified = try verify("stripe", {})
+      const live = try verify("stripe", { STRIPE_SECRET_KEY: "sk_live_not_for_twins" })
+      const againstItself = try verify("stripe", { STRIPE_SECRET_KEY: "sk_test_real_stand_in" }, stripe)
+      try same(
+        { unverified: [unverified.message, unverified.agrees, unverified.probes.map((p) => `${p.label} ${p.twin.status}`)], live: live.message, againstItself: [againstItself.agrees, againstItself.probes.flatMap((p) => p.diffs)] },
+        {
+          unverified: ["no credentials, shape diff skipped", null, ["create a customer 200", "retrieve the customer 200", "create a checkout session 200", "refuse a request without a key 401"]],
+          live: "STRIPE_SECRET_KEY is not a test-mode key; twin verify only talks to Stripe test mode, shape diff skipped",
+          againstItself: [true, []],
         },
       )
     })
@@ -583,17 +595,18 @@ it.live(`The harness twin signs in by device code, calls VibeCloud over MCP, pus
       try clock(31 * 60 * 1000)
       const after = try script({ call: "projects_create", arguments: { prompt: "after the reset" } })
       const asleep = try script({ computer: "asleep", call: "projects_create", arguments: { prompt: "while asleep" } })
+      const awake = try script({ computer: "awake", call: "projects_create", arguments: { prompt: "once awake" } })
       try same(
         {
           refused: [refused.json.call.refused, String(refused.json.call.message).startsWith("Claude AI usage limit reached|")], usage: [usage.json.five_hour.utilization, usage.json.five_hour.resets_at === limited.json.limit.resetsAt],
-          after: after.json.call.result.content[0].text, asleep: asleep.json.call.refused,
+          after: after.json.call.result.content[0].text, asleep: asleep.json.call.refused, awake: awake.json.call.result.content[0].text,
           seen: vibecloud.seen,
         },
         {
-          refused: ["limit", true], usage: [100, true], after: "created after the reset", asleep: "asleep",
+          refused: ["limit", true], usage: [100, true], after: "created after the reset", asleep: "asleep", awake: "created once awake",
           seen: [
             "device code claude-code", "device token urn:ietf:params:oauth:grant-type:device_code", "device token urn:ietf:params:oauth:grant-type:device_code",
-            "mcp initialize - 2025-06-18", "mcp notifications/initialized sess_1 2025-06-18", "mcp tools/list sess_1 2025-06-18", "mcp tools/call sess_1 2025-06-18", "mcp tools/call sess_1 2025-06-18",
+            "mcp initialize - 2025-06-18", "mcp notifications/initialized sess_1 2025-06-18", "mcp tools/list sess_1 2025-06-18", "mcp tools/call sess_1 2025-06-18", "mcp tools/call sess_1 2025-06-18", "mcp tools/call sess_1 2025-06-18",
           ],
         },
       )
