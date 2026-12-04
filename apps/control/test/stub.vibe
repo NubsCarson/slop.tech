@@ -1,5 +1,6 @@
 // spec/identity/index.md, "Story: Work as a team"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"
-import type { AgentClient, AreaModule, CellKind, CellRef, ContainerId, Evidence, GenMachine, Instant, InstanceKey, LeaseId, OrgId, PersonId, ProjectId, ThreadId, ToolInstance } from "@vc/kit"
+import { Twins, startTwins } from "@vc/twins"
+import type { AgentClient, AreaModule, CellKind, CellRef, ContainerId, Endpoints, Evidence, GenMachine, Instant, InstanceKey, LeaseId, OrgId, PersonId, ProjectId, ThreadId, ToolInstance } from "@vc/kit"
 import { bindTools, cellName, defineArea, host, ids, parseCellName } from "@vc/kit"
 import { initial as walletInitial } from "../gen/billing.effect.vibe"
 import type { Wallet } from "../gen/billing.effect.vibe"
@@ -184,4 +185,9 @@ function evidenceOf(credential: string): Evidence | undefined {
 
 export const stubCredentials: Credentials.Shape = {
   evidence: (request) => succeed(evidenceOf((request.headers["authorization"] ?? "").replace(/^Bearer /, ""))),
+}
+
+export effect function clockTwin(scope: Scope.Scope): Endpoints!! {
+  const twins = try Effect.orDie(Layer.buildWithScope(startTwins(["clock"]), scope))
+  return Context.get(twins, Twins).endpoints
 }
