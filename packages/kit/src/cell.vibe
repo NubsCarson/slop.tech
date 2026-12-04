@@ -378,8 +378,9 @@ effect function dropAsks(r: Run, where: string, ...binds: ReadonlyArray<SqlValue
 
 effect function raise(r: Run, c: ToolCommand, key: string, asked: Asked) {
   const ask = ids.make("AskId")
-  try dropAsks(r, "json_extract(body, '$.key') = ?", key)
-  const body: AskBody = { key, tool: c.tool, digest: asked.digest, input: asked.shown, by: principalKey(c.acting.principal), at: r.now }
+  const by = principalKey(c.acting.principal)
+  try dropAsks(r, "json_extract(body, '$.by') = ? and json_extract(body, '$.tool') = ?", by, c.tool)
+  const body: AskBody = { key, tool: c.tool, digest: asked.digest, input: asked.shown, by, at: r.now }
   try note("stepUp", ask, body)
   return ask
 }
@@ -439,6 +440,7 @@ effect function onTool(r: Run, c: ToolCommand, asked: Asked | undefined): Reply!
 
 effect function stepUp(r: Run, c: ToolCommand, key: string, asked: Asked | undefined) {
   if (asked === undefined) return try die(new Error(`${c.tool} took an input the cell could not decode before its turn`))
+  if (c.acting.principal.kind !== "person") return { kind: "refused", why: { kind: "NotPermitted", needs: "Passkey" } } satisfies Reply
   const ask = try liveAsk(r, key)
   if (ask !== undefined && ask.digest !== asked.digest) return try fail({ kind: "NotAnInput", issues: `the step-up for this request was asked for another input of ${c.tool}` })
   if (ask !== undefined && steppedUpFor(c.acting, ask, r.now)) return { kind: "approved" as const, ask }

@@ -471,31 +471,45 @@ it.effect(`A web control runs its tool, and a step-up tool runs only the request
 
   session.acting = viewerOf(project.ref)
   const firstAsk = try callTool(project, "rotate", { key: made.project, token: "tok-a", label: "lbl-a", pin: 31337421, route: ["eu", "hop-a"] }, "idem-a")
+  const [a] = asked()
   const secondAsk = try callTool(project, "rotate", { key: made.project, token: "tok-b", label: "lbl-b", pin: 31337421, route: ["eu", "hop-b"] }, "idem-b")
-  const [a, b] = asked()
+  const [b, ...more] = asked()
   const hiddenInput = { key: made.project, token: "<redacted>", label: "<redacted>", pin: "<redacted>", route: ["eu", "<redacted>"] }
-  try same([a?.input, b?.input], [hiddenInput, hiddenInput])
-  try check(a !== undefined && b !== undefined && a.digest !== b.digest, `two requests that differ only in hidden fields kept one digest: ${JSON.stringify(asked())}`)
+  try same([a?.input, b?.input, more], [hiddenInput, hiddenInput, []])
+  try check(a !== undefined && b !== undefined && a.ask !== b.ask && a.digest !== b.digest, `two requests that differ only in hidden fields kept one digest: ${JSON.stringify([a, b])}`)
   try check(["tok-a", "tok-b", "lbl-a", "lbl-b", "31337421", "hop-a", "hop-b"].every((secret) => !kept().includes(secret)), "the cell kept a hidden field")
   made.time.now += 1_000
   const fresh = { ...viewerOf(project.ref), principal: verifiedFrom({ kind: "session", person, via: "web", passkeyAt: made.time.now as Instant }) }
   const swapped = [
-    { key: "elsewhere", token: "tok-a", label: "lbl-a", pin: 31337421, route: ["eu", "hop-a"] },
-    { key: made.project, token: "tok-b", label: "lbl-a", pin: 31337421, route: ["eu", "hop-a"] },
-    { key: made.project, token: "tok-a", label: "lbl-b", pin: 31337421, route: ["eu", "hop-a"] },
-    { key: made.project, token: "tok-a", label: "lbl-a", pin: 31337422, route: ["eu", "hop-a"] },
-    { key: made.project, token: "tok-a", label: "lbl-a", pin: 31337421, route: ["eu", "hop-b"] },
+    { key: "elsewhere", token: "tok-b", label: "lbl-b", pin: 31337421, route: ["eu", "hop-b"] },
+    { key: made.project, token: "tok-a", label: "lbl-b", pin: 31337421, route: ["eu", "hop-b"] },
+    { key: made.project, token: "tok-b", label: "lbl-a", pin: 31337421, route: ["eu", "hop-b"] },
+    { key: made.project, token: "tok-b", label: "lbl-b", pin: 31337422, route: ["eu", "hop-b"] },
+    { key: made.project, token: "tok-b", label: "lbl-b", pin: 31337421, route: ["eu", "hop-a"] },
   ]
   for (const other of swapped) {
-    const moved = try callTool(project, "rotate", other, "idem-a", fresh)
+    const moved = try callTool(project, "rotate", other, "idem-b", fresh)
     try same(moved.kind === "refused" ? moved.why.kind : moved.kind, "NotAnInput")
   }
   try same(try state(project, "toy__ledger", made.project), { count: 1, secrets: 1 })
 
+  for (const n of [1, 2, 3]) try callTool(project, "rotate", { key: made.project, token: `tok-${n}`, label: "lbl", pin: n, route: ["eu"] }, `idem-flood-${n}`)
+  const flooded = asked()
+  try same(flooded.length, 1)
+  const neverSteppedUp: ReadonlyArray<Acting> = [
+    { ...viewerOf(project.ref), principal: verifiedFrom({ kind: "oauth", person, client: "claude-code", scopes: new Set(["mcp"]) }) },
+    { principal: verifiedFrom({ kind: "runToken", org: made.org, project: made.project, container: made.container, lease: ids.make("LeaseId"), trusted: true }) },
+    { principal: verifiedFrom({ kind: "review", link: "link-1" }) },
+  ]
+  for (const who of neverSteppedUp) {
+    try same(try callTool(project, "rotate", { key: made.project, token: "tok-x", label: "lbl", pin: 1, route: ["eu"] }, "idem-never", who), { kind: "refused", why: { kind: "NotPermitted", needs: "Passkey" } } satisfies Reply)
+  }
+  try same(asked(), flooded)
+
   try same(project.db.alarm(), Math.min(...asked().map((row) => row.at)) + 24 * 60 * 60 * 1000)
   const [late] = try visits(1, () => useTool(runtime, withInput(rotateTool, new Rotated({ ...input, token: Redacted.make("tok-late") }))).open())
   const lateAsk = approvalPage(late ?? "")?.ask
-  try alarm(made, project)
+  try same(asked().map((row) => row.ask), [lateAsk])
   try alarm(made, project)
   try same(asked(), [])
   passkeyAt(made.time.now)

@@ -1,8 +1,8 @@
-// spec/identity/index.md, "Story: Work as a team"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/system/index.md, "Story: Pay once for what was used"
+// spec/identity/index.md, "Story: Work as a team"; spec/approvals/index.md, "Story: Step up for anything risky"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/system/index.md, "Story: Pay once for what was used"
 import { assert, it } from "@effect/vitest"
 import { cellName } from "@vc/kit"
 import type { CellRef } from "@vc/kit"
-import { inCells } from "@vc/harness"
+import { inCells, openDatabase, scratchDir } from "@vc/harness"
 import { Twins, startTwins } from "@vc/twins"
 import { twinClock } from "../src/clock.vibe"
 import { MisnamedNeeds } from "../src/edge.auth.vibe"
@@ -32,10 +32,20 @@ effect function ask(handler: Handler, path: string, init: Asked = {}) {
 
 effect function served(areas = stubAreas) {
   const { endpoints } = try Twins
-  const cells = try inCells(areas, { policy: policies })
+  const dir = scratchDir()
+  const cells = try inCells(areas, { policy: policies, dir })
   const clock = twinClock(endpoints.clock)
   const handler = try serveLocal(areas, { at: cells.at, settle: cells.settle(), clock, credentials: stubCredentials })
-  return { handler, clock }
+  return { handler, clock, dir }
+}
+
+function stepUpsIn(dir: string, cell: CellRef) {
+  const db = openDatabase(`${dir}/${cellName(cell).replace(/[^A-Za-z0-9]/g, "_")}.db`)
+  const asks = db.rows<{ readonly by: string; readonly tool: string }>(
+    "select json_extract(body, '$.by') as by, json_extract(body, '$.tool') as tool from row where area = '~kit' and kind = 'stepUp' order by tool",
+  )
+  db.close()
+  return asks
 }
 
 const rpc = (id: number, method: string, params: unknown = {}) => ({ jsonrpc: "2.0", id, method, params })
@@ -59,9 +69,9 @@ const namesOf = (answered: { readonly body: unknown }) =>
 
 const resultOf = (answered: { readonly body: unknown }) => (answered.body as { readonly result: { readonly structuredContent: unknown; readonly isError: boolean } }).result
 
-it.live(`Work as a team: each credential reaches only its own tenant and the tools offered to it, through the API, MCP and watches (spec/identity/index.md, "Story: Work as a team")`, () => effect {
+it.live(`Work as a team: each credential reaches only its own tenant and the tools offered to it, through the API, MCP and watches, and a step-up tool asks only people, once per tool (spec/identity/index.md, "Story: Work as a team"; spec/approvals/index.md, "Story: Step up for anything risky")`, () => effect {
   provide startTwins(["clock"]) {
-    const { handler, clock } = try served()
+    const { handler, clock, dir } = try served()
     const session = `session:${owner}`
     const claude = `agent:claude-code:mcp:${owner}`
     const cli = `agent:vibecloud-cli:mcp:${owner}`
@@ -81,6 +91,12 @@ it.live(`Work as a team: each credential reaches only its own tenant and the too
     const beforeAsk = try ask(handler, "/api/v1/tools/notes_publish", { as: `passkey:${askedAt - 60_000}:${owner}`, body: note("ship"), headers: shipping })
     const otherInput = try ask(handler, "/api/v1/tools/notes_publish", { as: `passkey:${askedAt}:${owner}`, body: note("ship it all"), headers: shipping })
     const published = try ask(handler, "/api/v1/tools/notes_publish", { as: `passkey:${askedAt}:${owner}`, body: note("ship"), headers: shipping })
+    const flooded: Array<number> = []
+    for (const n of [1, 2, 3]) flooded.push((try ask(handler, "/api/v1/tools/notes_publish", { as: session, body: note(`flood ${n}`), headers: { "idempotency-key": `flood-${n}` } })).status)
+    const sealing = (as: string) => ask(handler, "/api/v1/tools/notes_seal", { as, body: { org, project } })
+    const sealedByPerson = try sealing(session)
+    const neverSteppedUp = [try sealing(cli), try sealing(`run:${org}:${project}:${container}`), try sealing("review:link-1")]
+    const stepUps = stepUpsIn(dir, { kind: "project", org, project })
     const paidInBrowser = try ask(handler, "/api/v1/tools/billing_checkout", { as: session, body: { org } })
     const paidByAgent = try ask(handler, "/api/v1/tools/billing_checkout", { as: claude, body: { org } })
     const paidByCli = try ask(handler, "/api/v1/tools/billing_checkout", { as: cli, body: { org } })
@@ -137,7 +153,7 @@ it.live(`Work as a team: each credential reaches only its own tenant and the too
     try Effect.try(() => {
       assert.deepStrictEqual(
         (manifest.body as { readonly tools: ReadonlyArray<{ readonly name: string }> }).tools.map((t) => t.name),
-        ["billing_checkout", "notes_add", "notes_jot", "notes_publish", "notes_remark", "containers_start"],
+        ["billing_checkout", "notes_add", "notes_jot", "notes_publish", "notes_remark", "notes_seal", "containers_start"],
       )
       assert.deepStrictEqual([anonymous.status, anonymous.headers["www-authenticate"]?.includes("/.well-known/oauth-protected-resource")], [401, true])
       assert.deepStrictEqual([added.status, added.body], [200, { kind: "done", value: { notes: ["hello"] }, before: { notes: [] }, after: { notes: ["hello"] }, seq: 1 }])
@@ -147,6 +163,15 @@ it.live(`Work as a team: each credential reaches only its own tenant and the too
       assert.deepStrictEqual([rejected.status, rejected.body], [409, { kind: "refused", why: { kind: "Rejected", event: "add" } }])
       assert.deepStrictEqual([internal.status, unproved.status, kindOf(unproved), stale.status, kindOf(stale), beforeAsk.status, kindOf(beforeAsk), otherInput.status, kindOf(otherInput), published.status], [404, 403, "NeedsBrowser", 403, "NeedsBrowser", 403, "NeedsBrowser", 400, "NotAnInput", 200])
       assert.match((unproved.body as { readonly why: { readonly url: string } }).why.url, /^\/approve\/ask_[0-9A-Z]{26}\?cell=/)
+      assert.deepStrictEqual(
+        [flooded, sealedByPerson.status, kindOf(sealedByPerson), neverSteppedUp.map((answered) => [answered.status, answered.body])],
+        [[403, 403, 403], 403, "NeedsBrowser", [
+          [403, { kind: "refused", why: { kind: "NotPermitted", needs: "Passkey" } }],
+          [403, { kind: "refused", why: { kind: "NotPermitted", needs: "Passkey" } }],
+          [403, { kind: "refused", why: { kind: "NotPermitted", needs: "Nothing" } }],
+        ]],
+      )
+      assert.deepStrictEqual(stepUps, [{ by: `person:${owner}`, tool: "notes_publish" }, { by: `person:${owner}`, tool: "notes_seal" }])
       assert.deepStrictEqual([paidInBrowser.status, paidByAgent.status, paidByCli.status, fromCli.status], [200, 404, 404, 200])
       assert.strictEqual(unsigned.status, 401)
       assert.deepStrictEqual(resource.body, { resource: `${base}/mcp`, authorization_servers: [`${base}/auth`], bearer_methods_supported: ["header"] })
