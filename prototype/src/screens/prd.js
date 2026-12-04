@@ -77,7 +77,7 @@
     .filter(({ spec, story }) => !s.prd.some((p) => p.stories.some(([id, title]) => id === spec.id && title === story.title)));
   const merged = (t) => t.state === "done" && /^Merged/.test(t.summary);
   const threadOf = (s, sec) => s.threads.find((t) => t.prd === sec.id && THREAD[t.state]);
-  const incoming = (s, sec) => (sec.sync === "spec" ? linked(s, sec).flatMap(({ story }) => story.rules.map((r) => r.title)).filter((title) => !sec.body.includes(title)) : []);
+  const incoming = (s, sec) => (sec.sync === "spec" || sec.sync === "both" ? linked(s, sec).flatMap(({ story }) => story.rules.map((r) => r.title)).filter((title) => !sec.body.includes(title)) : []);
   const keyOf = (spec, story) => `${spec.id}:${story.title}`;
 
   const branched = (s, r) => !!r.thread && (s.threads.find((t) => t.id === r.thread) || {}).state === "review";
@@ -198,12 +198,14 @@
       return `<div class="prd-note"><a class="row" href="#chat/${t.id}" data-go="chat/${t.id}">${ui.dot(...THREAD[t.state])}<span>${esc(t.title)}</span></a>
         ${t.state === "review" && VC.may("build") ? ui.btn("Merge", "prd-merge", { kind: "primary", size: "sm", data: { id: t.id } }) : ""}</div>`;
     }
-    if (sec.sync === "prd") return `<div class="prd-note"><span class="row">${ui.dot("wait", `${sec.stories.length > 1 ? "Stories" : "Story"} out of date`)}<span>${sec.stories.length > 1 ? "Stories" : "Story"} out of date</span></span>${act(ui.btn("Send to an agent", "prd-start", { size: "sm", data: { id: sec.id } }))}</div>`;
-    if (sec.sync === "spec") {
+    const stale = `${sec.stories.length > 1 ? "Stories" : "Story"} out of date`;
+    if (sec.sync === "prd") return `<div class="prd-note"><span class="row">${ui.dot("wait", stale)}<span>${stale}</span></span>${act(ui.btn("Send to an agent", "prd-start", { size: "sm", data: { id: sec.id } }))}</div>`;
+    if (sec.sync === "spec" || sec.sync === "both") {
       const adds = incoming(s, sec);
-      return `<div class="prd-note"><span class="row">${ui.dot("wait", "PRD out of date")}<span>PRD out of date</span></span>
+      const both = sec.sync === "both";
+      return `<div class="prd-note">${both ? `<span class="row">${ui.dot("wait", stale)}<span>${stale}</span></span>` : ""}<span class="row">${ui.dot("wait", "PRD out of date")}<span>PRD out of date</span></span>
         ${adds.length ? `<ul aria-label="In the stories, not in the PRD">${adds.map((x) => `<li>${ui.icon("plus", 12)}<span>${esc(x)}</span></li>`).join("")}</ul>` : ""}
-        ${act(ui.btn("Add to the PRD", "prd-add-to", { size: "sm", data: { id: sec.id } }))}</div>`;
+        ${act(`<div class="row wrap">${both ? ui.btn("Send to an agent", "prd-start", { size: "sm", data: { id: sec.id } }) : ""}${ui.btn("Add to the PRD", "prd-add-to", { size: "sm", data: { id: sec.id } })}</div>`)}</div>`;
     }
     if (sec.sync === "none" && !sec.fresh) return `<div class="prd-note"><span class="row">${ui.dot("off", "no story")}<span>No story yet</span></span>${act(ui.btn("Write the story", "prd-start", { size: "sm", data: { id: sec.id } }))}</div>`;
     return "";
@@ -223,7 +225,7 @@
     const editing = s.ui.prdEdit === sec.id;
     const stories = linked(s, sec);
     const wanted = routed === sec.id && s.ui.prdStory;
-    const auto = (spec, st) => (routed === sec.id ? !wanted || wanted === st.title || wanted === spec.id : sec.sync !== "ok" || st.rules.some((r) => r.state === "fail"));
+    const auto = (spec, st) => (routed === sec.id ? !wanted || wanted === st.title || wanted === spec.id : sec.sync !== "ok" || st.rules.some((r) => r.state === "fail" || (checks(s, r) && r.state === "off")));
     return `<section class="prd-row prd-sec" id="prd-${sec.id}" aria-labelledby="prd-h-${sec.id}"${routed === sec.id ? ' aria-current="true"' : ""}>
       ${editing ? editor(s, sec) : `<div class="prd-title"><h2 id="prd-h-${sec.id}">${esc(sec.title)}</h2>${VC.may("build") ? ui.btn("", "prd-edit", { kind: "ghost icon sm prd-pencil", icon: "pencil", label: `Edit ${sec.title}`, data: { id: sec.id } }) : ""}</div>
         <p class="prd-text${sec.body ? "" : " empty"}"${VC.may("build") ? ` data-act="prd-edit" data-id="${sec.id}"` : ' style="cursor:auto"'}>${esc(sec.body)}</p>`}
@@ -256,7 +258,7 @@
     },
     render: (s) => {
       const routed = VC.route().seg;
-      const behind = s.prd.filter((x) => x.sync === "prd" || x.sync === "spec");
+      const behind = s.prd.filter((x) => x.sync === "prd" || x.sync === "spec" || x.sync === "both");
       const jump = behind.length && !routed ? `<button type="button" class="plain link small prd-jump" data-act="prd-jump" data-id="${behind[0].id}">${ui.plural(behind.length, "section")} out of date ↓</button>` : "";
       return `<div class="page narrow prd-page">
         <div class="prd-row prd-head"><div>${jump}${VC.may("build") ? ui.btn("Add section", "prd-add", { kind: "ghost", size: "sm", icon: "plus" }) : ui.readOnly()}</div></div>
@@ -304,7 +306,7 @@
     if (!title) { VC.toast("Give the section a title"); s.ui.focus = "prd-title"; return; }
     const body = d.body.trim();
     const ahead = sec.stories.length > 0 && (title !== sec.title || body !== sec.body);
-    if (ahead) { sec.was ??= sec.body; sec.sync = "prd"; }
+    if (ahead) { sec.was ??= sec.body; sec.sync = sec.sync === "spec" || sec.sync === "both" ? "both" : "prd"; }
     Object.assign(sec, { title, body });
     delete sec.fresh;
     Object.assign(s.ui, { prdEdit: null, prdDraft: null });
@@ -315,7 +317,7 @@
     const s = VC.state;
     const sec = sectionOf(s, el.dataset.id);
     if (!VC.may("build")) return;
-    if (VC.project().capPaused) { VC.toast("Paused at the cap. Nothing new starts"); return; }
+    if (VC.project().capPaused) { VC.toast(`${VC.pauseWord(VC.state, VC.project())}. Nothing new starts`); return; }
     const title = sec.stories.length ? `Update the story: ${sec.title}` : `Write the story: ${sec.title}`;
     const opening = sec.stories.length ? `Reading "${sec.title}" in the PRD and rewriting the rules it changes.` : `Writing a story and its rules from "${sec.title}" in the PRD.`;
     VC.startThread(s, { title, branch: `prd-${sec.id}`, summary: opening, messages: [{ from: "agent", text: opening }], prd: sec.id });

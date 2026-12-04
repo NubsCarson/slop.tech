@@ -20,14 +20,15 @@
 @media (hover: none) { .agents-moves { opacity: 1; } }
 .agents-gap { width: 1.75rem; flex: none; }
 @media (max-width: 767px) {
-  .agents-row { grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "mark name name acts" "mark where use use"; row-gap: 0.25rem; column-gap: 0.75rem; }
+  .agents-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "mark name acts" "mark where where" "mark use use"; row-gap: 0.25rem; column-gap: 0.75rem; align-items: start; }
+  .agents-row > .mark { align-self: center; }
   .agents-name { display: contents; }
-  .agents-name > .row:first-child { grid-area: name; }
+  .agents-name > .row:first-child { grid-area: name; align-self: center; }
   .agents-name > .row:last-child { grid-area: where; }
-  .agents-use { flex-direction: row; align-items: center; gap: 0.5rem; }
-  .agents-use > .meter { display: none; }
+  .agents-use { flex-direction: row; align-items: center; gap: 0.75rem; }
+  .agents-use > .meter { flex: 1 1 auto; height: 0.25rem; }
   .agents-use > span { flex: none; }
-  .agents-use .agents-more, .agents-n, .agents-moves { display: none; }
+  .agents-use .agents-more, .agents-use .agents-wname, .agents-use .agents-in, .agents-n, .agents-moves { display: none; }
 }
 `);
 
@@ -37,9 +38,11 @@
   const COMPUTERS = [["ThinkPad X1", "Linux"], ["Mac Studio", "macOS"], ["Surface Laptop", "Windows"]];
 
   const account = (s, id) => s.accounts.find((a) => a.id === id);
-  const ordered = (s) => s.failover.order.map((id) => account(s, id)).filter(Boolean);
+  const mine = (s, a) => !!a && a.owner === s.me.email;
+  const ordered = (s) => s.failover.order.map((id) => account(s, id)).filter((a) => mine(s, a));
   const subscription = (a) => a.where === "local" || a.where === "box";
   const full = (a) => a.limitHit || (a.windows.length ? a.windows.some((w) => w.used >= 1) : a.capCents != null && a.spentCents >= a.capCents);
+  VC.isFull = full;
   const asleep = (s, a) => a.where === "local" && s.bridges.some((b) => b.name === a.device && !b.online);
   const asksFirst = (s, a) => {
     const list = ordered(s);
@@ -76,7 +79,7 @@
       const w = a.windows[at];
       const rest = a.windows.filter((_, i) => i !== at);
       return `${ui.meter(w.used, 1, w.used >= 1 ? "fail" : w.used >= 0.75 ? "warn" : "", `${a.label}, ${w.name === "5 hours" ? "5-hour" : "weekly"} window, ${Math.round(w.used * 100)}% used`)}
-        <span class="tiny"><span><span class="quiet">${windowName(w)} </span><span class="num${w.used >= 1 ? " tone-fail" : w.used >= 0.75 ? " tone-warn" : ""}">${Math.round(w.used * 100)}%</span><span class="quiet"> · resets in </span><span class="num quiet" data-tick="reset-${a.id}-${at}">${ui.until(w.resetsMin)}</span></span>${rest.map((x) => `<span class="quiet agents-more">${windowName(x)} <span class="num">${Math.round(x.used * 100)}%</span></span>`).join("")}</span>`;
+        <span class="tiny"><span><span class="quiet agents-wname">${windowName(w)} </span><span class="num${w.used >= 1 ? " tone-fail" : w.used >= 0.75 ? " tone-warn" : ""}">${Math.round(w.used * 100)}%</span><span class="quiet"> · resets<span class="agents-in"> in</span> </span><span class="num quiet" data-tick="reset-${a.id}-${at}">${ui.until(w.resetsMin)}</span></span>${rest.map((x) => `<span class="quiet agents-more">${windowName(x)} <span class="num">${Math.round(x.used * 100)}%</span></span>`).join("")}</span>`;
     }
     if (a.capCents != null) {
       return `${ui.meter(a.spentCents, a.capCents, a.spentCents >= a.capCents ? "fail" : a.spentCents / a.capCents >= 0.75 ? "warn" : "", `${a.label}, monthly limit used`)}
@@ -105,7 +108,7 @@
   };
 
   const hop = (s, a) => {
-    const label = asksFirst(s, a) ? "Asks first" : a.capCents != null ? `Asks over ${ui.dollars(s.prefs.approve.spendCents)}` : "";
+    const label = asksFirst(s, a) ? "Asks first" : "";
     return `<li class="agents-hop" aria-hidden="${label ? "false" : "true"}"><span class="agents-line"></span>${label ? `<span class="tiny">${label}</span>` : ""}</li>`;
   };
 
@@ -113,7 +116,7 @@
     const x = s.failover.lastSwitch;
     const from = x && account(s, x.from);
     const to = x && account(s, x.to);
-    if (!from || !to || x.minutesAgo > 1440) return "<span></span>";
+    if (!mine(s, from) || !mine(s, to) || x.minutesAgo > 1440) return "<span></span>";
     const what = x.thread || (x.count ? ui.plural(x.count, "thread") : "New work");
     return `<span class="small quiet">${x.minutesAgo < 1 ? "Just now" : `${ui.ago(x.minutesAgo)} ago`} · ${esc(what)} moved from ${esc(from.label)} to ${esc(to.label)}</span>`;
   };
@@ -131,9 +134,10 @@
       const wait = soonest(s);
       return `<div class="page narrow">
         <div class="agents-head">${lastSwitch(s)}${ui.btn("Add an account", "agents-add", { kind: "primary", icon: "plus" })}</div>
+        ${!list.length ? `<p class="card quiet">No accounts yet</p>` : ""}
         ${list.length ? `<ol class="card agents-list" aria-label="Order when a limit hits">${list.map((a, i) => `${i ? hop(s, a) : ""}${row(s, a, i, i === list.length - 1)}`).join("")}
           <li class="agents-hop" aria-hidden="true"><span class="agents-line"></span></li>
-          <li class="agents-end"><span class="mark">${ui.icon("pause", 14)}</span><span class="row grow"><span>Then wait</span>${wait ? `<span class="quiet">·</span><span class="num quiet" data-tick="reset-${wait.a.id}-${wait.i}">${ui.until(wait.a.windows[wait.i].resetsMin)}</span>` : ""}</span></li>
+          <li class="agents-end"><span class="mark">${ui.icon("pause", 14)}</span><span class="row grow"><span>Then wait</span>${wait ? `<span class="quiet">· resets in</span><span class="num quiet" data-tick=""reset-${wait.a.id}-${wait.i}">${ui.until(wait.a.windows[wait.i].resetsMin)}</span>` : ""}</span></li>
         </ol>` : ""}
         ${computers(s)}
       </div>`;
@@ -164,8 +168,8 @@
     const made = {
       local: () => ({ label: PLAN[d.vendor], where: "local", device: (s.bridges.find((b) => b.id === d.bridge) || pair(s)).name, owner: s.me.email, windows: windows(v) }),
       box: () => ({ label: PLAN[d.vendor], where: "box", device: "Cloud box", owner: s.me.email, windows: windows(v) }),
-      key: () => ({ label: `${v.maker} API key`, where: "key", device: "Cloud containers", last4: String(d.key || "").slice(-4), spentCents: 0, capCents: limit, windows: [] }),
-      metered: () => ({ label: `${v.name} pay as you go`, where: "metered", device: "Cloud containers", spentCents: 0, capCents: limit, windows: [] }),
+      key: () => ({ label: `${v.maker} API key`, where: "key", device: "Cloud containers", owner: s.me.email, last4: String(d.key || "").slice(-4), spentCents: 0, capCents: limit, windows: [] }),
+      metered: () => ({ label: `${v.name} pay as you go`, where: "metered", device: "Cloud containers", owner: s.me.email, spentCents: 0, capCents: limit, windows: [] }),
     }[d.way]();
     const id = `a${Math.max(0, ...s.accounts.map((a) => Number(a.id.slice(1)) || 0)) + 1}`;
     s.accounts.push({ id, vendor: d.vendor, ...made });
@@ -219,10 +223,13 @@
   });
 
   VC.on("agents-move", (el) => {
-    const order = VC.state.failover.order;
-    const from = order.indexOf(el.dataset.id);
-    const to = from + Number(el.dataset.dir);
-    if (from < 0 || to < 0 || to >= order.length) return;
+    const s = VC.state;
+    const list = ordered(s).map((a) => a.id);
+    const i = list.indexOf(el.dataset.id);
+    const j = i + Number(el.dataset.dir);
+    if (i < 0 || j < 0 || j >= list.length) return;
+    const order = s.failover.order;
+    const [from, to] = [order.indexOf(list[i]), order.indexOf(list[j])];
     [order[from], order[to]] = [order[to], order[from]];
   });
 
@@ -246,7 +253,7 @@
     const list = working(s, from);
     const at = list[0];
     const id = `switch-${to.id}`;
-    s.inbox.unshift({ id, project: at ? at.p.id : null, thread: at ? at.t.id : null, kind: "switch", from: from.id, to: to.id, title: `Switch to ${to.label}?`, detail: `${from.label} hit its limit`, done: false, minutesAgo: 0,
+    s.inbox.unshift({ id, project: at ? at.p.id : null, thread: at ? at.t.id : null, kind: "switch", from: from.id, to: to.id, title: `${at ? `${at.t.title}: ` : ""}${from.label} is full. Switch to ${to.label}?`, detail: `${from.label} hit its limit`, done: false, minutesAgo: 0,
       actions: [{ label: "Switch", act: "agents-ask-yes", data: { id } }, { label: "Skip", act: "agents-ask-skip", data: { id } }] });
     list.forEach(({ c, t }) => c.activity.filter((x) => x.thread === t.id && x.kind === "agent").forEach((x) => Object.assign(x, { state: "wait", detail: ASKED })));
     if (at) at.p.waiting += 1;
@@ -262,7 +269,7 @@
 
   const hopFrom = (s, from, start) => {
     const order = s.failover.order;
-    const at = order.findIndex((id, i) => i >= start && !full(account(s, id)));
+    const at = order.findIndex((id, i) => i >= start && account(s, id).owner === from.owner && !full(account(s, id)));
     const to = at >= 0 && account(s, order[at]);
     if (to && asksFirst(s, to)) { askSwitch(s, from, to); return; }
     if (to) { move(s, from, to); return; }
@@ -297,6 +304,13 @@
     if (!from || !to) return;
     if (yes) move(s, from, to);
     else hopFrom(s, from, s.failover.order.indexOf(to.id) + 1);
+  };
+  VC.skipTo = (s, item) => {
+    const to = account(s, item.to);
+    const order = s.failover.order;
+    const at = to ? order.findIndex((id, i) => i > order.indexOf(to.id) && account(s, id).owner === to.owner && !full(account(s, id))) : -1;
+    const wait = soonest(s);
+    return at >= 0 ? { next: account(s, order[at]) } : { wait: wait && wait.a.windows[wait.i].resetsMin };
   };
   VC.on("agents-ask-yes", (el) => answer(el, true));
   VC.on("agents-ask-skip", (el) => answer(el, false));

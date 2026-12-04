@@ -87,9 +87,13 @@ pure val initial: StoreTarget = {
 
 ### Only a person, never the agent, ticks off a checklist item or adds the signing key
 
-The person is a member who may build. The key is generated or uploaded
-once and kept encrypted for the organization. The checklist only counts down, and never below zero. On
-screen the checklist is "Your part".
+The person is a member who may build. On screen the checklist is "Your
+part", and the key has no step of its own: for iOS and Android the person
+adds it by uploading the store's API key in Your part (the App Store
+Connect API key, Play API access), from which VibeCloud generates the
+signing key once; for macOS and Windows it is the certificate or signing
+identity the person uploads in Your part. Either way it is kept encrypted
+for the organization. The checklist only counts down, and never below zero.
 
 ```quint
 pure def canCompleteItem(t: StoreTarget, by: Actor): bool = by == Person and t.todo > 0

@@ -21,9 +21,10 @@
     const asks = VC.waiting(s).filter((i) => i.project === p.id);
     const prod = r && r.envs.find((e) => e.id === "production");
     if (asks.length === 1 && asks[0].kind === "deploy") return ["wait", "Deploy waiting on you"];
-    if (asks.length === 1 && asks[0].kind === "spend") return ["wait", "Paused at the cap"];
-    if (asks.length) return ["wait", p.capPaused ? `Paused at the cap · ${asks.length} waiting on you` : `${asks.length} waiting on you`];
-    if (p.capPaused) return ["wait", "Paused at the cap"];
+    const paused = VC.pauseWord(s, p, "Builds paused at the cap");
+    if (asks.length === 1 && asks[0].kind === "spend") return ["wait", paused];
+    if (asks.length) return ["wait", p.capPaused ? `${paused} · ${asks.length} waiting on you` : `${asks.length} waiting on you`];
+    if (p.capPaused) return ["wait", paused];
     if (p.running) return ["run", `${p.running} working`];
     if (prod && prod.state === "stopped") return ["fail", "Production stopped"];
     if (prod) return ["ok", "Live"];
@@ -51,7 +52,7 @@
     </article>`;
   };
 
-  const deleted = (s) => (s.deleted.length ? ui.disclosure("projects-deleted", `Deleted (${s.deleted.length})`, `<div class="stack projects-deleted">${s.deleted.map((p) => `<div><span class="clip">${esc(p.name)}</span>${VC.may("build") ? `<span class="quiet">·</span><button type="button" class="plain link" data-act="restore-project" data-id="${p.id}">Restore</button>` : ""}<span class="quiet">·</span><span class="small quiet nowrap">${ui.plural(p.daysLeft, "day")} left</span></div>`).join("")}</div>`) : "");
+  const deleted = (s) => (s.deleted.length && ["Owner", "Admin"].includes(VC.role()) ? ui.disclosure("projects-deleted", `Deleted (${s.deleted.length})`, `<div class="stack projects-deleted">${s.deleted.map((p) => `<div><span class="clip">${esc(p.name)}</span><span class="quiet">·</span><button type="button" class="plain link" data-act="restore-project" data-id="${p.id}">Restore</button><span class="quiet">·</span><span class="small quiet nowrap">${ui.plural(p.daysLeft, "day")} left</span></div>`).join("")}</div>`) : "");
 
   VC.screen("projects", {
     shell: "app", title: "Projects",
@@ -62,7 +63,7 @@
           ${ui.composer({ id: "projects-prompt", model: "ui.newProject.prompt", placeholder: "What do you want to build?", verb: "Start", submit: "projects-start", line: true })}
           <div class="projects-from"><button type="button" class="plain" data-act="new-project" data-from="github">Import from GitHub</button><button type="button" class="plain" data-act="new-project" data-from="push">From your terminal</button></div>
         </div>` : ""}
-        ${waits.length ? `<section class="stack" aria-labelledby="projects-waiting"><h2 id="projects-waiting">Waiting on you</h2>${ui.waitList(s, waits, null)}</section>` : ""}
+        ${waits.length || VC.settled(s, null).length ? `<section class="stack" aria-labelledby="projects-waiting"><h2 id="projects-waiting">Waiting on you</h2>${ui.waitList(s, waits, null)}</section>` : ""}
         ${s.projects.length ? `<div class="grid">${order(s).map((p) => card(s, p)).join("")}</div>` : ""}
         ${deleted(s)}
       </div>`;

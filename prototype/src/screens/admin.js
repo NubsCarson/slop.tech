@@ -13,6 +13,7 @@
   .admin-cards > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.25rem 1rem; align-items: center; padding: 0.875rem 1rem; border-top: 1px solid var(--border); }
   .admin-cards > div:first-child { border-top: 0; }
   .admin-cards > div > :nth-child(even) { justify-self: end; }
+  .admin-cards > div > .admin-full { grid-column: 1 / -1; justify-self: start; }
 }
 `);
 
@@ -64,8 +65,8 @@
           <tbody>${rows.map(({ t, m }) => `<tr><td><div class="stack tight"><strong>${esc(t.name)}</strong><span class="small quiet">${esc(plan(t))}</span></div></td>
             <td class="r num">${t.builders}</td><td class="r">${ui.money(m.revenue)}</td><td class="r">${ui.money(m.cost)}</td><td class="r">${margin(m)}</td><td class="r num">${awake(s, t)}</td><td class="r">${action(t)}</td></tr>`).join("")}</tbody>
         </table></div>
-        <div class="admin-cards">${rows.map(({ t, m }) => `<div><div class="stack tight"><strong class="clip">${esc(t.name)}</strong><span class="small quiet clip">${esc(plan(t))}</span></div><span class="big"><small class="small quiet">margin</small> ${margin(m)}</span>
-          <span class="small quiet">Builders ${t.builders} · Machines ${awake(s, t)}</span><span>${action(t)}</span></div>`).join("")}</div>
+        <div class="admin-cards">${rows.map(({ t, m }) => `<div><strong class="clip">${esc(t.name)}</strong><span class="big nowrap"><small class="small quiet">margin</small> ${margin(m)}</span>
+          <span class="small quiet admin-full">${esc(plan(t))}</span><span class="small quiet admin-full"><span class="nowrap">Builders ${t.builders}</span> · <span class="nowrap">Machines ${awake(s, t)}</span></span><span class="admin-full">${action(t)}</span></div>`).join("")}</div>
       </section>
       ${rows.length < p.tenants && !find ? `<div>${ui.btn("Show more", "toast", { kind: "ghost", data: { text: "Loads the next 25 organizations" } })}</div>` : ""}`;
   };
@@ -108,7 +109,7 @@
       <h2>${esc(t.name)}</h2>
       <div class="card flush list">${facts.map(([k, v]) => `<div><span class="grow quiet">${k}</span>${v}</div>`).join("")}</div>
       ${here ? `<section class="stack tight" aria-label="Projects"><strong class="small">Projects</strong><div class="card flush list">${s.projects.map((p) => `<div><span class="grow clip">${esc(p.name)}</span><span class="money small">${ui.usd(p.spentCents)}</span></div>`).join("")}</div></section>
-        <section class="stack tight" aria-label="Recent activity"><strong class="small">Recent activity</strong><div class="card flush list">${s.audit.slice(0, 5).map((r) => `<div><span class="grow clip small">${esc(r.what)}</span><span class="small quiet nowrap">${esc(r.by)} · ${ui.ago(r.minutesAgo)}</span></div>`).join("")}</div></section>` : ""}`;
+        <section class="stack tight" aria-label="Recent activity"><strong class="small">Recent activity</strong><div class="card flush list">${[...s.audit].sort((a, b) => a.minutesAgo - b.minutesAgo).slice(0, 5).map((r) => `<div><span class="grow clip small">${esc(r.what)}</span><span class="small quiet nowrap">${esc(r.by)} · ${ui.ago(r.minutesAgo)}</span></div>`).join("")}</div></section>` : ""}`;
   };
 
   const BODY = { organizations, keys, cleanup, org: support };
@@ -128,7 +129,7 @@
     },
   });
 
-  const size = (k) => (k.kind === "percent" ? `${k.percent}% off` : `${ui.dollars(k.capCents)} a month`);
+  const size = (k) => (k.kind === "percent" ? `${k.percent}% off the plan and markup` : `${ui.dollars(k.capCents)} a month`);
   const sample = (k) => {
     const before = VC.applyKey(null, SAMPLE).total;
     const after = VC.applyKey(k, SAMPLE).total;
@@ -200,7 +201,7 @@
     const t = s.tenants.find((x) => x.name === el.dataset.name);
     t.suspended = { machines: awake(s, t) };
     s.platform.activeContainers -= t.suspended.machines;
-    if (t.name === s.org.name) s.org.suspended = true;
+    if (t.name === s.org.name) { s.org.suspended = true; VC.halt(s); }
     staffNote(s, t, "Suspended by VibeCloud");
     s.ui.dialog = null;
     VC.toast(`Suspended ${t.name}`);

@@ -43,6 +43,10 @@
     ["store-reject", () => "Store rejects the build", (s, at) => at === "ship" && s.builds.some((b) => b.review)],
     ["fail-deploy", () => "Fail the next deploy", (s, at) => at === "ship" && !s.ship.failNext],
     ["view-as", (s) => `View as ${nextView(s)}`, (s) => s.me.signedIn && nextView(s) && nextView(s) !== VC.role()],
+    ["invite", () => "Open an invite link", (s) => s.me.signedIn],
+    ["expire", () => "Let an approval expire", (s) => s.inbox.some((i) => !i.done && i.approve)],
+    ["offline", (s) => (s.ui.offline ? "Restore live updates" : "Drop live updates"), (s) => s.me.signedIn],
+    ["fail-load", () => "Fail the next load", (s) => s.me.signedIn && !s.ui.failNext],
   ];
 
   const paint = (s, at) => {
@@ -105,8 +109,26 @@
     Object.assign(s.me, { name: m.name, email: m.email });
     VC.toast(`Viewing as ${m.name}, ${m.role}`);
   });
+  VC.on("demo-invite", () => {
+    const s = VC.state;
+    const m = s.team.find((x) => x.pending && x.invite);
+    s.me.signedIn = false;
+    VC.go(`signin?invite=${m ? m.invite : "i1"}`);
+  });
+  VC.on("demo-expire", () => {
+    const s = VC.state;
+    const i = s.inbox.filter((x) => !x.done && x.approve).sort((a, b) => b.minutesAgo - a.minutesAgo)[0];
+    if (!i) return;
+    Object.assign(i, { done: true, expired: true });
+    const p = s.projects.find((x) => x.id === i.project);
+    if (p) p.waiting = Math.max(0, p.waiting - 1);
+    s.audit.unshift({ icon: "shield", what: `Approval expired: ${i.title}`, by: "VibeCloud", channel: "web", minutesAgo: 0 });
+    VC.toast(`Approval expired: ${i.title}`);
+  });
   VC.on("demo-store-approve", () => VC.act("ship-store-answer", { ok: "1" }));
   VC.on("demo-store-reject", () => VC.act("ship-store-answer", {}));
+  VC.on("demo-offline", () => { VC.state.ui.offline = !VC.state.ui.offline; });
+  VC.on("demo-fail-load", () => { VC.state.ui.failNext = true; VC.toast("The next page you open will fail to load"); });
   VC.on("demo-fail-deploy", () => { VC.state.ship.failNext = true; VC.toast("The next deploy will fail"); });
 
   /* The phone: what reached it, newest first, each opening what it asks for, and a message to the conversation in view. */
@@ -122,7 +144,7 @@
         return m ? m.card.options : [];
       };
       const item = (i) => (i.kind === "question" && telegram
-        ? `<div class="card stack tight" style="padding:0.625rem"><span class="row tiny quiet">${ui.icon("send", 12)}<span>Telegram</span><span class="right">${ui.ago(i.minutesAgo)}</span></span><strong class="small">${esc(i.title)}</strong>
+        ? `<div class="card stack tight" style="padding:0.625rem"><span class="row tiny quiet">${ui.icon("send", 12)}<span>Telegram · ${where(i)}</span><span class="right">${ui.ago(i.minutesAgo)}</span></span><strong class="small">${esc(i.title)}</strong>
             <div class="row wrap">${options(i).map((o) => ui.btn(o, "answer", { size: "sm", data: { project: i.project, thread: i.thread, text: o } })).join("")}</div></div>`
         : `<button type="button" class="card pick stack tight" style="padding:0.625rem" data-act="${{ question: "inbox-answer", handoff: "inbox-answer", retry: "inbox-answer", wallet: "open-top-up" }[i.kind] || "approve"}" data-id="${i.id}" data-channel="phone"><span class="row tiny quiet">${ui.icon(VC.needs(i.approve, i.cents) ? "shield" : "cloud", 12)}<span>${where(i)}</span><span class="right">${ui.ago(i.minutesAgo)}</span></span><strong class="small">${esc(i.title)}</strong></button>`);
       const notice = (n) => `<button type="button" class="card pick stack tight" style="padding:0.625rem" data-act="open-pin" data-project="${n.project}" data-pin="${n.pin}"><span class="row tiny quiet">${ui.icon("comment", 12)}<span>${where(n)}</span><span class="right">${ui.ago(n.minutesAgo)}</span></span><span class="small">${esc(n.title)}</span></button>`;

@@ -76,7 +76,7 @@ flowchart LR
     G[Repository]
     K[Containers + cache]
     I[Checks]
-    H[Hosting<br/>frontend · backend · database · cache · files]
+    H[Hosting<br/>site · API · database · cache · files]
     B[App builds<br/>iOS · Android · macOS · Windows]
   end
   A -- connector --> C
@@ -136,7 +136,7 @@ prototype by `node prototype/journeys.mjs`, at desktop and phone widths.
 | 4 | **Client review** | Share the prototype → the client opens the link, pins a comment and gives a name → the builder sends the comment to an agent → the client sees what changed and approves | [Review](#prototype-and-client-review) |
 | 5 | **A limit hits** | The 5-hour window fills → the next thread opens on another vendor's agent, or on an API key under its monthly limit, or waits for the reset; a second account of the same vendor asks first | [Agents](#agents-and-subscriptions) |
 | 6 | **Ship to the stores** | Add iOS → do Your part → build, try it on a simulator from Ship, upload to TestFlight → approve the submission | [App builds](#app-builds-and-stores) |
-| 7 | **Out and about** | A push arrives: "Store builds paused at the cap" → open, Face ID, raise the cap → reply to a question in Telegram | [Messaging](#messaging-and-approvals) |
+| 7 | **Out and about** | A push arrives: "Builds paused at the cap" → open, Face ID, raise the cap → reply to a question in Telegram | [Messaging](#messaging-and-approvals) |
 | 8 | **The bill** | Open Billing → see each line's provider price and markup → set a cap → builds pause at the cap, production stays up | [Billing](#billing) |
 | 9 | **A deal key** | Apply a deal key at sign-up or in Billing → the markup changes on the next line, and the plan fee from next month | [Deal keys](#deal-keys) |
 | 10 | **Leaving** | In Project settings: sync to GitHub, or export → deploy to my own Cloudflare account → delete the project | [Projects](#projects-and-repositories) |
@@ -183,7 +183,7 @@ Spec: [chat](../chat/). Prototype: `#chat`.
   project chat manages; the user can open and steer any of them.
 - Threads are grouped by state: **Working**, **Waiting on you**, **Ready for
   review**, **Done**, and shown as **Needs you** (waiting on you and ready for
-  review), **Working** and **Done**. A thread waits only for a question it cannot answer or
+  review), **Working**, **Waiting on others** and **Done**. A thread waits only for a question it cannot answer or
   an approval it may not give itself.
 - **What is running** is one tap from every project screen, on its **N
   running** button: each agent, the
@@ -257,7 +257,7 @@ Spec: [review](../review/). Prototype: `#design`, `#review`.
 - A client link opens the newest version to anyone who has it. The reviewer
   gives a name, no account, before their first comment, reply or verdict, and
   may add an email to be told of new versions.
-  The link has no expiry unless the owner sets one, and can be turned off.
+  The link has no expiry unless a builder sets one, and can be turned off.
 - A reviewer pins a comment to a spot, replies, and gives a verdict on a
   version: approved, or changes wanted. The builder is notified of each on
   their channels.
@@ -537,9 +537,9 @@ Spec: [identity](../identity/). Prototype: `#signin`, `#team`, `#prefs`.
 
 | Role | May | Opens |
 |---|---|---|
-| Owner | Everything, including deleting the organization | Projects, Agents, Billing, Team |
+| Owner | Everything, including closing the organization | Projects, Agents, Billing, Team |
 | Admin | Everything a Developer may, plus members, secrets, domains, production approvals, deleting a project; sees usage and invoices | Projects, Agents, Billing, Team |
-| Developer | Build, preview, request production | Projects, Agents, Team |
+| Developer | Build, preview, ask for production | Projects, Agents, Team |
 | Billing | Billing: usage, invoices, top-ups, cards, caps, deal keys | Projects, Billing |
 | Reviewer | Comment on a shared prototype; no account | The shared link only |
 
@@ -550,8 +550,8 @@ Spec: [identity](../identity/). Prototype: `#signin`, `#team`, `#prefs`.
   (project cards, Ship cost, Running cost per hour, Machines rates) need
   SeeUsage, except the monthly fee quoted before a builder accepts it: a Developer sees N running and the bell, not the Meter. Raising a
   cap needs SetCaps, which only Owners and Billing members hold: on a thread
-  paused at the cap an Admin or a Developer sees "Ask an owner to raise the
-  cap", which raises a request. The composer, Plan and Build, Stop, Sleep and
+  paused at the cap an Admin or a Developer sees "Ask to raise the cap",
+  which sends a request to every Owner and Billing member. The composer, Plan and Build, Stop, Sleep and
   Wake, Send to an agent and the project settings (Merge when checks pass,
   the parallel limit, the name) need Build, so a Billing member reads threads without
   acting in them and cannot change a project. An address a role may not open
@@ -566,7 +566,7 @@ Spec: [identity](../identity/). Prototype: `#signin`, `#team`, `#prefs`.
   and lands on Projects in that organization. An expired or cancelled link
   shows "This invite has ended. Ask {inviter} for a new one."
 - An open organization always has an owner; its last owner cannot leave or be
-  demoted. Deleting the organization releases them.
+  demoted. Closing the organization releases them.
 - Removing a member stops their running turns first, then ends their
   sessions, containers, cloud boxes and the logins in them; their threads
   wait for the remaining builders and their pending requests expire.
@@ -574,8 +574,8 @@ Spec: [identity](../identity/). Prototype: `#signin`, `#team`, `#prefs`.
   paid is recorded with who, when and from which channel: members (invite,
   accept, cancel, role change, remove, leave, account deletion), approvals
   (given, declined, expired), deploys (production, rollback, failed),
-  database restores, secrets, domains, store submissions and desktop
-  releases, money (top-up, automatic top-up, card replaced, refund, cap
+  database restores, secrets, domains, store submissions, the store's answer
+  and desktop releases, money (top-up, automatic top-up, card replaced, refund, cap
   change, deal key applied, trial started) and staff (support view opened,
   suspended, reinstated). Owners and Admins read the record on `#team`
   (Activity); it is kept 12 months. Exporting it is [Later](#later).
@@ -584,11 +584,13 @@ Spec: [identity](../identity/). Prototype: `#signin`, `#team`, `#prefs`.
   logins are deleted and their computers unpaired (the vendor login on their
   own computer stays theirs); it is refused while they are the last owner of
   an open organization, and the last owner may delete their account once
-  they have deleted the organization, which Delete my account offers as one
-  step.
-- Deleting an organization stops everything it runs and keeps its data for 30
-  days, in which an Owner can restore it; then it is deleted and a final
-  invoice is sent.
+  they have closed the organization, which Delete my account offers as one
+  step when they are its only member; otherwise they appoint another owner
+  first.
+- Closing an organization stops everything it runs and keeps its data for 30
+  days, in which an Owner can restore it from the organization switcher
+  (Closed · N days left, Restore); then it is deleted, a final invoice is sent
+  and its paid balance is refunded to its card with that invoice.
 
 Stories: [Work as a team](../identity/index.md#story-work-as-a-team),
 [Remove someone completely](../identity/index.md#story-remove-someone-completely),
@@ -612,12 +614,15 @@ Spec: [billing](../billing/). Prototype: `#usage`, `#pricing`.
   caps and applies a deal key. Top up from $10; automatic top-up of
   $25 when the balance falls under $5, if the user turns it on. A paid balance buys
   only VibeCloud services, cannot be transferred and does not expire; it is
-  refunded within the refund window, or when a dormant account is closed.
+  refunded within the refund window, when a dormant account is closed, or
+  with the final invoice when an organization is purged.
   Trial and key credit has no cash value and ends on a stated date.
 - **A failed plan charge** pauses builds and previews as at the cap until the
   plan is paid; production follows the wallet rules; Owners and Billing
   members are told on their channels ([Later](#later), before release 1).
-- **Trial**: $5 of usage for 30 days, no card, once the email is verified. It
+- **Trial**: $5 of usage for 30 days, no card, once the email is verified,
+  once per person: a later organization the same person makes starts with no
+  trial credit and needs a card before anything runs. It
   does not buy metered inference, and its containers reach only package
   registries, GitHub and the agent vendors ([Later](#later)). It stops at
   zero or at day 30.
@@ -683,7 +688,7 @@ Stories: [Redeem a key](../keys/index.md#story-redeem-a-key),
 | Cache entry | never | 14 or 30 days unused, or over 20 GB | [cache](../cache/) |
 | Cloud box login | with its box | with its box, or when the member is removed or deletes their account, after the running turn ends | [agents](../agents/), [identity](../identity/) |
 | Stopped production | 72 hours after the wallet empties | 30 days later, as a deleted project | [billing](../billing/) |
-| Deleted project or organization | at once | 30 days | [projects](../projects/) |
+| Deleted project or closed organization | at once | 30 days | [projects](../projects/) |
 
 A machine the sweeper put to sleep or deleted shows as "Cleaned up" in
 Project settings › Machines. A daily sweep that stops anything at a provider
@@ -815,7 +820,7 @@ itemized in the [research](./research/cloudflare.md#41-small-app-1m-requests-per
 | Busy app, a month | 50 million requests at the same use per request, an 8 GB database, 200 GB of files | $145.82 | $174.98 |
 
 Each line is priced on its own and its markup rounded down to the cent, as in
-[prices](../billing/prices.md), so a scenario's markup can be a cent under
+[prices](../billing/prices.md), so a scenario's markup can be a few cents under
 20% of its provider column.
 
 With the plan a solo builder pays about **$19 in the first month** (building
@@ -878,11 +883,11 @@ why store accounts stay the user's.
 | boat.dev is a three-person company, EU regions only, with a daily cap on starts and fees of $0.03 to $0.07 per extra start and $1.68 a month per extra saved snapshot | Slow or refused starts; latency from the US; cost above the listed hour | Provider interface from day one; Cloudflare Containers and dedicated hosts as second sources; reuse running boxes; a volume agreement; the snapshot expiry in [Cleanup](#cleanup) |
 | Cloudflare Artifacts is in beta | Repository limits or changes | GitHub mirror always available; repositories are plain Git |
 | Vendor terms move, and several cells above are grey | A feature must be withdrawn | Each way of thinking is a switch per vendor; re-read terms before each release |
-| A swarm on a subscription fills its limits in minutes, and vendors have acted against heavy automated use of consumer plans | "Parallel always" stalls; the user's account is at risk | Cloud swarms default to a key; cross-vendor failover; honest countdowns |
+| A swarm on a subscription fills its limits in minutes, and vendors have acted against heavy automated use of consumer plans | Running many threads at once on a subscription stalls; the user's account is at risk | Cloud swarms default to a key; cross-vendor failover; honest countdowns |
 | Android emulators need KVM, unverified on boat.dev | No Android device tests | Hosted device sessions as the fallback |
 | Railway's terms and 100-project limit; Cloudflare's 100 Hyperdrive configs per account | Postgres cannot scale | Postgres is opt-in; Neon as second provider; ask both for higher limits |
 | Prepaid balance may be treated as stored value | Regulatory work | The wallet rules in [Billing](#billing); adviser review before launch |
-| Free trial abuse | Cost without revenue | The trial limits in [Billing](#billing) |
+| Free trial abuse | Cost without revenue | The trial limits in [Billing](#billing) and [one trial per person](../billing/index.md#a-person-gets-one-trial-an-organization-made-by-someone-who-already-had-one-gets-no-trial-credit-and-needs-a-card-before-anything-runs) |
 | No Mac or Windows runner provider is chosen: $0.08 a Mac minute is the rate of runners that work only inside GitHub Actions; providers with their own API list $0.04 to $0.114 a Mac minute, and Windows minutes run $0.008 to $0.010 | Both prices may move | Confirm a provider with its own API and its resale terms before the pricing page is printed; our own Mac minis later |
 | Apple rejects a thin web wrapper (guideline 4.2); Windows blocks unsigned apps and offers a signing identity to few individuals | Store and install failures | A pre-flight checklist before every submission; the Microsoft Store, when it ships, as the path without an identity |
 | Better Auth on D1 or Durable Objects, and Alchemy v2 deploying into a dispatch namespace, are unproven | Sign-in or deploys need another path | A spike on each before release 1; WorkOS AuthKit and the upload API as fallbacks |

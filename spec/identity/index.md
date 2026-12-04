@@ -22,8 +22,8 @@ cancelled, expires, or lapses when the invited person deletes their account
 makes someone an outsider again. Whoever acts is known
 by their role; VibeCloud's staff act as Staff and hold no seat.
 
-The organization is open (active), deleted or purged, may be suspended, and
-counts the entries in its record. What runs for the watched person is their
+The organization is open (active), closed (Deleted) or purged, may be
+suspended, and counts the entries in its record. What runs for the watched person is their
 sessions (an agent's or a browser's work, not their sign-in), containers and
 cloud boxes. Their account holds their passkeys, their computers paired with
 VibeCloud, and their cloud-box logins: the subscription logins VibeCloud
@@ -40,15 +40,15 @@ type Phase = Active | Deleted | Purged
 type Org = {
   owners: int, admins: int, developers: int, billers: int,
   watched: Role, invitedAs: Role, inviteDays: int, sessions: int, containers: int, boxes: int,
-  phase: Phase, daysDeleted: int, finalInvoice: bool, suspended: bool, recorded: int,
+  phase: Phase, daysDeleted: int, finalInvoice: bool, balanceRefunded: bool, suspended: bool, recorded: int,
   passkeys: int, pairedComputers: int, boxLogins: int, accountDeleted: bool
 }
 
 pure val initial: Org = {
   owners: 1, admins: 0, developers: 0, billers: 0,
   watched: Outsider, invitedAs: Outsider, inviteDays: 0, sessions: 0, containers: 0, boxes: 0,
-  phase: Active, daysDeleted: 0, finalInvoice: false, suspended: false, recorded: 0,
-  passkeys: 1, pairedComputers: 1, boxLogins: 0, accountDeleted: false
+  phase: Active, daysDeleted: 0, finalInvoice: false, balanceRefunded: false, suspended: false, recorded: 0,
+  passkeys: 0, pairedComputers: 1, boxLogins: 0, accountDeleted: false
 }
 
 pure def seated(role: Role): bool =
@@ -70,7 +70,7 @@ pure def stepNobodyBecomesAnOutsider(before: Org, after: Org): bool =
 
 ### Each role may do what its row of the permission table says, and nothing else
 
-An Owner may do everything, and only an Owner deletes the organization. A
+An Owner may do everything, and only an Owner closes the organization. A
 Reviewer only comments. Someone who is not in the table, an invited person
 who has not accepted, a removed member or staff included, holds none of
 these permissions; staff act only as "Suspend an organization" and "Answer a
@@ -261,7 +261,7 @@ pure def changeRole(o: Org, role: Role, by: Role): Org =
 
 ### An open organization always has an owner: its last one cannot leave or be demoted
 
-Deleting or purging the organization releases its last owner, who may then
+Closing or purging the organization releases its last owner, who may then
 delete their account.
 
 ```quint
@@ -285,7 +285,8 @@ that does it:
   [Approvals](../approvals/).
 - Shipping: every production deploy, rollback and failed deploy, database
   restore, secret change and domain, written by [Hosting](../hosting/); every
-  store submission and desktop release, written by [Builds](../builds/).
+  store submission, the store's answer and every desktop release, written by
+  [Builds](../builds/).
 - Money: every top-up, automatic top-up, card replaced, refund, cap change
   and trial started, written by [Billing](../billing/); every deal key
   applied, written by [Keys](../keys/).
@@ -306,6 +307,26 @@ pure def stepEveryMembershipChangeIsRecorded(before: Org, via: str, after: Org):
   if (addsToTheRecord(before, via)) after.recorded == before.recorded + 1 else after.recorded == before.recorded
 
 pure def lawOnlyOwnersAndAdminsReadTheRecord(role: Role): bool = may(role, ReadRecord) iff runsTheTeam(role)
+```
+
+### A person without a passkey adds one when a step asks for it, and the step goes on
+
+Signing up with GitHub, Google, Apple or email gives no passkey. A person
+without one who reaches a step that needs their passkey is first offered
+"Add a passkey to approve this", the browser's own prompt; once it is added,
+the step goes on. Adding a passkey changes nothing else and adds no entry to
+the record. A deleted account adds none.
+
+```quint
+pure def canAddPasskey(o: Org): bool = not(o.accountDeleted)
+pure def addPasskey(o: Org): Org = { ...o, passkeys: o.passkeys + 1 }
+
+pure def stepAddingAPasskeyChangesNothingElse(before: Org, via: str, after: Org): bool =
+  via == "addPasskey" implies after == { ...before, passkeys: before.passkeys + 1 }
+
+pure def sometimesFirstPasskeyAdded(o: Org): bool = o.passkeys == 1 and not(o.accountDeleted)
+
+pure val eval_witness_sometimesFirstPasskeyAdded = ("addPasskey", Owner)
 ```
 
 ### A team can have someone in every role
@@ -388,7 +409,12 @@ pure def dismiss(o: Org, role: Role, by: Role): Org =
 Removal first stops the member's running turns, so no login is deleted
 under a running turn. Each of their threads keeps its branch, with its
 uncommitted work as a commit, and waits for the remaining builders, who can
-continue it on their own account. The member's pending requests expire.
+continue it on their own account. A question on such a thread shows to every
+builder until one continues the thread; that builder then answers it and
+becomes the person the thread waits on
+([Chat](../chat/index.md#story-decide-what-waits-on-me)). The requests the
+member raised themselves, such as Ask for production, expire and are
+recorded as expired ([Approvals](../approvals/)).
 
 ```quint
 pure def stepRemovalEndsEverything(before: Org, after: Org): bool =
@@ -405,15 +431,24 @@ pure def sometimesRemoved(o: Org): bool = o.watched == Removed
 
 ## Story: Close the organization
 
-> As an owner, I want deleting the organization to stop everything at once
+> As an owner, I want closing the organization to stop everything at once
 > and keep the data 30 days, so that I can change my mind and get one last
 > bill.
 
-On screen this is Team › Close <organization>.
+On screen this is Team › Close <organization>, confirmed with the Owner's
+passkey. Closing takes them to Projects in their next open organization, or
+signs them out when they have none. In the organization switcher, an Owner
+sees each closed organization they own as "Closed · N days left", with
+Restore, which opens the organization again. The model calls a closed
+organization Deleted, and one past its 30 days Purged.
 
-### Only an Owner deletes or restores the organization
+### Only an Owner closes or restores the organization
 
-An Owner restores it only while its data is still kept.
+An Owner restores it only while its data is still kept. Restoring brings
+back, whole, every project that closing it deleted, and no other
+([Projects](../projects/index.md#deleting-the-organization-deletes-each-of-its-projects-at-once-and-each-is-kept-30-days-as-any-deleted-project-is)).
+Restoring undoes a change, so it is not on the approval list and asks for no
+passkey.
 
 ```quint
 pure def canCloseOrganization(o: Org, by: Role): bool =
@@ -426,20 +461,22 @@ pure def canRestore(o: Org, by: Role): bool =
 pure def restore(o: Org, by: Role): Org = { ...o, phase: Active }
 ```
 
-### Deleting the organization stops everything it runs
+### Closing the organization stops everything it runs
 
-A deleted or purged organization runs no session, container or cloud box.
+A closed or purged organization runs no session, container or cloud box.
 
 ```quint
 pure def alwaysAClosedOrganizationRunsNothing(o: Org): bool =
   o.phase != Active implies (o.sessions == 0 and o.containers == 0 and o.boxes == 0)
 ```
 
-### A deleted organization is purged after 30 days, with a final invoice
+### A closed organization is purged after 30 days, with a final invoice and its paid balance refunded
 
 Its data is kept 30 days and can be restored in that time. Only then is it
-purged, with the logins in its cloud boxes, and a final invoice is sent when
-it is. A purged organization stays purged.
+purged, with the logins in its cloud boxes. When it is purged, a final invoice
+is sent and its paid balance, if any, goes back to its card with that invoice
+([Billing](../billing/)); never before, so a restored organization keeps its
+balance. A purged organization stays purged.
 
 ```quint
 pure val retentionDays = 30
@@ -449,10 +486,11 @@ pure def canElapse(o: Org, days: int): bool = o.phase == Deleted and days > 0
 pure def elapse(o: Org, days: int): Org = { ...o, daysDeleted: o.daysDeleted + days }
 
 pure def canPurge(o: Org): bool = o.phase == Deleted and o.daysDeleted >= retentionDays
-pure def purge(o: Org): Org = { ...o, phase: Purged, finalInvoice: true, boxLogins: 0 }
+pure def purge(o: Org): Org = { ...o, phase: Purged, finalInvoice: true, balanceRefunded: true, boxLogins: 0 }
 
 pure def alwaysAFinalInvoiceIsSentOnPurge(o: Org): bool =
-  o.daysDeleted >= 0 and (o.finalInvoice iff o.phase == Purged) and (o.phase == Purged implies o.boxLogins == 0)
+  o.daysDeleted >= 0 and (o.finalInvoice iff o.phase == Purged) and (o.balanceRefunded iff o.phase == Purged) and
+  (o.phase == Purged implies o.boxLogins == 0)
 
 pure def stepDataIsKeptThirtyDays(before: Org, after: Org): bool =
   (before.phase == Purged implies after.phase == Purged) and
@@ -508,10 +546,9 @@ pure def stepDeletingMyAccountEndsEverything(before: Org, via: str, after: Org):
 
 Close the organization first, or appoint another owner. Where I am the last
 owner of organizations I alone am in, Delete my account offers to close them
-and then delete my account as one confirmed step; closing is
-deleting the organization (Close the organization). Nobody can restore an
-organization whose last owner has deleted their account; it is purged after
-its 30 days. An account already deleted cannot be deleted again.
+and then delete my account as one confirmed step (Close the organization).
+Nobody can restore an organization whose last owner has deleted their
+account; it is purged after its 30 days. An account already deleted cannot be deleted again.
 
 ```quint
 pure def canDeleteAccount(o: Org): bool = not(o.accountDeleted) and not(soleOwner(o))
@@ -536,7 +573,7 @@ pure val eval_witness_sometimesMemberDeletedTheirAccount =
   (("invite", Developer, Owner), ("acceptInvite", Invited), ("deleteAccount", Owner))
 ```
 
-### The last owner can delete their account once the organization is deleted
+### The last owner can delete their account once the organization is closed
 
 ```quint
 pure def sometimesLastOwnerDeletedTheirAccount(o: Org): bool =
@@ -567,7 +604,9 @@ pure def reinstate(o: Org, by: Role): Org = { ...o, suspended: false, recorded: 
 
 Its production keeps serving its users and its data is kept. Its members can
 still sign in and read, and every screen of the organization says
-"Suspended by VibeCloud. Contact support." Reinstating it restarts nothing;
+"Suspended by VibeCloud. Contact support", which writes to
+support@vibecloud.example. Each thread that was working shows "Stopped:
+suspended" and its machines are asleep. Reinstating it restarts nothing;
 its members start what they need again.
 
 ```quint

@@ -18,6 +18,12 @@ On screen the share link is the client link.
 
 A verdict counts for the newest version, which is the one the link opens.
 
+The builder is a member who may build in the project (an Owner, an Admin or
+a Developer, [Identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else));
+a Billing member only reads; a Reviewer reaches only the share link. The
+reviewer here is the client who opens the share link, who needs no account
+and is no member.
+
 ```quint
 type Actor = Builder | Agent | Reviewer | Platform
 type Expiry = NoExpiry | ExpiresLater | Expired
@@ -87,9 +93,11 @@ The link opens to anyone while it is on and has not expired, and asks for
 nothing. A name is asked before a reviewer's first comment, reply or
 verdict, and is all that is asked; an email is optional. From then on the
 prototype knows that reviewer by their number, and only a reviewer it knows
-comments, replies or gives a verdict. Giving the name again counts as a
-visit, and an email given then counts as if given the first time. Only a
-reviewer who gave a name has given an email.
+comments, replies or gives a verdict. A reviewer is known by the browser that
+gave the name; the same name typed in another browser is a new reviewer, and
+Change name starts a new reviewer. Giving the name again in the same
+browser counts as a visit, and an email given then counts as if given the
+first time. Only a reviewer who gave a name has given an email.
 
 ```quint
 pure def canJoinReview(r: Review, who: int, withName: bool, by: Actor): bool =
@@ -128,7 +136,8 @@ pure def sometimesLinkExpired(r: Review): bool =
 
 On screen the verdicts read Approve and Ask for changes, a reviewer changes
 theirs with Change my verdict, and the builder closes a comment without a
-change with No change needed.
+change with No change needed. The builder's Preview shows the client page
+read-only.
 
 ### Only a reviewer who gave a name comments
 
@@ -285,8 +294,10 @@ pure def newVersionNotices(before: Review, after: Review): List[Notice] =
 
 ### Each comment, reply and verdict tells the builder once, and nothing else does
 
-The notice says what happened and on which version; the builder's channels
-carry it. A step leaves no notice but this one and the one for a new version.
+The notice says what happened and on which version. It goes to every member
+who may build in the project, on their paired channels and within their quiet
+hours: one that falls in them arrives when they end. A step leaves no notice
+but this one and the one for a new version.
 
 ```quint
 pure def feedbackNotices(before: Review, after: Review): List[Notice] =

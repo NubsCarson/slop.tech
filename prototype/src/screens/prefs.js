@@ -18,7 +18,7 @@
   Object.assign(VC_SEED.ui, { spendDraft: String(VC_SEED.prefs.approve.spendCents / 100), passkeyName: "", deleteDraft: "" });
   Object.assign(VC_SEED.prefs, {
     pairCode: "K7M-4QD",
-    urgent: { down: true, cap: true, approval: true, question: false, done: false },
+    urgent: { wallet: true, cap: true, approval: true, question: false },
     sessions: [
       { id: "s1", device: "MacBook Pro", app: "Chrome", lastMin: 0, here: true },
       { id: "s2", device: "iPhone", app: "VibeCloud", lastMin: 38 },
@@ -29,7 +29,7 @@
 
   const SECTIONS = [["notifications", "Notifications"], ["approvals", "Approvals"], ["sign-in", "Sign-in"], ["appearance", "Appearance"]];
   const HOURS = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`);
-  const URGENT = [["down", "Production is down"], ["cap", "Spending cap reached"], ["approval", "An approval is waiting"], ["question", "A question is waiting"], ["done", "A thread finished"]];
+  const URGENT = [["wallet", "Wallet empty"], ["cap", "Spending cap reached"], ["approval", "An approval is waiting"], ["question", "A question is waiting"]];
   const ASK = [["stores", "Store submissions"], ["desktop", "Desktop releases"], ["deletes", "Deletions"], ["secrets", "Secret changes"]];
   const NEXT_PHONES = ["Pixel 9", "iPad", "Galaxy S25"];
 

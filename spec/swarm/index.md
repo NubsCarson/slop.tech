@@ -17,9 +17,10 @@ one thread, one branch and one container. Why:
 A blocked task depends on one that is neither merged nor dropped yet. A goal
 is a draft until it is planned, then runs until it is done or stopped. It
 knows its project's parallel limit, how many places the rest of the project
-holds, whether the project allows auto-merge and whether it is paused at its
-cap, how many of its tasks ready for review passed their checks and how many
-are marked Checks failed, and whether its result passed the checks, and it
+holds, whether the project allows auto-merge, whether it is mirrored to
+GitHub and whether it is paused at its cap, how many of its tasks ready for
+review passed their checks, how many are marked Checks failed and how many
+are marked Can't merge, and whether its result passed the checks, and it
 counts the branches its tasks were given.
 
 I, a member who may build in the project (an Owner, an Admin or a
@@ -33,15 +34,17 @@ type Phase = Draft | Running | Stopped | Done
 type Attempt = First | Second
 type Actor = Person | Onlooker | Chat | Checks | VibeCloud
 type Goal = {
-  phase: Phase, limit: int, elsewhere: int, autoMerge: bool, paused: bool, blocked: int,
-  ready: int, running: int, retrying: int, review: int, reviewPassed: int, reviewFailed: int,
-  waiting: int, stopped: int, merged: int, dropped: int, branches: int, checked: bool
+  phase: Phase, limit: int, elsewhere: int, autoMerge: bool, mirrored: bool, paused: bool,
+  blocked: int, ready: int, running: int, retrying: int, review: int, reviewPassed: int,
+  reviewFailed: int, cantMerge: int, waiting: int, stopped: int, merged: int, dropped: int,
+  branches: int, checked: bool
 }
 
 pure val initial: Goal = {
-  phase: Draft, limit: defaultLimit, elsewhere: 0, autoMerge: false, paused: false, blocked: 0,
-  ready: 0, running: 0, retrying: 0, review: 0, reviewPassed: 0, reviewFailed: 0,
-  waiting: 0, stopped: 0, merged: 0, dropped: 0, branches: 0, checked: false
+  phase: Draft, limit: defaultLimit, elsewhere: 0, autoMerge: false, mirrored: false,
+  paused: false, blocked: 0, ready: 0, running: 0, retrying: 0, review: 0, reviewPassed: 0,
+  reviewFailed: 0, cantMerge: 0, waiting: 0, stopped: 0, merged: 0, dropped: 0, branches: 0,
+  checked: false
 }
 
 pure def active(g: Goal): int = g.running + g.retrying
@@ -115,10 +118,12 @@ limit again, as a running task on its first attempt, so a failure after it
 is still retried once. While no place is free it stays ready for review,
 marked Checks failed, and the checks say nothing more of it until a place is
 free; then they send it back. Until then I may still merge or drop it, but
-the chat does not merge it.
+the chat does not merge it. A task marked Can't merge is set aside from its
+checks until it is rebased, since the rebase discards what they said
+([below](#a-task-whose-merge-conflicts-with-main-stays-ready-for-review-marked-cant-merge-until-i-have-it-rebased)).
 
 ```quint
-pure def unjudged(g: Goal): int = g.review - g.reviewPassed - g.reviewFailed
+pure def unjudged(g: Goal): int = g.review - g.reviewPassed - g.reviewFailed - g.cantMerge
 
 pure def canFailChecks(g: Goal, by: Actor): bool =
   g.phase == Running and unjudged(g) > 0 and by == Checks and not(g.paused)
@@ -145,8 +150,10 @@ pure val eval_witness_canReopen =
    ("failChecks", Checks), ("handIn", First, Chat), ("reopen", Checks))
 ```
 
-### I merge a task that is ready for review; the chat only with auto-merge on and the task's checks passed
+### I merge a task that is ready for review; the chat only with auto-merge on, the task's checks passed and no mirror to GitHub
 
+A task is a thread of the project, and its merge follows the thread's rules
+in [Chat](../chat/index.md#the-person-merges-a-thread-that-is-ready-for-review-the-project-chat-only-with-auto-merge-on-and-checks-passed).
 Only I turn auto-merge on or off, in the project's settings, where it is
 called Merge when checks pass. Only the platform's checks say that a task
 ready for review passed them, only of one they have not yet judged, never
@@ -154,7 +161,9 @@ while the project is paused at its cap, and no more tasks passed than are
 ready for review. I merge a task whether its checks passed, failed or have
 not reported, also while the project is paused at its cap, since merging
 spends nothing; the chat merges only one that passed, and waits while the
-project is paused. I can still merge after stopping the goal; the chat
+project is paused. While the project is mirrored to GitHub I merge on the
+task's pull request there and the chat merges nothing. Nobody merges a task
+marked Can't merge. I can still merge after stopping the goal; the chat
 cannot.
 
 ```quint
@@ -165,16 +174,83 @@ pure def canPassTask(g: Goal, by: Actor): bool =
   g.phase == Running and unjudged(g) > 0 and by == Checks and not(g.paused)
 pure def passTask(g: Goal, by: Actor): Goal = { ...g, reviewPassed: g.reviewPassed + 1 }
 
-pure def canMergeTask(g: Goal, unblocks: int, which: Mine, by: Actor): bool =
+pure def mayMerge(g: Goal, which: Mine, by: Actor): bool =
   (g.phase == Running or (g.phase == Stopped and by == Person)) and
-  which != Stuck and mineOf(which, g) > 0 and releases(unblocks, g) and
-  (by == Person or (by == Chat and g.autoMerge and which == Passed and not(g.paused)))
+  which != Stuck and which != Conflicted and mineOf(which, g) > 0 and
+  (by == Person or
+    (by == Chat and g.autoMerge and which == Passed and not(g.paused) and not(g.mirrored)))
+
+pure def canMergeTask(g: Goal, unblocks: int, which: Mine, by: Actor): bool =
+  mayMerge(g, which, by) and releases(unblocks, g)
 pure def mergeTask(g: Goal, unblocks: int, which: Mine, by: Actor): Goal =
   val taken = takeOne(which, g)
   { ...taken, merged: g.merged + 1, blocked: g.blocked - unblocks, ready: g.ready + unblocks }
 
 pure def alwaysPassedAreReadyForReview(g: Goal): bool =
   0 <= g.reviewPassed and g.reviewPassed <= g.review
+```
+
+### Only I turn the project's mirror to GitHub on or off
+
+On screen it is Sync to GitHub in the project's settings, as for every
+thread of the project
+([Chat](../chat/index.md#only-the-person-turns-the-projects-mirror-to-github-on-or-off)).
+
+```quint
+pure def canSetMirrored(g: Goal, on: bool, by: Actor): bool = by == Person and on != g.mirrored
+pure def setMirrored(g: Goal, on: bool, by: Actor): Goal = { ...g, mirrored: on }
+```
+
+### In a project mirrored to GitHub I merge a task on its pull request there, and the chat merges nothing
+
+The pull request on GitHub is where a mirrored project is reviewed
+([Chat](../chat/index.md#in-a-project-mirrored-to-github-the-person-merges-on-the-threads-pull-request-there-and-auto-merge-and-merge-all-ready-are-off-while-the-mirror-is-on)).
+Turning the mirror off brings auto-merge back as the project had it.
+
+```quint
+pure def sometimesMergedOnThePullRequest(g: Goal): bool =
+  g.mirrored and g.autoMerge and g.merged > 0
+
+pure val eval_witness_sometimesMergedOnThePullRequest =
+  (("setAutoMerge", true, Person), ("setMirrored", true, Person), ("planGoal", 1, 1, 8, Chat),
+   ("dispatch", Chat), ("handIn", First, Chat), ("passTask", Checks),
+   ("mergeTask", 0, Passed, Person))
+```
+
+### A task whose merge conflicts with main stays ready for review, marked Can't merge, until I have it rebased
+
+A merge does not go through when main changed the same lines since the
+task's branch started, as for any thread
+([Chat](../chat/index.md#a-thread-whose-merge-conflicts-with-main-stays-ready-for-review-marked-cant-merge-until-its-agent-rebases-it-on-request)).
+The task is not merged and stays ready for review, marked Can't merge, and
+neither I nor the chat can merge it while it is marked; I may still drop it.
+When I ask, its agent rebases it on main: the task takes a place under the
+parallel limit again, as a running task on its first attempt, the mark is
+cleared, and it is handed in and checked again like any other. The rebase
+puts an agent to work, so it needs a free place, a project that is not
+paused at its cap and a goal that still runs.
+
+```quint
+pure def canConflictWithMain(g: Goal, which: Mine, by: Actor): bool = mayMerge(g, which, by)
+pure def conflictWithMain(g: Goal, which: Mine, by: Actor): Goal =
+  { ...takeOne(which, g), review: g.review, cantMerge: g.cantMerge + 1 }
+
+pure def canRebase(g: Goal, by: Actor): bool =
+  g.phase == Running and g.cantMerge > 0 and by == Person and room(g) > 0 and not(g.paused)
+pure def rebase(g: Goal, by: Actor): Goal =
+  { ...g, review: g.review - 1, cantMerge: g.cantMerge - 1, running: g.running + 1 }
+
+pure def alwaysCantMergeAreReadyForReview(g: Goal): bool =
+  0 <= g.cantMerge and g.reviewPassed + g.reviewFailed + g.cantMerge <= g.review
+
+pure def sometimesCantMerge(g: Goal): bool = g.phase == Running and g.cantMerge > 0
+
+pure val eval_witness_sometimesCantMerge =
+  (("planGoal", 1, 1, 8, Chat), ("dispatch", Chat), ("handIn", First, Chat),
+   ("conflictWithMain", Unchecked, Person))
+pure val eval_witness_canRebase =
+  (("planGoal", 1, 1, 8, Chat), ("dispatch", Chat), ("handIn", First, Chat),
+   ("conflictWithMain", Unchecked, Person), ("rebase", Person))
 ```
 
 ### Merging a task, or my dropping one that waits on me or is ready for review, releases the tasks that depended on it
@@ -184,11 +260,12 @@ tasks that depended on it stop waiting for it. When the task was the last
 one ahead of those blocked, it releases at least one of them: dependencies
 never form a circle.
 
-A task that waits on me is Stuck; one ready for review is Unchecked,
-Passed or ChecksFailed, as its checks said.
+A task that waits on me is Stuck; one ready for review is Conflicted when
+it is marked Can't merge, else Unchecked, Passed or ChecksFailed, as its
+checks said.
 
 ```quint
-type Mine = Stuck | Unchecked | Passed | ChecksFailed
+type Mine = Stuck | Unchecked | Passed | ChecksFailed | Conflicted
 pure def releases(unblocks: int, g: Goal): bool =
   0 <= unblocks and unblocks <= g.blocked and
   ((g.blocked > 0 and ahead(g) == 1) implies unblocks > 0)
@@ -196,11 +273,13 @@ pure def mineOf(which: Mine, g: Goal): int =
   if (which == Stuck) g.waiting
   else if (which == Passed) g.reviewPassed
   else if (which == ChecksFailed) g.reviewFailed
+  else if (which == Conflicted) g.cantMerge
   else unjudged(g)
 pure def takeOne(which: Mine, g: Goal): Goal =
   if (which == Stuck) { ...g, waiting: g.waiting - 1 }
   else if (which == Passed) { ...g, review: g.review - 1, reviewPassed: g.reviewPassed - 1 }
   else if (which == ChecksFailed) { ...g, review: g.review - 1, reviewFailed: g.reviewFailed - 1 }
+  else if (which == Conflicted) { ...g, review: g.review - 1, cantMerge: g.cantMerge - 1 }
   else { ...g, review: g.review - 1 }
 
 pure def canDropTask(g: Goal, which: Mine, unblocks: int, by: Actor): bool =
@@ -256,8 +335,8 @@ pure def stepTasksAreKept(before: Goal, after: Goal): bool =
 
 pure def alwaysCountsAreNotNegative(g: Goal): bool =
   g.blocked >= 0 and g.ready >= 0 and g.running >= 0 and g.retrying >= 0 and
-  g.review >= 0 and g.waiting >= 0 and g.stopped >= 0 and g.merged >= 0 and
-  g.dropped >= 0 and g.branches >= 0 and g.elsewhere >= 0
+  g.review >= 0 and g.cantMerge >= 0 and g.waiting >= 0 and g.stopped >= 0 and
+  g.merged >= 0 and g.dropped >= 0 and g.branches >= 0 and g.elsewhere >= 0
 ```
 
 ### A goal can finish with one task merged and another dropped
@@ -352,8 +431,8 @@ pure def alwaysOneBranchPerStartedTask(g: Goal): bool =
 The platform pauses the project when its spend reaches its cap and resumes
 it when the cap is raised or the wallet topped up
 ([Billing](../billing/index.md#a-projects-builds-and-previews-are-paused-exactly-when-its-own-spend-has-reached-its-own-cap-or-everyones-are)).
-While it is paused no task starts or is sent back, the checks report
-nothing and the chat merges nothing; a task that already runs may still be
+While it is paused no task starts, is sent back or is rebased, the checks
+report nothing and the chat merges nothing; a task that already runs may still be
 handed in or fail, and I may still merge, drop or stop.
 
 ```quint

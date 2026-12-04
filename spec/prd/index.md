@@ -11,6 +11,12 @@ Why: [PRD, PRD and specs](../product/prd.md#prd-and-specs).
 > left behind, so that the specs never quietly disagree with the reason they
 > exist.
 
+The person who edits the PRD, sends a section to an agent, or writes or
+removes a story is a member who may build in the project (an Owner, an Admin
+or a Developer,
+[Identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else));
+a Billing member or a Reviewer only reads.
+
 On screen, a section whose text is ahead of a story says "Story out of date"
 ("Stories out of date" for several), and "Send to an agent" starts the work
 that rewrites the story; a section a story has moved ahead of says "PRD out

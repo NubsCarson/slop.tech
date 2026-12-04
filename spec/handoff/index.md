@@ -23,10 +23,15 @@ computer that drives has gone quiet. It counts its commits, its uncommitted
 changes and how many of those the driver was handed, its history's entries,
 its handoffs, the heavy commands run in the project's container, with how
 many my computer asked for, and what the person's agent asked VibeCloud for,
-with how many of those asks opened the browser instead. The person, the two
-harnesses and VibeCloud act on it.
+with how many of those asks opened the browser instead and how many the
+person's role could not make. The person, the two harnesses and VibeCloud act
+on it. The person is a member who may build in the project (an Owner, an
+Admin or a Developer,
+[Identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else));
+a Billing member or a Reviewer only reads.
 
 ```quint
+import identity as I from "../identity"
 type Access = SignedOut | CodeShown | SignedIn
 type Driver = Nobody | Local | Cloud
 type Actor = Person | LocalHarness | CloudHarness | VibeCloud
@@ -35,7 +40,7 @@ type Work = {
   cloudKey: bool, vendorHandsOff: bool, vendorCloud: bool, machineAway: bool,
   commits: int, uncommitted: int, carried: int,
   entries: int, handoffs: int, containerRuns: int, machineRuns: int,
-  agentAsks: int, browserOpens: int
+  agentAsks: int, browserOpens: int, roleRefusals: int
 }
 
 pure val initial: Work = {
@@ -43,7 +48,7 @@ pure val initial: Work = {
   cloudKey: false, vendorHandsOff: false, vendorCloud: false, machineAway: false,
   commits: 0, uncommitted: 0, carried: 0,
   entries: 0, handoffs: 0, containerRuns: 0, machineRuns: 0,
-  agentAsks: 0, browserOpens: 0
+  agentAsks: 0, browserOpens: 0, roleRefusals: 0
 }
 ```
 
@@ -195,9 +200,12 @@ The agent asks through the VibeCloud connector, once its harness is signed
 in; each ask it may make is done there and then. What the asks do is owned by
 the projects, PRD, chat, checks, preview, deploy and billing specs. A thread
 started or stopped this way is started or stopped by the person, since the
-agent asks for them; the agent on a thread never starts one. The agent reads
-usage as the person may: running and cap state for everyone, dollars only
-with SeeUsage.
+agent asks for them; the agent on a thread never starts one. Each ask is
+done only as the person's role allows: creating a project, editing the PRD,
+starting or stopping a thread and asking for production need Build, which
+an Owner, an Admin and a Developer hold. The agent reads usage as the person
+may: running and cap state for every member with a seat, dollars only with
+SeeUsage.
 
 ```quint
 type Ask = CreateProject | EditPrd | StartThread | StopThread | ReadChecks | OpenPreview
@@ -209,15 +217,51 @@ pure def fromTheAgent(ask: Ask): bool =
 
 pure def isHarness(by: Actor): bool = by == LocalHarness or by == CloudHarness
 
-pure def canAskFromAgent(w: Work, by: Actor): bool = w.access == SignedIn and isHarness(by)
-pure def askFromAgent(w: Work, ask: Ask, by: Actor): Work =
-  if (fromTheAgent(ask)) { ...w, agentAsks: w.agentAsks + 1 }
-  else { ...w, browserOpens: w.browserOpens + 1 }
+pure def needsBuild(ask: Ask): bool =
+  ask == CreateProject or ask == EditPrd or ask == StartThread or ask == StopThread or
+  ask == AskForProduction
+
+pure def roleAllows(role: I::Role, ask: Ask): bool =
+  if (needsBuild(ask)) I::may(role, I::Build)
+  else if (ask == OpenPreview) I::may(role, I::Preview)
+  else I::seated(role)
+
+pure def canAskFromAgent(w: Work, ask: Ask, role: I::Role, by: Actor): bool =
+  w.access == SignedIn and isHarness(by)
+pure def askFromAgent(w: Work, ask: Ask, role: I::Role, by: Actor): Work =
+  if (not(fromTheAgent(ask))) { ...w, browserOpens: w.browserOpens + 1 }
+  else if (roleAllows(role, ask)) { ...w, agentAsks: w.agentAsks + 1 }
+  else { ...w, roleRefusals: w.roleRefusals + 1 }
 
 pure def sometimesTheAgentAsks(w: Work): bool = w.agentAsks > 0
 
 pure val eval_witness_sometimesTheAgentAsks =
-  (("requestCode", Person), ("confirmCode", Person), ("askFromAgent", CreateProject, LocalHarness))
+  (("requestCode", Person), ("confirmCode", Person),
+   ("askFromAgent", CreateProject, I::Developer, LocalHarness))
+```
+
+### An ask the person's role cannot make is not done, and the agent is told the role cannot
+
+Creating a project, editing the PRD, starting or stopping a thread and asking
+for production need Build, and opening a preview needs Preview; an Owner, an
+Admin and a Developer hold both, so a Billing member's agent or a Reviewer's
+starts no thread and asks for nothing to ship. Reading checks and usage from
+the agent needs a seat in the organization, which a Reviewer, who reads and
+comments only in the review, does not have. The agent is told the person's
+role cannot, and nothing else changes.
+
+```quint
+pure def lawWhatBuildsNeedsBuild(role: I::Role, ask: Ask): bool =
+  (needsBuild(ask) and roleAllows(role, ask)) implies I::may(role, I::Build)
+
+pure def lawABillingMembersAgentBuildsNothing(ask: Ask): bool =
+  needsBuild(ask) implies not(roleAllows(I::Billing, ask))
+
+pure def sometimesTheRoleCannot(w: Work): bool = w.roleRefusals > 0
+
+pure val eval_witness_sometimesTheRoleCannot =
+  (("requestCode", Person), ("confirmCode", Person),
+   ("askFromAgent", StartThread, I::Billing, LocalHarness))
 ```
 
 ### An approval, a payment, a key, a member change or a setting asked for from the agent opens the browser, and the agent changes none of them
@@ -233,7 +277,8 @@ pure def inTheBrowser(ask: Ask): bool =
 pure def lawAnAskIsTheAgentsOrTheBrowsers(ask: Ask): bool = fromTheAgent(ask) iff not(inTheBrowser(ask))
 
 pure def stepTheAgentChangesNoLoginKeyOrDriver(before: Work, after: Work): bool =
-  (after.agentAsks != before.agentAsks or after.browserOpens != before.browserOpens) implies
+  (after.agentAsks != before.agentAsks or after.browserOpens != before.browserOpens or
+   after.roleRefusals != before.roleRefusals) implies
     (after.access == before.access and after.localLogin == before.localLogin and
      after.cloudLogin == before.cloudLogin and after.cloudKey == before.cloudKey and
      after.driver == before.driver)
@@ -241,7 +286,7 @@ pure def stepTheAgentChangesNoLoginKeyOrDriver(before: Work, after: Work): bool 
 pure def sometimesTheBrowserOpens(w: Work): bool = w.browserOpens > 0
 
 pure val eval_witness_sometimesTheBrowserOpens =
-  (("requestCode", Person), ("confirmCode", Person), ("askFromAgent", Approve, LocalHarness))
+  (("requestCode", Person), ("confirmCode", Person), ("askFromAgent", Approve, I::Owner, LocalHarness))
 ```
 
 ## Story: Start on my computer, continue in the browser

@@ -244,6 +244,7 @@ body:has(.composer:focus-within) .tabbar { display: none !important; }
 .card.pick.stack { display: flex; }
 .card.pick:hover { border-color: var(--input); text-decoration: none; }
 .card.pick[aria-pressed="true"], .card.pick[aria-current="true"] { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
+.placeholder { display: block; height: 0.75rem; margin-block: 0.25rem; border-radius: 4px; background: var(--muted); }
 .well { background: var(--muted); border-radius: var(--radius); padding: 0.75rem; min-width: 0; }
 .list > * { display: flex; align-items: center; gap: 0.75rem; padding: 0.625rem 1rem; min-width: 0; border-top: 1px solid var(--border); }
 .list > *:first-child { border-top: 0; }
@@ -288,7 +289,7 @@ body:has(.composer:focus-within) .tabbar { display: none !important; }
 .seg { display: inline-flex; padding: 2px; border-radius: var(--radius); background: var(--muted); gap: 2px; max-width: 100%; overflow-x: auto; }
 .seg button { border: 0; background: none; padding: 0.25rem 0.625rem; border-radius: calc(var(--radius) - 2px); color: var(--muted-foreground); white-space: nowrap; display: inline-flex; gap: 0.375rem; align-items: center; }
 .seg-full > .seg { display: flex; width: 100%; }
-.seg-full > .seg > button { flex: 1 1 0; justify-content: center; min-width: 0; }
+.seg-full > .seg > button { flex: 1 1 0; justify-content: center; min-width: 0; white-space: normal; text-align: center; }
 .seg button[aria-pressed="true"] { background: var(--card); color: var(--foreground); font-weight: 500; box-shadow: 0 1px 2px oklch(0 0 0 / 0.1); }
 .switch { appearance: none; width: 2.125rem; height: 1.25rem; border-radius: 1rem; background: var(--input); position: relative; cursor: pointer; transition: background var(--base); flex: none; margin: 0; }
 .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 1rem; height: 1rem; border-radius: 50%; background: var(--card); transition: transform var(--base); }

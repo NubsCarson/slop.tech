@@ -10,13 +10,13 @@
     sheet(state) -> true while the screen shows an open thread, sheet or panel: the phone's bottom tab bar hides and the screen's own back arrow takes its place.
   Routes: #name/segment/segment?key=value. VC.route() is { name, seg, segs, params, hash } after aliases. VC.go("settings/machines") or VC.go("chat/t4?panel=checks").
     Aliases redirect: #specs/<spec> to #prd/<its section> (ui.prdSection, ui.prdStory), #runs to the newest running or failed thread's checks,
-    #runs?device=<id> to #ship/<target>?session=<id>, #containers and #cache to #settings/machines, #repo to #settings/code, a signed-in #signin with no ?code or ?device to #projects.
+    #runs?device=<id> to #ship/<target>?session=<id>, #containers and #cache to #settings/machines, #repo to #settings/code, a signed-in #signin with no ?code, ?device or ?invite to #projects.
   Records: every project keeps its own records under the keys in VC.PLACE (threads, prd, specs, design, runs, envs, containers, cache, repo, ship...).
     The open project's sit at the top level of the state, where every screen reads them; every other project's wait in state.records under its id,
     and state.here names the project whose records are at the top. A render brings ui.project's records to the top. VC.records(id) is a project's records wherever they are.
     VC.tick(fn, { each: true }) runs fn once per project, with that project's records at the top and VC.project() that project; it draws nothing and toasts nothing for a project not in view.
   Organizations: a person belongs to several. The open one's records (VC.ORG, the project records included) sit at the top; the others wait in state.orgs. VC.switchOrg(name).
-    An organization's accounts and fallback order are its own: the person's subscriptions in every one of them, an API key or pay-as-you-go account only in the organization that added it. VC.personal(state) is the first kind.
+    Every account belongs to one person (owner). Subscriptions follow the person into every organization; an API key or pay-as-you-go account stays in the organization it was added to. VC.personal(state) is the first kind.
   Markup talks back through data attributes, never inline handlers:
     data-go="screen/segment?key=value"  navigate
     data-act="name" data-*="..."     run VC.on("name", (el, event, data) => ...); the view re-renders after it
@@ -28,9 +28,9 @@
   VC.drawer(name, { title, render }) and VC.dialog(name, { title, wide?, render }) open with
     data-act="open-drawer" data-name="..." and data-act="open-dialog" data-name="..." data-arg="...".
   Approvals: what needs a passkey is the person's setting, prefs.approve ("ask" or "auto" per kind, "always" for production and restores; spend asks above spendCents).
-    VC.needs(key, cents) says whether an action needs one. VC.ask(key, act, data, { title, detail, cents }) opens the step-up dialog
-    for an action that needs one and returns true; "Approve with passkey" runs act again with data.confirmed. ui.confirm(label, act, { key, cents, data, kind, icon })
-    is a dialog's confirm button that is "Approve with passkey" when its key needs one.
+    VC.needs(key, cents) says whether an action needs one. VC.ask(key, act, data, { title, detail, cents, verb }) opens the step-up dialog
+    for an action that needs one and returns true; its passkey button, named by verb (or the key's own verb), runs act again with data.confirmed.
+    ui.confirm(label, act, { key, cents, data, kind, icon }) is a dialog's confirm button that asks for the passkey when its key needs one.
   Live numbers: give an element data-tick="key" and update it from VC.tick with VC.setText(key, html).
     VC.tick(fn, { first: true }) runs fn before the tickers already registered. VC.afterRender(fn) runs fn after every render.
   A render keeps focus (by id, else by the control's data attributes), the scroll of #view, .scroll-x, .drawer-body, .dialog and .rail-scroll,
@@ -48,8 +48,8 @@
     sends data-dir -1 or 1; VC.account(id); VC.vendorOf(harness); VC.SPINE; VC.tabStatus(project); VC.role(); VC.may(place); VC.setTheme(mode).
   VC.applyKey(key, { plan, provider, markup, included? }) prices a bill under a deal key: { off, plan, markup, allowance, included, spend, total }.
   VC.bill(state) is this month's bill as #usage shows it: { rows, provider, markup, plan, included, credit, total }, where credit is what a trial pays; staff revenue and the final invoice read it too.
-  VC.wallet(state) is the wallet: { balance, rows }. It pays only usage past what the plan includes (the plan fee goes on the card), so its balance is its top-ups
-    less the months it paid and this month's usage past the included amount. VC.charge(cents, line) meters cents to the open project, the month and a bill line (Containers unless named).
+  VC.wallet(state) is the wallet: { balance, funds, rows }. It pays only usage past what the plan includes (the plan fee goes on the card), so its balance is its top-ups
+    less the months it paid and this month's usage past the included amount; funds adds the included usage left, and the wallet is empty only when funds reach 0. VC.charge(cents, line) meters cents to the open project, the month and a bill line (Containers unless named).
   State is one mutable object, VC.state, seeded in data.js. Money is integer cents; VC.ui.money formats it.
 */
 const VC = (() => {
@@ -188,7 +188,7 @@ const VC = (() => {
       return `<span class="row tight">${step(-1, "minus", "Lower", opts.downDisabled)}${value}${step(1, "plus", "Raise", opts.upDisabled)}</span>`;
     },
     passkey: (act, data, what, size = "", opts = {}) => `<button type="button" class="btn ${opts.kind || "primary"} ${size}" data-act="passkey" data-run="${act}" data-what="${esc(what)}"${attrs(data)}>${ui.icon("shield")}<span>${esc(opts.label || "Approve with passkey")}</span></button>`,
-    confirm: (label, act, opts = {}) => (needs(opts.key, opts.cents) ? ui.passkey(act, opts.data, opts.what || label) : ui.btn(label, act, { kind: opts.kind ?? "danger", icon: opts.icon, data: opts.data })),
+    confirm: (label, act, opts = {}) => (needs(opts.key, opts.cents) ? ui.passkey(act, opts.data, opts.what || label, "", { label }) : ui.btn(label, act, { kind: opts.kind ?? "danger", icon: opts.icon, data: opts.data })),
     amount: (o) => `<div class="row wrap amount">${ui.seg(o.model, o.presets.map((d) => [d, `$${d}`]), { label: o.presetsLabel || "Common amounts" })}<label class="money-field"><span aria-hidden="true">$</span><span class="sr">${esc(o.label)}</span><input class="input num" id="${o.id}" inputmode="numeric" autocomplete="off" data-model="${o.model}"${o.live ? " data-model-live" : ""} value="${esc(get(o.model) ?? "")}"${o.invalid ? ' aria-invalid="true"' : ""}></label></div>`,
     cmd: (text) => `<div class="cmd"><code>${esc(text)}</code><button type="button" class="btn ghost icon sm" data-act="copy" data-text="${esc(text)}" aria-label="Copy command">${ui.icon("copy", 14)}</button></div>`,
     ago: (minutes) => (minutes < 1 ? "now" : minutes < 60 ? `${Math.round(minutes)}m` : minutes < 1440 ? `${Math.round(minutes / 60)}h` : `${Math.round(minutes / 1440)}d`),
@@ -288,7 +288,7 @@ const VC = (() => {
     const paused = r.threads.some((t) => t.capPaused) || p.capPaused;
     const rules = r.specs.flatMap((sp) => sp.stories.flatMap((st) => st.rules));
     const failing = rules.filter((x) => x.state === "fail").length;
-    const behind = r.prd.filter((x) => x.sync === "prd" || x.sync === "spec").length;
+    const behind = r.prd.filter((x) => x.sync === "prd" || x.sync === "spec" || x.sync === "both").length;
     const main = r.runs.find((x) => x.trigger === "merge");
     const live = r.envs.find((e) => e.id === "production");
     const deploy = state.inbox.some((i) => !i.done && i.project === p.id && i.kind === "deploy");
@@ -298,7 +298,7 @@ const VC = (() => {
       chat: worst(waiting && ["warn", `${ui.plural(waiting, "thread")} waiting on you`], paused && ["warn", "paused at the cap"]),
       prd: worst(failing && ["fail", `${ui.plural(failing, "rule")} failing`], behind && ["warn", `${ui.plural(behind, "section")} out of date`]),
       design: p.spine && p.spine.design && p.spine.design[0] === "wait" ? ["warn", p.spine.design[1]] : null,
-      ship: worst(live && live.state === "stopped" && ["fail", "production stopped"], main && main.state === "fail" && ["fail", "a check on main failed"], rejected && ["fail", "a store rejected a build"], deploy && ["warn", "deploy waiting on you"], held && ["warn", "store builds paused at the cap"]),
+      ship: worst(live && live.state === "stopped" && ["fail", "production stopped"], main && main.state === "fail" && ["fail", "a check failed on the merged version"], rejected && ["fail", "a store rejected a build"], deploy && ["warn", "deploy waiting on you"], held && ["warn", "store builds paused at the cap"]),
     };
   };
 
@@ -333,9 +333,10 @@ const VC = (() => {
     const m = spend();
     const here = inProject(name) && p;
     const row = (x) => {
-      const tone = x.running ? ["run", "working"] : x.waiting ? ["wait", "waiting"] : ["off", "idle"];
+      const n = waiting(state).filter((i) => i.project === x.id).length;
+      const tone = x.running ? ["run", "working"] : n ? ["wait", "waiting"] : ["off", "idle"];
       const current = here && x.id === p.id && name !== "settings";
-      return `<a href="#chat" data-act="open-project" data-id="${x.id}"${current ? ' aria-current="page"' : ""}>${ui.dot(...tone)}<span class="clip grow">${esc(x.name)}</span>${x.waiting ? `<span class="num tiny tone-warn" role="img" aria-label="${x.waiting} waiting on you" title="${x.waiting} waiting on you">${x.waiting}</span>` : ""}</a>
+      return `<a href="#chat" data-act="open-project" data-id="${x.id}"${current ? ' aria-current="page"' : ""}>${ui.dot(...tone)}<span class="clip grow">${esc(x.name)}</span>${n ? `<span class="num tiny tone-warn" role="img" aria-label="${n} waiting on you" title="${n} waiting on you">${n}</span>` : ""}</a>
         ${here && x.id === p.id ? `<a class="nav-child" href="#settings" data-go="settings"${name === "settings" ? ' aria-current="page"' : ""}><span class="clip grow">Project settings</span></a>` : ""}`;
     };
     return `<aside class="rail" aria-label="Navigation">
@@ -371,7 +372,8 @@ const VC = (() => {
 
   const topbar = (name, screen) => {
     const p = project();
-    const right = (extra) => `<div class="row right topbar-right">${extra}${may("usage") ? meterAmount() : ""}${bell()}${avatarMenu()}</div>`;
+    const offline = state.ui.offline ? `<span class="row tight small tone-warn nowrap" role="status">${ui.dot("wait", "reconnecting")}<span>Reconnecting…</span></span>` : "";
+    const right = (extra) => `<div class="row right topbar-right">${offline}${extra}${may("usage") ? meterAmount() : ""}${bell()}${avatarMenu()}</div>`;
     if (screen.shell !== "project") {
       const title = name === "projects" ? state.org.name : name === "settings" && p ? `${p.name} settings` : screen.title || "";
       return `<header class="topbar">${railButton}<h1 class="clip grow">${esc(title)}</h1>${right("")}</header>`;
@@ -392,9 +394,10 @@ const VC = (() => {
     </header>`;
   };
 
+  const SUPPORT = "support@vibecloud.example";
   const banner = () => {
     const b = state.billing;
-    if (state.org.suspended) return `<div class="banner" role="status">${ui.dot("fail", "suspended")}<span class="grow">Suspended by VibeCloud. Contact support.</span></div>`;
+    if (state.org.suspended) return `<div class="banner" role="status">${ui.dot("fail", "suspended")}<span class="grow">Suspended by VibeCloud. <a href="mailto:${SUPPORT}">Contact support</a></span></div>`;
     if (!b.stop) return "";
     const text = b.stop.stopped ? "Production stopped · data, domains and secrets kept 30 days" : stopsIn(b);
     return `<div class="banner" role="status">${ui.dot("fail", "production")}<span class="grow" data-tick="${b.stop.stopped ? "stop-banner-done" : "stop"}">${esc(text)}</span>${ui.topUp(state, "sm", "danger")}</div>`;
@@ -411,7 +414,7 @@ const VC = (() => {
       <a class="brand" href="#home" data-go="home" aria-label="VibeCloud">${ui.icon("cloud", 22)}<span class="wordmark">VibeCloud</span></a>
       <nav class="links" aria-label="Site">
         ${[["pricing", "Pricing"], ["connect", "Use your agent"]].map(([n, l]) => `<a href="#${n}" data-go="${n}"${name === n ? ' aria-current="page"' : ""}>${l}</a>`).join("")}
-        ${state.me.signedIn ? ui.btn("Open app", null, { go: "projects", kind: "primary", size: "sm" }) : `${modeLink(name, "in", "Sign in")}${name === "signin" ? modeLink(name, "join", "Start free") : ui.btn("Start free", "signin-mode", { kind: "primary", size: "sm", data: { mode: "join" } })}`}
+        ${state.me.signedIn ? ui.btn("Open app", null, { go: "projects", kind: name === "signin" ? "" : "primary", size: "sm" }) : `${modeLink(name, "in", "Sign in")}${name === "signin" ? modeLink(name, "join", "Start free") : ui.btn("Start free", "signin-mode", { kind: "primary", size: "sm", data: { mode: "join" } })}`}
       </nav>
     </header>`;
 
@@ -467,7 +470,7 @@ const VC = (() => {
     containers: () => "settings/machines",
     cache: () => "settings/machines",
     repo: () => "settings/code",
-    signin: (r) => (state.me.signedIn && !r.params.code && !r.params.device ? "projects" : null),
+    signin: (r) => (state.me.signedIn && !r.params.code && !r.params.device && !r.params.invite ? "projects" : null),
   };
   const route = () => {
     let r = parse(location.hash);
@@ -500,6 +503,8 @@ const VC = (() => {
   const SCROLLERS = ["#view", ".scroll-x", ".drawer-body", ".dialog", ".rail-scroll"];
 
   let rendering = false;
+  const failedBody = (screen) => `<div class="page"><div class="well row wrap" role="alert">${ui.dot("fail", "failed")}<span class="grow">Couldn't load ${esc(screen.title || "this page")}. The server didn't answer in time.</span>${ui.btn("Retry", "load-retry", { size: "sm" })}</div></div>`;
+  const loadingBody = (screen) => `<div class="page"><div class="card flush list" aria-busy="true" aria-label="Loading ${esc(screen.title || "")}">${[64, 42, 56].map((w) => `<div><span class="placeholder" style="width:${w}%"></span></div>`).join("")}</div></div>`;
   const render = () => {
     if (ticking || rendering) { dirty = true; return; }
     rendering = true;
@@ -517,7 +522,7 @@ const VC = (() => {
     try { if (held && typeof active.selectionStart === "number") sel = [active.selectionStart, active.selectionEnd]; } catch (e) { sel = null; }
     const scrolls = same ? SCROLLERS.map((q) => [...root.querySelectorAll(q)].map((el) => [el.scrollLeft, el.scrollTop])) : [];
     const lists = same ? [...root.querySelectorAll("[data-stick-bottom]")].map((el) => ({ key: el.dataset.stickBottom, count: el.childElementCount, top: el.scrollTop, atEnd: el.scrollHeight - el.scrollTop - el.clientHeight < 8 })) : [];
-    root.innerHTML = chrome(name, screen, screen.render(state)) + overlays();
+    root.innerHTML = chrome(name, screen, state.ui.failed === name ? failedBody(screen) : state.ui.loading === name ? loadingBody(screen) : screen.render(state)) + overlays();
     root.dataset.screen = name;
     document.title = screen.title ? `${screen.title} · VibeCloud` : "VibeCloud";
     scrolls.forEach((was, i) => root.querySelectorAll(SCROLLERS[i]).forEach((el, j) => { if (was[j]) [el.scrollLeft, el.scrollTop] = was[j]; }));
@@ -562,7 +567,7 @@ const VC = (() => {
     const target = wanted || (opened ? root.querySelector(`${opened} :is(input, textarea, select)`) || root.querySelector(opened) : back || (closed && byKey(root, opener)));
     if (closed) opener = null;
     if (!target) return;
-    target.focus();
+    target.focus({ preventScroll: target === back });
     if (back && sel && target.setSelectionRange) try { target.setSelectionRange(sel[0], sel[1]); } catch (e) { sel = null; }
   };
 
@@ -581,16 +586,21 @@ const VC = (() => {
   };
   const enter = () => {
     const lost = missing(route());
+    const at = route().name;
     if (lost) { history.replaceState(null, "", "#projects"); toast(`${lost} not found`); }
+    else if (state.me.signedIn && screens[at] && !may(at)) { history.replaceState(null, "", "#projects"); toast(`${screens[at].title} is not open to your role`); }
     const r = route();
     const screen = screens[r.name];
+    if (state.ui.failed !== r.name) state.ui.failed = null;
+    if (state.ui.failNext && screen && screen.shell !== "public" && screen.shell !== "bare") Object.assign(state.ui, { failNext: false, failed: r.name });
     if (screen && screen.enter) screen.enter(state, r);
   };
 
+  let navigating = false;
   const go = (target) => {
     Object.assign(state.ui, { rail: false, drawer: null, dialog: null, menu: null });
     if (location.hash.slice(1) === target) { enter(); render(); }
-    else location.hash = target;
+    else { navigating = true; location.hash = target; }
   };
 
   const toast = (text, undo) => {
@@ -603,7 +613,7 @@ const VC = (() => {
 
   const on = (name, fn) => { actions[name] = fn; };
   const act = (name, data = {}) => actions[name] && actions[name]({ dataset: data }, null, data);
-  const setText = (key, html) => (ticking && state.here !== ticking.home) || document.querySelectorAll(`[data-tick="${key}"]`).forEach((el) => { el.innerHTML = html; });
+  const setText = (key, html) => state.ui.offline || (ticking && state.here !== ticking.home) || document.querySelectorAll(`[data-tick="${key}"]`).forEach((el) => { el.innerHTML = html; });
 
   const setTheme = (mode) => {
     state.prefs.theme = mode;
@@ -645,11 +655,14 @@ const VC = (() => {
     try { navigator.clipboard.writeText(el.dataset.text).catch(() => {}); } catch (e) { /* no clipboard in this frame */ }
   });
   on("toast", (el) => toast(el.dataset.text));
+  on("load-retry", () => { Object.assign(state.ui, { failed: null, loading: current() }); });
 
+  const verdict = (verb, title) => `${verb} ${/^[A-Z][a-z]+\b/.test(title) && !/^[A-Z][a-z]+ [A-Z]/.test(title) ? title[0].toLowerCase() + title.slice(1) : title}`;
+  const VERBS = { production: "Deploy", restores: "Replace", stores: "Submit", desktop: "Release", secrets: "Save", deletes: "Delete" };
   const ask = (key, act, data, what) => {
     if (data.confirmed || !needs(key, what.cents)) return false;
     const plain = Object.fromEntries(Object.entries(data).filter(([k, v]) => k !== "act" && k !== "confirmed" && v != null));
-    state.ui.pending = { act, data: plain, title: what.title, detail: what.detail || "" };
+    state.ui.pending = { act, data: plain, title: what.title, detail: what.detail || "", verb: what.verb || VERBS[key] || "Approve" };
     state.ui.dialog = "stepup";
     return true;
   };
@@ -658,7 +671,7 @@ const VC = (() => {
     const { run, what, act, ...data } = { ...el.dataset };
     state.ui.dialog = null;
     state.ui.pending = null;
-    if (run !== "approve" && route().name !== "admin") state.audit.unshift({ icon: "shield", what: `Approved: ${what}`, by: state.me.name, channel: data.channel || "web", minutesAgo: 0 });
+    if (run !== "approve" && run !== "device-approve" && route().name !== "admin") state.audit.unshift({ icon: "shield", what: verdict("Approved", what), by: state.me.name, channel: data.channel || "web", minutesAgo: 0 });
     const confirmed = { ...data, confirmed: "1" };
     actions[run]({ dataset: confirmed }, null, confirmed);
   });
@@ -668,7 +681,7 @@ const VC = (() => {
       const p = s.ui.pending;
       if (!p) return "";
       return `<div class="stack loose"><div class="stack tight"><strong>${esc(p.title)}</strong>${p.detail ? `<p class="small quiet">${esc(p.detail)}</p>` : ""}</div>
-        <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ui.passkey(p.act, p.data, p.title)}</div></div>`;
+        <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ui.passkey(p.act, p.data, p.title, "", { label: p.verb })}</div></div>`;
     },
   };
 
@@ -699,13 +712,18 @@ const VC = (() => {
     const verb = i.kind === "spend" ? `Raise to ${ui.dollars(i.capCents)}` : "Approve";
     return `${ui.btn(verb, "approve", { size: "sm", icon: VC.needs(i.approve, i.cents) ? "shield" : "", data: { id: i.id } })}${ui.btn("Decline", "refuse", { kind: "ghost", size: "sm", data: { id: i.id } })}`;
   };
+  const EXPIRY_MIN = 1440;
+  const where = (s, i, here) => (i.project && i.project === here ? "" : `${esc((s.projects.find((x) => x.id === i.project) || s.org).name)} · `);
   ui.waitRow = (s, i, here) => `<div class="wait-row"${i.kind === "wallet" ? ' data-tone="fail"' : ""}>
-      <span class="tiny quiet">${i.project && i.project === here ? "" : `${esc((s.projects.find((x) => x.id === i.project) || s.org).name)} · `}${ui.ago(i.minutesAgo)}</span>
+      <span class="tiny quiet">${where(s, i, here)}${ui.ago(i.minutesAgo)}${i.approve ? ` · expires in ${Math.max(1, Math.ceil((EXPIRY_MIN - i.minutesAgo) / 60))}h` : ""}</span>
       <strong>${esc(i.title)}</strong>
       <div class="row wrap wait-acts">${ui.waitActions(s, i)}</div></div>`;
+  const settled = (s, here) => s.inbox.filter((i) => i.done && i.approve && (i.expired || (i.settledBy && i.settledBy !== s.me.name)) && settles(i) && (!here || i.project === here));
+  const settledRow = (s, i, here) => `<div class="wait-row"><span class="tiny quiet">${where(s, i, here)}${ui.ago(i.minutesAgo)}</span><strong class="quiet">${esc(i.title)}</strong>
+      <span class="small quiet">${i.expired ? "Expired" : `Settled by ${esc(i.settledBy)} · ${esc(i.verdict || "Approved")}`}</span></div>`;
   ui.topUp = (s, size = "", kind = "") => (may("topUp") && s.billing.card ? ui.btn(`Add ${ui.dollars(s.billing.autoTopUp.amountCents)}`, "banner-top-up", { kind, size }) : may("topUp") ? ui.btn("Add a card", null, { kind, size, go: "usage" }) : "");
   ui.deployTitle = (v, merged) => `${merged ? "Deploy" : "Merge and deploy"} ${v} to production`;
-  ui.waitList = (s, items, here) => `<div class="card flush waits">${items.map((i) => ui.waitRow(s, i, here)).join("")}</div>`;
+  ui.waitList = (s, items, here) => `<div class="card flush waits">${items.map((i) => ui.waitRow(s, i, here)).join("")}${settled(s, here).map((i) => settledRow(s, i, here)).join("")}</div>`;
 
   /* Connecting an agent: a vendor, then where it runs (only the ways that vendor permits, pay as you go never on a trial), then that way's panel.
      Its state sits in ui.connect[key]; a finished connection runs the host's "connected-<key>" action with { vendor, way, key?, limitCents?, bridge? }. */
@@ -811,6 +829,7 @@ const VC = (() => {
       focus(home);
     });
     ticking = null;
+    if (state.ui.loading) { state.ui.loading = null; dirty = true; }
     if (dirty) { dirty = false; render(); }
   };
 
@@ -872,7 +891,13 @@ const VC = (() => {
         if (form) form.requestSubmit();
       }
     });
-    window.addEventListener("hashchange", () => { state.ui.menu = null; enter(); render(); });
+    window.addEventListener("hashchange", () => {
+      if (!navigating) Object.assign(state.ui, { dialog: null, pending: null, drawer: null, rail: false });
+      navigating = false;
+      state.ui.menu = null;
+      enter();
+      render();
+    });
     setInterval(pulse, 1000);
     enter();
     render();
@@ -912,11 +937,12 @@ const VC = (() => {
      A trial's wallet is its trial credit. */
   const wallet = (s) => {
     const b = s.billing;
-    if (b.trial) return { balance: b.capCents - b.spentCents, rows: [] };
+    if (b.trial) return { balance: b.capCents - b.spentCents, funds: b.capCents - b.spentCents, rows: [] };
     const included = b.planIncludedCents * s.org.seats;
     const past = Math.max(0, b.spentCents - included);
     const rows = [...(past ? [{ cents: -past, what: `${b.month} past ${ui.usd(included)} included`, month: b.month, live: true, minutesAgo: 0 }] : []), ...b.ledger];
-    return { balance: rows.reduce((n, r) => n + r.cents, 0), rows, included, past };
+    const balance = rows.reduce((n, r) => n + r.cents, 0);
+    return { balance, funds: balance + Math.max(0, included - b.spentCents), rows, included, past };
   };
   /* A new container's name: the project's prefix and the next number. */
   const boxId = (s) => `${project().short}-${Math.max(0, ...s.containers.map((c) => Number(c.id.split("-")[1]) || 0)) + 1}`;
@@ -946,9 +972,9 @@ const VC = (() => {
 
   return {
     get state() { return state; },
-    applyKey, bill, needs, ask, lineOf, codeLapsed,
+    applyKey, bill, needs, ask, lineOf, codeLapsed, verdict,
     ui, esc, put, on, act, go, toast, render, project, account, personal, vendorOf, boot, current, setText, SPINE, PLACE, ORG, records, focus, switchOrg, wallet, charge, boxId, checkBox, stopsIn,
-    route, tabStatus, role, may, who: () => state.me.email.replace(/\W/g, "_"), waiting, settles, hourly: (s) => Math.round(s.containers.filter((b) => b.state === "busy" || b.state === "ready").reduce((n, b) => n + b.rate, 0)), waysFor, setTheme, SETTINGS, ORG_NAV,
+    route, tabStatus, role, may, who: () => state.me.email.replace(/\W/g, "_"), waiting, settles, settled, hourly: (s) => Math.round(s.containers.filter((b) => b.state === "busy" || b.state === "ready").reduce((n, b) => n + b.rate, 0)), waysFor, setTheme, SETTINGS, ORG_NAV,
     can: (name) => !!actions[name],
     afterRender: (fn) => painters.push(fn),
     screen: (name, def) => { screens[name] = def; },

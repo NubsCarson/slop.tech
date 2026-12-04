@@ -83,8 +83,8 @@ const VC_SEED = {
       windows: [{ name: "Week", used: 0.31, resetsMin: 6100 }] },
     { id: "a3", vendor: "antigravity", label: "AI Ultra", where: "local", device: "Studio Mac mini", owner: "mara@tidewater.example",
       windows: [{ name: "5 hours", used: 0.12, resetsMin: 210 }, { name: "Week", used: 0.08, resetsMin: 6100 }] },
-    { id: "a4", vendor: "claude", label: "Studio API key", where: "key", device: "Cloud containers", last4: "4f2a", spentCents: 1420, capCents: 5000, windows: [] },
-    { id: "a5", vendor: "claude", label: "Claude pay as you go", where: "metered", device: "Cloud containers", spentCents: 0, capCents: 2500, windows: [] },
+    { id: "a4", vendor: "claude", label: "Studio API key", where: "key", device: "Cloud containers", owner: "mara@tidewater.example", last4: "4f2a", spentCents: 1420, capCents: 5000, windows: [] },
+    { id: "a5", vendor: "claude", label: "Claude pay as you go", where: "metered", device: "Cloud containers", owner: "mara@tidewater.example", spentCents: 0, capCents: 2500, windows: [] },
     { id: "a6", vendor: "claude", label: "Claude work seat", where: "box", device: "Cloud box", owner: "mara@tidewater.example",
       windows: [{ name: "5 hours", used: 0.22, resetsMin: 204 }, { name: "Week", used: 0.35, resetsMin: 7300 }] },
   ],
@@ -125,18 +125,18 @@ const VC_SEED = {
   ],
 
   /* here names the project whose records are the flat collections below (goal to ship); every other project's are under records, by id.
-     A project deleted from its repository page waits in deleted, with daysLeft, until it is restored or the days run out. short prefixes its containers. */
+     A project deleted from its repository page waits in deleted, with daysLeft, until it is restored or the days run out. short prefixes its containers; spine holds the Design tab's state, and core.js derives the other tab dots. */
   here: "harbor",
   projects: [
     { id: "harbor", short: "hb", name: "Harbor Booking", client: "Port of Astoria", running: 3, waiting: 2, spentCents: 0, url: "book.portofastoria.example", targets: ["web", "ios", "android"],
       autoMerge: false, maxParallel: 3, accounts: {},
-      spine: { chat: ["run", "3 working"], prd: ["wait", "3 out of date with the specs"], specs: ["run", "checking"], design: ["wait", "2 open comments"], runs: ["run", "check running"], ship: ["ok", "production healthy"] } },
+      spine: { design: ["wait", "2 open comments"] } },
     { id: "fieldnotes", short: "fn", name: "Fieldnotes", client: "Tidewater", running: 0, waiting: 1, spentCents: 0, capCents: 500, url: "fieldnotes.vibecloud.example", targets: ["ios", "android"],
       autoMerge: false, maxParallel: 8, accounts: {},
-      spine: { chat: ["wait", "1 approval"], prd: ["ok", "in step"], specs: ["ok", "all proved"], design: ["ok", "approved"], runs: ["ok", "last check passed"], ship: ["wait", "store builds wait on the cap"] } },
+      spine: { design: ["ok", "approved"] } },
     { id: "ledgerline", short: "ll", name: "Ledgerline", client: "Tidewater", running: 0, waiting: 0, spentCents: 0, url: "ledger.tidewater.example", targets: ["web"],
       autoMerge: true, maxParallel: 8, accounts: {},
-      spine: { chat: ["ok", "idle"], prd: ["ok", "in step"], specs: ["ok", "all proved"], design: ["ok", "approved"], runs: ["ok", "last check passed"], ship: ["ok", "production healthy"] } },
+      spine: { design: ["ok", "approved"] } },
   ],
   deleted: [],
 
@@ -161,7 +161,7 @@ const VC_SEED = {
   activity: [
     { id: "x1", thread: "t1", kind: "agent", label: "Claude Code", where: "MacBook Pro", state: "run", secs: 2760 },
     { id: "x2", thread: "t1", kind: "subagent", label: "Explore: pointer and touch drag handlers", where: "MacBook Pro", state: "ok", secs: 94, parent: "x1" },
-    { id: "x3", thread: "t1", kind: "command", label: "pnpm check", where: "hb-c482", state: "run", secs: 131, parent: "x1", detail: "proof 41 of 58", run: "r-482" },
+    { id: "x3", thread: "t1", kind: "command", label: "pnpm check", where: "hb-c482", state: "run", secs: 131, parent: "x1", detail: "41 of 58 proved", run: "r-482" },
     { id: "x4", thread: "t1", kind: "command", label: "pnpm exec playwright test berth-drag", where: "hb-2", state: "wait", secs: 0, parent: "x1", detail: "queued behind check", ends: 35 },
     { id: "x5", thread: "t3", kind: "agent", label: "Claude Code", where: "hb-6", state: "run", secs: 540 },
     { id: "x6", thread: "t3", kind: "command", label: "xcodebuild archive -scheme HarborBooking", where: "mac-1", state: "run", secs: 242, parent: "x5", detail: "Archive", build: "b-14" },
@@ -180,15 +180,16 @@ const VC_SEED = {
     ],
     t1: [
         { from: "agent", text: "Dragging a stay now updates the berth and keeps its dates. I added a rule: a stay may only move to a berth long enough for the boat." },
-        { from: "agent", text: "Checking · 41 of 58 proofs done." },
+        { from: "agent", text: "Checking · 41 of 58 proved." },
     ],
     t2: [
         { from: "agent", text: "The PRD says deposits are refundable \"with reasonable notice\". I need a number to write the rule." },
         { from: "agent", text: "Refund the deposit in full up to 48 hours before arrival, or prorate by days of notice?", card: { kind: "question", options: ["Full refund up to 48 hours", "Prorate by days of notice"] } },
     ],
-    t3: [{ from: "agent", text: "Signing with the Port of Astoria team certificate. Packaging build 14; upload to TestFlight follows." }],
+    t3: [{ from: "agent", text: "Signing with the Port of Astoria team certificate. Packaging build 14; upload to TestFlight follows." }, { from: "system", card: { kind: "tried", device: "ios" } }],
     t4: [
         { from: "agent", text: "The report lists today's arrivals, departures and unpaid deposits. Preview is live." },
+        { from: "system", card: { kind: "tried", device: "browser" } },
         { from: "agent", text: "Checks passed. New rules: 1 of 2 proved, 1 tested.", card: { kind: "review", thread: "t4" } },
     ],
     t8: [
@@ -205,7 +206,7 @@ const VC_SEED = {
     { id: "i1", project: "harbor", thread: "t2", kind: "question", title: "Deposit and refund rules", detail: "Full refund up to 48 hours before arrival, or prorate?", done: false, minutesAgo: 14 },
     { id: "i4", project: "harbor", thread: "t9", kind: "retry", title: "Tide alerts by text: stopped twice", detail: "", done: false, minutesAgo: 40,
       actions: [{ label: "Try again", act: "thread-retry", data: { project: "harbor", id: "t9" } }] },
-    { id: "i3", project: "fieldnotes", thread: null, kind: "spend", approve: "spend", capCents: 2000, title: "Store builds paused at the cap", detail: "", done: false, minutesAgo: 205 },
+    { id: "i3", project: "fieldnotes", thread: null, kind: "spend", approve: "spend", capCents: 2000, title: "Builds paused at the cap", detail: "", done: false, minutesAgo: 205 },
   ],
 
   /* PRD sections and the stories they are linked to, both ways. sync: "ok" in step, "prd" the PRD moved since the spec, "spec" the spec moved since the PRD, "none" no story yet. */
@@ -291,7 +292,7 @@ const VC_SEED = {
     reviewers: [{ name: "Dale Whitcombe", org: "Port of Astoria", lastSeenMin: 38, verdict: "changes" }, { name: "Rin Takeda", org: "Port of Astoria", lastSeenMin: 52, verdict: "approved" }],
     comments: [
       { n: 1, panel: "arrivals", x: 55, y: 40, by: "Dale Whitcombe", text: "Can unpaid deposits sort to the top? That's who I call first.", state: "sent", thread: "t4", minutesAgo: 38 },
-      { n: 2, panel: "calendar", x: 34, y: 5, by: "Dale Whitcombe", text: "We say \"slip\", not \"berth\", on anything a boater sees.", state: "open", thread: null, minutesAgo: 36 },
+      { n: 2, panel: "calendar", x: 34, y: 55, by: "Dale Whitcombe", text: "We say \"slip\", not \"berth\", on anything a boater sees.", state: "open", thread: null, minutesAgo: 36 },
       { n: 3, panel: "print", x: 50, y: 58, by: "Rin Takeda", text: "Print view is exactly right.", state: "resolved", noChange: true, thread: null, minutesAgo: 52 },
     ],
   },
@@ -299,8 +300,8 @@ const VC_SEED = {
   /* Checks. A running one carries plan: how long each stage takes and how it ends, so it finishes by itself. */
   runs: [
     { id: "r-482", title: "Drag a stay to another berth", thread: "t1", trigger: "push", state: "run", secs: 131, cacheHit: 0.96, box: "hb-c482",
-      plan: [["ok", 3], ["ok", 2], ["ok", 4], ["ok", 22], ["ok", 6], ["ok", 9], ["ok", 121, "58 of 58"], ["ok", 24, "12 journeys"], ["ok", 20, "no broken state"], ["ok", 6, "berth-drag.harbor.preview"]].map(([end, secs, note = ""]) => ({ end, secs, note })),
-      stages: [["restore", "ok", 3, "snapshot + 212 MB from cache"], ["gen", "ok", 2, ""], ["model", "ok", 4, "4 specs"], ["simulate", "ok", 22, "48,000 traces"], ["replay", "ok", 6, ""], ["types", "ok", 9, ""], ["proof", "run", 85, "41 of 58"], ["tests", "wait", 0, ""], ["explore", "wait", 0, ""], ["preview", "wait", 0, ""]] },
+      plan: [["ok", 3], ["ok", 2], ["ok", 4], ["ok", 22], ["ok", 6], ["ok", 9], ["ok", 121, "58 of 58 proved"], ["ok", 24, "12 journeys"], ["ok", 20, "no broken state"], ["ok", 6, "berth-drag.harbor.preview"]].map(([end, secs, note = ""]) => ({ end, secs, note })),
+      stages: [["restore", "ok", 3, "snapshot + 212 MB from cache"], ["gen", "ok", 2, ""], ["model", "ok", 4, "4 specs"], ["simulate", "ok", 22, "48,000 traces"], ["replay", "ok", 6, ""], ["types", "ok", 9, ""], ["proof", "run", 85, "41 of 58 proved"], ["tests", "wait", 0, ""], ["explore", "wait", 0, ""], ["preview", "wait", 0, ""]] },
     { id: "r-481", title: "Harbormaster daily report", thread: "t4", trigger: "push", state: "ok", secs: 214, cacheHit: 0.91, box: "hb-c481",
       stages: [["restore", "ok", 3, ""], ["gen", "ok", 2, ""], ["model", "ok", 4, ""], ["simulate", "ok", 31, ""], ["replay", "ok", 7, ""], ["types", "ok", 11, ""], ["proof", "ok", 96, "64 of 64"], ["tests", "ok", 28, "12 journeys"], ["explore", "ok", 26, "no broken state"], ["preview", "ok", 6, "daily-report.harbor.preview"]] },
     { id: "r-480", title: "Deposit and refund rules", thread: "t2", trigger: "push", state: "fail", secs: 58, cacheHit: 0.97, box: "hb-c480",
@@ -454,17 +455,17 @@ const VC_SEED = {
     { name: "Priya Raman", email: "priya@tidewater.example", role: "Developer", lastMin: 1300 },
     { name: "Ana Souza", email: "ana@tidewater.example", role: "Billing", lastMin: 7000 },
   ],
-  roles: [["Owner", "Everything, including deleting the organization"], ["Admin", "Everything a Developer can do, plus members, secrets, domains, approving production and deleting projects. Sees billing, cannot pay."], ["Developer", "Build, preview, ask for production"], ["Billing", "Top-ups, card, invoices, caps and deal keys"], ["Reviewer", "Comment on shared prototypes, no account"]],
+  roles: [["Owner", "Everything, including closing the organization"], ["Admin", "Everything a Developer can do, plus members, secrets, domains, approving production and deleting projects. Sees billing, cannot pay."], ["Developer", "Build, preview, ask for production"], ["Billing", "Top-ups, card, invoices, caps and deal keys"], ["Reviewer", "Comment on shared prototypes, no account"]],
   /* The record: who did what, when and from which channel (web, phone, telegram, agent, staff). Kept 12 months. */
   audit: [
     { icon: "key", what: "Set NOAA_TOKEN in every environment", by: "Jonas Lind", channel: "web", minutesAgo: 1600 },
     { icon: "shield", what: "Approved removing STRIPE_TEST_KEY", by: "Mara Okafor", channel: "phone", minutesAgo: 2880 },
-    { icon: "team", what: "Changed Ana Souza's role to Billing", by: "Mara Okafor", channel: "web", minutesAgo: 7100 },
     { icon: "key", what: "Set PUSH_KEY in every environment", by: "Jonas Lind", channel: "web", minutesAgo: 3000 },
+    { icon: "team", what: "Changed Ana Souza's role to Billing", by: "Mara Okafor", channel: "web", minutesAgo: 7100 },
     { icon: "key", what: "Set STRIPE_WEBHOOK_SECRET for Production", by: "Mara Okafor", channel: "web", minutesAgo: 12000 },
     { icon: "key", what: "Set STRIPE_SECRET_KEY for Production", by: "Mara Okafor", channel: "web", minutesAgo: 12000 },
-    { icon: "key", what: "Set STRIPE_SECRET_KEY for Production", by: "Mara Okafor", channel: "web", minutesAgo: 26000 },
     { icon: "receipt", what: "Added $25.00 to the wallet from card 4242", by: "Mara Okafor", channel: "web", minutesAgo: 20000 },
+    { icon: "key", what: "Set STRIPE_SECRET_KEY for Production", by: "Mara Okafor", channel: "web", minutesAgo: 26000 },
     { icon: "eye", what: "VibeCloud support opened Tidewater Studio read-only", by: "VibeCloud support", channel: "staff", minutesAgo: 30200 },
   ],
   /* What reached the builder's channels without waiting on them: a reviewer's comment, reply or verdict. */
@@ -971,12 +972,10 @@ const VC_DERIVE = (o) => {
   const needs = s.records.fieldnotes.builds.filter((b) => b.state === "wait").reduce((n, b) => n + b.needsCents, 0);
   Object.assign(raise, { cents: raise.capCents - fieldnotes.capCents, spentCents: fieldnotes.spentCents, atCents: fieldnotes.capCents, detail: `The store builds need ${VC.ui.usd(needs)} more` });
   Object.assign(fieldnotes, { capPaused: { running: 0 }, capAsked: true });
-  fieldnotes.spine.capPaused = { chat: fieldnotes.spine.chat };
-  fieldnotes.spine.chat = ["wait", "paused at the cap"];
 
   /* Mara's own trial, the other organization she belongs to. */
   const tide = { id: "tideclock", short: "tc", name: "Tide clock", client: "Mara Okafor", org: "mara-okafor", running: 0, waiting: 0, spentCents: 0, url: "tide-clock.vibecloud.example", targets: ["web"], autoMerge: false, maxParallel: 8, accounts: {},
-    spine: { chat: ["ok", "idle"], prd: ["ok", "in step"], specs: ["ok", "2 rules proved"], design: ["off", "no prototype"], runs: ["ok", "last check passed"], ship: ["ok", "preview live"] } };
+    spine: { design: ["off", "no prototype"] } };
   const own = {
     org: { name: "Mara Okafor", plan: "Trial", seats: 1 },
     projects: [tide], deleted: [], here: tide.id, records: {}, inbox: [], notices: [], ...VC.personal(s),

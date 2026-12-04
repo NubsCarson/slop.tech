@@ -92,11 +92,11 @@ const JOURNEYS = [
     at("pick Claude"); await tap('[data-act="connect-vendor"][data-key="connect"][data-id="claude"]'); await see("/plugin install vibecloud", "HBRK-4471");
     at("copy the command"); await press("Copy command"); await toast("Copied");
     at("confirm the code"); await press("Confirm the code"); await route("signin?code=HBRK-4471&agent=claude&back=connect"); await see("Confirm sign-in", "Claude Code on MacBook Air wants to sign in as Mara Okafor", "HBRK-4471");
-    at("approve it and go back"); await press("Approve"); await route("connect"); await toast("You can go back to your terminal"); await see("Signed in as mara@tidewater.example");
+    at("approve it and go back"); await press("Sign in Claude Code"); await route("connect"); await toast("You can go back to your terminal"); await see("Signed in as mara@tidewater.example");
     at("say what to build"); await demo("say-build"); await see("Yoga Studio created", "PRD, 2 sections", "First story", "Preview yoga-studio.preview.vibecloud.example");
     at("the first story is under its PRD section"); await tap('a[data-act="connect-open"][data-to^="prd/"]'); await see("Open the app");
     at("open the project"); await open("connect"); await press("Open Yoga Studio"); await route("chat"); await see("Yoga Studio", "First story", "Open preview"); await expect('.chat-msgs a[target="_blank"][href*="yoga-studio.preview.vibecloud.example"]', "the first message does not link the preview");
-    at("import a repository from GitHub"); await reach('.rail [data-act="new-project"]'); await press("GitHub", dialog()); await press("Connect GitHub", dialog()); await see("Waiting for GitHub"); await demo("github-app"); await toast("GitHub connected on tidewater"); await tap('.dialog [data-act="np-import"][data-repo="slip-waitlist"]'); await route("chat"); await see("Slip waitlist", "Imported github.com/tidewater/slip-waitlist, 142 files", "Checks running");
+    at("import a repository from GitHub"); await reach('.rail [data-act="new-project"]'); await press("Import from GitHub", dialog()); await press("Connect GitHub", dialog()); await see("Waiting for GitHub"); await demo("github-app"); await toast("GitHub connected on tidewater"); await tap('.dialog [data-act="np-import"][data-repo="slip-waitlist"]'); await route("chat"); await see("Slip waitlist", "Imported github.com/tidewater/slip-waitlist, 142 files", "Checks running");
     at("its checks run as on any push"); await expect('.chat-msgs [data-tick^="run-secs-"]', "the import's checks are not running");
   }],
   ["First app in the browser", "projects", async ({ at, press, toast, see, route, fill, tap, wait, visible, has, expect, demo, avatar, nav, thread }) => {
@@ -173,9 +173,9 @@ const JOURNEYS = [
     at("submit with a passkey"); await press("Submit to App Store"); await passkey(); await toast("submitted"); await route("ship/ios");
   }],
   ["Out and about", "chat", async ({ at, press, toast, see, tap, dialog, demo, has }) => {
-    at("the approval is in the bell"); await tap('[data-name="inbox"]'); await see("Store builds paused at the cap"); await press("Close");
-    at("open the push"); await demo("phone"); await see("Store builds paused at the cap"); await tap('.dialog [data-act="approve"][data-id="i3"]'); await see("Confirm it's you", "Raise the Fieldnotes cap from $5 to $20", "$5.01 spent");
-    at("approve with a passkey"); await press("Approve with passkey", dialog()); await toast("Fieldnotes cap $20. Builds resumed");
+    at("the approval is in the bell"); await tap('[data-name="inbox"]'); await see("Builds paused at the cap"); await press("Close");
+    at("open the push"); await demo("phone"); await see("Builds paused at the cap"); await tap('.dialog [data-act="approve"][data-id="i3"]'); await see("Confirm it's you", "Raise the Fieldnotes cap from $5 to $20", "$5.01 spent");
+    at("approve with a passkey"); await press("Raise to $20", dialog()); await toast("Fieldnotes cap $20. Builds resumed");
     at("answer in Telegram"); await demo("phone"); await see("Telegram"); await press("Full refund up to 48 hours", dialog()); await toast("Sent to Deposit and refund rules");
     if (await dialog().getByText("Prorate by days of notice").count()) throw new Error("the question still waits");
   }],
@@ -212,7 +212,7 @@ const JOURNEYS = [
     if (!(await page.evaluate(() => location.hash.startsWith("#prd")))) throw new Error("the route changed");
   }],
   ["Ship and take it back", "chat", async ({ at, press, toast, see, tap, fill, route, thread, passkey, nav, has, page, dialog, wait }) => {
-    at("merge from the thread"); await thread("t4"); await press("Merge"); await toast("Merged"); await see("Checking main · v44");
+    at("merge from the thread"); await thread("t4"); await press("Merge"); await toast("Merged"); await see("Checking v44");
     at("main is checked"); await wait(50); await see("Production is behind");
     at("then deploy it"); await press("Deploy to production"); await passkey(); await toast("Deployed v44 to production");
     at("roll back on Ship"); await nav("ship"); await route("ship"); await tap('[data-act="ship-rollback"][data-v="v40"]'); if (await dialog().count()) await passkey(); await toast("Rolled back to v40. Data kept.");

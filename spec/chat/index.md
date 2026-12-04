@@ -17,8 +17,11 @@ Build it turns the plan into threads. `/goal` and `/swarm` are accepted in
 Build and change nothing.
 
 On screen the threads are grouped as Needs you (Waiting on you and Ready for
-review), Working and Done. That grouping is only how they are shown: a
-thread's states are the ones below.
+review), Working, Waiting on others and Done. Waiting on others holds the open
+threads that wait on something the viewer cannot do, such as another person's
+question or a free place, and Merge all ready (N) appears in a goal's header
+when two or more threads qualify for it. That grouping is only how they are
+shown: a thread's states are the ones below.
 
 ### A thread is not started, working, waiting on me, ready for review or done
 
@@ -32,8 +35,15 @@ or Build (Build at first), whether the project allows auto-merge, whether
 the project is paused at its cap, whether the project has a free place under
 its parallel limit (it has at first), whether the project is mirrored to
 GitHub (not at first), whether its merge conflicted with main (on screen,
-Can't merge), and whether it was merged, with or without the person. The person, the project chat, the thread's agent and the platform's
-checks act on it.
+Can't merge), and whether it was merged, with or without the person. While
+its organization is suspended, a thread that was working shows "Stopped:
+suspended" with no action, and its machines are asleep.
+
+The person, the project chat, the thread's agent and the platform's checks
+act on it. The person is a member who may build in the project (an Owner, an
+Admin or a Developer,
+[Identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else));
+a Billing member or a Reviewer only reads.
 
 ```quint
 type Stage = Unstarted | Working | Waiting | Review | Done
@@ -70,12 +80,17 @@ pure def projectChatMayStart(t: Thread): bool = t.mode == Build
 
 ### The project chat or the person starts a thread, never an agent, and it starts working with one agent
 
-The person starts one from any channel, and the project chat only in Build.
+The person starts one in the web app or through their own agent's connector,
+and the project chat only in Build; starting one from push, Telegram or email
+is [Later](../product/prd.md#later).
 A start or stop asked for through the connector by the person's own agent is
 the person's
 ([Handoff](../handoff/index.md#from-the-agent-the-person-may-create-a-project-edit-the-prd-start-and-stop-threads-read-checks-open-a-preview-ask-for-production-and-read-usage-and-nothing-else));
 a thread's agent never starts one. The checks start none either. No thread starts while the project is paused at
-its cap, or while every place under its parallel limit is taken.
+its cap, or while every place under its parallel limit is taken. A thread
+runs only on an account of the person who starts it, never on a teammate's;
+a person with no account of their own sees "Connect your agent to start" in
+place of the composer, and nothing starts until they connect one.
 
 ```quint
 pure def canStartThread(t: Thread, by: Actor): bool =
@@ -377,9 +392,9 @@ pure def stepFailingChecksPutAnAgentToWork(before: Thread, after: Thread): bool 
 ### A thread marked Checks failed stays ready for review until its project has a free place, then goes back to work
 
 The platform's checks send it back once a place is free and the project is
-not paused at its cap. Until then it is not merged without the person, its
-checks report nothing new, and the person may still close or merge it, and
-steer it once a place is free.
+not paused at its cap. Until then its checks report nothing new, and the
+person may still merge it, after confirming "Merge with a failing check" ›
+"Merge anyway", or close it, and may steer it once a place is free.
 
 ```quint
 pure def canReopen(t: Thread, by: Actor): bool =
@@ -473,6 +488,23 @@ pure def canMergeThread(t: Thread, by: Actor): bool =
       (by == ProjectChat and t.autoMerge and t.checksPassed and mayStartWork(t) and not(t.mirrored)))
 pure def mergeThread(t: Thread, by: Actor): Thread =
   { ...t, stage: Done, merged: true, unattended: by != Person, checksFailed: false }
+```
+
+### The person may merge a thread marked Checks failed
+
+Failing checks do not hold back the person's merge, as for a task of a goal
+([Goals and swarm](../swarm/index.md#i-merge-a-task-that-is-ready-for-review-the-chat-only-with-auto-merge-on-the-tasks-checks-passed-and-no-mirror-to-github)):
+the person confirms "Merge with a
+failing check" › "Merge anyway". Nothing merges it without the person, since
+its checks have not passed.
+
+```quint
+pure def sometimesMergedWithChecksFailed(t: Thread): bool =
+  t.merged and not(t.unattended) and t.failures > 0 and not(t.checksPassed)
+
+pure val eval_witness_sometimesMergedWithChecksFailed =
+  (("startThread", Person), ("handIn", Agent), ("setRoom", false, ProjectChat), ("recordChecks", false, Checks),
+   ("mergeThread", Person))
 ```
 
 ### Only the person turns the project's mirror to GitHub on or off

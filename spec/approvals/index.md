@@ -7,7 +7,10 @@ is sent to everyone who may settle it, on the channels each paired and within
 each one's quiet hours; the first answer settles it for all. When the change
 is risky, it is given only with a passkey. Production
 deploys and database restores always need approval; what is urgent and what
-else needs approval are the user's settings.
+else needs approval are the user's settings. Billing's cap alerts and its
+daily wallet warnings, sent to the Owners and Billing members, are kinds a
+person may mark urgent; marked, they are sent during quiet hours too
+([Billing](../billing/index.md#alerts-go-out-at-50-80-and-100-of-the-cap-and-never-go-quiet-as-spend-grows)).
 Times are whole hours. Why: [PRD, Messaging and approvals](../product/prd.md#messaging-and-approvals).
 
 ## Story: Answer from anywhere
@@ -226,7 +229,11 @@ pure def alwaysProductionDeploysAndDatabaseRestoresNeedApproval(a: Ask): bool = 
 ### The rest is the user's setting, by default store submissions, desktop releases, deletions, secret changes and any spend above $5
 
 Routine work and a cap raise under the spend limit need none. An agent's work goes ahead
-without asking only when the user's setting says it needs no approval.
+without asking only when the user's setting says it needs no approval. A deletion
+is deleting a project, closing the organization or deleting one's own account.
+Removing a member, leaving a team, deleting a machine, removing an agent account,
+removing a PRD section or story and removing a domain are not deletions: each
+needs only a plain confirmation and adds no approval to the record.
 
 ```quint
 pure def needsApproval(needing: Set[Change], limit: int, change: Change, cents: int): bool =
@@ -287,9 +294,12 @@ Declining is always safe, so a reply is enough to decline; in the model,
 declining is `refuse` and a declined request is `Refused`. Who is asked
 follows the organization's roles
 ([PRD, Identity and teams](../product/prd.md#identity-and-teams)): a higher
-cap goes to the Owners and Billing members, who may set caps, and every other
-approval, a production deploy and a database restore among them, to the
-Owners and Admins. A question, from an agent or from VibeCloud, goes to the
+cap goes to the Owners and Billing members, who may set caps; a store
+submission or a desktop release to every member who may build
+([Builds](../builds/index.md#submitting-for-review-waits-for-a-persons-approval));
+a production deploy, a database restore, a deletion, a secret change, spend
+above the limit or anything else the user puts on the list to the Owners and
+Admins. A question, from an agent or from VibeCloud, goes to the
 person who started its thread. Each of them is sent the request, and the
 first answer settles it for all
 ([below](#the-first-answer-settles-a-request-for-everyone-it-was-sent-to-and-nothing-settles-it-again));
@@ -316,7 +326,7 @@ When the user's setting lists it, a person's own risky change is one
 approval, raised by the person and given by their passkey in the same step,
 and its action is done at once. Such changes are an Owner's or Admin's
 production deploy, database restore, secret change or deletion of a project,
-an Owner's deletion of the organization, deleting one's own account, a
+an Owner's closing of the organization, deleting one's own account, a
 builder's store submission or desktop release, a builder's acceptance of a
 monthly fee of more than $5, and an Owner's or Billing member's top-up, cap
 raise or refund of more than $5. A builder is an Owner, Admin or Developer.

@@ -232,7 +232,7 @@
   const threadOf = (s, c) => c.thread && s.threads.find((x) => x.id === c.thread);
   const merged = (t) => t.state === "done" && /^Merged/.test(t.summary);
 
-  const pins = (s, n, panel) => commentsOn(s, n).filter((c) => c.panel === panel).map((c) => `<button type="button" class="pin${c.state === "resolved" ? " done" : ""}" style="left:${c.x}%;top:${c.y}%" data-act="design-pin" data-n="${c.n}" aria-current="${s.ui.pin === c.n}" aria-label="Comment ${c.n}, ${esc(c.by)}">${c.n}</button>`).join("");
+  const pins = (s, n, panel) => commentsOn(s, n).filter((c) => c.panel === panel).map((c) => `<button type="button" class="pin${c.state === "resolved" ? " done" : ""}" style="left:clamp(0.875rem, ${c.x}%, calc(100% - 0.875rem));top:clamp(0.875rem, ${c.y}%, calc(100% - 0.875rem))" data-act="design-pin" data-n="${c.n}" aria-current="${s.ui.pin === c.n}" aria-label="Comment ${c.n}, ${esc(c.by)}">${c.n}</button>`).join("");
   const comment = (s, c, foot = "", client = false) => {
     const on = s.ui.pin === c.n;
     const t = c.state === "sent" && threadOf(s, c);
@@ -329,7 +329,7 @@
   };
   VC.on("design-first", () => {
     const s = VC.state;
-    if (VC.project().capPaused) { VC.toast("Paused at the cap. Nothing new starts"); return; }
+    if (VC.project().capPaused) { VC.toast(`${VC.pauseWord(VC.state, VC.project())}. Nothing new starts`); return; }
     const t = VC.startThread(s, { title: "First screen", screen: true, messages: [{ from: "agent", text: "Drawing the first screen from the PRD." }] });
     if (!t) return;
     VC.toast(`Thread started: ${t.title}`);
@@ -340,6 +340,9 @@
     const u = VC.state.ui;
     u.pin = Number(el.dataset.n);
     u.reviewDrop = null;
+    let narrow = false;
+    try { narrow = matchMedia("(max-width: 767px)").matches; } catch (e) { narrow = false; }
+    if (narrow && el.classList.contains("pin")) u.reveal = `comment-${u.pin}`;
   });
   VC.on("design-version", (el) => {
     const s = VC.state;
@@ -351,7 +354,7 @@
   VC.on("design-send", (el) => {
     const s = VC.state;
     const c = s.design.comments.find((x) => x.n === Number(el.dataset.n));
-    if (VC.project().capPaused) { VC.toast("Paused at the cap. Nothing new starts"); return; }
+    if (VC.project().capPaused) { VC.toast(`${VC.pauseWord(VC.state, VC.project())}. Nothing new starts`); return; }
     const t = VC.startThread(s, { title: gist(c.text), branch: `review-${c.n}`, diff: [18, 6], comment: c.n,
       messages: [{ from: "me", text: `${c.by} on version ${c.v} of the prototype: "${c.text}"` }, { from: "agent", text: "On it. Changing the prototype and the rule behind it." }] });
     if (!t) return;

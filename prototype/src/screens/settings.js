@@ -75,8 +75,9 @@
     const choice = (v) => {
       const list = s.failover.order.map((id) => mine.find((a) => a.id === id)).filter((a) => a && a.vendor === v);
       const picks = ((p.accounts ||= {})[who] ||= {});
-      const current = picks[v] || list[0].id;
-      return row(`<label for="settings-uses-${v}">Your ${esc(s.vendors[v].name)} account for new work</label>`, `<select class="select" id="settings-uses-${v}" data-model="projects.${at}.accounts.${who}.${v}">${list.map((a) => `<option value="${a.id}"${a.id === current ? " selected" : ""}>${esc(a.label)}</option>`).join("")}</select>`, { sub: "Only you see this" });
+      const current = picks[v] || (list.find((a) => !VC.isFull(a)) || list[0]).id;
+      const full = (a) => { const w = a.windows.filter((x) => x.used >= 1).map((x) => x.resetsMin); return VC.isFull(a) ? ` · full${w.length ? `, resets in ${ui.until(Math.max(...w))}` : ""}` : ""; };
+      return row(`<label for="settings-uses-${v}">Your ${esc(s.vendors[v].name)} account for new work</label>`, `<select class="select" id="settings-uses-${v}" data-model="projects.${at}.accounts.${who}.${v}">${list.map((a) => `<option value="${a.id}"${a.id === current ? " selected" : ""}${full(a) ? " disabled" : ""}>${esc(a.label + full(a))}</option>`).join("")}</select>`, { sub: "Only you see this" });
     };
     return `<div class="card flush list set-rows">
       ${row("<span>Name</span>", name)}
@@ -131,7 +132,7 @@
       ${asleep.length ? ui.disclosure(`settings-asleep-${s.here}`, `Asleep, free (${asleep.length})`, `<div class="card flush list">${asleep.map((c) => `<div class="set-asleep"><span class="stack tight" title="${esc(c.id)}, ${esc(c.size)}"><span class="clip">${esc(nameOf(c))}</span><span class="mono tiny quiet set-id">${esc(c.id)}</span></span>
           <span class="set-when small quiet nowrap">Asleep ${ui.ago(c.asleepMin || 0)} · deleted in ${ui.until(Math.max(0, pol.keepDays * 1440 - (c.asleepMin || 0)))}</span>
           <span class="set-acts row tight">${!VC.may("build") ? "" : ui.btn("Wake", "settings-wake", { kind: "ghost", size: "sm", data: { id: c.id } })}${!VC.may("build") ? "" : ui.btn("", "open-dialog", { kind: "ghost icon sm", icon: "trash", label: `Delete ${nameOf(c)} ${c.id}`, data: { name: "settings-machine-delete", arg: c.id } })}</span></div>`).join("")}</div>`) : ""}
-      <p class="small quiet">Idle machines sleep after ${pol.idleMin}m and are deleted after ${ui.plural(pol.keepDays, "day")} asleep; ${spares || 1} spare kept ready.</p>
+      <p class="small quiet">Idle machines sleep after ${pol.idleMin} minutes and are deleted after ${ui.plural(pol.keepDays, "day")} asleep; ${spares || 1} spare kept ready.</p>
       ${s.sweeps.length ? `<div class="stack tight"><div class="row between"><strong class="small">Cleaned up</strong>${VC.may("usage") ? `<span class="small quiet">Saved <span class="money">${ui.usd(saved)}</span> this month</span>` : ""}</div>
         <div class="card flush list">${s.sweeps.slice(0, 3).map(sweep).join("")}</div>
         ${s.sweeps.length > 3 ? ui.disclosure(`settings-swept-${s.here}`, "Show more", `<div class="card flush list">${s.sweeps.slice(3).map(sweep).join("")}</div>`) : ""}</div>` : ""}`;

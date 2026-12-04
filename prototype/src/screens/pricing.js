@@ -17,7 +17,7 @@
   const RECEIPT = { containerHours: "Machines", macMinutes: "Apple and Windows builds", ciRuns: "Checks", requestsM: "Hosting", dbGb: "Hosting", storageGb: "Hosting", postgres: "Hosting", cacheGb: "Cache", domains: "Custom domains" };
   const ZERO = Object.fromEntries(UNITS.map((u) => [u.key, u.max ? 0 : false]));
   const PRESETS = [
-    ["First version", "the first month", { containerHours: 60, ciRuns: 40, macMinutes: 20, cacheGb: 5 }],
+    ["First version", "to build", { containerHours: 60, ciRuns: 40, macMinutes: 20, cacheGb: 5 }],
     ["Small app", "a month", { requestsM: 1, dbGb: 1, storageGb: 10, domains: 1 }],
     ["Busy app", "a month", { requestsM: 50, dbGb: 8, storageGb: 200, domains: 1 }],
   ];
@@ -141,7 +141,8 @@
     const t = terms(s);
     const paid = q.usage ? (q.usage - q.free) / q.usage : 0;
     const covered = q.usage > 0 && q.free >= q.usage;
-    return `<div class="row between base"><span class="quiet">A month</span><span class="huge">${ui.money(q.total)}</span></div>
+    const first = Object.keys(ZERO).every((k) => s.ui.calc[k] === { ...ZERO, ...PRESETS[0][2] }[k]);
+    return `<div class="row between base"><span class="quiet">${first ? "To build, with the plan" : "A month"}</span><span class="huge">${ui.money(q.total)}</span></div>
       ${ui.bar([{ value: q.provider * paid, tone: "s1", label: "Provider price" }, { value: q.markup * paid, tone: "s2", label: "Markup" }, { value: q.free, tone: "pricing-free", label: "Included usage" }, { value: q.planCents, tone: "s5", label: "Builder plan" }], "What you pay: provider price, markup and the Builder plan, with the included usage outlined")}
       <div class="stack tight">
         ${covered ? "" : `<div class="line"><span class="swatch s1"></span><span>Provider price</span>${ui.money(q.provider)}</div>
@@ -156,7 +157,7 @@
     if (!q.rows.length) return `<span class="small quiet">Nothing yet</span>`;
     const line = (l) => `<div class="line small"><span class="clip">${esc(l.name)}</span><span class="quiet pricing-provider">${ui.money(l.total)}</span>${ui.money(l.pay)}</div>`;
     return `<div class="line tiny quiet"><span class="pricing-provider">Provider</span><span>You pay</span></div>
-      ${q.rows.map(line).join("")}`;
+      ${q.rows.map(line).join("")}<p class="tiny quiet">Markup is ${pct(terms(s).rate)} of each line, rounded down to the cent.</p>`;
   };
 
   const estimate = (s) => `<section class="pricing-est" aria-label="Estimate">
