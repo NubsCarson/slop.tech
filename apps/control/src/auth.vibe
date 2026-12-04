@@ -1,0 +1,68 @@
+import { betterAuth, type BetterAuthOptions } from "better-auth"
+import { jwt, magicLink, organization } from "better-auth/plugins"
+import { mcp } from "@better-auth/mcp"
+import { oauthDeviceAuthorization } from "@better-auth/oauth-provider"
+import { passkey } from "@better-auth/passkey"
+
+export interface AuthSetup {
+  readonly database: BetterAuthOptions["database"]
+  readonly origin: string
+  readonly secret: string
+  readonly sendMagicLink: (mail: { readonly email: string; readonly url: string }) => Promise<void>
+}
+
+export error AuthMisconfigured { cause: unknown }
+
+export const authPaths = {
+  base: "/auth",
+  signIn: "/signin",
+  consent: "/signin/consent",
+  mcp: "/mcp",
+} as const
+
+export const agentScopes = ["openid", "profile", "email", "offline_access", "mcp"]
+
+export function mcpResource(origin: string) {
+  return `${origin}${authPaths.mcp}`
+}
+
+export function issuerOf(origin: string) {
+  return `${origin}${authPaths.base}`
+}
+
+function options(setup: AuthSetup) {
+  return {
+    appName: "VibeCloud",
+    baseURL: setup.origin,
+    basePath: authPaths.base,
+    secret: setup.secret,
+    database: setup.database,
+    trustedOrigins: [setup.origin],
+    disabledPaths: ["/token"],
+    plugins: [
+      passkey({ rpID: new URL(setup.origin).hostname, rpName: "VibeCloud", origin: setup.origin }),
+      magicLink({ sendMagicLink: ({ email, url }) => setup.sendMagicLink({ email, url }) }),
+      organization(),
+      jwt({ disableSettingJwtHeader: true }),
+      mcp({
+        loginPage: authPaths.signIn,
+        consentPage: authPaths.consent,
+        resource: mcpResource(setup.origin),
+        scopes: agentScopes,
+        allowDynamicClientRegistration: true,
+        allowUnauthenticatedClientRegistration: true,
+        clientRegistrationDefaultApplicationType: "infer",
+        clientRegistrationDefaultScopes: agentScopes,
+        clientRegistrationDefaultResources: [mcpResource(setup.origin)],
+        clientRegistrationAllowedResources: [mcpResource(setup.origin)],
+      }),
+      oauthDeviceAuthorization({ verificationUri: authPaths.signIn }),
+    ],
+  } satisfies BetterAuthOptions
+}
+
+export effect function makeAuth(setup: AuthSetup) {
+  return try Effect.try({ try: () => betterAuth(options(setup)), catch: (cause) => new AuthMisconfigured({ cause }) })
+}
+
+export type Auth = ReturnType<typeof betterAuth<ReturnType<typeof options>>>
