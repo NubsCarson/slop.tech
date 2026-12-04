@@ -1,6 +1,6 @@
 // spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else"
 import type { Acting, BoundTool, CellRef, Evidence, InstanceKey, OrgId, PersonId, Principal, Surface, Verified } from "@vc/kit"
-import { Clock, cellName, verifiedFrom } from "@vc/kit"
+import { cellName, verifiedFrom } from "@vc/kit"
 import type { Permission } from "../gen/identity.effect.vibe"
 import { Schemas, may, parseState, seated } from "../gen/identity.effect.vibe"
 import { Cells } from "./cells.vibe"
@@ -17,7 +17,6 @@ export const agentScope = "mcp"
 
 export const needsNothing = "Nothing"
 
-const stepUpMs = 5 * 60 * 1000
 
 const cliClient = "vibecloud-cli"
 
@@ -113,12 +112,6 @@ export function permits(who: Acting, needs: string): boolean {
 export function misnamedNeeds(tools: ReadonlyArray<BoundTool>): ReadonlyArray<string> {
   return tools.filter((tool) => tool.instance.needs !== needsNothing && !isPermission(tool.instance.needs))
     .map((tool) => `${tool.instance.fullName} needs ${JSON.stringify(tool.instance.needs)}`)
-}
-
-export effect function freshPasskey(who: Acting) {
-  const principal = who.principal
-  if (principal.kind !== "person" || principal.passkeyAt === undefined) return false
-  return (try (try Clock).now) - principal.passkeyAt <= stepUpMs
 }
 
 export function viewerJson(viewer: Acting): unknown {

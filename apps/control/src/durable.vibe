@@ -1,8 +1,8 @@
 // spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/identity/index.md, "Story: Work as a team"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import type { RawWebSocket } from "@alchemy.run/cloudflare"
-import type { AreaModule, CellDef, CellKind, CellRef, CellRuntime, ClockShape, Command, CourierShape, Endpoints, Frame, InstanceKey, Acting, Reply, Signal } from "@vc/kit"
-import { CellStore, Clock, Courier, cellName, cellsOf, parseCellName, serveCell } from "@vc/kit"
+import type { AreaModule, CellDef, CellKind, CellRef, CellRuntime, ClockShape, Command, CourierShape, Endpoints, Frame, InstanceKey, Acting, ProviderInputsShape, Reply, Signal } from "@vc/kit"
+import { CellStore, Clock, Courier, ProviderInputs, cellName, cellsOf, parseCellName, serveCell } from "@vc/kit"
 import { Cells, firstFrame, sure } from "./cells.vibe"
 import { followed, systemClock, twinClock } from "./clock.vibe"
 import type { Watching } from "./durable.platform.ts"
@@ -40,7 +40,7 @@ const unwired: Endpoints = {
 
 interface Wiring {
   readonly clock: ClockShape
-  readonly providers: Layer.Layer<never>
+  readonly inputs: ProviderInputsShape
 }
 
 effect function cellNamespaces() {
@@ -64,14 +64,9 @@ effect function wiring(areas: ReadonlyArray<AreaModule<string>>) {
     const secret = try Effect.orDie(Config.option(Config.String(name)))
     if (Option.isSome(secret)) secrets[name] = secret.value
   }
-  const layers: Array<Layer.Layer<never>> = []
-  for (const area of areas) {
-    const provider = try Effect.orDie(Effect.try(() => area.providers(secrets, endpoints) as Layer.Layer<never, unknown>))
-    layers.push(Layer.orDie(provider))
-  }
   return {
     clock: endpoints.clock === "" ? systemClock : twinClock(endpoints.clock),
-    providers: Layer.mergeAll(Layer.empty, ...layers),
+    inputs: { secrets, endpoints },
   } satisfies Wiring
 }
 
@@ -110,7 +105,6 @@ export function lower(def: CellDef<CellKind>, wired: Wiring, reach: Reach) {
     return effect {
       const time = followed(wired.clock)
       const store = sqlDriver(state.raw, time.wall)
-      const provided = try Layer.build(wired.providers)
       const courier = courierOver(reach)
       try sure(() => store.run("create table if not exists cell (name text primary key)"))
       let running: CellRuntime | undefined = undefined
@@ -123,8 +117,8 @@ export function lower(def: CellDef<CellKind>, wired: Wiring, reach: Reach) {
         const ref = try sure(() => parseCellName(name))
         if (ref === undefined || ref.kind !== def.kind) return try Effect.die(`${name} is not a ${def.kind} cell`)
         try sure(() => store.run("insert or ignore into cell (name) values (?)", name))
-        provide CellStore = store, Courier = courier, Clock = time.clock {
-          const runtime = try Effect.provideContext(serveCell(def, ref as never, policies), provided)
+        provide CellStore = store, Courier = courier, Clock = time.clock, ProviderInputs = wired.inputs {
+          const runtime = try serveCell(def, ref as never, policies)
           running = runtime
           for (const { socket, watch } of watching(state.raw)) try follow(runtime, socket, watch)
           return runtime

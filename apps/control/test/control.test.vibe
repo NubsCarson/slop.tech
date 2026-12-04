@@ -35,7 +35,7 @@ effect function served(areas = stubAreas) {
   const cells = try inCells(areas, { policy: policies })
   const clock = twinClock(endpoints.clock)
   const handler = try serveLocal(areas, { at: cells.at, settle: cells.settle(), clock, credentials: stubCredentials })
-  return { handler, now: try clock.now }
+  return { handler, clock }
 }
 
 const rpc = (id: number, method: string, params: unknown = {}) => ({ jsonrpc: "2.0", id, method, params })
@@ -61,7 +61,7 @@ const resultOf = (answered: { readonly body: unknown }) => (answered.body as { r
 
 it.live(`Work as a team: each credential reaches only its own tenant and the tools offered to it, through the API, MCP and watches (spec/identity/index.md, "Story: Work as a team")`, () => effect {
   provide startTwins(["clock"]) {
-    const { handler, now } = try served()
+    const { handler, clock } = try served()
     const session = `session:${owner}`
     const claude = `agent:claude-code:mcp:${owner}`
     const cli = `agent:vibecloud-cli:mcp:${owner}`
@@ -74,9 +74,13 @@ it.live(`Work as a team: each credential reaches only its own tenant and the too
     const malformed = try ask(handler, "/api/v1/tools/notes_add", { as: session, body: { org } })
     const rejected = try ask(handler, "/api/v1/tools/notes_add", { as: session, body: note("") })
     const internal = try ask(handler, "/api/v1/tools/notes_sweep", { as: session, body: { org, project } })
-    const unproved = try ask(handler, "/api/v1/tools/notes_publish", { as: session, body: note("ship") })
-    const stale = try ask(handler, "/api/v1/tools/notes_publish", { as: `passkey:${now - 6 * 60_000}:${owner}`, body: note("ship") })
-    const published = try ask(handler, "/api/v1/tools/notes_publish", { as: `passkey:${now - 60_000}:${owner}`, body: note("ship") })
+    const shipping = { "idempotency-key": "ship" }
+    const unproved = try ask(handler, "/api/v1/tools/notes_publish", { as: session, body: note("ship"), headers: shipping })
+    const askedAt = try clock.now
+    const stale = try ask(handler, "/api/v1/tools/notes_publish", { as: `passkey:${askedAt - 6 * 60_000}:${owner}`, body: note("ship"), headers: shipping })
+    const beforeAsk = try ask(handler, "/api/v1/tools/notes_publish", { as: `passkey:${askedAt - 60_000}:${owner}`, body: note("ship"), headers: shipping })
+    const otherInput = try ask(handler, "/api/v1/tools/notes_publish", { as: `passkey:${askedAt}:${owner}`, body: note("ship it all"), headers: shipping })
+    const published = try ask(handler, "/api/v1/tools/notes_publish", { as: `passkey:${askedAt}:${owner}`, body: note("ship"), headers: shipping })
     const paidInBrowser = try ask(handler, "/api/v1/tools/billing_checkout", { as: session, body: { org } })
     const paidByAgent = try ask(handler, "/api/v1/tools/billing_checkout", { as: claude, body: { org } })
     const paidByCli = try ask(handler, "/api/v1/tools/billing_checkout", { as: cli, body: { org } })
@@ -141,7 +145,8 @@ it.live(`Work as a team: each credential reaches only its own tenant and the too
       assert.deepStrictEqual([stranger.status, stranger.body], [403, { kind: "refused", why: { kind: "NotPermitted", needs: "Build" } }])
       assert.deepStrictEqual([malformed.status, kindOf(malformed)], [400, "NotAnInput"])
       assert.deepStrictEqual([rejected.status, rejected.body], [409, { kind: "refused", why: { kind: "Rejected", event: "add" } }])
-      assert.deepStrictEqual([internal.status, unproved.status, kindOf(unproved), stale.status, kindOf(stale), published.status], [404, 403, "NeedsBrowser", 403, "NeedsBrowser", 200])
+      assert.deepStrictEqual([internal.status, unproved.status, kindOf(unproved), stale.status, kindOf(stale), beforeAsk.status, kindOf(beforeAsk), otherInput.status, kindOf(otherInput), published.status], [404, 403, "NeedsBrowser", 403, "NeedsBrowser", 403, "NeedsBrowser", 400, "NotAnInput", 200])
+      assert.match((unproved.body as { readonly why: { readonly url: string } }).why.url, /^\/approve\/ask_[0-9A-Z]{26}\?cell=/)
       assert.deepStrictEqual([paidInBrowser.status, paidByAgent.status, paidByCli.status, fromCli.status], [200, 404, 404, 200])
       assert.strictEqual(unsigned.status, 401)
       assert.deepStrictEqual(resource.body, { resource: `${base}/mcp`, authorization_servers: [`${base}/auth`], bearer_methods_supported: ["header"] })

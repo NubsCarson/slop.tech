@@ -2,7 +2,7 @@
 import type { AreaModule, BoundTool, CellRef, Clock, Evidence, IdemKey, InstanceKey, Reply, Surface, ToolError } from "@vc/kit"
 import { cellName, ids, parseCellName } from "@vc/kit"
 import { Cells, sure } from "./cells.vibe"
-import { Credentials, MisnamedNeeds, acting, freshPasskey, misnamedNeeds, needsNothing, offers, permits } from "./edge.auth.vibe"
+import { Credentials, MisnamedNeeds, acting, misnamedNeeds, needsNothing, offers, permits } from "./edge.auth.vibe"
 import { absoluteUrl, digest, sessionTag, webHeaders } from "./edge.web.ts"
 
 type Request = HttpServerRequest.HttpServerRequest
@@ -105,9 +105,6 @@ effect function call(tools: ReadonlyArray<BoundTool>, name: string, raw: unknown
   const who = try Effect.option(acting(evidence, at.cell))
   const needs = tool.instance.needs
   if (Option.isNone(who) || !permits(who.value, needs)) return { status: 403, reply: refused({ kind: "NotPermitted", needs }) }
-  if (tool.instance.stepUp === "Passkey" && !(try freshPasskey(who.value))) {
-    return { status: 403, reply: refused({ kind: "NeedsBrowser", url: `/approve?tool=${encodeURIComponent(name)}` }) }
-  }
   const reply = try (try Cells).command(at.cell, { kind: "tool", tool: name, acting: who.value, input: raw, idem })
   return { status: reply.kind === "refused" ? statusOf(reply.why) : 200, reply }
 }
