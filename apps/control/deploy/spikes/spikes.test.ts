@@ -235,7 +235,7 @@ test("Preview every change: the platform uploads a tenant Worker with assets of 
   });
 }), { timeout: journeyTimeout });
 
-test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once, even when the pusher hangs up before the report, or before Artifacts answers as far as local workerd can tell; a new thread branch at a commit already pushed is a push of its own; a push records only the commands its report answers ok, and one naming a ref twice gets 400 before Artifacts sees it; a push over the body limit gets 413 even when Artifacts answers before reading it, and takes the direct path; a Billing member's agent can clone it but not push, take a repository token or report a push; a token granted without the agent scope can neither push nor take a repository token; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
+test("Start a project from a prompt: a member's push through the git edge reaches the repository and delivers repo.pushed once, even when the pusher hangs up before the report, or before Artifacts answers as far as local workerd can tell; a new thread branch at a commit already pushed is a push of its own; a push records only the commands its report answers ok, and one naming a ref twice, or carrying any line but a shallow or a plain ref update before its pack, such as a push certificate, gets 400 before Artifacts sees it; a push over the body limit gets 413 even when Artifacts answers before reading it, and takes the direct path; a Billing member's agent can clone it but not push, take a repository token or report a push; a token granted without the agent scope can neither push nor take a repository token; another org's agent can neither read nor write it, nor take the org's slug, which is never renamed or freed (spec/projects/index.md, \"Story: Start a project from a prompt\")", Effect.gen(function* () {
   const url = workerUrl(yield* stack);
   yield* Effect.promise(async () => {
     const [owner, other] = await Promise.all([memberWithAgent(url, operator, "margaret@example.com", "globex"), memberWithAgent(url, operator, "linus@example.com", "initech")]);
@@ -337,6 +337,25 @@ test("Start a project from a prompt: a member's push through the git edge reache
       const halfReport = Buffer.from(await halfRefused.arrayBuffer()).toString();
       expect({ status: halfRefused.status, refused: halfReport.includes("ng refs/heads/t1 "), accepted: halfReport.includes("ok refs/heads/t10") }).toEqual({ status: 200, refused: true, accepted: true });
       expect((await ledger()).filter((pushed) => pushed.sha === twice || pushed.sha === unanswered).map((pushed) => `${pushed.thread} ${pushed.sha}`)).toEqual([`t5 ${unanswered}`, `t10 ${twice}`]);
+      const certified = await commit("certified.txt", "a push certificate hides its real command from the edge\n");
+      const forged = "f".repeat(40);
+      const beforeCert = receivePacks();
+      const withCert = await fetch(`${edge("globex")}/git-receive-pack`, {
+        method: "POST",
+        headers: { ...as(owner.token), "content-type": "application/x-git-receive-pack-request" },
+        body: Buffer.concat([
+          pktLine("push-cert\0report-status side-band-64k\n"),
+          pktLine(`${twice} ${forged} refs/heads/t10\n`),
+          pktLine("\n"),
+          pktLine(`${twice} \0`),
+          pktLine(`${certified} refs/heads/t10\n`),
+          pktLine("push-cert-end\n"),
+          Buffer.from("0000"),
+          pack([certified, `^${twice}`]),
+        ]),
+      });
+      await withCert.arrayBuffer();
+      expect({ status: withCert.status, upstream: receivePacks() - beforeCert, t10: artifacts.refsOf("globex--shop").includes(`refs/heads/t10 ${twice}`), forged: (await ledger()).some((pushed) => pushed.sha === forged || pushed.sha === certified) }).toEqual({ status: 400, upstream: 0, t10: true, forged: false });
 
       const big = await commit("big.bin", randomBytes(2 * pushBodyLimit));
       const overLimit = Buffer.concat([pktLine(`${"0".repeat(40)} ${big} refs/heads/t6\0report-status side-band-64k\n`), Buffer.from("0000"), pack([big, `^${unanswered}`])]);

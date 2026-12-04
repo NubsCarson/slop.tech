@@ -197,6 +197,15 @@ link that signs anyone in.
     same ref twice gets 400 there: `git receive-pack` accepts the first and
     answers `ng` to the second, so a ledger keyed by ref alone would record
     a sha the ref never held.
+  - Every pkt-line before the flush must be `shallow <sha>` (before the
+    commands) or a plain `<old> <new> <ref>`, with a NUL and capabilities on
+    the first command alone; anything else, or no flush in the first 64 KiB,
+    gets 400 there too. A `push-cert` line is the case that matters:
+    receive-pack accepts one unasked, ignores the certificate header and
+    joins a line ending in NUL to the next, so a header line the edge would
+    read as a command could record a sha git never received while the real
+    command, split in two, hides from the duplicate check. The journey sends
+    exactly that push and gets 400 with nothing upstream.
   - It reads `report-status` (inside side-band-64k) from the response. Each
     command has one `ok` or `ng` line, in the order the commands were sent;
     the edge pairs them by position and delivers a command only when its
