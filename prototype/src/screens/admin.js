@@ -7,12 +7,13 @@
 .admin-table tr.revoked code, .admin-table tr.revoked .admin-label { text-decoration: line-through; }
 .admin-cards { display: none; }
 @media (max-width: 479px) { .list > .admin-stale { flex-wrap: wrap; } .admin-stale > .grow { flex-basis: 100%; } .admin-stale > .num { flex: 1; } }
-@media (max-width: 767px) {
+@media (max-width: 1179px) {
   .admin-table.cards { display: none; }
   .admin-cards { display: flex; flex-direction: column; }
   .admin-cards > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.25rem 1rem; align-items: center; padding: 0.875rem 1rem; border-top: 1px solid var(--border); }
   .admin-cards > div:first-child { border-top: 0; }
   .admin-cards > div > :nth-child(even) { justify-self: end; }
+  .admin-cards > div > .admin-full { grid-column: 1 / -1; justify-self: start; }
 }
 `);
 
@@ -21,7 +22,7 @@
     swept: [["Machines put to sleep", 61], ["Sessions ended", 12], ["Previews deleted", 9], ["Cache entries expired", 14]],
     stale: [
       { id: "boat-7f3a91", what: "Machine", via: "boat.dev", hours: 31, cents: 112 },
-      { id: "mac-pool-4", what: "Mac runner", via: "hosted macOS", hours: 2, cents: 960 },
+      { id: "mac-pool-4", what: "Mac runner", via: "hosted macOS", hours: 26, cents: 960 },
       { id: "pr-218.kite.preview", what: "Preview", via: "Cloudflare Workers", hours: 212, cents: 0 },
     ],
   });
@@ -45,8 +46,9 @@
   const awake = (s, t) => (t.suspended ? 0 : t.name === s.org.name ? s.projects.reduce((n, p) => n + VC.records(p.id).containers.filter((c) => c.state !== "hibernated").length, 0) : t.containers);
   const plan = (t) => (t.suspended ? "Suspended" : t.key ? `Deal key · ${t.plan.replace(/^Key: /, "")}` : t.flag ? `${t.plan} plan · ${t.flag}` : `${t.plan} plan`);
   const margin = (m) => `<span class="${m.revenue < m.cost ? "tone-fail" : ""}">${ui.money(m.revenue - m.cost)}</span>`;
-  /* Open is the read-only support view: it changes nothing and adds one Staff entry to that organization's Activity. */
-  const open = (t) => ui.btn("Open", "toast", { kind: "ghost", size: "sm", label: `Open ${t.name} read-only`, data: { text: `Opens ${t.name} read-only · its Owners see the visit in Activity` } });
+  /* Open read-only is the support view: it changes nothing and adds one Staff entry to that organization's Activity. */
+  const open = (t) => ui.btn("Open read-only", "admin-open", { kind: "ghost", size: "sm", label: `Open ${t.name} read-only`, data: { name: t.name } });
+  const staffNote = (s, t, what) => { if (t.name === s.org.name) s.audit.unshift({ icon: "eye", what, by: "VibeCloud support", channel: "staff", minutesAgo: 0 }); };
   const action = (t) => `<span class="row tight" style="justify-content:flex-end">${open(t)}${t.suspended ? ui.btn("Reinstate", "restore-org", { kind: "ghost", size: "sm", data: { name: t.name } }) : ui.btn("Suspend", "open-dialog", { kind: "ghost", size: "sm", label: `Suspend ${t.name}`, data: { name: "suspend-org", arg: t.name } })}</span>`;
 
   const organizations = (s) => {
@@ -54,18 +56,19 @@
     const find = (s.ui.adminFind || "").trim().toLowerCase();
     const rows = s.tenants.filter((t) => !find || t.name.toLowerCase().includes(find)).map((t) => ({ t, m: month(s, t) })).sort((a, b) => (a.m.revenue - a.m.cost) - (b.m.revenue - b.m.cost));
     const pct = Math.round(((p.monthRevenueCents - p.monthCostCents) / p.monthRevenueCents) * 100);
+    const none = find && !rows.length ? `<div class="row wrap"><p class="quiet grow">No organization matches “${esc(s.ui.adminFind.trim())}”</p>${ui.btn("Clear", "admin-find-clear", { kind: "ghost", size: "sm" })}</div>` : "";
     return `<p class="small"><span class="quiet">${esc(s.billing.month)}</span> · Revenue ${ui.dollars(p.monthRevenueCents)} · Cost ${ui.dollars(p.monthCostCents)} · Margin ${ui.dollars(p.monthRevenueCents - p.monthCostCents)} (${pct}%)</p>
       <div class="admin-head"><label class="grow" style="max-width:20rem"><span class="sr">Find an organization</span><input class="input" type="search" id="admin-find" data-model="ui.adminFind" data-model-live value="${esc(s.ui.adminFind || "")}" placeholder="Find an organization" autocomplete="off"></label>
         <span class="small quiet">Lowest margin first · ${rows.length} of ${p.tenants.toLocaleString("en-US")}</span></div>
-      <section class="card flush" aria-label="Organizations">
+      ${none || `<section class="card flush" aria-label="Organizations">
         <div class="scroll-x"><table class="table admin-table cards">
           <thead><tr><th>Organization</th><th class="r">Builders</th><th class="r">Revenue</th><th class="r">Cost</th><th class="r">Margin</th><th class="r">Machines</th><th></th></tr></thead>
           <tbody>${rows.map(({ t, m }) => `<tr><td><div class="stack tight"><strong>${esc(t.name)}</strong><span class="small quiet">${esc(plan(t))}</span></div></td>
             <td class="r num">${t.builders}</td><td class="r">${ui.money(m.revenue)}</td><td class="r">${ui.money(m.cost)}</td><td class="r">${margin(m)}</td><td class="r num">${awake(s, t)}</td><td class="r">${action(t)}</td></tr>`).join("")}</tbody>
         </table></div>
-        <div class="admin-cards">${rows.map(({ t, m }) => `<div><div class="stack tight"><strong class="clip">${esc(t.name)}</strong><span class="small quiet clip">${esc(plan(t))}</span></div><span class="big"><small class="small quiet">margin</small> ${margin(m)}</span>
-          <span class="small quiet">Builders ${t.builders} · Machines ${awake(s, t)}</span><span>${action(t)}</span></div>`).join("")}</div>
-      </section>
+        <div class="admin-cards">${rows.map(({ t, m }) => `<div><strong class="clip">${esc(t.name)}</strong><span class="big nowrap"><small class="small quiet">margin</small> ${margin(m)}</span>
+          <span class="small quiet admin-full">${esc(plan(t))}</span><span class="small quiet admin-full"><span class="nowrap">Builders ${t.builders}</span> · <span class="nowrap">Machines ${awake(s, t)}</span></span><span class="admin-full">${action(t)}</span></div>`).join("")}</div>
+      </section>`}
       ${rows.length < p.tenants && !find ? `<div>${ui.btn("Show more", "toast", { kind: "ghost", data: { text: "Loads the next 25 organizations" } })}</div>` : ""}`;
   };
 
@@ -98,21 +101,39 @@
       </section>`;
   };
 
-  const BODY = { organizations, keys, cleanup };
+  const support = (s) => {
+    const t = s.tenants.find((x) => x.name === s.ui.adminOrg);
+    if (!t) return `<p class="quiet">Organization not found</p>`;
+    const here = t.name === s.org.name;
+    const facts = [["Plan", esc(plan(t))], ["Builders", `<span class="num">${t.builders}</span>`], ["Machines awake", `<span class="num">${awake(s, t)}</span>`], [`Bill for ${esc(s.billing.month)}`, ui.money(month(s, t).revenue)]];
+    return `<div class="well row">${ui.icon("eye", 14)}<span class="grow">Support view · read-only</span><a href="#admin/organizations" data-go="admin/organizations">Close</a></div>
+      <h2>${esc(t.name)}</h2>
+      <div class="card flush list">${facts.map(([k, v]) => `<div><span class="grow quiet">${k}</span>${v}</div>`).join("")}</div>
+      ${here ? `<section class="stack tight" aria-label="Projects"><strong class="small">Projects</strong><div class="card flush list">${s.projects.map((p) => `<div><span class="grow clip">${esc(p.name)}</span><span class="money small">${ui.usd(p.spentCents)}</span></div>`).join("")}</div></section>
+        <section class="stack tight" aria-label="Recent activity"><strong class="small">Recent activity</strong><div class="card flush list">${VC.record(s).slice(0, 5).map((r) => `<div><span class="grow clip small">${esc(r.what)}</span><span class="small quiet nowrap">${esc(r.by)} · ${ui.ago(r.minutesAgo)}</span></div>`).join("")}</div></section>` : ""}`;
+  };
+
+  const BODY = { organizations, keys, cleanup, org: support };
   VC.screen("admin", {
     shell: "app", title: "Staff console",
-    enter: (s, r) => { s.ui.adminTab = BODY[r.seg] ? r.seg : "organizations"; },
+    enter: (s, r) => {
+      s.ui.adminTab = BODY[r.seg] ? r.seg : "organizations";
+      const name = r.seg === "org" ? decodeURIComponent(r.segs[1] || "") : null;
+      const t = name && name !== s.ui.adminOrg && s.tenants.find((x) => x.name === name);
+      if (t) staffNote(s, t, `VibeCloud support opened ${t.name} read-only`);
+      s.ui.adminOrg = name;
+    },
     live: (s) => ({ "admin-sample": sample(s.ui.newKey), "admin-size": size(s.ui.newKey) }),
     render: (s) => {
       const tab = BODY[s.ui.adminTab] ? s.ui.adminTab : "organizations";
       return `<div class="page">
-        <div><div class="seg" role="group" aria-label="Staff console">${TABS.map(([id, label]) => `<button type="button" data-go="admin/${id}" aria-pressed="${tab === id}">${label}</button>`).join("")}</div></div>
+        ${tab === "org" ? "" : `<div><div class="seg" role="group" aria-label="Staff console">${TABS.map(([id, label]) => `<button type="button" data-go="admin/${id}" aria-pressed="${tab === id}">${label}</button>`).join("")}</div></div>`}
         ${BODY[tab](s)}
       </div>`;
     },
   });
 
-  const size = (k) => (k.kind === "percent" ? `${k.percent}% off` : `${ui.dollars(k.capCents)} a month`);
+  const size = (k) => (k.kind === "percent" ? `${k.percent}% off the plan and markup` : `${ui.dollars(k.capCents)} a month`);
   const sample = (k) => {
     const before = VC.applyKey(null, SAMPLE).total;
     const after = VC.applyKey(k, SAMPLE).total;
@@ -129,10 +150,10 @@
       const k = s.ui.newKey;
       return `<form class="stack loose" data-submit="issue-key">
         <label class="field"><span>Label</span><input class="input" id="admin-label" data-model="ui.newKey.label" value="${esc(k.label)}" autocomplete="off"></label>
-        <div class="stack tight">${ui.seg("ui.newKey.kind", [["percent", "Percent off"], ["unlimited", "Free usage"]], { label: "Kind of key" })}
+        <div class="stack">${ui.seg("ui.newKey.kind", [["percent", "Percent off"], ["unlimited", "Free usage"]], { label: "Kind of key" })}
           <label class="row between" for="admin-size"><span class="sr">Size</span><span class="big" data-tick="admin-size">${size(k)}</span></label>
           ${k.kind === "percent"
-            ? `<input type="range" id="admin-size" min="5" max="100" step="5" data-model="ui.newKey.percent" value="${k.percent}">`
+            ? `<div class="row"><input class="grow" type="range" id="admin-size" min="1" max="100" step="1" data-model="ui.newKey.percent" value="${k.percent}"><label class="field" style="flex:0 0 5rem"><span class="sr">Percent off</span><input class="input num" id="admin-percent" type="number" min="1" max="100" step="1" data-model="ui.newKey.percent" value="${k.percent}"></label></div>`
             : `<input type="range" id="admin-size" min="500" max="50000" step="500" data-model="ui.newKey.capCents" value="${k.capCents}">`}</div>
         <div class="row"><label class="field" style="flex:0 0 6rem"><span>Uses</span><input class="input num" id="admin-uses" type="number" min="1" data-model="ui.newKey.uses" value="${esc(k.uses)}"></label>
           <label class="field grow"><span>Expires</span><select class="select" id="admin-expires" data-model="ui.newKey.expires">${[3, 6, 12].map((n) => `<option value="${later(n)}"${later(n) === k.expires ? " selected" : ""}>In ${n} months · ${ends(later(n))}</option>`).join("")}</select></label></div>
@@ -150,7 +171,6 @@
     const tail = Array.from({ length: 4 }, () => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 31)]).join("");
     const code = `VC-${word}-${tail}`;
     s.keys.unshift({ code, kind: k.kind, percent: k.kind === "percent" ? k.percent : undefined, label, capCents: k.kind === "unlimited" ? k.capCents : 0, uses: 0, limit: Math.floor(k.uses), expires: k.expires, state: "active" });
-    s.audit.unshift({ icon: "key", what: `Issued the deal key ${code}`, by: s.me.name, channel: "staff", minutesAgo: 0 });
     s.ui.dialog = null;
     VC.toast(`Issued ${code}`);
   });
@@ -160,7 +180,8 @@
     render: (s) => {
       const k = s.keys.find((x) => x.code === s.ui.dialogArg);
       if (!k) return "";
-      return ui.consequence({ text: `Charges already made stay as they are. The ${ui.plural(k.uses, "organization")} using it pay full price from the next charge.`, button: "Revoke", act: "revoke-key", data: { code: k.code } });
+      const held = s.tenants.filter((t) => t.key === k.code).length;
+      return ui.consequence({ text: `Charges already made stay as they are. ${!held ? "No organization holds it." : held === 1 ? "The organization holding it pays list price from the next charge." : `The ${held} organizations holding it pay list price from the next charge.`}`, button: "Revoke", act: "revoke-key", data: { code: k.code } });
     },
   });
   VC.on("revoke-key", (el) => {
@@ -176,7 +197,9 @@
       const t = s.tenants.find((x) => x.name === s.ui.dialogArg);
       if (!t) return "";
       const n = awake(s, t);
-      return `<div class="stack loose"><p>${esc(`${n ? `${ui.plural(n, "machine")} stop now and ` : ""}${ui.plural(t.builders, "builder")} ${t.builders === 1 ? "is" : "are"} locked out until it is reinstated.`)}</p>
+      const working = t.name === s.org.name ? s.projects.reduce((k, p) => k + VC.records(p.id).threads.filter((x) => x.state === "working" || x.state === "waiting").length, 0) : 0;
+      const stops = [n && `${ui.plural(n, "machine")} stop`, working && `${ui.plural(working, "working thread")} close without merging (branches kept); their questions and approvals end`].filter(Boolean).join(" and ");
+      return `<div class="stack loose"><p>${esc(`${stops ? `${stops}. ` : ""}Nothing new starts until it is reinstated. Production keeps serving and data is kept; members can still sign in, read and pay.`)}</p>
         <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ui.passkey("suspend-org", { name: t.name }, `Suspend ${t.name}`, "", { label: "Suspend", kind: "destructive" })}</div></div>`;
     },
   });
@@ -185,14 +208,27 @@
     const t = s.tenants.find((x) => x.name === el.dataset.name);
     t.suspended = { machines: awake(s, t) };
     s.platform.activeContainers -= t.suspended.machines;
+    t.containers = 0;
+    if (t.name === s.org.name) { s.org.suspended = true; VC.halt(s); }
+    staffNote(s, t, `VibeCloud suspended ${t.name}`);
     s.ui.dialog = null;
     VC.toast(`Suspended ${t.name}`);
   });
   VC.on("restore-org", (el) => {
-    const t = VC.state.tenants.find((x) => x.name === el.dataset.name);
-    VC.state.platform.activeContainers += t.suspended.machines;
+    const s = VC.state;
+    const t = s.tenants.find((x) => x.name === el.dataset.name);
     t.suspended = null;
+    if (t.name === s.org.name) delete s.org.suspended;
+    staffNote(s, t, `VibeCloud reinstated ${t.name}`);
     VC.toast(`Reinstated ${t.name}`);
+  });
+
+  VC.on("admin-find-clear", () => { VC.state.ui.adminFind = ""; VC.state.ui.focus = "admin-find"; });
+  VC.on("admin-open", (el) => {
+    const s = VC.state;
+    const t = s.tenants.find((x) => x.name === el.dataset.name);
+    VC.go(`admin/org/${encodeURIComponent(t.name)}`);
+    VC.toast(`Opened ${t.name} read-only · its Owners and Admins see the visit in Activity`);
   });
 
   VC.dialog("delete-stale", {

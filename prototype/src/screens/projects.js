@@ -1,7 +1,8 @@
 (() => {
   const { ui, esc } = VC;
   VC.css(`
-.projects-start { display: flex; flex-direction: column; gap: 0.625rem; max-width: 40rem; }
+.projects-start { display: flex; flex-direction: column; gap: 0.625rem; max-width: 40rem; border: 0; padding: 0; margin: 0; min-width: 0; }
+.projects-start[disabled] { opacity: 0.5; }
 .projects-start .composer.line input { padding-block: 0.375rem; }
 .projects-from { display: flex; gap: 1.25rem; padding-left: 0.75rem; }
 .projects-from button { color: var(--muted-foreground); font-size: 0.8125rem; }
@@ -13,6 +14,7 @@
 .projects-card a { position: relative; z-index: 1; align-self: flex-start; max-width: 100%; }
 .projects-card .foot { margin-top: auto; padding-top: 0.5rem; display: flex; flex-direction: column; gap: 0.25rem; }
 .projects-deleted > div { display: flex; align-items: center; gap: 0.75rem; }
+.projects-deleted > div > :not(.clip) { flex: none; }
 `);
 
   /* A project's one line, from its most urgent state: what waits on the person, what is paused, what works, what is live. */
@@ -20,12 +22,13 @@
     const r = VC.records(p.id);
     const asks = VC.waiting(s).filter((i) => i.project === p.id);
     const prod = r && r.envs.find((e) => e.id === "production");
+    if (prod && (prod.state === "stopped" || (s.billing.stop && s.billing.stop.stopped))) return ["fail", asks.length ? `Production stopped · ${asks.length} waiting on you` : "Production stopped"];
     if (asks.length === 1 && asks[0].kind === "deploy") return ["wait", "Deploy waiting on you"];
-    if (asks.length === 1 && asks[0].kind === "spend") return ["wait", "Paused at the cap"];
-    if (asks.length) return ["wait", p.capPaused ? `Paused at the cap · ${asks.length} waiting on you` : `${asks.length} waiting on you`];
-    if (p.capPaused) return ["wait", "Paused at the cap"];
-    if (p.running) return ["run", `${p.running} working`];
-    if (prod && prod.state === "stopped") return ["fail", "Production stopped"];
+    const paused = (VC.limit(s, p) || {}).act === "open-replace-card" ? "Builds paused" : VC.pauseWord(s, p, "Builds paused at the cap");
+    if (asks.length === 1 && asks[0].kind === "spend") return ["wait", paused];
+    if (asks.length) return ["wait", p.capPaused ? `${paused} · ${asks.length} waiting` : `${asks.length} waiting on you`];
+    if (p.capPaused) return ["wait", paused];
+    if (p.running) return ["run", `${p.running} running`];
     if (prod) return ["ok", "Live"];
     return ["off", "Not live yet"];
   };
@@ -51,19 +54,22 @@
     </article>`;
   };
 
-  const deleted = (s) => (s.deleted.length ? ui.disclosure("projects-deleted", `Deleted (${s.deleted.length})`, `<div class="stack projects-deleted">${s.deleted.map((p) => `<div><span class="clip">${esc(p.name)}</span><span class="quiet">·</span><button type="button" class="plain link" data-act="restore-project" data-id="${p.id}">Restore</button><span class="quiet">·</span><span class="small quiet nowrap">${ui.plural(p.daysLeft, "day")} left</span></div>`).join("")}</div>`) : "");
+  const deleted = (s) => (s.deleted.length && ["Owner", "Admin"].includes(VC.role()) && !s.org.suspended ? ui.disclosure("projects-deleted", `Deleted (${s.deleted.length})`, `<div class="stack projects-deleted">${s.deleted.map((p) => `<div><span class="clip">${esc(p.name)}</span><span class="quiet">·</span><button type="button" class="plain link" data-act="restore-project" data-id="${p.id}">Restore</button><span class="quiet">·</span><span class="small quiet nowrap">${ui.plural(p.daysLeft, "day")} left</span></div>`).join("")}</div>`) : "");
 
   VC.screen("projects", {
     shell: "app", title: "Projects",
     render: (s) => {
       const waits = VC.waiting(s, null);
+      const blocked = VC.unfunded(s) || VC.stalled(s);
       return `<div class="page">
-        ${VC.may("build") ? `<div class="projects-start">
-          ${ui.composer({ id: "projects-prompt", model: "ui.newProject.prompt", placeholder: "What do you want to build?", verb: "Start", submit: "projects-start", line: true })}
+        ${VC.unfunded(s) ? `<div class="well row wrap" role="status">${ui.dot("wait", "builds blocked")}<span class="grow">${esc(VC.unfundedLine())}</span>${VC.may("topUp") ? ui.btn("Add a card", null, { kind: "primary", go: "usage" }) : ""}</div>` : ""}
+        ${blocked && !VC.unfunded(s) && VC.may("build") ? `<div class="well row wrap" role="status">${ui.dot("wait", "builds paused")}<span class="grow">${esc(VC.pauseWord(s, { spentCents: 0 }))}. New projects start when builds resume</span></div>` : ""}
+        ${VC.may("build") ? `<fieldset class="projects-start"${blocked ? " disabled" : ""}>
+          ${ui.composer({ id: "projects-prompt", model: "ui.newProject.prompt", placeholder: "What do you want to build?", verb: "Start", submit: "projects-start", line: true, primary: !blocked })}
           <div class="projects-from"><button type="button" class="plain" data-act="new-project" data-from="github">Import from GitHub</button><button type="button" class="plain" data-act="new-project" data-from="push">From your terminal</button></div>
-        </div>` : ""}
-        ${waits.length ? `<section class="stack" aria-labelledby="projects-waiting"><h2 id="projects-waiting">Waiting on you</h2>${ui.waitList(s, waits, null)}</section>` : ""}
-        ${s.projects.length ? `<div class="grid">${order(s).map((p) => card(s, p)).join("")}</div>` : ""}
+        </fieldset>` : ""}
+        ${waits.length || VC.settled(s, null).length ? `<section class="stack" aria-labelledby="projects-waiting"><h2 id="projects-waiting">Waiting on you</h2>${ui.waitList(s, waits, null)}</section>` : ""}
+        ${s.projects.length ? `<div class="grid">${order(s).map((p) => card(s, p)).join("")}</div>` : VC.may("build") ? "" : `<p class="quiet">No projects yet. Owners, Admins and Developers start them.${VC.may("usage") ? ` <a href="#usage" data-go="usage">Billing</a>` : ""}</p>`}
         ${deleted(s)}
       </div>`;
     },

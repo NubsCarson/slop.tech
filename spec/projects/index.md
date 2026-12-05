@@ -20,25 +20,37 @@ the first message.
 ### A project is absent, provisioning, active, deleted or purged
 
 A builder is a member whose role may Build in identity's table: an Owner, an
-Admin or a Developer. A Member is any other seated member, such as Billing,
-who may clone but not build. A project also knows
-whether it was made from a prompt, whether its PRD holds that prompt, and how
-many stories its first thread wrote there.
+Admin or a Developer. A Billing member may clone but not build, and a
+Reviewer, who only comments through a share link, may do neither
+([Identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else)).
+The sweeper is VibeCloud's own and holds no role. A project also knows
+whether it was made from a prompt, whether its PRD holds that prompt, how
+many stories its first thread wrote there, the name a builder last gave
+it, if any, whether its organization's wallet holds money, which it does
+from the day the organization is made with its trial credit, whether a goal
+is running in it, how many questions and approval requests in it wait for an
+answer, and whether closing the organization deleted it.
 
 ```quint
+import identity as I from "../identity"
 type Phase = Absent | Provisioning | Active | Deleted | Purged
-type Actor = Owner | Admin | Developer | Member | Outsider | Sweeper
+type Actor = Owner | Admin | Developer | Billing | Reviewer | Outsider | Sweeper
 type Origin = Named | Prompted | Imported
-type Export = { repository: bool, data: bool, deployFile: bool, made: bool }
-type Project = { phase: Phase, provisioned: int, running: int, mirrored: bool, deployed: bool, serving: bool, daysDeleted: int, exported: Export, keptPrompt: bool, fromPrompt: bool, prdHoldsPrompt: bool, prdStories: int }
+type Export = { repository: bool, data: bool, deployFile: bool, secretNames: bool, otherHosts: bool, made: bool }
+type Project = { name: str, phase: Phase, provisioned: int, running: int, goal: bool, waiting: int, mirrored: bool, deployed: bool, serving: bool, funded: bool, daysDeleted: int, byOrganization: bool, exported: Export, keptPrompt: bool, fromPrompt: bool, prdHoldsPrompt: bool, prdStories: int }
 
 pure val initial: Project = {
-  phase: Absent, provisioned: 0, running: 0, mirrored: false, deployed: false, serving: false, daysDeleted: 0,
-  exported: { repository: false, data: false, deployFile: false, made: false }, keptPrompt: false,
+  name: "", phase: Absent, provisioned: 0, running: 0, goal: false, waiting: 0, mirrored: false, deployed: false, serving: false, funded: true,
+  daysDeleted: 0, byOrganization: false,
+  exported: { repository: false, data: false, deployFile: false, secretNames: false, otherHosts: false, made: false }, keptPrompt: false,
   fromPrompt: false, prdHoldsPrompt: false, prdStories: 0
 }
 
 pure def builds(by: Actor): bool = by == Owner or by == Admin or by == Developer
+
+pure def roleOf(by: Actor): I::Role =
+  if (by == Owner) I::Owner else if (by == Admin) I::Admin else if (by == Developer) I::Developer
+  else if (by == Billing) I::Billing else if (by == Reviewer) I::Reviewer else I::Outsider
 ```
 
 ### A prompt typed before sign-up is kept, and the person's first project can be made from it with nothing else asked
@@ -69,6 +81,14 @@ pure def create(p: Project, origin: Origin, by: Actor): Project =
 
 The repository comes first, so it is there before anything that needs it.
 
+On screen, while a project is provisioning, its card on the projects page and
+the header of its chat read "Setting up · N of 4", N being the parts set up
+so far. A project made from a prompt shows the prompt as its first message,
+and the thread that prompt starts waits, queued, until the project is
+active. The composer takes messages meanwhile, and each waits, queued, in the
+same way, since no work starts before the project is active. Settings › Code
+shows the clone command from the moment the repository is set up.
+
 ```quint
 pure val partsNeeded = 4
 
@@ -85,8 +105,9 @@ pure def provision(p: Project): Project =
 
 No provisioning step has a sender or takes an answer: once created, a
 project becomes active on its own, and nothing else can become of it on the
-way. Provisioning, the end of a piece of work and the passing of days are
-the platform's own and have no sender.
+way. Provisioning, the end of a piece of work, the passing of days and the
+wallet emptying, filling and stopping production are the platform's own and
+have no sender.
 
 ```quint
 pure def leadsToActive(p: Project, later: Project): bool = p.phase == Provisioning implies later.phase == Active
@@ -125,6 +146,29 @@ pure def finishWork(p: Project): Project = { ...p, running: p.running - 1 }
 pure def alwaysOnlyActiveRuns(p: Project): bool = p.running >= 0 and (p.phase != Active implies p.running == 0)
 ```
 
+### Only a builder starts a goal or asks for an answer, and only in an active project
+
+A goal runs in a project until a builder stops it. A question from an agent
+at work for a builder, or a builder's request for an approval, waits in the
+project until someone it was sent to answers it.
+
+```quint
+pure def canStartGoal(p: Project, by: Actor): bool = builds(by) and p.phase == Active and not(p.goal)
+pure def startGoal(p: Project, by: Actor): Project = { ...p, goal: true }
+
+pure def canStopGoal(p: Project, by: Actor): bool = builds(by) and p.goal
+pure def stopGoal(p: Project, by: Actor): Project = { ...p, goal: false }
+
+pure def canAsk(p: Project, by: Actor): bool = builds(by) and p.phase == Active
+pure def ask(p: Project, by: Actor): Project = { ...p, waiting: p.waiting + 1 }
+
+pure def canAnswer(p: Project): bool = p.waiting > 0
+pure def answer(p: Project): Project = { ...p, waiting: p.waiting - 1 }
+
+pure def alwaysOnlyActiveWaits(p: Project): bool =
+  p.waiting >= 0 and (p.phase != Active implies (p.waiting == 0 and not(p.goal)))
+```
+
 ### A project made from a prompt starts with a PRD section holding the prompt and one story, written by its first thread
 
 The story comes with its rules. The first thread writes them as it starts; a
@@ -145,13 +189,88 @@ pure val eval_witness_sometimesPrdFromThePrompt =
    ("provision", Developer), ("startWork", Developer))
 ```
 
-### Only an active project that a builder has deployed serves its site
+### A builder renames an active project, and its addresses, repository and history stay as they were
+
+A rename changes the project's name and nothing else, and nothing but a
+rename changes it. On screen this is Rename beside the name at the top of
+the project's settings, which only a builder sees.
 
 ```quint
-pure def canDeploy(p: Project, by: Actor): bool = builds(by) and p.phase == Active
+pure val newNameValues = Set("Recipes", "Recipe box")
+
+pure def canRename(p: Project, newName: str, by: Actor): bool = builds(by) and p.phase == Active and newName != ""
+pure def rename(p: Project, newName: str, by: Actor): Project = { ...p, name: newName }
+
+pure def stepRenameChangesOnlyTheName(before: Project, via: str, after: Project): bool =
+  (via == "rename" implies after == { ...before, name: after.name }) and
+  (after.name != before.name implies via == "rename")
+
+pure def sometimesRenamed(p: Project): bool = p.phase == Active and p.name != ""
+
+pure val eval_witness_sometimesRenamed =
+  (("create", Named, Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer),
+   ("provision", Developer), ("rename", "Recipe box", Developer))
+```
+
+### Only an active project that a builder has deployed serves its site
+
+A builder deploys an active project unless its production is stopped for an
+empty wallet
+([Hosting](../hosting/index.md#while-production-is-stopped-no-deploy-rollback-or-database-restore-runs-and-while-builds-are-paused-nothing-with-a-monthly-fee-starts)).
+
+```quint
+pure def productionStopped(p: Project): bool = p.phase == Active and p.deployed and not(p.serving)
+
+pure def canDeploy(p: Project, by: Actor): bool = builds(by) and p.phase == Active and not(productionStopped(p))
 pure def deploy(p: Project, by: Actor): Project = { ...p, deployed: true, serving: true }
 
 pure def alwaysOnlyActiveServes(p: Project): bool = p.serving implies (p.phase == Active and p.deployed)
+```
+
+### The wallet empties and fills again in Billing, production stops after the wallet has been empty 72 hours, and a top-up brings it back
+
+Whether the organization's wallet holds money is
+[Billing](../billing/index.md#production-stays-up-until-the-wallet-is-empty-and-for-72-hours-after-then-stops)'s,
+and so is the timing: production keeps serving through the 72 hours after
+the wallet empties, then stops. When the wallet holds money again, an active
+deployed project serves its site again.
+
+```quint
+pure def canEmptyWallet(p: Project): bool = p.funded and p.phase != Purged
+pure def emptyWallet(p: Project): Project = { ...p, funded: false }
+
+pure def canFillWallet(p: Project): bool = not(p.funded) and p.phase != Purged
+pure def fillWallet(p: Project): Project = { ...p, funded: true, serving: p.phase == Active and p.deployed }
+
+pure def canStopProduction(p: Project): bool = p.phase == Active and p.serving and not(p.funded)
+pure def stopProduction(p: Project): Project = { ...p, serving: false }
+```
+
+### A project is deployed only once it has been active
+
+Discovered by the proof: without it, a project still provisioning could
+count as deployed, and become active with its production stopped while the
+wallet holds money.
+
+```quint
+pure def alwaysDeployedOnlyOnceActive(p: Project): bool =
+  (p.phase == Absent or p.phase == Provisioning) implies not(p.deployed)
+```
+
+### A deployed active project's production is stopped only while the wallet is empty
+
+```quint
+pure def alwaysStoppedOnlyForAnEmptyWallet(p: Project): bool = productionStopped(p) implies not(p.funded)
+```
+
+### Only a top-up brings an active project's stopped production back
+
+A deploy does not, and a project restored with its wallet empty waits for the
+top-up too.
+
+```quint
+pure def stepOnlyATopUpRestartsProduction(before: Project, via: str, after: Project): bool =
+  (productionStopped(before) and after.serving) implies via == "fillWallet"
 ```
 
 ### A project created from a name or a prompt alone can be at work
@@ -168,21 +287,34 @@ pure def sometimesAtWork(p: Project): bool = p.phase == Active and p.running > 0
 
 On screen, cloning, the mirror and the export are in the project's settings
 under Code, where the mirror is labeled "Sync to GitHub", and deleting is
-under Delete, which only an Owner or Admin sees. A deleted project is
-restored from the deleted projects listed on the projects page.
+under Delete, which only an Owner or Admin sees. An Owner or Admin restores
+a deleted project from the deleted projects listed on the projects page,
+which only they see, whether a person deleted it or VibeCloud did because its
+production stayed stopped for an empty wallet.
 
 ### A member can clone the repository from the moment it is set up until the project is purged
 
-Nobody else can.
+Nobody else can: a member is anyone whose role may Clone in
+[Identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else),
+an Owner, an Admin, a Developer or a Billing member, and a Reviewer may not.
+Git over HTTPS proves who the person is with their VibeCloud sign-in, through
+the `vibecloud` CLI's git credential helper, which signs in by a device code
+as an agent's computer does
+([Handoff](../handoff/index.md#sign-in-from-a-terminal-shows-a-device-code-and-only-the-person-confirms-it)).
+No password or token is shown or typed. The credential works only while its
+person is a member whose role may clone, and ends when they are removed,
+leave, lose that role or delete their account. A push from the CLI goes
+through the same credential, and only a builder's is taken.
 
 ```quint
-pure def canCloneRepository(p: Project, by: Actor): bool = (builds(by) or by == Member) and hasRepository(p)
+pure def canCloneRepository(p: Project, by: Actor): bool = I::may(roleOf(by), I::Clone) and hasRepository(p)
 pure def cloneRepository(p: Project, by: Actor): Project = p
 
 pure def alwaysCloneWindow(p: Project): bool =
   ((p.phase == Active or p.phase == Deleted or (p.phase == Provisioning and hasRepository(p))) implies
-    canCloneRepository(p, Member)) and
-  ((p.phase == Absent or p.phase == Purged) implies not(canCloneRepository(p, Member)))
+    canCloneRepository(p, Billing)) and
+  ((p.phase == Absent or p.phase == Purged) implies not(canCloneRepository(p, Billing))) and
+  not(canCloneRepository(p, Reviewer)) and not(canCloneRepository(p, Outsider))
 ```
 
 ### A builder turns the mirror to their own GitHub on and off, and a mirrored project is reviewed there
@@ -190,11 +322,23 @@ pure def alwaysCloneWindow(p: Project): bool =
 VibeCloud reports on the pull request there as a check; without a mirror a
 change is reviewed in VibeCloud. A mirror needs a repository to mirror.
 
+Turning on Sync to GitHub asks for a GitHub repository, as account/name. If
+none of that name exists, VibeCloud creates it, private, under the account
+where the GitHub App is installed. An existing repository is taken only if it
+is empty. VibeCloud refuses one the GitHub App cannot reach, saying "The
+GitHub App can't reach tidewater/x. Add it on GitHub.", and one that already
+has history, saying "tidewater/x already has history. Choose an empty or new
+repository.", and the mirror stays off.
+
 ```quint
 type Surface = InVibeCloud | OnGitHub
+type Target = NewRepository | EmptyRepository | HasHistory | Unreachable
 
-pure def canStartMirror(p: Project, by: Actor): bool = builds(by) and p.phase == Active and not(p.mirrored)
-pure def startMirror(p: Project, by: Actor): Project = { ...p, mirrored: true }
+pure def takesMirror(target: Target): bool = target == NewRepository or target == EmptyRepository
+
+pure def canStartMirror(p: Project, target: Target, by: Actor): bool =
+  builds(by) and p.phase == Active and not(p.mirrored) and takesMirror(target)
+pure def startMirror(p: Project, target: Target, by: Actor): Project = { ...p, mirrored: true }
 
 pure def canStopMirror(p: Project, by: Actor): bool = builds(by) and p.phase == Active and p.mirrored
 pure def stopMirror(p: Project, by: Actor): Project = { ...p, mirrored: false }
@@ -211,17 +355,31 @@ Nobody else can. Neither the mirror nor running work stands in its way.
 ```quint
 pure def canExportProject(p: Project, by: Actor): bool = builds(by) and p.phase == Active
 pure def exportProject(p: Project, by: Actor): Project =
-  { ...p, exported: { repository: true, data: true, deployFile: true, made: true } }
+  { ...p, exported: { repository: true, data: true, deployFile: true, secretNames: true, otherHosts: true, made: true } }
 ```
 
-### An export holds the repository, the data and a deploy file, and leaves none of them out
+### An export holds the repository, the data, the secrets' names, what needs another host and a deploy file, and leaves none of them out
+
+The repository comes with every branch. The data is a snapshot of
+production taken when the export is made: each SQLite database as a SQL
+dump, each Postgres database as a `pg_dump` file, and each file store as its
+files under `data/`. The secrets come by name only, in `.env.example`, and
+never with their values, which are never shown again. Postgres and the
+long-running services, which VibeCloud runs on Railway and Cloudflare cannot
+host, are listed in the export's README as needing a host of the person's
+own, each with its Dockerfile or dump and the secret its address goes in.
 
 The deploy file is an `alchemy.run.ts` that deploys to the member's own
-Cloudflare account.
+Cloudflare account, with their own Cloudflare credentials and none of
+VibeCloud's, and keeps its state in that account. It creates each database
+and file store there and loads the snapshot into them on its first deploy.
+It stops, naming what is missing, until every secret in `.env.example` is set,
+the addresses of the other hosts included.
 
 ```quint
 pure def alwaysExportWhole(p: Project): bool =
-  p.exported.made implies (p.exported.repository and p.exported.data and p.exported.deployFile)
+  p.exported.made implies
+    (p.exported.repository and p.exported.data and p.exported.deployFile and p.exported.secretNames and p.exported.otherHosts)
 ```
 
 ### An Owner or Admin deletes an active project, which stops everything it runs at once and keeps its repository, its data and its mirror setting
@@ -231,27 +389,58 @@ passkey step when deletions are on their approval list, as they are by
 default, and nobody else approves it for them
 ([Approvals](../approvals/index.md#a-persons-own-risky-action-on-the-approval-list-goes-ahead-only-after-their-passkey-in-a-session)).
 
+Everything it runs is its work, its goal and what waits on an answer.
+Deleting closes each working thread as Close without merging does and keeps
+its branch; the thread shows "Stopped: project deleted" in Done. The
+project's goal stops, and its open questions and approval requests end
+unanswered for everyone they were sent to.
+
 ```quint
 pure def canRemove(p: Project, by: Actor): bool = (by == Owner or by == Admin) and p.phase == Active
-pure def remove(p: Project, by: Actor): Project = { ...p, phase: Deleted, running: 0, serving: false, daysDeleted: 0 }
+pure def remove(p: Project, by: Actor): Project =
+  { ...p, phase: Deleted, running: 0, goal: false, waiting: 0, serving: false, daysDeleted: 0, byOrganization: false }
 
 pure def stepDeletingStopsEverything(before: Project, after: Project): bool =
   (before.phase == Active and after.phase == Deleted) implies
-    (after.running == 0 and not(after.serving) and whole(after) and after.mirrored == before.mirrored and after.daysDeleted == 0)
+    (after.running == 0 and not(after.goal) and after.waiting == 0 and not(after.serving) and whole(after) and
+     after.mirrored == before.mirrored and after.daysDeleted == 0)
 ```
 
-### Deleting the organization deletes each of its projects at once, and each is kept 30 days as any deleted project is
+### Closing the organization deletes each of its projects at once, and each is kept 30 days as any deleted project is
 
-Only an Owner deletes the organization. A project still provisioning
-becomes active first, since provisioning never waits.
+Only an Owner closes the organization. A project still provisioning
+becomes active first, since provisioning never waits. The project remembers
+that closing deleted it.
 
 ```quint
 pure def canRemoveWithOrganization(p: Project, by: Actor): bool = by == Owner and p.phase == Active
-pure def removeWithOrganization(p: Project, by: Actor): Project = remove(p, by)
+pure def removeWithOrganization(p: Project, by: Actor): Project = { ...remove(p, by), byOrganization: true }
 
 pure val eval_witness_canRemoveWithOrganization =
   (("create", Named, Owner), ("provision", Owner), ("provision", Owner), ("provision", Owner), ("provision", Owner),
    ("removeWithOrganization", Owner))
+```
+
+### VibeCloud deletes a project whose production stayed stopped for an empty wallet for 30 days, and keeps it 30 days as any deleted project
+
+Billing counts the 30 days from the day production stopped
+([Billing](../billing/index.md#stopped-production-is-kept-for-30-days-a-top-up-in-that-time-brings-it-back-and-after-that-the-project-is-deleted)),
+and the sweeper then deletes the project as a person's deletion would: it
+stops everything the project runs and keeps its repository, its data and its
+mirror setting. After that a top-up alone does not bring it back; an Owner
+or Admin restores it.
+
+```quint
+pure def canDeleteStoppedProduction(p: Project, by: Actor): bool =
+  by == Sweeper and productionStopped(p) and not(p.funded)
+pure def deleteStoppedProduction(p: Project, by: Actor): Project = remove(p, by)
+
+pure def sometimesDeletedForAnEmptyWallet(p: Project): bool = p.phase == Deleted and p.deployed and not(p.funded)
+
+pure val eval_witness_sometimesDeletedForAnEmptyWallet =
+  (("create", Named, Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer),
+   ("provision", Developer), ("deploy", Developer), ("emptyWallet", Sweeper), ("stopProduction", Sweeper),
+   ("deleteStoppedProduction", Sweeper))
 ```
 
 ### A deleted project's repository, data and mirror setting are kept for 30 days, unchanged until the purge
@@ -276,21 +465,53 @@ pure def stepKeptUntilPurged(before: Project, after: Project): bool =
     (after.provisioned == before.provisioned and after.mirrored == before.mirrored))
 ```
 
-### A builder restores a deleted project within 30 days, and it comes back whole
+### An Owner or an Admin restores a deleted project within 30 days, and it comes back whole
 
-Whole is every part set up, the mirror setting as it was, and a deployed
-site served again. A container that ended in the meantime is made again when
-work arrives.
+A Developer cannot restore a project, as they cannot delete one. Whole is
+every part set up and the mirror setting as it was. A deployed site is
+served again at once if the organization's wallet holds money, else with the
+next top-up
+([Billing](../billing/index.md#stopped-production-is-kept-for-30-days-a-top-up-in-that-time-brings-it-back-and-after-that-the-project-is-deleted)).
+A container that ended in the meantime is made again when work arrives.
+Restoring starts nothing: the threads deleting closed come back in Done with
+their branches, and no goal runs and nothing waits on an answer until a
+builder starts it. A project that closing the organization deleted comes
+back only with the organization.
 
 ```quint
 pure def canRestore(p: Project, by: Actor): bool =
-  builds(by) and p.phase == Deleted and p.daysDeleted < retentionDays
-pure def restore(p: Project, by: Actor): Project = { ...p, phase: Active, serving: p.deployed }
+  (by == Owner or by == Admin) and p.phase == Deleted and p.daysDeleted < retentionDays and not(p.byOrganization)
+pure def restore(p: Project, by: Actor): Project =
+  { ...p, phase: Active, serving: p.deployed and p.funded, byOrganization: false }
 
 pure def stepRestoredWhole(before: Project, after: Project): bool =
   (before.phase == Deleted and after.phase == Active) implies
     (before.daysDeleted < retentionDays and whole(after) and after.mirrored == before.mirrored and
-     after.serving == before.deployed)
+     after.serving == (before.deployed and before.funded) and
+     after.running == 0 and not(after.goal) and after.waiting == 0 and not(after.byOrganization))
+```
+
+### Restoring the organization restores each project its closing deleted, whole, and no other
+
+Only an Owner restores the organization
+([Identity](../identity/index.md#only-an-owner-closes-or-restores-the-organization)),
+within the same 30 days. Each project comes back as an Owner's or Admin's
+restore brings one back. A project a person or the sweeper deleted stays
+deleted.
+
+```quint
+pure def canRestoreWithOrganization(p: Project, by: Actor): bool =
+  by == Owner and p.phase == Deleted and p.byOrganization and p.daysDeleted < retentionDays
+pure def restoreWithOrganization(p: Project, by: Actor): Project = restore(p, by)
+
+pure def stepRestoresOnlyWhatClosingDeleted(before: Project, via: str, after: Project): bool =
+  via == "restoreWithOrganization" implies (before.byOrganization and before.phase == Deleted)
+
+pure def sometimesRestoredWithOrganization(p: Project): bool = p.phase == Active and p.daysDeleted > 0 and p.deployed
+
+pure val eval_witness_sometimesRestoredWithOrganization =
+  (("create", Named, Owner), ("provision", Owner), ("provision", Owner), ("provision", Owner), ("provision", Owner),
+   ("deploy", Owner), ("removeWithOrganization", Owner), ("elapse", 10, Owner), ("restoreWithOrganization", Owner))
 ```
 
 ### After 30 days the sweeper purges a deleted project, and a purged project is gone for ever
@@ -321,9 +542,20 @@ pure def sometimesPurged(p: Project): bool = p.phase == Purged and p.exported.ma
 
 pure val eval_witness_sometimesRestored =
   (("create", Prompted, Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer),
-   ("startMirror", Developer), ("remove", Admin), ("elapse", 10, Developer), ("restore", Developer))
+   ("startMirror", NewRepository, Developer), ("remove", Admin), ("elapse", 10, Developer), ("restore", Admin))
 
 pure val eval_witness_sometimesPurged =
   (("create", Named, Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer),
    ("exportProject", Developer), ("remove", Admin), ("elapse", 30, Sweeper), ("purge", Sweeper))
+```
+
+### A project VibeCloud deleted for an empty wallet can be restored, and waits for a top-up to serve again
+
+```quint
+pure def sometimesRestoredAwaitingATopUp(p: Project): bool = productionStopped(p) and p.daysDeleted > 0
+
+pure val eval_witness_sometimesRestoredAwaitingATopUp =
+  (("create", Named, Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer),
+   ("provision", Developer), ("deploy", Developer), ("emptyWallet", Sweeper), ("stopProduction", Sweeper),
+   ("deleteStoppedProduction", Sweeper), ("elapse", 10, Sweeper), ("restore", Owner))
 ```

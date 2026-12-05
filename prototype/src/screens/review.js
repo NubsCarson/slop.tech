@@ -3,6 +3,7 @@
   const R = VC.review;
   VC.css(`
 .review-page { max-width: 72rem; min-height: 100%; margin-inline: auto; display: flex; flex-direction: column; gap: 1.5rem; padding-block: 1.25rem 2.5rem; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.review-builder { display: flex; align-items: center; gap: 1rem; padding: 0.5rem max(16px, env(safe-area-inset-left, 0px)); background: var(--muted); border-bottom: 1px solid var(--border); }
 .review-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1rem; }
 .review-page .seg { align-self: flex-start; }
 .review-head h1 { font-size: 1.125rem; }
@@ -19,7 +20,7 @@
 @media (max-width: 479px) { .review-head > div:last-child { width: 100%; } .review-name .input { max-width: none; flex: 1 1 8rem; } }
 `);
 
-  const me = (s) => s.design.reviewers.find((r) => r.name === s.ui.reviewName);
+  const me = (s) => (s.ui.reviewerId ? s.design.reviewers.find((r) => r.id === s.ui.reviewerId) : null);
   const notify = (s, title, pin = 0) => s.notices.unshift({ project: s.here, title, pin, minutesAgo: 0 });
   const newest = (s) => s.design.versions[0];
   const nameField = (s, id = "review-name") => (s.ui.reviewName ? "" : `<label class="sr" for="${id}">Your name</label><input class="input" id="${id}" data-model="ui.reviewNameDraft" value="${esc(s.ui.reviewNameDraft)}" placeholder="Your name" autocomplete="name"${s.ui.reviewNameNote === id ? ` aria-invalid="true" aria-describedby="${id}-note"` : ""}>${s.ui.reviewNameNote === id ? `<span class="small tone-fail" id="${id}-note" role="alert">Add your name first</span>` : ""}`);
@@ -29,17 +30,17 @@
     const typed = s.ui.reviewNameDraft.trim();
     if (!typed) { s.ui.reviewNameNote = field; s.ui.focus = field; return null; }
     s.ui.reviewNameNote = null;
-    const known = s.design.reviewers.find((r) => r.name.toLowerCase() === typed.toLowerCase());
-    const who = known || { name: typed, org: VC.project().client, lastSeenMin: 0, verdict: null };
-    if (!known) s.design.reviewers.push(who);
-    Object.assign(who, { lastSeenMin: 0, seenV: newest(s).n });
-    Object.assign(s.ui, { reviewName: who.name, reviewNameDraft: "", reviewEmailAsk: !who.email });
+    const who = { id: `${VC.project().id}-r${s.design.reviewers.length + 1}`, name: typed, org: VC.project().client, lastSeenMin: 0, verdict: null, seenV: newest(s).n };
+    s.design.reviewers.push(who);
+    Object.assign(s.ui, { reviewerId: who.id, reviewName: who.name, reviewNameDraft: "", reviewEmailAsk: true });
     return who;
   };
 
+  const previewing = (s) => !!(s.ui.previewing && s.me.signedIn);
   const verdict = (s, v) => {
+    if (previewing(s)) return `<span class="small quiet">Clients comment and approve from the link</span>`;
     const mine = me(s) && me(s).verdict;
-    if (mine) return `<div class="row small"><span class="row tight">${ui.dot(...R.MINE[mine])}<span>${mine === "approved" ? `You approved v${v.n}` : "You asked for changes"}</span></span></div>`;
+    if (mine) return `<div class="row small"><span class="row tight">${ui.dot(...R.MINE[mine])}<span>${mine === "approved" ? `You approved v${v.n}` : "You asked for changes"}</span></span>${ui.btn("Change my verdict", "review-change", { kind: "ghost", size: "sm" })}</div>`;
     const ask = s.ui.reviewAsk;
     if (ask && !me(s)) {
       return `<form class="row review-name" data-submit="review-verdict" data-value="${ask}">${nameField(s, "review-verdict-name")}
@@ -67,7 +68,8 @@
 
   const email = (s) => (s.ui.reviewEmailAsk ? `<form class="card stack" data-submit="review-email">
       <label class="field"><span>Email me new versions (optional)</span><input class="input" type="email" id="review-email" data-model="ui.reviewEmailDraft" value="${esc(s.ui.reviewEmailDraft)}" autocomplete="email"></label>
-      <div class="row end">${ui.btn("Not now", "set", { kind: "ghost", size: "sm", data: { path: "ui.reviewEmailAsk", value: "false" } })}<button type="submit" class="btn sm">Save</button></div></form>` : "");
+      <div class="row end">${ui.btn("Not now", "set", { kind: "ghost", size: "sm", data: { path: "ui.reviewEmailAsk", value: "false" } })}<button type="submit" class="btn sm">Save</button></div></form>`
+    : me(s) && !me(s).email ? `<div><button type="button" class="plain link small" data-act="set" data-path="ui.reviewEmailAsk" data-value="true">Email me new versions</button></div>` : "");
 
   const reply = (s) => `<form class="review-reply" data-submit="review-reply">${nameField(s, "review-reply-name")}<label class="sr" for="review-reply">Reply</label>
       <input class="input" id="review-reply" data-model="ui.reviewReply" value="${esc(s.ui.reviewReply)}" placeholder="Reply"><button type="submit" class="btn sm">Reply</button></form>`;
@@ -76,7 +78,7 @@
     shell: "bare", title: "Review",
     enter: (s) => {
       const v = newest(s);
-      if (!v || !s.design.share.on) return;
+      if (!v || !s.design.share.on || s.design.share.expired || previewing(s)) return;
       s.design.share.views += 1;
       s.ui.pin = null;
       const who = me(s);
@@ -87,16 +89,17 @@
       const d = s.design;
       const p = VC.project();
       const v = newest(s);
-      if (!d.share.on || !v) return `<div class="review-page"><div class="review-ended">${ui.icon("link", 28)}<h1>This link has ended</h1></div></div>`;
+      if (!d.share.on || d.share.expired || !v) return `<div class="review-page"><div class="review-ended">${ui.icon("link", 28)}<h1>This link has ended</h1></div></div>`;
       const list = R.commentsOn(s, v.n);
-      const commenting = s.ui.reviewMode !== "try";
+      const commenting = s.ui.reviewMode !== "try" && !previewing(s);
       const drop = commenting ? s.ui.reviewDrop : null;
       const next = Math.max(0, ...d.comments.map((c) => c.n)) + 1;
       const who = me(s);
       const overlay = commenting ? `<button type="button" class="review-drop" data-act="review-drop" aria-label="Pin a comment on the prototype"></button>` : "";
       const put = (panel) => (commenting ? `${R.pins(s, v.n, panel)}${drop && drop.panel === panel ? `<span class="pin review-new" style="left:${drop.x}%;top:${drop.y}%">${next}</span>` : ""}` : "");
-      const foot = (c) => (c.state === "resolved" ? "" : reply(s));
-      return `<div class="review-page">
+      const foot = (c) => (c.state === "resolved" || previewing(s) ? "" : reply(s));
+      const builder = previewing(s);
+      return `${builder ? `<div class="review-builder small"><span class="grow">You're previewing as a client</span><a href="#design" data-act="review-back">Back to Design</a></div>` : ""}<div class="review-page">
         <header class="review-head"><div class="row"><h1 class="clip">${esc(p.name)}</h1><span class="num quiet">v${v.n}</span></div>
           <div class="row wrap">${verdict(s, v)}${who ? `<button type="button" class="btn ghost icon" data-act="review-leave" title="Not ${esc(who.name.split(" ")[0])}? Change name" aria-label="${esc(who.name)}. Change name">${ui.avatar(who.name)}</button>` : ""}</div></header>
         ${since(s)}
@@ -104,16 +107,18 @@
           <div class="stack">${ui.seg("ui.reviewMode", [["comment", "Comment"], ["try", "Try it"]], { label: "Mode" })}${VC.mock(s, v.n, overlay, put)}</div>
           <div class="design-side">
             ${drop ? composer(s, next) : commenting && !(who && s.design.comments.some((c) => c.by === who.name)) ? `<p class="quiet"><span class="on-hover">Click</span><span class="on-touch">Tap</span> the screen to comment</p>` : ""}
-            ${email(s)}
+            ${previewing(s) ? "" : email(s)}
             ${R.groups(s, list, foot, { agent: false })}
           </div></div>
       </div>`;
     },
   });
 
-  VC.on("review-leave", () => { Object.assign(VC.state.ui, { reviewName: "", reviewSince: null, reviewAsk: null, reviewEmailAsk: false }); });
+  VC.on("review-back", () => { VC.state.ui.previewing = false; VC.go("design"); });
+  VC.on("review-leave", () => { Object.assign(VC.state.ui, { reviewerId: null, reviewName: "", reviewSince: null, reviewAsk: null, reviewEmailAsk: false }); });
 
   VC.on("review-drop", (el, ev) => {
+    if (previewing(VC.state)) return;
     const box = el.getBoundingClientRect();
     const [x, y] = ev && ev.detail ? [ev.clientX, ev.clientY] : [box.left + box.width / 2, box.top + box.height / 2];
     const drop = VC.pinAt(el.parentElement, x, y);
@@ -123,6 +128,7 @@
 
   VC.on("review-post", () => {
     const s = VC.state;
+    if (previewing(s)) return;
     const text = s.ui.reviewDraft.trim();
     const drop = s.ui.reviewDrop;
     if (!text || !drop) { s.ui.focus = "review-new"; return; }
@@ -138,6 +144,7 @@
 
   VC.on("review-reply", () => {
     const s = VC.state;
+    if (previewing(s)) return;
     const text = s.ui.reviewReply.trim();
     const c = s.design.comments.find((x) => x.n === s.ui.pin);
     if (!text || !c) return;
@@ -151,13 +158,26 @@
 
   VC.on("review-verdict", (el) => {
     const s = VC.state;
+    if (previewing(s)) return;
     const value = el.dataset.value;
-    if (!me(s) && !s.ui.reviewNameDraft.trim()) { Object.assign(s.ui, { reviewAsk: value, focus: "review-verdict-name" }); return; }
+    if (!me(s) && !s.ui.reviewNameDraft.trim() && s.ui.reviewAsk !== value) { Object.assign(s.ui, { reviewAsk: value, focus: "review-verdict-name" }); return; }
     const who = named(s, "review-verdict-name");
     if (!who) return;
     const n = newest(s).n;
     Object.assign(who, { verdict: value, lastSeenMin: 0 });
     s.ui.reviewAsk = null;
+    R.spine(s);
+    notify(s, `${who.name} ${value === "approved" ? "approved" : "asked for changes to"} version ${n}`);
+    VC.toast(value === "approved" ? `Approved v${n}` : `Asked for changes to v${n}`);
+  });
+
+  VC.on("review-change", () => {
+    const s = VC.state;
+    const who = me(s);
+    if (previewing(s) || !who || !who.verdict) return;
+    const value = who.verdict === "approved" ? "changes" : "approved";
+    const n = newest(s).n;
+    Object.assign(who, { verdict: value, lastSeenMin: 0 });
     R.spine(s);
     notify(s, `${who.name} ${value === "approved" ? "approved" : "asked for changes to"} version ${n}`);
     VC.toast(value === "approved" ? `Approved v${n}` : `Asked for changes to v${n}`);

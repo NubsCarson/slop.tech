@@ -9,9 +9,9 @@ Money is whole cents. Why: [PRD, Pricing](../product/prd.md#pricing).
 
 ### Usage costs what the provider charged plus 20%, rounded down to the cent
 
-Usage is building (builds and previews), production, metered inference on
-VibeCloud's key, or inference on the user's own subscription or key, which
-costs nothing. Each line shows both
+Usage is building (builds and previews), production, pay-as-you-go
+inference on VibeCloud's key (the model's meter MeteredInference), or
+inference on the user's own subscription or key, which costs nothing. Each line shows both
 parts: $20.00 of Postgres is $20.00 and $4.00.
 
 ```quint

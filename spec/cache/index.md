@@ -18,7 +18,9 @@ Why: [PRD, Cache](../product/prd.md#cache).
 them by a check on a merged change, and `lent` restores by another project.
 `others` is the gigabytes the organization's other entries hold. Five actors
 reach it: `Run`, a run of the owning project; `TrustedRun`, that project's
-check on a merged change; `Outsider`, a run of any other project, in this
+check on a merged change, the run of the
+[checks](../checks/index.md#a-run-takes-a-push-or-a-merge-through-ten-stages-in-order-and-is-running-passed-failed-or-cancelled)
+on main that every merge starts; `Outsider`, a run of any other project, in this
 organization or another; `Platform`, VibeCloud itself; and the `Sweeper`.
 
 ```quint
@@ -87,7 +89,8 @@ pure def sometimesRestoredNotRebuilt(e: Entry): bool = e.writes == 1 and e.hits 
 ### VibeCloud itself writes only public packages and toolchains, and the project's own runs write every kind
 
 The package store holds public packages. Any run of the project caches
-what it produced, proof results too, so a push whose inputs have not changed
+what it produced, proof results too (the Quint and Dafny results of a
+check's Model and Proofs stages), so a push whose inputs have not changed
 does not prove again; but a proof result is trusted only when a trusted run,
 a check on a merged change, wrote it. Another project's run and the sweeper
 write nothing.
@@ -102,8 +105,8 @@ pure def alwaysWriterIsAllowed(e: Entry): bool = e.phase == Cached implies mayWr
 
 ### A writer stores an entry that is not cached, when its content matches its hash and it fits in the quota
 
-What VibeCloud stored is shared with every project and counts against no
-quota; everything else is its project's alone and counts against its
+What VibeCloud stored is shared with every project, counts against no
+quota and is billed to no organization; everything else is its project's alone and counts against its
 organization's quota, and storing it evicts just enough of that
 organization's other entries to make room. An entry larger than the whole
 quota is refused. A new write starts the entry's restore counts and its
@@ -123,7 +126,10 @@ pure def store(e: Entry, kind: Kind, recorded: int, digest: int, gb: int, by: Ac
 ### The project restores its own entries, a check on a merged change only trusted ones, and any other project only shared ones
 
 An ordinary run cannot plant a pass that a merged change is then judged by:
-whatever proof result such a check relied on, a trusted run wrote.
+whatever proof result such a check relied on, a trusted run wrote. A check
+on a merged change that finds no trusted result for its inputs runs its
+Model and Proofs stages again
+([Checks](../checks/index.md#a-run-on-main-reuses-its-model-and-proof-results-only-when-a-trusted-run-wrote-them)).
 
 ```quint
 pure def mayRead(e: Entry, who: Actor): bool =
@@ -234,6 +240,23 @@ pure def mine(e: Entry): int = if (e.phase == Cached and not(shared(e))) e.gb el
 pure def held(e: Entry): int = e.others + mine(e)
 pure def alwaysWithinQuota(e: Entry): bool =
   0 <= e.others and (e.phase == Cached implies e.gb > 0) and held(e) <= quotaGb
+```
+
+### The organization is billed for the gigabytes its quota counts, and a shared entry for nothing
+
+Once an hour each project's Cache meter reads the gigabytes of its own
+entries that count against its organization's quota, and accrues 1/720 of
+the GB-month price for each of them, in thousandths of a cent, as
+[prices](../billing/prices.md) says; its day lines close like any meter's.
+An entry VibeCloud fetched and shares counts against no quota and is billed
+to no organization, so the organization's readings together are never more
+than its 20 GB.
+
+```quint
+pure def billedGb(e: Entry): int = held(e)
+pure def alwaysBilledAsCounted(e: Entry): bool =
+  billedGb(e) == e.others + mine(e) and billedGb(e) <= quotaGb and
+  (shared(e) implies billedGb(e) == e.others)
 ```
 
 ### The sweeper evicts an entry only to make room, and only when no other entry has gone unused longer

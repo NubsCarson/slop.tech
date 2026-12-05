@@ -20,7 +20,9 @@
 .home-one { align-self: center; display: grid; place-items: center; width: 4rem; height: 4rem; border-radius: calc(var(--radius) + 4px); background: var(--primary); color: var(--primary-foreground); }
 .card.pick.home-price { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; max-width: 48rem; margin-inline: auto; padding: 1.25rem 1.5rem; }
 @media (max-width: 40rem) {
+  .home-fig { grid-template-columns: minmax(0, 1fr) clamp(1rem, 7vw, 6rem) auto clamp(1rem, 7vw, 6rem) minmax(0, 1fr); }
   .home-fig li { font-size: 0.75rem; gap: 0.375rem; min-height: 2.25rem; }
+  .home-fig .to li { flex-wrap: wrap; row-gap: 0; }
   .home-fig .from .mark { width: 1.25rem; height: 1.25rem; font-size: 0.5625rem; }
   .home-one { width: 3rem; height: 3rem; }
   .card.pick.home-price { padding: 1rem; gap: 0.5rem; }
@@ -53,12 +55,12 @@
     const fee = ui.usd(deal.planCents, deal.planCents % 100 ? 2 : 0);
     const adds = `+${ui.deal.pct(deal.rate)}`;
     const cell = (big, small) => `<span class="stack tight"><span class="big">${big}</span><span class="small quiet">${small}</span></span>`;
-    return `<a class="card pick home-price" href="#pricing" data-go="pricing" aria-label="Pricing: ${fee} per builder, a month; ${adds} on hosting and builds; +$0 on your own agent">
-      ${cell(fee, "per builder, a month")}${cell(adds, "on hosting and builds")}${cell("+$0", "on your own agent")}</a>`;
+    return `<a class="card pick home-price" href="#pricing" data-go="pricing" aria-label="Pricing: ${fee} per builder, a month; ${adds} on hosting and builds; +$0 on your agent">
+      ${cell(fee, "per builder, a month")}${cell(adds, "on hosting and builds")}${cell("+$0", "on your agent")}</a>`;
   };
 
   VC.screen("home", {
-    shell: "public", title: "",
+    shell: "public", title: "", ownPrimary: true,
     render: (s) => `<div class="page home">
         <section class="home-hero">
           <h1 class="display">What do you want to build?</h1>

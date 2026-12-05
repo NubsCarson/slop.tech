@@ -8,7 +8,9 @@
 .prefs .list > .prefs-label { min-height: 0; padding-block: 0.75rem 0.25rem; }
 .prefs-group { display: flex; flex-direction: column; gap: 0.375rem; }
 .prefs-sub { padding-left: 2.5rem !important; }
-.prefs-qr { width: 9.5rem; height: 9.5rem; flex: none; color: var(--foreground); }
+.prefs-add { margin-left: -0.5rem; }
+.prefs-qr { width: 9.5rem; height: 9.5rem; flex: none; color: #000; background: #fff; border-radius: 0.5rem; }
+.prefs-always { flex: none; }
 .prefs-code { font: 500 1.75rem/1.1 var(--mono); letter-spacing: 0.08em; }
 .prefs-spend { width: 4.5rem; }
 .prefs > .prefs-leave { margin-top: 1rem; }
@@ -18,28 +20,34 @@
   Object.assign(VC_SEED.ui, { spendDraft: String(VC_SEED.prefs.approve.spendCents / 100), passkeyName: "", deleteDraft: "" });
   Object.assign(VC_SEED.prefs, {
     pairCode: "K7M-4QD",
-    urgent: { down: true, cap: true, approval: true, question: false, done: false },
+    urgent: { wallet: true, cap: true, approval: true, question: false },
     sessions: [
       { id: "s1", device: "MacBook Pro", app: "Chrome", lastMin: 0, here: true },
       { id: "s2", device: "iPhone", app: "VibeCloud", lastMin: 38 },
-      { id: "s3", device: "Studio Mac mini", app: "Antigravity CLI", lastMin: 2 },
       { id: "s4", device: "iPad", app: "Safari", lastMin: 5200 },
     ],
   });
 
   const SECTIONS = [["notifications", "Notifications"], ["approvals", "Approvals"], ["sign-in", "Sign-in"], ["appearance", "Appearance"]];
   const HOURS = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`);
-  const URGENT = [["down", "Production is down"], ["cap", "Spending cap reached"], ["approval", "An approval is waiting"], ["question", "A question is waiting"], ["done", "A thread finished"]];
-  const ASK = [["stores", "Store submissions"], ["desktop", "Desktop releases"], ["deletes", "Deletions"], ["secrets", "Secret changes"]];
+  const URGENT = [["cap", "Spending alerts"], ["wallet", "Wallet warnings"], ["approval", "An approval is waiting"], ["question", "A question is waiting"]];
+  const ASK = [["desktop", "Desktop releases"], ["deletes", "Deletions"], ["secrets", "Secret changes"]];
   const NEXT_PHONES = ["Pixel 9", "iPad", "Galaxy S25"];
 
+  const funds = (s) => [{ org: s.org, team: s.team }, ...(s.orgs || [])].some((o) => !o.org.deleted && (o.team || []).some((m) => m.email === s.me.email && !m.pending && ["Owner", "Billing"].includes(m.role)));
   const channel = (s, id) => s.prefs.channels.find((c) => c.id === id);
   const linked = (s, c) => (c.id === "push" ? s.prefs.phones.length > 0 : c.id === "telegram" ? !!s.prefs.telegram : true);
   /* The organizations the person is the last owner of: their own open one and any they keep. */
-  const owned = (s) => [{ org: s.org, team: s.team }, ...(s.orgs || [])].filter((o) => {
+  const owned = (s) => [{ org: s.org, team: s.team }, ...(s.orgs || [])].filter((o) => !o.org.deleted).filter((o) => {
     const owners = (o.team || []).filter((m) => m.role === "Owner" && !m.pending);
     return owners.length === 1 && owners[0].email === s.me.email;
   }).map((o) => ({ name: o.org.name, solo: (o.team || []).filter((m) => !m.pending).length === 1 }));
+
+  const leavable = (s) => {
+    const seated = s.team.filter((m) => !m.pending);
+    const me = seated.find((m) => m.email === s.me.email);
+    return !!me && !(me.role === "Owner" && seated.filter((m) => m.role === "Owner").length === 1);
+  };
 
   const qr = (text) => {
     const n = 21;
@@ -50,7 +58,7 @@
     let cells = "";
     for (let y = 0; y < n; y += 1) for (let x = 0; x < n; x += 1) if (next() < 0.48 && !inCorner(x, y)) cells += `M${x} ${y}h1v1h-1z`;
     const finders = corners.map(([x, y]) => `M${x} ${y}h7v7h-7zM${x + 1} ${y + 1}v5h5v-5zM${x + 2} ${y + 2}h3v3h-3z`).join("");
-    return `<svg class="prefs-qr" viewBox="-1 -1 ${n + 2} ${n + 2}" role="img" aria-label="Pairing code ${esc(text)} to scan"><path fill="currentColor" fill-rule="evenodd" d="${finders}${cells}"/></svg>`;
+    return `<svg class="prefs-qr" viewBox="-4 -4 ${n + 8} ${n + 8}" role="img" aria-label="Pairing code ${esc(text)} to scan"><path fill="currentColor" fill-rule="evenodd" d="${finders}${cells}"/></svg>`;
   };
 
   const toggle = (path, on, label, extra = "") => `<input type="checkbox" class="switch" data-model="${path}" aria-label="${esc(label)}"${on ? " checked" : ""}${extra}>`;
@@ -63,7 +71,7 @@
       const detail = c.id === "telegram" ? s.prefs.telegram : c.id === "email" ? s.me.email : "";
       const control = ok ? toggle(`prefs.channels.${i}.on`, c.on, `Send to ${c.name}`) : ui.btn(c.id === "push" ? "Add a phone" : "Connect", "open-dialog", { size: "sm", data: { name: c.id === "push" ? "pair-phone" : "connect-telegram" } });
       const phones = c.id === "push" ? s.prefs.phones.map((p, n) => `<div class="prefs-sub small"><span class="grow clip">${esc(p.name)}</span>${ui.btn("", "unpair-phone", { kind: "ghost icon sm", icon: "x", label: `Remove ${p.name}`, data: { i: n } })}</div>`).join("") : "";
-      const more = c.id === "push" && ok ? `<div class="prefs-sub small">${ui.btn("Add a phone", "open-dialog", { kind: "ghost", size: "sm", icon: "plus", data: { name: "pair-phone" } })}</div>` : "";
+      const more = c.id === "push" && ok ? `<div class="prefs-sub small">${ui.btn("Add a phone", "open-dialog", { kind: "ghost prefs-add", size: "sm", icon: "plus", data: { name: "pair-phone" } })}</div>` : "";
       return `<div><div class="stack tight grow"><span>${esc(c.name)}</span>${detail ? `<span class="small quiet clip">${esc(detail)}</span>` : ""}</div>${control}</div>${phones}${more}`;
     }).join("");
     return `<div class="card flush list" aria-label="Channels">${rows}</div>
@@ -71,22 +79,23 @@
         <div class="wrap"><label class="row grow" for="prefs-quiet">Quiet hours</label>
           ${q.on ? `<span class="row tight">${hour("prefs-quiet-from", "prefs.quiet.from", q.from, "Quiet from")}<span class="quiet">to</span>${hour("prefs-quiet-to", "prefs.quiet.to", q.to, "Quiet until")}</span>` : ""}
           ${toggle("prefs.quiet.on", q.on, "Quiet hours", ' id="prefs-quiet"')}</div>
-        ${q.on ? `<div class="small quiet prefs-label">Send during quiet hours</div>${URGENT.map(([id, label]) => `<div class="prefs-sub"><span class="grow">${label}</span>${toggle(`prefs.urgent.${id}`, s.prefs.urgent[id], `${label}, send during quiet hours`)}</div>`).join("")}` : ""}
+        ${q.on ? `<div class="small quiet prefs-label">Send during quiet hours</div>${URGENT.filter(([id]) => funds(s) || !["cap", "wallet"].includes(id)).map(([id, label]) => `<div class="prefs-sub"><span class="grow">${label}</span>${toggle(`prefs.urgent.${id}`, s.prefs.urgent[id], `${label}, send during quiet hours`)}</div>`).join("")}` : ""}
       </div>`;
   };
 
+  const locked = (id) => ["deletes", "secrets"].includes(id) && !["Owner", "Admin"].includes(VC.role());
   const approvals = (s) => {
     const a = s.prefs.approve;
     return `<div class="card flush list" aria-label="Ask me first">
-      <div><span class="grow">Production deploys and database restores</span><span class="row tight small quiet">${ui.icon("lock", 14)}Always</span></div>
-      ${ASK.map(([id, label]) => `<div><span class="grow">${label}</span><input type="checkbox" class="switch" data-act="prefs-ask" data-id="${id}" aria-label="Ask first for ${label.toLowerCase()}"${a[id] === "auto" ? "" : " checked"}></div>`).join("")}
+      <div><span class="grow">Production deploys, database restores and store submissions</span><span class="row tight small quiet nowrap prefs-always">${ui.icon("lock", 14)}Always</span></div>
+      ${ASK.map(([id, label]) => `<div><span class="grow">${label}</span>${locked(id) ? `<span class="row tight small quiet nowrap prefs-always">${ui.icon("lock", 14)}Always</span>` : `<input type="checkbox" class="switch" data-act="prefs-ask" data-id="${id}" aria-label="Ask first for ${label.toLowerCase()}"${a[id] === "auto" ? "" : " checked"}>`}</div>`).join("")}
       <form data-submit="save-spend"><label class="grow" for="prefs-spend">Any spend over</label><span class="row tight"><span class="quiet">$</span><input class="input num prefs-spend" id="prefs-spend" inputmode="decimal" data-model="ui.spendDraft" value="${esc(s.ui.spendDraft)}"></span></form>
     </div>`;
   };
 
   const signIn = (s) => `<div class="prefs-group"><span class="field-label">Passkeys</span><div class="card flush list" aria-label="Passkeys">
       ${s.prefs.passkeys.map((p, i) => `<div><span class="grow clip">${esc(p.name)}</span>${s.prefs.passkeys.length > 1 ? ui.btn("Remove", "ask-remove-passkey", { kind: "ghost", size: "sm", label: `Remove ${p.name}`, data: { i } }) : ""}</div>`).join("")}
-      <div>${ui.btn("Add a passkey", "open-passkey", { kind: "ghost", size: "sm", icon: "plus" })}</div>
+      <div>${ui.btn("Add a passkey", "open-passkey", { kind: "ghost prefs-add", size: "sm", icon: "plus" })}</div>
     </div></div>
     <div class="prefs-group"><span class="field-label">Signed in</span><div class="card flush list" aria-label="Signed in">
       ${s.prefs.sessions.map((x) => `<div><div class="stack tight grow"><span class="clip">${esc(x.device)}</span><span class="small quiet clip">${esc(x.app)}${x.here ? " · This device" : ` · ${ui.ago(x.lastMin)}`}</span></div>${ui.btn("Sign out", "sign-out", { kind: "ghost", size: "sm", label: `Sign out ${x.app} on ${x.device}`, data: { id: x.id } })}</div>`).join("")}
@@ -104,11 +113,12 @@
     enter: (s, r) => { s.ui.reveal = BODY[r.seg] ? `prefs-${r.seg}` : null; },
     render: (s) => `<div class="page narrow prefs">
         ${SECTIONS.map(([id, label]) => `<section id="prefs-${id}" aria-labelledby="prefs-${id}-h"><h2 id="prefs-${id}-h">${id === "approvals" ? "Ask me first" : label}</h2>${BODY[id](s)}</section>`).join("")}
-        <section class="prefs-leave" aria-label="Delete my account"><div>${ui.btn("Delete my account", "open-delete", { kind: "ghost danger", icon: "trash" })}</div></section>
+        <section class="prefs-leave" aria-label="Leave or delete"><div class="row wrap">${leavable(s) ? ui.btn(`Leave ${s.org.name}`, "ask-remove", { kind: "ghost danger", data: { email: s.me.email } }) : ""}${ui.btn("Delete my account", "open-delete", { kind: "ghost danger", icon: "trash" })}</div></section>
       </div>`,
   });
 
   VC.on("prefs-ask", (el) => {
+    if (locked(el.dataset.id)) return;
     const a = VC.state.prefs.approve;
     a[el.dataset.id] = a[el.dataset.id] === "auto" ? "ask" : "auto";
   });
@@ -116,7 +126,7 @@
   VC.dialog("pair-phone", {
     title: "Add a phone",
     render: (s) => `<div class="row loose wrap" style="justify-content:center">${qr(s.prefs.pairCode)}
-        <div class="stack grow" style="flex-basis:12rem"><span class="small quiet">Scan it, or open</span>${ui.cmd("vibecloud.example/pair")}<span class="prefs-code">${esc(s.prefs.pairCode)}</span>
+        <div class="stack grow" style="flex-basis:15rem"><span class="small quiet">Scan it, or open</span>${ui.cmd("vibecloud.example/pair", "Copy link")}<span class="prefs-code">${esc(s.prefs.pairCode)}</span>
           <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ui.btn("I scanned it", "pair-phone", { kind: "primary" })}</div></div>
       </div>`,
   });
@@ -210,19 +220,20 @@
   VC.dialog("delete-account", {
     title: "Delete my account",
     render: (s) => {
-      const blocked = owned(s);
+      const blocked = owned(s).filter((o) => !o.solo);
+      const closes = owned(s).filter((o) => o.solo).map((o) => o.name);
       if (blocked.length) {
-        return `<div class="stack loose"><p>You are the only owner of ${blocked.length === 1 ? "this organization" : "these organizations"}.</p>
-          <div class="card flush list">${blocked.map((o) => `<div><span class="stack tight grow"><strong class="clip">${esc(o.name)}</strong><span class="small quiet">${o.solo ? "Only you" : "Needs another owner first"}</span></span>${ui.btn(o.solo ? "Close it" : "Make someone else an owner", "prefs-owner-fix", { size: "sm", data: { name: o.name, solo: o.solo ? 1 : "" } })}</div>`).join("")}</div>
+        return `<div class="stack loose"><p>${blocked.length === 1 ? `${esc(blocked[0].name)} needs another owner first.` : "These organizations need another owner first."}</p>
+          <div class="card flush list">${owned(s).map((o) => `<div><span class="stack tight grow"><strong class="clip">${esc(o.name)}</strong><span class="small quiet">${o.solo ? "Only you · closes with your account" : "You are the only owner"}</span></span>${o.solo ? "" : ui.btn("Make someone else an owner", "prefs-owner-fix", { size: "sm", data: { name: o.name } })}</div>`).join("")}</div>
           <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}</div></div>`;
       }
-      const logins = s.accounts.filter((a) => a.where === "box" && a.owner === s.me.email).length;
       const ok = s.ui.deleteDraft.trim().toLowerCase() === s.me.email;
+      const paired = s.bridges.filter((b) => b.owner === s.me.email).length;
       return `<form class="stack loose" data-submit="delete-account">
-        <ul class="prefs-goes"><li>${ui.plural(s.prefs.passkeys.length, "passkey")}</li><li>${ui.plural(s.prefs.sessions.length, "signed-in device")}</li><li>${ui.plural(logins, "cloud-box login")}</li><li>${ui.plural(s.bridges.length, "paired computer")}</li><li>${ui.plural(1 + (s.orgs || []).length, "membership")}</li></ul>
-        ${s.bridges.length ? `<p class="small quiet">Agent logins on your computers stay there for you to remove.</p>` : ""}
+        <ul class="prefs-goes"><li>${ui.plural(s.prefs.passkeys.length, "passkey")}</li><li>${ui.plural(s.prefs.sessions.length, "signed-in device")}</li>${VC.loginList(s, s.me) ? `<li>${VC.loginList(s, s.me)}</li>` : ""}<li>${ui.plural(paired, "paired computer")}</li><li>${ui.plural(1 + (s.orgs || []).length, "membership")}</li>${closes.map((name) => `<li>${esc(name)}, closed; deleted for good in 30 days</li>`).join("")}</ul>
+        ${paired ? `<p class="small quiet">Logins on your own computers stay there for you to remove.</p>` : ""}
         <label class="field"><span>Type ${esc(s.me.email)}</span><input class="input" id="prefs-delete" data-model="ui.deleteDraft" data-model-live value="${esc(s.ui.deleteDraft)}" autocomplete="off" spellcheck="false"></label>
-        <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ok ? ui.passkey("delete-account", {}, "Delete your account", "", { label: "Delete my account", kind: "destructive" }) : ""}</div>
+        <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ok ? ui.confirm(closes.length ? `Close ${closes.join(" and ")} and delete my account` : "Delete my account", "delete-account", { key: "deletes", what: closes.length ? `Close ${closes.join(" and ")} and delete your account` : "Delete your account", kind: "destructive" }) : ""}</div>
       </form>`;
     },
   });
@@ -230,13 +241,22 @@
     const s = VC.state;
     if (el.dataset.name !== s.org.name) VC.switchOrg(el.dataset.name);
     VC.go("team/members");
-    if (el.dataset.solo) Object.assign(s.ui, { orgDraft: "", dialog: "delete-org" });
   });
   VC.on("delete-account", () => {
     const s = VC.state;
-    if (s.ui.deleteDraft.trim().toLowerCase() !== s.me.email || owned(s).length) return;
-    s.audit.unshift({ icon: "team", what: `Deleted the account ${s.me.email}`, by: s.me.name, channel: "web", minutesAgo: 0 });
-    s.team = s.team.filter((m) => m.email !== s.me.email);
+    if (s.ui.deleteDraft.trim().toLowerCase() !== s.me.email || owned(s).some((o) => !o.solo)) return;
+    const closes = owned(s).map((o) => o.name);
+    if (closes.includes(s.org.name)) VC.halt(s, "Stopped: organization closed");
+    [s, ...(s.orgs || [])].filter((o) => closes.includes(o.org.name)).forEach((o) => {
+      o.inbox.forEach((i) => { i.done = true; });
+      o.deleted.push(...o.projects.map((p) => ({ ...p, running: 0, waiting: 0, daysLeft: 30 })));
+      o.projects = [];
+      o.org.deleted = { daysLeft: 30 };
+    });
+    [s, ...(s.orgs || [])].filter((o) => (o.team || []).some((m) => m.email === s.me.email)).forEach((o) => {
+      (o.audit ||= []).unshift({ icon: "team", what: `Deleted the account ${s.me.email}`, by: s.me.name, channel: "web", minutesAgo: 0 });
+      o.team = o.team.filter((m) => m.email !== s.me.email);
+    });
     s.ui.dialog = null;
     VC.toast("Account deleted");
     signedOut(s);

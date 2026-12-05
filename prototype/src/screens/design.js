@@ -62,7 +62,7 @@
 .design-sk-phone { flex: 0 1 16em; display: flex; flex-direction: column; gap: 0.8em; padding: 1.4em 1.1em; background: var(--card); border: 1px solid var(--border); border-radius: 2.2em; overflow: hidden; }
 @media (max-width: 767px) {
   .design-frame { aspect-ratio: auto; container-type: normal; }
-  .design-frame .pin { width: 1.75rem; height: 1.75rem; margin: -0.875rem 0 0 -0.875rem; line-height: 1.75rem; font-size: 0.75rem; }
+  .design-frame .pin { width: 1.75rem; height: 1.75rem; margin: -1.75rem 0 0 0; line-height: 1.75rem; font-size: 0.75rem; }
   .design-hm { position: relative; inset: auto; font-size: 0.8125rem; }
   .design-hm-bar { height: 3em; gap: 1em; padding: 0 1em; }
   .design-hm-bar > .q { display: none; }
@@ -232,11 +232,11 @@
   const threadOf = (s, c) => c.thread && s.threads.find((x) => x.id === c.thread);
   const merged = (t) => t.state === "done" && /^Merged/.test(t.summary);
 
-  const pins = (s, n, panel) => commentsOn(s, n).filter((c) => c.panel === panel).map((c) => `<button type="button" class="pin${c.state === "resolved" ? " done" : ""}" style="left:${c.x}%;top:${c.y}%" data-act="design-pin" data-n="${c.n}" aria-current="${s.ui.pin === c.n}" aria-label="Comment ${c.n}, ${esc(c.by)}">${c.n}</button>`).join("");
+  const pins = (s, n, panel) => commentsOn(s, n).filter((c) => c.panel === panel).map((c) => `<button type="button" class="pin${c.state === "resolved" ? " done" : ""}" style="left:clamp(4px, ${c.x}%, calc(100% - 1.75rem - 4px));top:clamp(calc(1.75rem + 4px), ${c.y}%, calc(100% - 4px))" data-act="design-pin" data-n="${c.n}" aria-current="${s.ui.pin === c.n}" aria-label="Comment ${c.n}, ${esc(c.by)}">${c.n}</button>`).join("");
   const comment = (s, c, foot = "", client = false) => {
     const on = s.ui.pin === c.n;
     const t = c.state === "sent" && threadOf(s, c);
-    const mark = !t ? "" : client ? ui.dot("run", "Being changed") : THREAD[t.state] ? ui.dot(...THREAD[t.state]) : "";
+    const mark = !t ? "" : client ? `<span class="row tight small quiet nowrap">${ui.dot("run", "Being changed")}<span>Being changed</span></span>` : THREAD[t.state] ? ui.dot(...THREAD[t.state]) : "";
     return `<li class="card design-c" id="comment-${c.n}" aria-current="${on}">
       <button type="button" class="design-c-head" data-act="design-pin" data-n="${c.n}" aria-expanded="${on}"><span class="pin design-n${c.state === "resolved" ? " done" : ""}" aria-hidden="true">${c.n}</span><strong class="clip grow">${esc(c.by)}</strong>
         ${c.state === "resolved" ? "" : `<span class="quiet small num">${ui.ago(c.minutesAgo)}</span>`}${mark}</button>
@@ -257,7 +257,7 @@
     const p = s.projects.find((x) => x.id === s.here);
     if (!p || !s.design.versions.length) return;
     const n = s.design.versions[0].n;
-    const open = commentsOn(s, n).filter((c) => c.state !== "resolved").length;
+    const open = commentsOn(s, n).filter((c) => c.state === "open").length;
     const state = stateOf(s, n);
     p.spine.design = state === "approved" ? ["ok", "approved"] : open ? ["wait", `${ui.plural(open, "open comment")}`] : state === "changes" ? ["wait", "changes wanted"] : ["off", "waiting for review"];
   };
@@ -271,8 +271,9 @@
     const t = threadOf(s, c);
     const live = t && (t.state !== "done" || merged(t));
     const open = t ? ui.btn("Open thread", null, { go: `chat/${t.id}`, kind: "ghost", size: "sm" }) : "";
+    if (!VC.may("build")) return open ? `<div class="design-c-acts">${open}</div>` : "";
     if (!live) return `<div class="design-c-acts">${ui.btn("Send to an agent", "design-send", { kind: "primary", size: "sm", icon: "send", data: { n: c.n } })}${ui.btn("No change needed", "design-no-change", { kind: "ghost", size: "sm", data: { n: c.n } })}</div>`;
-    return `<div class="design-c-acts">${t.state === "review" ? ui.btn("Merge", "merge-thread", { kind: "primary", size: "sm", data: { id: t.id } }) : ""}${open}</div>`;
+    return `<div class="design-c-acts">${t.state === "review" && (s.runs.find((x) => x.thread === t.id) || {}).state !== "run" ? VC.mergeButton(s, t, "primary", "sm") : ""}${open}</div>`;
   };
 
   const versionMenu = (s, v) => ui.menu("design-version", {
@@ -281,13 +282,16 @@
     items: s.design.versions.map((x) => ({ label: `v${x.n} · ${ui.ago(x.minutesAgo)} · ${x.note}`, act: "design-version", data: { n: x.n }, current: x === v })),
   });
 
+  const EXPIRES = [["never", "Never"], ["7", "7 days"], ["30", "30 days"]];
+  const endsOn = (sh) => new Date(2026, 11, sh.endsDay).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
   const review = (s, v) => {
     const d = s.design;
     const sh = d.share;
     const newest = v === d.versions[0];
     const state = stateOf(s, v.n);
     const yes = d.reviewers.filter((r) => r.verdict === "approved").length;
-    const [tone, word] = state === "open" && yes && newest ? ["ok", `${yes} of ${d.reviewers.length} approved`] : VERDICT[state];
+    const unresolved = commentsOn(s, v.n).filter((c) => c.state !== "resolved").length;
+    const [tone, word] = state === "open" ? ["wait", yes && newest ? `Approved · ${ui.plural(unresolved, "comment")} unresolved` : ui.plural(unresolved, "open comment")] : VERDICT[state];
     const verdict = (r) => (MINE[r.verdict] ? `<span class="row tight small nowrap">${ui.dot(...MINE[r.verdict])}<span>${MINE[r.verdict][1]}</span></span>` : seen(s, r) < v.n ? `<span class="small quiet nowrap">hasn't seen v${v.n}</span>` : "");
     const reviewers = newest ? d.reviewers.map((r) => `<div class="row">${ui.avatar(r.name)}<span class="clip grow">${esc(r.name)}</span>${verdict(r)}</div>`).join("") : "";
     return `<section class="card design-review" aria-label="Review">
@@ -295,10 +299,12 @@
       ${reviewers ? `<div class="stack">${reviewers}</div>` : ""}
       <hr>
       <div class="stack">
-        <div class="row"><label class="grow" for="design-share">Client link</label><input type="checkbox" class="switch" id="design-share" data-model="design.share.on"${sh.on ? " checked" : ""}></div>
+        <div class="row">${VC.may("build") ? `<label class="grow" for="design-share">Client link</label>` : `<span class="grow">Client link</span>`}${VC.may("build") ? `<input type="checkbox" class="switch" id="design-share" data-model="design.share.on"${sh.on ? " checked" : ""}>` : `<span class="small quiet">${sh.on ? "On" : "Off"}</span>`}</div>
         ${sh.on ? `<span class="clip mono design-url" title="https://${esc(sh.url)}">${esc(sh.url)}</span>
-          <div class="row">${ui.btn("Copy link", "copy", { size: "sm", icon: "copy", data: { text: `https://${sh.url}` } })}<a class="row tight small" href="#review" data-go="review">Preview${ui.icon("out", 14)}</a></div>` : ""}
-        ${ui.disclosure(`design-link-${s.here}`, "Link settings", `<div class="row between wrap">${ui.seg("design.share.expires", [["never", "Never"], ["7", "7 days"], ["30", "30 days"]], { label: "Link expires" })}<span class="small quiet num">${ui.plural(sh.views, "view")}</span></div>`)}
+          ${sh.expired ? `<span class="row tight small">${ui.dot("fail", "expired")}<span>Expired ${endsOn(sh)} · choose an expiry to renew it</span></span>` : `<div class="row">${ui.btn("Copy link", "copy", { size: "sm", icon: "copy", data: { text: `https://${sh.url}` } })}${VC.may("build") ? `<a class="small" href="#review" data-act="design-preview">Preview</a>` : ""}</div>`}` : ""}
+        ${ui.disclosure(`design-link-${s.here}`, "Link settings", `<div class="stack tight"><div class="row between"><span class="field-label">Link expires</span><span class="small quiet num">${ui.plural(sh.views, "view")}</span></div>
+          ${VC.may("build") ? `<div class="seg" role="group" aria-label="Link expires">${EXPIRES.map(([value, label]) => `<button type="button" data-act="design-expires" data-value="${value}" aria-pressed="${!sh.expired && sh.expires === value}">${label}</button>`).join("")}</div>` : sh.endsDay ? "" : `<span class="small quiet">Never expires</span>`}
+          ${sh.endsDay && !sh.expired ? `<span class="small quiet">Expires ${endsOn(sh)}</span>` : ""}</div>`, { open: sh.on && sh.expired ? true : undefined })}
       </div>
     </section>`;
   };
@@ -324,20 +330,32 @@
     const t = s.threads.find((x) => x.screen && x.state !== "done");
     return `<div class="page"><div class="canvas design-frame design-empty" aria-label="No prototype yet"><div class="stack" style="align-items:center">${ui.icon("design", 40)}
       ${t ? `<a class="row" href="#chat/${t.id}" data-go="chat/${t.id}">${ui.dot(t.state === "review" ? "ok" : "run", t.state === "review" ? "ready for review" : "working")}<span>${esc(t.title)}</span></a>`
-        : ui.btn("Draw the first screen", "design-first", { kind: "primary", icon: "play" })}</div></div></div>`;
+        : VC.may("build") ? ui.btn("Draw the first screen", "design-first", { kind: "primary", icon: "play" }) : `<span class="small quiet">No prototype yet</span>`}</div></div></div>`;
   };
   VC.on("design-first", () => {
     const s = VC.state;
-    if (VC.project().capPaused) { VC.toast("Paused at the cap. Nothing new starts"); return; }
+    if (VC.project().capPaused) { VC.toast(`${VC.pauseWord(VC.state, VC.project())}. Nothing new starts`); return; }
     const t = VC.startThread(s, { title: "First screen", screen: true, messages: [{ from: "agent", text: "Drawing the first screen from the PRD." }] });
     if (!t) return;
     VC.toast(`Thread started: ${t.title}`);
   });
 
+  VC.on("design-expires", (el) => {
+    const s = VC.state;
+    if (!VC.may("build")) return;
+    const sh = s.design.share;
+    const value = el.dataset.value;
+    Object.assign(sh, { expires: value, endsDay: value === "never" ? null : s.billing.day + Number(value), expired: false });
+    VC.toast(value === "never" ? "The link never expires" : `The link expires ${endsOn(sh)}`);
+  });
+  VC.on("design-preview", () => { VC.state.ui.previewing = true; VC.go("review"); });
   VC.on("design-pin", (el) => {
     const u = VC.state.ui;
     u.pin = Number(el.dataset.n);
     u.reviewDrop = null;
+    let narrow = false;
+    try { narrow = matchMedia("(max-width: 767px)").matches; } catch (e) { narrow = false; }
+    if (narrow && el.classList.contains("pin")) u.reveal = `comment-${u.pin}`;
   });
   VC.on("design-version", (el) => {
     const s = VC.state;
@@ -349,7 +367,7 @@
   VC.on("design-send", (el) => {
     const s = VC.state;
     const c = s.design.comments.find((x) => x.n === Number(el.dataset.n));
-    if (VC.project().capPaused) { VC.toast("Paused at the cap. Nothing new starts"); return; }
+    if (VC.project().capPaused) { VC.toast(`${VC.pauseWord(VC.state, VC.project())}. Nothing new starts`); return; }
     const t = VC.startThread(s, { title: gist(c.text), branch: `review-${c.n}`, diff: [18, 6], comment: c.n,
       messages: [{ from: "me", text: `${c.by} on version ${c.v} of the prototype: "${c.text}"` }, { from: "agent", text: "On it. Changing the prototype and the rule behind it." }] });
     if (!t) return;
@@ -378,7 +396,7 @@
     if (s.ui.designVersion === prev.n) s.ui.designVersion = n;
     const folder = ((s.repo && s.repo.files) || []).find((f) => f[0] === "prototype/");
     if (folder) folder[1] = `version ${n}`;
-    (s.messages.root ||= []).push({ from: "agent", text: `Version ${n} of the prototype published, reviewers told.` });
+    (s.messages.root ||= []).push({ from: "agent", text: `Version ${n} of the prototype published${d.reviewers.some((r) => r.email) ? ", reviewers told" : ""}.` });
   };
 
   VC.tick((s) => {
@@ -387,9 +405,8 @@
       if (!merged(t)) return;
       if (t.screen && !s.design.versions.length) {
         s.design.versions.unshift({ n: 1, minutesAgo: 0, by: vendor(s, t).harness, note: "First screen", fixes: [] });
-        s.design.share.on = true;
         s.ui.designVersion = 1;
-        VC.toast("Version 1 of the prototype is ready to share");
+        VC.toast("Version 1 of the prototype is ready");
         changed = true;
         return;
       }
