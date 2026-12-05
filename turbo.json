@@ -1,6 +1,7 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
   "globalPassThroughEnv": [
+    "NODE_OPTIONS",
     "QUINT_HOME",
     "ALCHEMY_FAST_DISTILLED"
   ],
