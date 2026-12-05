@@ -32,6 +32,7 @@
 
   const BUILDERS = ["Owner", "Admin", "Developer"];
   const seatCents = (s) => VC.applyKey(s.billing.key, { plan: s.billing.planCents, provider: 0, markup: 0 }).plan;
+  const seatPrice = (s) => (seatCents(s) % 100 ? ui.usd(seatCents(s)) : ui.dollars(seatCents(s)));
   const memberRoles = (s) => s.roles.filter(([r]) => r !== "Reviewer" && (r !== "Owner" || mine(s) === "Owner"));
   const outranks = (s, role) => role === "Owner" && mine(s) !== "Owner";
   const member = (s, email) => s.team.find((m) => m.email === email);
@@ -55,11 +56,15 @@
   };
   const LOGINS = [["box", "cloud-box login"], ["key", "API key"], ["metered", "pay as you go"]];
   const loginsOf = (s, m) => s.accounts.filter((a) => a.owner === m.email && LOGINS.some(([where]) => where === a.where));
-  const loginWords = (s, m, only = LOGINS.map(([where]) => where)) => {
+  const loginList = (s, m, only = LOGINS.map(([where]) => where)) => {
     const words = LOGINS.filter(([where]) => only.includes(where)).map(([where, word]) => [loginsOf(s, m).filter((a) => a.where === where).length, word]).filter(([n]) => n)
       .map(([n, word]) => (word === "pay as you go" ? word : ui.plural(n, word)));
+    return words.length ? `${words.slice(0, -1).join(", ")}${words.length > 1 ? " and " : ""}${words[words.length - 1]}` : "";
+  };
+  VC.loginList = loginList;
+  const loginWords = (s, m, only = LOGINS.map(([where]) => where)) => {
     const n = loginsOf(s, m).filter((a) => only.includes(a.where)).length;
-    return words.length ? `${words.slice(0, -1).join(", ")}${words.length > 1 ? " and " : ""}${words[words.length - 1]} ${n === 1 ? "is" : "are"} deleted` : "";
+    return n ? `${loginList(s, m, only)} ${n === 1 ? "is" : "are"} deleted` : "";
   };
   const dropLogins = (s, m) => {
     const gone = loginsOf(s, m).map((a) => a.id);
@@ -174,7 +179,7 @@
       const e = ends(s, m);
       const me = m.email === s.me.email;
       const ended = [[e.sessions, "agent session"], [e.machines, "machine"], [e.boxes, "cloud box"]].filter(([n]) => n).map(([n, word]) => ui.plural(n, word));
-      const seat = BUILDERS.includes(m.role) ? ` From next month the bill drops by ${ui.dollars(seatCents(s))}.` : "";
+      const seat = BUILDERS.includes(m.role) && VC.may("usage") ? ` From next month the bill drops by ${seatPrice(s)}.` : "";
       const keys = loginWords(s, m, ["key", "metered"]);
       const text = `${me ? "You lose" : `${m.name} loses`} access to ${s.org.name} now.${ended.length ? ` ${ended.join(", ")} end${ended.length === 1 && !/s$/.test(ended[0]) ? "s" : ""}.` : ""}${keys ? ` ${keys.replace(/^./, (x) => x.toUpperCase())}.` : ""}${seat}`;
       return ui.consequence({ text, button: me ? "Leave" : "Remove", act: "remove-member", data: { email: m.email } });
@@ -197,7 +202,13 @@
     note(s, "team", me ? `Left ${s.org.name}` : `Removed ${m.name}`);
     s.ui.dialog = null;
     VC.toast(me ? `You left ${s.org.name}` : `Removed ${m.name}`);
-    if (me) VC.go("projects");
+    if (!me) return;
+    const left = s.org.name;
+    const next = (s.orgs || []).find((o) => !o.org.deleted && o.team.some((x) => x.email === s.me.email && !x.pending));
+    if (!next) { s.me.signedIn = false; VC.go("signin?mode=in"); return; }
+    VC.switchOrg(next.org.name);
+    s.orgs = s.orgs.filter((o) => o.org.name !== left);
+    VC.go("projects");
   });
 
   VC.on("open-invite", () => { VC.state.ui.invite = { email: "", role: "Developer" }; VC.state.ui.dialog = "invite"; });
@@ -206,7 +217,7 @@
     render: (s) => `<form class="stack loose" data-submit="invite" novalidate>
         <label class="field"><span>Email</span><input class="input" id="team-invite-email" type="email" data-model="ui.invite.email" value="${esc(s.ui.invite.email)}" autocomplete="off"></label>
         <div class="ways team-roles" role="radiogroup" aria-label="Role">${memberRoles(s).map(([r, what]) => `<button type="button" role="radio" class="way" aria-checked="${s.ui.invite.role === r}" data-act="set" data-path="ui.invite.role" data-value="${r}"><span class="way-radio" aria-hidden="true"></span><span class="stack tight"><strong>${r}</strong><span class="small quiet">${esc(what)}</span></span></button>`).join("")}</div>
-        <div class="row end"><span class="num small quiet grow">${!BUILDERS.includes(s.ui.invite.role) ? "Free" : s.billing.trial ? `Free during the trial, then ${ui.dollars(s.plans.find((x) => x.id === "builder").price * 100)} a month` : `${ui.dollars(seatCents(s))} a month from next month`}</span>${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}<button type="submit" class="btn primary">${ui.icon("send")}<span>Send invite</span></button></div>
+        <div class="row end"><span class="num small quiet grow">${!BUILDERS.includes(s.ui.invite.role) ? "Free" : s.billing.trial ? `Free during the trial, then ${ui.dollars(s.plans.find((x) => x.id === "builder").price * 100)} a month${s.billing.key && seatCents(s) < s.plans.find((x) => x.id === "builder").price * 100 ? `, ${seatPrice(s)} with ${s.billing.key.code}` : ""}` : `${seatPrice(s)} a month from next month`}</span>${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}<button type="submit" class="btn primary">${ui.icon("send")}<span>Send invite</span></button></div>
       </form>`,
   });
   VC.on("invite", () => {
@@ -243,7 +254,7 @@
     if (!owns(s)) return;
     if (s.ui.orgDraft.trim() !== s.org.name) { VC.toast(`Type ${s.org.name} to close it`); return; }
     const name = s.org.name;
-    s.containers.forEach((c) => { if (c.state !== "hibernated") Object.assign(c, { state: "hibernated", rate: 0, asleepMin: 0 }); });
+    VC.halt(s, "Stopped: organization closed");
     s.inbox.forEach((i) => { i.done = true; });
     s.deleted.push(...s.projects.map((p) => ({ ...p, running: 0, waiting: 0, daysLeft: 30 })));
     s.org.deleted = { daysLeft: 30, projects: s.projects.map((p) => p.id) };

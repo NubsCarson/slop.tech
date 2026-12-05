@@ -1,19 +1,23 @@
 # App builds and stores
 
-One target of one app that asks something of the user, here iOS: the
-checklist only the user can finish, the signing key, the build, the test
+One store or desktop target of one app, which asks something of the user:
+the checklist only the user can finish, the signing key, the build, the test
 track, the submission for store review and the store's answer or, for a
-desktop target, the public download, and the device session an agent tries
-the app in. The person is a
-member who may build, as identity sets the roles: an Owner, an Admin or a
-Developer. Only such a person completes the checklist, adds the signing key,
-submits a build, always after their own passkey, and releases a download,
-after their own passkey when their approval setting lists desktop releases. A
-store or desktop build builds the latest checked version of main and writes
-no branch. Each submission to a store, the store's answer and each desktop
-release are recorded once in the organization's Activity. While billing
-pauses the project's builds, no build or device session starts here. Times
-are whole seconds. Why: [PRD, App
+desktop target, the public download, and the device session the app is tried
+in. The person is a member who may build, as identity sets the roles: an
+Owner, an Admin or a Developer. Each step here that a person takes is such a
+person's own step from Ship, never an agent's: adding a target, completing
+the checklist, adding the signing key, choosing to ship Windows unsigned,
+starting and stopping a build, submitting a build, always after their own
+passkey, releasing a download, after their own passkey when their approval
+setting lists desktop releases, and opening a device session. None of these
+is among the asks handoff gives an agent. The store accounts, the API keys and
+the signing keys belong to the organization: uploaded once and reused by
+every project. A store or desktop build builds the latest checked version of
+main and writes no branch. Each submission to a store, the store's answer and
+each desktop release are recorded once in the organization's Activity. While
+billing pauses the project's builds, no build or device session starts here.
+Times are whole seconds. Why: [PRD, App
 builds and stores](../product/prd.md#app-builds-and-stores).
 
 ## Story: Build for every screen
@@ -44,9 +48,13 @@ Connect API key, the app's first record in App Store Connect, and the
 privacy answers. Android needs three: the user's Play Console account, Play
 API access, and the app's first record in the Play Console. macOS needs a
 Developer ID certificate, and Windows the user's choice of a signing
-identity or of shipping unsigned. The App Store Connect API key and the Play
-API access let VibeCloud upload the build: each is uploaded once, kept
-encrypted for the organization and released only to the step that uploads.
+identity or of shipping unsigned. The organization holds the Apple Developer
+membership, the App Store Connect API key, the Play Console account, Play API
+access, the Developer ID certificate and the Windows signing identity, and
+every project reuses them; only the app record and the privacy answers are
+each app's own. The App Store Connect API key and the Play API access let
+VibeCloud upload the build: each is uploaded once, kept encrypted for the
+organization and released only to the step that uploads.
 
 ```quint
 pure def itemsFor(target: Platform): int =
@@ -54,38 +62,73 @@ pure def itemsFor(target: Platform): int =
   else if (target == Ios) 4
   else if (target == Android) 3
   else 1
+
+pure def orgItemsFor(target: Platform): int =
+  if (target == Ios or target == Android) 2
+  else if (target == MacOs or target == Windows) 1
+  else 0
+
+pure def lawTheOrganizationsItemsAreAmongATargetsItems(target: Platform): bool =
+  0 <= orgItemsFor(target) and orgItemsFor(target) <= itemsFor(target)
 ```
 
-### A store target starts with its checklist open, no signing key and no build
+### A target starts with only what its organization does not hold yet open on its checklist, and no build
 
-`tracked` is the number of the build on the test track, `sent` the number
-of the build last sent for store review, `released` the number of the build
-the store has put live, and `download` the number of the build that is
-the public download, 0 for none. `submission` is where the latest request
-stands: waiting on a person, sent and waiting for the store, in the store's
-review, or the store's answer. On screen the steps are the test track,
-"Apple review" or "Play review", and "App Store" or "Google Play".
+A member who may build adds the target from Ship. Its checklist opens with
+every item for the first app of an organization; for a later app, whose
+organization already holds its store account, API key and signing key, only
+the app's own items are open and the key is present. `tracked` is the number
+of the build on the test track, `sent` the number of the build last sent for
+store review, `released` the number of the build the store has put live, and
+`download` the number of the build that is the public download, 0 for none.
+`submission` is where the latest submission stands: sent and waiting for the
+store, in the store's review, or the store's answer. On screen the steps are
+the test track, "Apple review" or "Play review", and last the release track
+chosen at submission, "App Store" or "Google Play" before any submission.
 
 ```quint
-type Actor = Person | Agent
-type Build = NotBuilt | Building | Signing | Built | Failed
-type Submission = NotSubmitted | AwaitingApproval | Submitted | InReview | Rejected | Released
+type Actor = Person | Agent | Staff
+type Build = NotBuilt | Building | Signing | Built | Failed | Stopped
+type Submission = NotSubmitted | Submitted | InReview | Rejected | Released
 type Device = NoDevice | Live | Ended
 type StoreTarget = {
-  todo: int, hasKey: bool, build: Build, keyOut: bool, started: int, tracked: int,
-  submission: Submission, approved: bool, submissions: int, sent: int, released: int,
-  rejections: int, download: int, recorded: int,
+  platform: Platform, added: bool,
+  todo: int, hasKey: bool, unsigned: bool, build: Build, keyOut: bool, started: int, tracked: int,
+  submission: Submission, submissions: int, sent: int, released: int,
+  rejections: int, download: int, releases: int, listed: bool, approvals: int, recorded: int,
   device: Device, idle: int, billed: int, opened: int, recordings: int,
   paused: bool, waiting: bool, charged: int
 }
 
 pure val initial: StoreTarget = {
-  todo: itemsFor(Ios), hasKey: false, build: NotBuilt, keyOut: false, started: 0, tracked: 0,
-  submission: NotSubmitted, approved: false, submissions: 0, sent: 0, released: 0,
-  rejections: 0, download: 0, recorded: 0,
+  platform: Ios, added: false,
+  todo: 0, hasKey: false, unsigned: false, build: NotBuilt, keyOut: false, started: 0, tracked: 0,
+  submission: NotSubmitted, submissions: 0, sent: 0, released: 0,
+  rejections: 0, download: 0, releases: 0, listed: false, approvals: 0, recorded: 0,
   device: NoDevice, idle: 0, billed: 0, opened: 0, recordings: 0,
   paused: false, waiting: false, charged: 0
 }
+
+pure def canAddTarget(t: StoreTarget, target: Platform, held: bool, by: Actor): bool =
+  by == Person and not(t.added) and itemsFor(target) > 0
+pure def addTarget(t: StoreTarget, target: Platform, held: bool, by: Actor): StoreTarget =
+  { ...t, platform: target, added: true, hasKey: held,
+    todo: if (held) itemsFor(target) - orgItemsFor(target) else itemsFor(target) }
+
+pure def alwaysATargetAsksNoMoreThanItsItems(t: StoreTarget): bool =
+  t.todo <= itemsFor(t.platform) and
+  (not(t.added) implies (t.todo == 0 and not(t.hasKey) and not(t.unsigned) and t.build == NotBuilt))
+
+pure def stepANewTargetAsksOnlyWhatTheOrganizationLacks(before: StoreTarget, via: str, after: StoreTarget): bool =
+  via == "addTarget" implies
+    (after.build == NotBuilt and not(after.unsigned) and
+      after.todo == itemsFor(after.platform) - (if (after.hasKey) orgItemsFor(after.platform) else 0))
+
+pure def sometimesALaterAppStartsWithWhatTheOrganizationHolds(t: StoreTarget): bool =
+  t.added and t.hasKey and t.build == NotBuilt and t.todo > 0 and
+  t.todo == itemsFor(t.platform) - orgItemsFor(t.platform)
+
+pure val eval_witness_sometimesALaterAppStartsWithWhatTheOrganizationHolds = ("addTarget", Ios, true, Person)
 ```
 
 ### Only a person, never the agent, ticks off a checklist item or adds the signing key
@@ -96,33 +139,63 @@ adds it by uploading the store's API key in Your part (the App Store
 Connect API key, Play API access), from which VibeCloud generates the
 signing key once; for macOS and Windows it is the certificate or signing
 identity the person uploads in Your part. Either way it is kept encrypted
-for the organization. The checklist only counts down, and never below zero.
+for the organization, and no key is added while a build is underway. Once
+the target is added its checklist only counts down, and never below zero.
 
 ```quint
 pure def canCompleteItem(t: StoreTarget, by: Actor): bool = by == Person and t.todo > 0
 pure def completeItem(t: StoreTarget, by: Actor): StoreTarget = { ...t, todo: t.todo - 1 }
 
-pure def canAddKey(t: StoreTarget, by: Actor): bool = by == Person and not(t.hasKey)
-pure def addKey(t: StoreTarget, by: Actor): StoreTarget = { ...t, hasKey: true }
+pure def canAddKey(t: StoreTarget, by: Actor): bool =
+  by == Person and t.added and not(t.hasKey) and not(underway(t))
+pure def addKey(t: StoreTarget, by: Actor): StoreTarget = { ...t, hasKey: true, unsigned: false }
 
 pure def alwaysChecklistIsNotNegative(t: StoreTarget): bool = t.todo >= 0
-pure def stepChecklistOnlyCountsDown(before: StoreTarget, after: StoreTarget): bool = after.todo <= before.todo
+pure def stepChecklistOnlyCountsDown(before: StoreTarget, after: StoreTarget): bool =
+  before.added implies after.todo <= before.todo
+```
+
+### A Windows target may ship unsigned: choosing it completes its checklist and adds no key
+
+Only a member who may build chooses it, in Your part, after a warning that
+Windows will tell people the app is from an unknown publisher. Its builds
+then skip the signing step, and the installer and the update feed carry no
+signature. Adding a signing identity later signs every build that starts
+after it.
+
+```quint
+pure def canShipUnsigned(t: StoreTarget, by: Actor): bool =
+  by == Person and t.added and t.platform == Windows and t.todo > 0 and not(t.hasKey) and not(t.unsigned)
+pure def shipUnsigned(t: StoreTarget, by: Actor): StoreTarget = { ...t, todo: t.todo - 1, unsigned: true }
+
+pure def alwaysOnlyAWindowsTargetShipsUnsigned(t: StoreTarget): bool =
+  t.unsigned implies (t.platform == Windows and not(t.hasKey) and t.todo == 0)
+
+pure def sometimesAnUnsignedBuildFinished(t: StoreTarget): bool = t.unsigned and t.build == Built
+
+pure val eval_witness_sometimesAnUnsignedBuildFinished = (
+  ("addTarget", Windows, false, Person), ("shipUnsigned", Person), ("startBuild", Person), ("finishBuild", Person))
 ```
 
 ### A store build cannot start until the checklist is complete and a signing key is present
 
-So a target that has ever built has both. One build runs at a time, and
-builds are numbered from 1 as they start. No build starts while builds are
-paused, as the rules below say.
+So a target that has ever built has both. A desktop build needs the same,
+except that a Windows target that ships unsigned needs no key. A member who
+may build starts it from Ship with Build; no agent does. One build runs at a
+time, and builds are numbered from 1 as they start. No build starts while
+builds are paused, as the rules below say.
 
 ```quint
 pure def underway(t: StoreTarget): bool = t.build == Building or t.build == Signing
+pure def hasWhatABuildNeeds(t: StoreTarget): bool = t.added and t.todo == 0 and (t.hasKey or t.unsigned)
 
-pure def canStartBuild(t: StoreTarget): bool = t.todo == 0 and t.hasKey and not(underway(t)) and not(t.paused)
-pure def startBuild(t: StoreTarget): StoreTarget = { ...t, build: Building, started: t.started + 1, waiting: false }
+pure def canStartBuild(t: StoreTarget, by: Actor): bool =
+  by == Person and hasWhatABuildNeeds(t) and not(underway(t)) and not(t.paused)
+pure def startBuild(t: StoreTarget, by: Actor): StoreTarget =
+  { ...t, build: Building, started: t.started + 1, waiting: false }
 
 pure def alwaysBuildHadWhatItNeeds(t: StoreTarget): bool =
-  t.build != NotBuilt implies (t.todo == 0 and t.hasKey)
+  t.build != NotBuilt implies hasWhatABuildNeeds(t)
 ```
 
 ### A build can start once the user has done their part
@@ -140,12 +213,13 @@ plan charge was declined. Pausing and resuming are billing's step, never a
 member's here, as
 [nothing starts for a stopped project](../containers/index.md#nothing-starts-for-a-stopped-project).
 While they stay paused no build starts and no device session opens: in place
-of Build, Try on iPhone, Try on Android, Try on Mac, Try on PC and Try again,
-the target offers billing's one action for the pause, raise the cap (Ask to
-raise the cap to a member who may not), top up or Use another card. A build
-or a session already going when builds pause goes on; how long a stage may
-finish is Later in the PRD, and the seconds it works after the pause are
-charged nothing, as
+of Try on iPhone, Try on Android, Try on Mac, Try on PC and Try again, the
+target offers billing's one action for the pause, raise the cap (Ask to
+raise the cap to a member who may not), top up or Use another card; Build
+asks for a build that waits, as the next rule says. A build or a session
+already going when builds pause goes on; how long a stage may finish is
+Later in the PRD, and the seconds it works after the pause are charged
+nothing, as
 [containers charge nothing while a project is stopped](../containers/index.md#nothing-is-charged-for-a-container-while-its-project-is-stopped).
 
 ```quint
@@ -162,26 +236,27 @@ pure def stepNothingStartsWhilePaused(before: StoreTarget, after: StoreTarget): 
 pure def sometimesABuildWentOnWhilePaused(t: StoreTarget): bool = t.paused and underway(t)
 
 pure val eval_witness_sometimesABuildWentOnWhilePaused = (
-  ("completeItem", Person), ("completeItem", Person), ("completeItem", Person),
-  ("completeItem", Person), ("addKey", Person), ("startBuild", Agent), ("setPaused", true, Agent))
+  ("addTarget", Ios, true, Person), ("completeItem", Person), ("completeItem", Person),
+  ("startBuild", Person), ("setPaused", true, Person))
 ```
 
 ### A build asked for while builds are paused waits on its target, and starts when they resume
 
-The agent in a thread may still ask for a build of a target whose checklist
-is complete, which has a signing key and no build underway. The build waits
-on the target as "Build N paused" with why, in billing's words (the cap
-reached, the wallet empty, the trial credit used up or the plan charge
-declined), beside billing's one action for it. One build waits at a time,
-and only while builds are paused: the step that resumes them starts it.
+A member who may build may still press Build on a target whose checklist is
+complete, which has a signing key or ships unsigned, and has no build
+underway. The build waits on the target as "Build N paused" with why, in
+billing's words (the cap reached, the wallet empty, the trial credit used up
+or the plan charge declined), beside billing's one action for it. One build
+waits at a time, and only while builds are paused: the step that resumes
+them starts it.
 
 ```quint
-pure def canAskToBuild(t: StoreTarget): bool =
-  t.paused and not(t.waiting) and t.todo == 0 and t.hasKey and not(underway(t))
-pure def askToBuild(t: StoreTarget): StoreTarget = { ...t, waiting: true }
+pure def canAskToBuild(t: StoreTarget, by: Actor): bool =
+  by == Person and t.paused and not(t.waiting) and hasWhatABuildNeeds(t) and not(underway(t))
+pure def askToBuild(t: StoreTarget, by: Actor): StoreTarget = { ...t, waiting: true }
 
 pure def alwaysABuildWaitsOnlyWhilePaused(t: StoreTarget): bool =
-  t.waiting implies (t.paused and t.todo == 0 and t.hasKey and not(underway(t)))
+  t.waiting implies (t.paused and hasWhatABuildNeeds(t) and not(underway(t)))
 
 pure def stepAWaitingBuildStartsWhenBuildsResume(before: StoreTarget, after: StoreTarget): bool =
   (before.waiting and not(after.waiting)) implies
@@ -190,8 +265,8 @@ pure def stepAWaitingBuildStartsWhenBuildsResume(before: StoreTarget, after: Sto
 pure def sometimesABuildWaitsOnThePause(t: StoreTarget): bool = t.waiting
 
 pure val eval_witness_sometimesABuildWaitsOnThePause = (
-  ("completeItem", Person), ("completeItem", Person), ("completeItem", Person),
-  ("completeItem", Person), ("addKey", Person), ("setPaused", true, Agent), ("askToBuild", Agent))
+  ("addTarget", Ios, true, Person), ("completeItem", Person), ("completeItem", Person),
+  ("setPaused", true, Person), ("askToBuild", Person))
 ```
 
 ## Story: Reach the store
@@ -204,10 +279,10 @@ pure val eval_witness_sometimesABuildWaitsOnThePause = (
 
 A build archives the app before it signs, a step shown on screen as
 "packaging". A build can fail before or while it signs; either way the key
-is back.
+is back. A build that ships unsigned never signs, so its key is never out.
 
 ```quint
-pure def canBeginSigning(t: StoreTarget): bool = t.build == Building
+pure def canBeginSigning(t: StoreTarget): bool = t.build == Building and t.hasKey
 pure def beginSigning(t: StoreTarget): StoreTarget = { ...t, build: Signing, keyOut: true }
 
 pure def canFailBuild(t: StoreTarget): bool = underway(t)
@@ -216,44 +291,68 @@ pure def failBuild(t: StoreTarget): StoreTarget = { ...t, build: Failed, keyOut:
 pure def alwaysKeyIsOutOnlyWhileSigning(t: StoreTarget): bool = t.keyOut iff (t.build == Signing)
 ```
 
-### A build that signs goes to the test track, and no other build is there
+### A member who may build can stop a build underway, and the key comes back
 
-It replaces the build that was there. A build that has not signed is never
-on the track. A request waiting on a person ends with the build it was for;
-a build already sent stays with the store.
+Stop is on the build in Ship and in N running. Suspending the organization,
+which staff do, stops it too, as closing the organization does. The build
+reads "Stopped" on screen, and the seconds it ran up to the stop are billed
+as any build's are. As when a build fails, the test track, a build with the
+store and the download stay as they were. No agent stops a build.
 
 ```quint
-pure def canFinishBuild(t: StoreTarget): bool = t.build == Signing
-pure def finishBuild(t: StoreTarget): StoreTarget =
-  { ...t, build: Built, keyOut: false, tracked: t.started, approved: false,
-    submission: if (t.submission == AwaitingApproval) NotSubmitted else t.submission }
+pure def canStopBuild(t: StoreTarget, by: Actor): bool = underway(t) and (by == Person or by == Staff)
+pure def stopBuild(t: StoreTarget, by: Actor): StoreTarget = { ...t, build: Stopped, keyOut: false }
 
-pure def alwaysTheTrackHoldsTheLastBuildThatSigned(t: StoreTarget): bool =
+pure def stepStoppingABuildLeavesTheRestAsItWas(before: StoreTarget, via: str, after: StoreTarget): bool =
+  via == "stopBuild" implies
+    (after.build == Stopped and not(after.keyOut) and after.tracked == before.tracked and
+      after.submission == before.submission and after.sent == before.sent and
+      after.download == before.download)
+
+pure def sometimesStoppedWithTheLastBuildStillThere(t: StoreTarget): bool = t.build == Stopped and t.tracked > 0
+
+pure val eval_witness_sometimesStoppedWithTheLastBuildStillThere = (
+  ("addTarget", Ios, true, Person), ("completeItem", Person), ("completeItem", Person),
+  ("startBuild", Person), ("beginSigning", Person), ("finishBuild", Person),
+  ("startBuild", Person), ("beginSigning", Person), ("stopBuild", Person))
+```
+
+### A build that signs, or a Windows build that ships unsigned, goes to the test track, and no other build is there
+
+It replaces the build that was there. A build that has not finished is never
+on the track. A build already sent stays with the store.
+
+```quint
+pure def canFinishBuild(t: StoreTarget): bool = t.build == Signing or (t.build == Building and t.unsigned)
+pure def finishBuild(t: StoreTarget): StoreTarget = { ...t, build: Built, keyOut: false, tracked: t.started }
+
+pure def alwaysTheTrackHoldsTheLastBuildThatFinished(t: StoreTarget): bool =
   0 <= t.tracked and t.tracked <= t.started and ((t.build == NotBuilt) iff (t.started == 0)) and
   ((t.build == Built) iff (t.tracked == t.started and t.tracked > 0))
 ```
 
-### A build that starts or fails leaves the test track as it was
+### A build that starts, fails or is stopped leaves the test track as it was
 
-Only a build that signs changes what is on the track.
+Only a build that finishes changes what is on the track.
 
 ```quint
-pure def stepOnlyABuildThatSignsChangesTheTrack(before: StoreTarget, after: StoreTarget): bool =
-  after.tracked != before.tracked implies (before.build == Signing and after.build == Built)
+pure def stepOnlyAFinishedBuildChangesTheTrack(before: StoreTarget, after: StoreTarget): bool =
+  after.tracked != before.tracked implies
+    ((before.build == Signing or (before.build == Building and before.unsigned)) and after.build == Built)
 
 pure def sometimesFailedWithTheLastBuildStillThere(t: StoreTarget): bool =
   t.build == Failed and t.tracked > 0 and t.submission == Submitted
 
 pure val eval_witness_sometimesFailedWithTheLastBuildStillThere = (
-  ("completeItem", Person), ("completeItem", Person), ("completeItem", Person),
-  ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
-  ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Person),
-  ("submitForReview", Agent), ("startBuild", Agent), ("failBuild", Agent))
+  ("addTarget", Ios, true, Person), ("completeItem", Person), ("completeItem", Person),
+  ("startBuild", Person), ("beginSigning", Person), ("finishBuild", Person), ("submitForReview", Person),
+  ("startBuild", Person), ("failBuild", Person))
 ```
 
 ### A released key always comes back
 
-This assumes the signing step is not put off for ever: it finishes or fails.
+This assumes the signing step is not put off for ever: it finishes, fails or
+is stopped.
 
 ```quint
 pure def leadsToKeyTakenBack(t: StoreTarget, later: StoreTarget): bool = t.keyOut implies not(later.keyOut)
@@ -263,44 +362,24 @@ pure val fair_finishBuild = "weak"
 
 ### Submitting for review waits for a person's approval
 
-The agent asks to submit the build on the test track while no other
-request waits and no build is with the store; a build already released is
-not asked for again. The request goes to every member who may build, and
-only a person answers it: the first to approve or decline settles it, so an
-approved request is not declined after. The approval is one given through
-approvals: a request or an approval not used within 24 hours lapses, and
-the build must be asked for again. A member who may build can submit the
-build themselves instead: their request and its approval are one step,
-always taken after their own passkey. No setting lets a submission go
-without a person's approval.
+A member who may build submits the build on the test track from Ship while
+no build is with the store; a build already released is not submitted
+again. Their own passkey is the approval: the request and its approval are
+one step, always taken in a session, and approvals records it as approved by
+self. Cancelling the passkey sends nothing. No setting lets a submission go
+without that approval, and no agent submits a build.
 
 ```quint
-pure def canRequestReview(t: StoreTarget): bool =
-  t.tracked > 0 and
+pure def isStore(target: Platform): bool = target == Ios or target == Android
+pure def isDesktop(target: Platform): bool = target == MacOs or target == Windows
+
+pure def canSubmitForReview(t: StoreTarget, by: Actor): bool =
+  by == Person and isStore(t.platform) and t.tracked > 0 and
   (t.submission == NotSubmitted or t.submission == Rejected or
     (t.submission == Released and t.tracked > t.sent))
-pure def requestReview(t: StoreTarget): StoreTarget = { ...t, submission: AwaitingApproval }
-
-pure def canApproveReview(t: StoreTarget, by: Actor): bool =
-  by == Person and t.submission == AwaitingApproval and not(t.approved)
-pure def approveReview(t: StoreTarget, by: Actor): StoreTarget = { ...t, approved: true }
-
-pure def canDeclineReview(t: StoreTarget, by: Actor): bool =
-  by == Person and t.submission == AwaitingApproval and not(t.approved)
-pure def declineReview(t: StoreTarget, by: Actor): StoreTarget = { ...t, submission: NotSubmitted, approved: false }
-
-pure def canLapseRequest(t: StoreTarget): bool = t.submission == AwaitingApproval
-pure def lapseRequest(t: StoreTarget): StoreTarget = { ...t, submission: NotSubmitted, approved: false }
-
-pure def canSubmitForReview(t: StoreTarget): bool = t.submission == AwaitingApproval and t.approved
-pure def submitForReview(t: StoreTarget): StoreTarget =
-  { ...t, submission: Submitted, approved: false, submissions: t.submissions + 1, sent: t.tracked,
-    recorded: t.recorded + 1 }
-
-pure val eval_witness_canDeclineReview = (
-  ("completeItem", Person), ("completeItem", Person), ("completeItem", Person),
-  ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
-  ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("declineReview", Person))
+pure def submitForReview(t: StoreTarget, by: Actor): StoreTarget =
+  { ...t, submission: Submitted, submissions: t.submissions + 1, approvals: t.approvals + 1,
+    sent: t.tracked, recorded: t.recorded + 1 }
 ```
 
 ### A build sent for store review stays with the store until the store answers
@@ -363,14 +442,16 @@ pure def sometimesReleased(t: StoreTarget): bool = t.released > 0 and t.submissi
 
 ### The store's rejection shows on the target and in the thread that submitted it, and waits on the person
 
-The target shows "Rejected" with the store's reason, and the thread that
-submitted the build gets a message carrying that reason. The rejection
-stands in Waiting on you, as a request for approval does, until a build is
-asked for again: the same build, once the store's request is met outside the
-app, or a newer one. Nothing is sent again without a new approval.
+The target shows "Rejected" with the store's reason. A build is submitted
+from Ship, which reports to the project chat, so the project chat is the
+thread that submitted it and gets a message carrying that reason. The
+rejection stands in Waiting on you of every member who may build until a
+build is submitted again: the same build, once the store's request is met
+outside the app, or a newer one. Nothing is sent again without a new
+approval.
 
 ```quint
-pure def waitsOnYou(t: StoreTarget): bool = t.submission == AwaitingApproval or t.submission == Rejected
+pure def waitsOnYou(t: StoreTarget): bool = t.submission == Rejected
 
 pure def canRejectInStore(t: StoreTarget): bool = t.submission == InReview
 pure def rejectInStore(t: StoreTarget): StoreTarget =
@@ -380,48 +461,54 @@ pure def stepARejectionWaitsOnYouUntilAskedAgain(before: StoreTarget, after: Sto
   after.rejections >= before.rejections and
   (after.rejections != before.rejections implies
     (before.submission == InReview and after.submission == Rejected and after.rejections == before.rejections + 1)) and
-  (before.submission == Rejected implies (after.submission == Rejected or after.submission == AwaitingApproval))
+  (before.submission == Rejected implies (after.submission == Rejected or after.submission == Submitted))
 
 pure def sometimesReleasedAfterARejection(t: StoreTarget): bool = t.submission == Released and t.rejections >= 1
 
 pure val eval_witness_sometimesReleasedAfterARejection = (
-  ("completeItem", Person), ("completeItem", Person), ("completeItem", Person),
-  ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
-  ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Person),
-  ("submitForReview", Agent), ("beginStoreReview", Agent), ("rejectInStore", Agent), ("requestReview", Agent),
-  ("approveReview", Person), ("submitForReview", Agent), ("beginStoreReview", Agent), ("releaseInStore", Agent))
+  ("addTarget", Ios, true, Person), ("completeItem", Person), ("completeItem", Person),
+  ("startBuild", Person), ("beginSigning", Person), ("finishBuild", Person), ("submitForReview", Person),
+  ("beginStoreReview", Person), ("rejectInStore", Person), ("submitForReview", Person),
+  ("beginStoreReview", Person), ("releaseInStore", Person))
 ```
 
-### A desktop build becomes the public download only on an approval, and installed apps update to it from the feed
+### A desktop build becomes the public download only when a member who may build releases it, and installed apps update to it from the feed
 
-The candidate is the build on the test track, asked for and approved as a
-store submission is, or released by a member who may build after their own
-passkey when their setting lists desktop releases, and the approval is used
-up. No store reviews it: it
-becomes the download at once. The update feed offers `download`, so
-installed apps update to the approved build and to no other. The download
-is always a build that has been on the track.
+The member releases the build on the test track from Ship. When their
+approval setting lists desktop releases, as it does by default, the release
+goes only after their own passkey, which is its approval; when it does not,
+the release goes at once with no approval. No store reviews it: it becomes
+the download at once. The update feed offers `download`, so installed apps
+update to the released build and to no other. The download is always a
+build that has been on the track, newer than the one before it. A Windows
+target that ships unsigned offers an installer and a feed with no signature.
 
 ```quint
-pure def canPublishDownload(t: StoreTarget): bool =
-  t.tracked > 0 and t.submission == AwaitingApproval and t.approved
-pure def publishDownload(t: StoreTarget): StoreTarget =
-  { ...t, download: t.tracked, sent: t.tracked, submission: Released, approved: false,
-    submissions: t.submissions + 1, recorded: t.recorded + 1 }
+pure def canPublishDownload(t: StoreTarget, listed: bool, by: Actor): bool =
+  by == Person and isDesktop(t.platform) and t.tracked > t.download
+pure def publishDownload(t: StoreTarget, listed: bool, by: Actor): StoreTarget =
+  { ...t, download: t.tracked, releases: t.releases + 1, listed: listed,
+    approvals: if (listed) t.approvals + 1 else t.approvals, recorded: t.recorded + 1 }
 
 pure def alwaysTheDownloadWasOnTheTrack(t: StoreTarget): bool = 0 <= t.download and t.download <= t.tracked
 
 pure def stepTheDownloadChangesOnlyOnAnApproval(before: StoreTarget, after: StoreTarget): bool =
   after.download != before.download implies
-    (before.approved and after.download == before.tracked and not(after.approved))
+    (after.download == before.tracked and after.releases == before.releases + 1 and
+      (if (after.listed) after.approvals == before.approvals + 1 else after.approvals == before.approvals))
 
-pure def sometimesDownloadPublished(t: StoreTarget): bool = t.download > 0
+pure def sometimesDownloadPublished(t: StoreTarget): bool = t.download > 0 and t.listed
 
 pure val eval_witness_sometimesDownloadPublished = (
-  ("completeItem", Person), ("completeItem", Person), ("completeItem", Person),
-  ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
-  ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Person),
-  ("publishDownload", Agent))
+  ("addTarget", MacOs, true, Person), ("startBuild", Person), ("beginSigning", Person),
+  ("finishBuild", Person), ("publishDownload", true, Person))
+
+pure def sometimesReleasedWithNoApproval(t: StoreTarget): bool =
+  t.download > 0 and not(t.listed) and t.approvals == 0
+
+pure val eval_witness_sometimesReleasedWithNoApproval = (
+  ("addTarget", Windows, false, Person), ("shipUnsigned", Person), ("startBuild", Person),
+  ("finishBuild", Person), ("publishDownload", false, Person))
 ```
 
 ### Every submission uses up one approval
@@ -429,35 +516,33 @@ pure val eval_witness_sometimesDownloadPublished = (
 ```quint
 pure def stepSubmissionUsesAnApproval(before: StoreTarget, after: StoreTarget): bool =
   after.submissions == before.submissions or
-  (after.submissions == before.submissions + 1 and before.approved and not(after.approved))
+  (after.submissions == before.submissions + 1 and after.approvals == before.approvals + 1)
 ```
 
-### An approval is only for the build that waits on the test track
+### Each approval here is for one submission or one desktop release
 
-A build that takes its place on the track ends the request and the approval,
-and never a submission already with the store.
+Every store submission has its own, and a desktop release has one when the
+releasing member's setting lists desktop releases. A submission is always of
+a build that was on the test track.
 
 ```quint
-pure def alwaysApprovalIsForTheWaitingBuild(t: StoreTarget): bool =
-  (t.approved implies t.submission == AwaitingApproval) and
-  (t.submission != NotSubmitted implies t.tracked > 0) and t.submissions >= 0
-
-pure def stepAnApprovalDiesWithItsBuild(before: StoreTarget, after: StoreTarget): bool =
-  after.tracked != before.tracked implies (after.submission != AwaitingApproval and not(after.approved))
+pure def alwaysEachApprovalIsForOneSubmissionOrRelease(t: StoreTarget): bool =
+  0 <= t.submissions and 0 <= t.releases and t.submissions <= t.approvals and
+  t.approvals <= t.submissions + t.releases and
+  (t.submission != NotSubmitted implies t.tracked > 0)
 ```
 
 ### A second build can be submitted, with a second approval
 
 ```quint
-pure def sometimesSubmittedAgain(t: StoreTarget): bool = t.submission == Submitted and t.submissions >= 2
+pure def sometimesSubmittedAgain(t: StoreTarget): bool =
+  t.submission == Submitted and t.submissions >= 2 and t.approvals >= 2
 
 pure val eval_witness_sometimesSubmittedAgain = (
-  ("completeItem", Person), ("completeItem", Person), ("completeItem", Person),
-  ("completeItem", Person), ("addKey", Person), ("startBuild", Agent),
-  ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Person),
-  ("submitForReview", Agent), ("beginStoreReview", Agent), ("releaseInStore", Agent), ("startBuild", Agent),
-  ("beginSigning", Agent), ("finishBuild", Agent), ("requestReview", Agent), ("approveReview", Person),
-  ("submitForReview", Agent))
+  ("addTarget", Ios, true, Person), ("completeItem", Person), ("completeItem", Person),
+  ("startBuild", Person), ("beginSigning", Person), ("finishBuild", Person), ("submitForReview", Person),
+  ("beginStoreReview", Person), ("releaseInStore", Person), ("startBuild", Person),
+  ("beginSigning", Person), ("finishBuild", Person), ("submitForReview", Person))
 ```
 
 ### Every store submission, store answer and desktop release is recorded once
@@ -466,8 +551,8 @@ Each adds one entry to Team › Activity, saying who, when and from which
 channel: a submission with the build and the store, the store's approval or
 rejection with the build and, for a rejection, the store's reason, and a
 desktop release with the build. The store taking a build into its review is
-not recorded. The approval that let a submission or a release through is its
-own entry, written by Approvals.
+not recorded. The approval that let a submission or a release through is in
+the same entry, written by Approvals as approved by self.
 
 ```quint
 pure def recordedHere(via: str): bool =
@@ -490,10 +575,11 @@ pure def stepOnlySubmissionsAnswersAndReleasesAddAnEntry(before: StoreTarget, vi
 > a browser or a desktop I do not own, and to pay only for the seconds it is
 > open, so that I see it work on a phone I never bought.
 
-A session is opened from its target in Ship, with "Try on iPhone", "Try on
-Android", "Try on Mac" or "Try on PC", or by an agent in a thread, and it is
-shown on that target. The agent drives the device; the person can only stop
-the session, or try again, which opens a new one.
+A member who may build opens a session from its target in Ship, with "Try
+on iPhone", "Try on Android", "Try on Mac" or "Try on PC", and it is shown
+on that target. An agent then drives the device through the app; the person
+can only stop the session, or try again, which opens a new one. No agent
+opens a session.
 
 ### Each target is tried on its own kind of device
 
@@ -517,11 +603,12 @@ pure def lawADeviceRunsWhereItsTargetIsBuilt(target: Platform): bool =
 
 ### A run opens a session, using it starts its idle time again, and it ends when the run ends
 
-No session opens while builds are paused.
+Only a member who may build opens one. No session opens while builds are
+paused.
 
 ```quint
-pure def canOpenDevice(t: StoreTarget): bool = t.device != Live and not(t.paused)
-pure def openDevice(t: StoreTarget): StoreTarget = { ...t, device: Live, idle: 0, opened: t.opened + 1 }
+pure def canOpenDevice(t: StoreTarget, by: Actor): bool = by == Person and t.device != Live and not(t.paused)
+pure def openDevice(t: StoreTarget, by: Actor): StoreTarget = { ...t, device: Live, idle: 0, opened: t.opened + 1 }
 
 pure def canUseDevice(t: StoreTarget): bool = t.device == Live
 pure def useDevice(t: StoreTarget): StoreTarget = { ...t, idle: 0 }
@@ -584,7 +671,7 @@ pure def sometimesASessionWentOnWhilePaused(t: StoreTarget): bool =
   t.paused and t.device == Live and t.billed > t.charged
 
 pure val eval_witness_sometimesASessionWentOnWhilePaused = (
-  ("openDevice", Agent), ("setPaused", true, Agent), ("elapse", 60, Agent))
+  ("openDevice", Person), ("setPaused", true, Person), ("elapse", 60, Person))
 ```
 
 ### A session can end with its run, or be closed for idling

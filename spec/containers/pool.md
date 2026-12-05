@@ -2,7 +2,8 @@
 
 A project's warm spare: the one container kept awake for a thread that has
 not started yet. The spare is a container like any other, whose own life,
-billing and idle limit are in [Containers](./index.md). Times are whole
+billing and idle limit are in [Containers](./index.md), except that no member
+puts it to sleep, wakes it or deletes it: it leaves only as this spec says. Times are whole
 seconds. On screen the spare is the machine "Spare for the next thread", and
 no member sets how many spares a project keeps.
 Why: [PRD, Containers](../product/prd.md#containers).

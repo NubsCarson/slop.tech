@@ -28,7 +28,12 @@ passkey no account holds is refused with "No account uses this passkey. Use
 GitHub, Google, Apple or email". Every later sign-in, by any door, opens that
 same account on one more device and changes nothing else: no second account,
 no passkey, no entry in the record. A deleted account is never signed in to
-again. Only a person whose account is made holds a seat, a passkey, a paired
+again: a sign-in by GitHub, Google, Apple or an emailed link whose identity
+belonged to a deleted account makes a new, empty account, which the model
+counts as another person. Nothing of the deleted one carries over to it, no
+seat, passkey, paired computer or signed-in device, and its first
+organization gets no trial, because [Billing](../billing/) grants the trial
+once per verified email. Only a person whose account is made holds a seat, a passkey, a paired
 computer or a signed-in device.
 
 ```quint
@@ -130,6 +135,27 @@ pure def stepPairingChangesNothingElse(before: Org, via: str, after: Org): bool 
   via == "pairComputer" implies after == { ...before, pairedComputers: before.pairedComputers + 1 }
 ```
 
+### A signed-in person forgets one of their paired computers, and that changes nothing else here
+
+On screen this is Forget this computer under Agents › Computers. Only the
+person forgets their own computer, signed in, and [Handoff](../handoff/)
+refuses it while a turn runs on that computer and says what becomes of the
+threads it drove. Forgetting unpairs it, so it signs in again only by a new
+device code. It changes nothing else here and adds no entry to the record:
+the vendor logins on that computer stay the person's, and VibeCloud only
+forgets the pairing.
+
+```quint
+pure def canForgetComputer(o: Org): bool = signedIn(o) and o.pairedComputers > 0
+pure def forgetComputer(o: Org): Org = { ...o, pairedComputers: o.pairedComputers - 1 }
+
+pure def stepForgettingAComputerChangesNothingElse(before: Org, via: str, after: Org): bool =
+  via == "forgetComputer" implies
+    (before.pairedComputers > 0 and after == { ...before, pairedComputers: before.pairedComputers - 1 })
+
+pure val eval_witness_canForgetComputer = (("signIn", GitHub, Owner), ("pairComputer", Owner), ("forgetComputer", Owner))
+```
+
 ### A person without a passkey adds one when a step asks for it, and the step goes on
 
 Signing up with GitHub, Google, Apple or email gives no passkey. A person
@@ -183,7 +209,8 @@ pure val eval_witness_canRemovePasskey =
 
 A member is someone with a seat: an Owner, Admin, Developer or Billing
 member. The watched person is an outsider until invited, invited until they
-accept, and removed after leaving; the counts include them while they are a
+accept, and removed after leaving; their invite is sent either to the
+verified email of their account or to another address; the counts include them while they are a
 member, and no count is negative. A reviewer comments without an account, so
 none is counted and the watched person is never one. Only an invite that is
 cancelled, expires, or lapses when the invited person deletes their account
@@ -204,13 +231,13 @@ the account may be deleted.
 type Role = Owner | Admin | Developer | Billing | Reviewer | Invited | Outsider | Removed | Staff
 type Permission = DeleteOrganization | ManageMembers | ManageSecrets | ManageDomains | ApproveProduction
   | DeleteProject | Build | Preview | RequestProduction | SeeUsage | ManageCards | SeeInvoices | SetCaps
-  | Comment | ReadRecord | RenameOrganization
+  | Comment | ReadRecord | RenameOrganization | Clone
 type Resource = Session | Container | CloudBox
 type Door = Passkey | GitHub | Google | Apple
 type Phase = Active | Deleted | Purged
 type Org = {
   owners: int, admins: int, developers: int, billers: int,
-  watched: Role, invitedAs: Role, inviteDays: int, sessions: int, containers: int, boxes: int,
+  watched: Role, invitedAs: Role, inviteDays: int, inviteForMe: bool, sessions: int, containers: int, boxes: int,
   phase: Phase, daysDeleted: int, finalInvoice: bool, balanceRefunded: bool, suspended: bool, recorded: int,
   hasAccount: bool, devices: int, linkSent: bool, linkMinutes: int,
   passkeys: int, pairedComputers: int, boxLogins: int, accountDeleted: bool
@@ -218,7 +245,7 @@ type Org = {
 
 pure val initial: Org = {
   owners: 1, admins: 0, developers: 0, billers: 0,
-  watched: Outsider, invitedAs: Outsider, inviteDays: 0, sessions: 0, containers: 0, boxes: 0,
+  watched: Outsider, invitedAs: Outsider, inviteDays: 0, inviteForMe: false, sessions: 0, containers: 0, boxes: 0,
   phase: Active, daysDeleted: 0, finalInvoice: false, balanceRefunded: false, suspended: false, recorded: 0,
   hasAccount: false, devices: 0, linkSent: false, linkMinutes: 0,
   passkeys: 0, pairedComputers: 0, boxLogins: 0, accountDeleted: false
@@ -248,8 +275,9 @@ The permission table is the role table in the
 is its rows. An Owner may do everything, and only an Owner closes or renames
 the organization. A Reviewer only comments. Someone who is not in the table, an invited person
 who has not accepted, a removed member or staff included, holds none of
-these permissions; staff act only as "Suspend an organization" and "Answer a
-support question" say. A Developer builds, opens previews and asks for
+these permissions; staff act only as "Suspend an organization", "Answer a
+support question" and [Keys](../keys/index.md#story-issue-and-revoke-keys)'
+"Issue and revoke keys" say. A Developer builds, opens previews and asks for
 production. An Admin may do everything a Developer may, runs the
 team (members, secrets, domains, production approvals and deleting a
 project), reads the organization's Activity and sees usage and invoices. A
@@ -261,7 +289,9 @@ link's power: a Reviewer uses it, and no member's screen offers it. SeeUsage
 is the power to see what things cost: the Meter and every money figure need
 it, with two exceptions. A builder sees the monthly fee quoted before they
 accept it, and sees their own keys on [Agents](../agents/), where they see and
-set each key's spend and monthly limit, pay as you go included.
+set each key's spend and monthly limit, pay as you go included. Beside its
+row, every member, Billing included, holds Clone, the power to clone a
+project's repository, as the PRD's Projects section says.
 
 ```quint
 pure def may(role: Role, permission: Permission): bool =
@@ -270,11 +300,12 @@ pure def may(role: Role, permission: Permission): bool =
     permission == Build or permission == Preview or permission == RequestProduction or
     permission == ManageMembers or permission == ManageSecrets or
     permission == ManageDomains or permission == ApproveProduction or permission == DeleteProject or
-    permission == ReadRecord or permission == SeeUsage or permission == SeeInvoices
+    permission == ReadRecord or permission == SeeUsage or permission == SeeInvoices or permission == Clone
   else if (role == Developer)
-    permission == Build or permission == Preview or permission == RequestProduction
+    permission == Build or permission == Preview or permission == RequestProduction or permission == Clone
   else if (role == Billing)
-    permission == SeeUsage or permission == ManageCards or permission == SeeInvoices or permission == SetCaps
+    permission == SeeUsage or permission == ManageCards or permission == SeeInvoices or permission == SetCaps or
+    permission == Clone
   else if (role == Reviewer) permission == Comment
   else false
 
@@ -302,7 +333,8 @@ an Owner or an Admin. A Developer asks for production and cannot approve it.
 Moving money and limits, a card or a cap, needs an Owner or a Billing
 member; an Admin cannot. A cap here is the organization's or a project's; the
 monthly limit a builder sets on their own key is theirs to set
-([Agents](../agents/)). Nothing a Developer may do can a Billing member do.
+([Agents](../agents/)). Nothing a Developer may do can a Billing member do,
+but clone a project's repository, which every member may.
 
 ```quint
 pure def runsTheTeam(role: Role): bool = role == Owner or role == Admin
@@ -318,8 +350,37 @@ pure def lawMoneyNeedsAnOwnerOrBillingMember(role: Role): bool =
   (may(role, ManageCards) iff pays(role)) and (may(role, SetCaps) iff pays(role))
 
 pure def lawBuildingAndPayingShareNothing(permission: Permission): bool =
-  not(may(Developer, permission) and may(Billing, permission)) and
+  (permission != Clone implies not(may(Developer, permission) and may(Billing, permission))) and
   may(Developer, RequestProduction) and not(may(Developer, ApproveProduction))
+```
+
+### Every member may clone a project's repository, with a git credential that works only while they hold a seat
+
+Clone is the power to clone a project's repository with git, as the PRD
+says: "git clone works for every member at any time". An Owner, an Admin, a
+Developer and a Billing member hold it; a Reviewer, an invited person, a
+removed member and staff do not. Git signs in over HTTPS with the person's
+own VibeCloud sign-in, through the vibecloud CLI's git credential helper,
+which pairs their computer by a device code as an agent on a computer signs
+in. That credential clones this organization's repositories only while the
+person holds a seat here: it stops working when they are removed or leave,
+and when they delete their account, which unpairs their computers. Cloning
+stays open while the organization is suspended, since its members still
+read. [Projects](../projects/) says from when until when a project's
+repository can be cloned.
+
+```quint
+pure def clonesWithGit(o: Org): bool = o.pairedComputers > 0 and may(o.watched, Clone)
+
+pure def lawEverySeatedMemberClones(role: Role): bool = may(role, Clone) iff seated(role)
+
+pure def alwaysOnlyAMemberClones(o: Org): bool =
+  clonesWithGit(o) implies (seated(o.watched) and o.hasAccount and not(o.accountDeleted))
+
+pure def sometimesABillingMemberClones(o: Org): bool = clonesWithGit(o) and o.watched == Billing
+
+pure val eval_witness_sometimesABillingMemberClones =
+  (("invite", Billing, true, Owner), ("signIn", GitHub, Owner), ("acceptInvite", Invited), ("pairComputer", Owner))
 ```
 
 ### Only an Owner or an Admin changes who is a member, and only an Owner makes or removes an Owner
@@ -337,10 +398,16 @@ pure def lawOnlyOwnersAppointOwners(actor: Role, role: Role): bool =
 Whoever gives a seat must hold their own role in this organization. The
 watched person is invited, also back after removal, and takes the seat when
 they accept, which they do signed in: an invitee without an account makes it
-by signing in first. Any other person joins the same way, and the model counts their
+by signing in first. Only an account whose verified email is the invited
+address may Join: signed in as another address, the invite page reads "This
+invite is for <email>. You are signed in as <other>." with Sign out and no
+Join. Any other person joins the same way, and the model counts their
 accepted invite as admit, recorded as that acceptance. Nobody is invited,
 joins or accepts in an organization that is not open or is suspended, and a
-deleted account is never invited.
+deleted account is never invited. While the organization is suspended, its
+invite link reads "<organization> can't take new members right now" with no
+Join; once it is closed, the link reads "This invite has ended. Ask
+<inviter> for a new one."
 
 ```quint
 pure def entitled(by: Role, role: Role, o: Org): bool = appoints(by, role) and headcount(by, o) > 0
@@ -358,18 +425,26 @@ pure def admit(o: Org, role: Role, by: Role): Org =
   val joined = adjust(role, 1, o)
   { ...joined, recorded: o.recorded + 1 }
 
-pure def canInvite(o: Org, role: Role, by: Role): bool =
+pure def canInvite(o: Org, role: Role, forMe: bool, by: Role): bool =
   o.phase == Active and not(o.suspended) and not(o.accountDeleted) and
   (o.watched == Outsider or o.watched == Removed) and seated(role) and entitled(by, role, o)
-pure def invite(o: Org, role: Role, by: Role): Org =
-  { ...o, watched: Invited, invitedAs: role, inviteDays: 0, recorded: o.recorded + 1 }
+pure def invite(o: Org, role: Role, forMe: bool, by: Role): Org =
+  { ...o, watched: Invited, invitedAs: role, inviteDays: 0, inviteForMe: forMe, recorded: o.recorded + 1 }
 
 pure def canAcceptInvite(o: Org, by: Role): bool =
-  by == Invited and o.watched == Invited and o.phase == Active and not(o.suspended) and
+  by == Invited and o.watched == Invited and o.inviteForMe and o.phase == Active and not(o.suspended) and
   o.inviteDays < inviteLifeDays and signedIn(o)
 pure def acceptInvite(o: Org, by: Role): Org =
   val joined = adjust(o.invitedAs, 1, o)
-  { ...joined, watched: o.invitedAs, invitedAs: Outsider, inviteDays: 0, recorded: o.recorded + 1 }
+  { ...joined, watched: o.invitedAs, invitedAs: Outsider, inviteDays: 0, inviteForMe: false,
+    recorded: o.recorded + 1 }
+
+pure def stepOnlyTheInvitedAddressJoins(before: Org, via: str, after: Org): bool =
+  via == "acceptInvite" implies before.inviteForMe
+
+pure def sometimesInviteForAnotherAddress(o: Org): bool = o.watched == Invited and not(o.inviteForMe)
+
+pure val eval_witness_sometimesInviteForAnotherAddress = ("invite", Developer, false, Owner)
 ```
 
 ### An invited person holds no seat and is not billed until they accept
@@ -384,7 +459,7 @@ pure def sameSeats(a: Org, b: Org): bool =
 
 pure def alwaysAPendingInviteIsForASeat(o: Org): bool =
   o.inviteDays >= 0 and (o.watched == Invited iff seated(o.invitedAs)) and
-  (o.watched != Invited implies o.inviteDays == 0)
+  (o.watched != Invited implies (o.inviteDays == 0 and not(o.inviteForMe)))
 
 pure def stepAnInviteHoldsNoSeatUntilAccepted(before: Org, via: str, after: Org): bool =
   (via == "invite" or via == "cancelInvite" or via == "ageInvite" or via == "expireInvite") implies
@@ -392,9 +467,10 @@ pure def stepAnInviteHoldsNoSeatUntilAccepted(before: Org, via: str, after: Org)
 
 pure def sometimesInvitePending(o: Org): bool = o.watched == Invited
 
-pure val eval_witness_sometimesInvitePending = ("invite", Developer, Owner)
+pure val eval_witness_sometimesInvitePending = ("invite", Developer, true, Owner)
 
-pure val eval_witness_canAcceptInvite = (("invite", Developer, Owner), ("signIn", GitHub, Owner), ("acceptInvite", Invited))
+pure val eval_witness_canAcceptInvite =
+  (("invite", Developer, true, Owner), ("signIn", GitHub, Owner), ("acceptInvite", Invited))
 ```
 
 ### An Owner or an Admin cancels an invite that has not been accepted
@@ -406,9 +482,9 @@ while it is suspended. The invited person is an outsider again.
 pure def canCancelInvite(o: Org, by: Role): bool =
   o.watched == Invited and not(o.suspended) and runsTheTeam(by) and headcount(by, o) > 0
 pure def cancelInvite(o: Org, by: Role): Org =
-  { ...o, watched: Outsider, invitedAs: Outsider, inviteDays: 0, recorded: o.recorded + 1 }
+  { ...o, watched: Outsider, invitedAs: Outsider, inviteDays: 0, inviteForMe: false, recorded: o.recorded + 1 }
 
-pure val eval_witness_canCancelInvite = (("invite", Developer, Owner), ("cancelInvite", Admin))
+pure val eval_witness_canCancelInvite = (("invite", Developer, true, Owner), ("cancelInvite", Admin))
 ```
 
 ### An invite not accepted within 7 days expires
@@ -422,21 +498,22 @@ pure def canAgeInvite(o: Org, days: int): bool = o.watched == Invited and days >
 pure def ageInvite(o: Org, days: int): Org = { ...o, inviteDays: o.inviteDays + days }
 
 pure def canExpireInvite(o: Org): bool = o.watched == Invited and o.inviteDays >= inviteLifeDays
-pure def expireInvite(o: Org): Org = { ...o, watched: Outsider, invitedAs: Outsider, inviteDays: 0 }
+pure def expireInvite(o: Org): Org = { ...o, watched: Outsider, invitedAs: Outsider, inviteDays: 0, inviteForMe: false }
 
 pure def stepAnExpiredInviteCannotBeAccepted(before: Org, via: str, after: Org): bool =
   (via == "acceptInvite" implies before.inviteDays < inviteLifeDays) and
   (via == "expireInvite" implies before.inviteDays >= inviteLifeDays)
 
 pure val eval_witness_canExpireInvite =
-  (("invite", Developer, Owner), ("ageInvite", 10, Owner), ("expireInvite", Owner))
+  (("invite", Developer, true, Owner), ("ageInvite", 10, Owner), ("expireInvite", Owner))
 ```
 
 ### A member's role can be changed by someone who may give the new role and take the old one
 
 Not in an organization that is not open or is suspended. A member moved to a role that does
 not build loses what was running for them and the logins in their cloud
-boxes.
+boxes, and [Agents](../agents/) deletes their keys there, their own API key
+and pay as you go.
 
 ```quint
 pure def soleOwner(o: Org): bool = o.phase == Active and o.watched == Owner and o.owners == 1
@@ -498,9 +575,11 @@ that does it:
 - Staff: suspending, reinstating and opening the support view, written here.
 - Approvals: every approval given, declined or expired, written by
   [Approvals](../approvals/).
-- Shipping: every production deploy, rollback and failed deploy, database
-  restore, secret change and domain, written by [Hosting](../hosting/); every
-  store submission, the store's answer and every desktop release, written by
+- Shipping: every production deploy with its version, failed or conflicting
+  deploy with its version and why, rollback with the version restored,
+  database restore, secret change with its name and environment, never its
+  value, and domain, written by [Hosting](../hosting/); every store
+  submission, the store's answer and every desktop release, written by
   [Builds](../builds/).
 - Money: every top-up, automatic top-up, card replaced, refund, cap change
   and trial started, written by [Billing](../billing/); every deal key
@@ -577,7 +656,9 @@ pure def alwaysOnlyBuildersRunAnything(o: Org): bool =
 
 Another member is dismissed, or the watched one is removed or leaves. Not in
 an organization that is not open. While it is suspended nobody is removed or
-dismissed, but a member may still leave.
+dismissed, but a member may still leave. On screen, leaving takes them to
+Projects in their next open organization, or signs them out when they have
+none.
 
 ```quint
 pure def cleared(role: Role, o: Org): Org =
@@ -612,13 +693,15 @@ builder until one continues the thread; that builder then answers it and
 becomes the person the thread waits on
 ([Chat](../chat/index.md#story-decide-what-waits-on-me)). The requests the
 member raised themselves, such as Ask for production, expire and are
-recorded as expired ([Approvals](../approvals/)).
+recorded as expired ([Approvals](../approvals/)). Removal also deletes their
+API key and pay as you go there ([Agents](../agents/)), and their git
+credential no longer clones this organization's repositories.
 
 ```quint
 pure def stepRemovalEndsEverything(before: Org, after: Org): bool =
   (seated(before.watched) and not(seated(after.watched))) implies
     (after.watched == Removed and after.sessions == 0 and after.containers == 0 and after.boxes == 0 and
-     after.boxLogins == 0)
+     after.boxLogins == 0 and not(clonesWithGit(after)))
 ```
 
 ### A member can be removed
@@ -639,7 +722,11 @@ and with the Owner's passkey while Deletions is on their approval list (the
 default, [Approvals](../approvals/)). Closing takes them to Projects in their next open organization, or
 signs them out when they have none. In the organization switcher, an Owner
 sees each closed organization they own as "Closed · N days left", with
-Restore, which opens the organization again. The model calls a closed
+Restore, which opens the organization again. Signing in with no open
+organization lands on Your organizations are closed. It lists each closed
+organization the person belongs to as "Closed · N days left", with Restore
+for an Owner while its data is kept, and offers New organization and Sign
+out. The model calls a closed
 organization Deleted, and one past its 30 days Purged.
 
 ### Only an Owner closes or restores the organization
@@ -649,13 +736,19 @@ it only while its data is still kept. Restoring brings
 back, whole, every project that closing it deleted, and no other
 ([Projects](../projects/index.md#closing-the-organization-deletes-each-of-its-projects-at-once-and-each-is-kept-30-days-as-any-deleted-project-is)).
 Restoring undoes a change, so it is not on the approval list and asks for no
-passkey.
+passkey. Closing ends a pending invite, as expiry does and with no entry in
+the record, and restoring brings none back.
 
 ```quint
 pure def canCloseOrganization(o: Org, by: Role): bool =
   may(by, DeleteOrganization) and headcount(by, o) > 0 and o.phase == Active and not(o.suspended)
 pure def closeOrganization(o: Org, by: Role): Org =
-  { ...o, phase: Deleted, daysDeleted: 0, sessions: 0, containers: 0, boxes: 0 }
+  val closed = { ...o, phase: Deleted, daysDeleted: 0, sessions: 0, containers: 0, boxes: 0 }
+  if (o.watched == Invited) { ...closed, watched: Outsider, invitedAs: Outsider, inviteDays: 0, inviteForMe: false }
+  else closed
+
+pure def stepClosingEndsAPendingInvite(before: Org, via: str, after: Org): bool =
+  via == "closeOrganization" implies after.watched != Invited
 
 pure def canRestore(o: Org, by: Role): bool =
   may(by, DeleteOrganization) and headcount(by, o) > 0 and o.phase == Deleted and not(o.suspended) and
@@ -717,7 +810,9 @@ pure val eval_witness_sometimesPurged =
 ### Deleting my account leaves every organization, deletes my passkeys and cloud-box logins, and unpairs my computers
 
 In an organization where I hold a seat I leave it, as if I had left, so my
-sessions, containers and cloud boxes end; a pending invite of mine lapses;
+sessions, containers and cloud boxes end, [Agents](../agents/) deletes my API
+key and pay as you go there, and my git credential no longer clones its
+repositories; a pending invite of mine lapses;
 where I hold neither there is nothing to leave. Every device I am signed in
 on is signed out, and an emailed link I asked for stops working. The vendor
 login on my own computer stays mine to remove. A deleted account stays
@@ -730,7 +825,7 @@ with my passkey while Deletions is on my approval list (the default,
 ```quint
 pure def deleteAccount(o: Org): Org =
   val left = if (seated(o.watched)) cleared(o.watched, o)
-    else if (o.watched == Invited) { ...o, watched: Outsider, invitedAs: Outsider, inviteDays: 0 }
+    else if (o.watched == Invited) { ...o, watched: Outsider, invitedAs: Outsider, inviteDays: 0, inviteForMe: false }
     else o
   { ...left, accountDeleted: true, passkeys: 0, pairedComputers: 0, boxLogins: 0,
     devices: 0, linkSent: false, linkMinutes: 0 }
@@ -746,7 +841,7 @@ pure def stepDeletingMyAccountEndsEverything(before: Org, via: str, after: Org):
   (via == "deleteAccount" implies
     (after.accountDeleted and not(seated(after.watched)) and after.watched != Invited and after.sessions == 0 and
      after.containers == 0 and after.boxes == 0 and after.passkeys == 0 and after.pairedComputers == 0 and
-     after.boxLogins == 0 and after.devices == 0 and not(after.linkSent)))
+     after.boxLogins == 0 and after.devices == 0 and not(after.linkSent) and not(clonesWithGit(after))))
 ```
 
 ### Deleting my account is refused while I am the last owner of an open organization
@@ -777,7 +872,7 @@ pure def stepAccountDeletionIsRecorded(before: Org, via: str, after: Org): bool 
 pure def sometimesMemberDeletedTheirAccount(o: Org): bool = o.accountDeleted and o.watched == Removed
 
 pure val eval_witness_sometimesMemberDeletedTheirAccount =
-  (("invite", Developer, Owner), ("signIn", GitHub, Owner), ("acceptInvite", Invited), ("deleteAccount", Owner))
+  (("invite", Developer, true, Owner), ("signIn", GitHub, Owner), ("acceptInvite", Invited), ("deleteAccount", Owner))
 ```
 
 ### The last owner can delete their account once the organization is closed
@@ -787,7 +882,7 @@ pure def sometimesLastOwnerDeletedTheirAccount(o: Org): bool =
   o.accountDeleted and o.watched == Removed and o.phase != Active and o.owners == 0
 
 pure val eval_witness_sometimesLastOwnerDeletedTheirAccount =
-  (("invite", Owner, Owner), ("signIn", GitHub, Owner), ("acceptInvite", Invited), ("dismiss", Owner, Owner),
+  (("invite", Owner, true, Owner), ("signIn", GitHub, Owner), ("acceptInvite", Invited), ("dismiss", Owner, Owner),
    ("closeOrganization", Owner), ("deleteAccount", Owner))
 ```
 
@@ -810,14 +905,16 @@ pure def reinstate(o: Org, by: Role): Org = { ...o, suspended: false, recorded: 
 ### Suspending an organization stops its sessions, containers and cloud boxes, and nothing new starts until it is reinstated
 
 Its production keeps serving its users and its data is kept. Its members can
-still sign in, read and pay (While suspended, members only read and pay),
+still sign in, read, clone and pay (While suspended, members only read and pay),
 and every screen of the organization says
 "Suspended by VibeCloud. Contact support", which writes to
 support@vibecloud.example. Suspension closes each working thread as Close
 without merging does, keeping its branch; it shows "Stopped: suspended" in
 Done, and its open questions and approvals end unanswered. Its machines are
-asleep. Reinstating it restarts nothing;
-its members start what they need again.
+asleep. Suspension also drops what was waiting to start: a thread whose
+checks failed stays ready for review with Try again, and a queued thread
+waits for a member to start it ([Chat](../chat/)). Reinstating it restarts
+nothing; its members start what they need again.
 
 ```quint
 pure def alwaysSuspendedRunsNothing(o: Org): bool =
@@ -831,19 +928,23 @@ pure def stepNothingStartsWhileSuspended(before: Org, after: Org): bool =
 ### While suspended, members only read and pay
 
 Members still see whatever of usage, invoices and Team › Activity their role
-shows them, and an Owner or a Billing member still tops up, replaces the card
-and gets a refund. Every
-other change is refused until staff reinstate the organization: deploys,
-rollbacks, database restores, workers, secrets, domains, caps, project and
-organization settings, invites and every other change to who is a member,
-renaming, closing and restoring the organization. Nothing a Developer may do
-stays open. Each screen hides those controls and says "Read only while
+shows them, every member may still clone a project's repository, and an
+Owner or a Billing member still tops up, turns automatic top-up on or off,
+replaces the card and gets a refund: ManageCards stays open for those money
+steps only. Every other change is refused until staff reinstate the
+organization: deploys, rollbacks, database restores, workers, secrets,
+domains, caps, applying or giving up a deal key ([Keys](../keys/)), machines
+(Sleep now, Wake and Delete, where each machine's row says "Suspended by
+VibeCloud"), project and organization settings, invites and every other
+change to who is a member, renaming, closing and restoring the organization.
+Nothing a Developer may do stays open but cloning. Each screen hides those controls and says "Read only while
 suspended". A member who is not the last owner may still leave, and a
 person may still delete their account: both concern only them.
 
 ```quint
 pure def openWhileSuspended(permission: Permission): bool =
-  permission == SeeUsage or permission == SeeInvoices or permission == ReadRecord or permission == ManageCards
+  permission == SeeUsage or permission == SeeInvoices or permission == ReadRecord or permission == ManageCards or
+  permission == Clone
 
 pure def changesTheOrganization(via: str): bool =
   via == "admit" or via == "invite" or via == "acceptInvite" or via == "cancelInvite" or
@@ -854,7 +955,7 @@ pure def stepASuspendedOrganizationOnlyReadsAndPays(before: Org, via: str, after
   before.suspended implies not(changesTheOrganization(via))
 
 pure def lawNothingADeveloperDoesStaysOpenWhileSuspended(permission: Permission): bool =
-  openWhileSuspended(permission) implies not(may(Developer, permission))
+  (openWhileSuspended(permission) and permission != Clone) implies not(may(Developer, permission))
 ```
 
 ### An organization can be suspended

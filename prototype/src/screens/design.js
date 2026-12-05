@@ -257,7 +257,7 @@
     const p = s.projects.find((x) => x.id === s.here);
     if (!p || !s.design.versions.length) return;
     const n = s.design.versions[0].n;
-    const open = commentsOn(s, n).filter((c) => c.state !== "resolved").length;
+    const open = commentsOn(s, n).filter((c) => c.state === "open").length;
     const state = stateOf(s, n);
     p.spine.design = state === "approved" ? ["ok", "approved"] : open ? ["wait", `${ui.plural(open, "open comment")}`] : state === "changes" ? ["wait", "changes wanted"] : ["off", "waiting for review"];
   };
@@ -273,7 +273,7 @@
     const open = t ? ui.btn("Open thread", null, { go: `chat/${t.id}`, kind: "ghost", size: "sm" }) : "";
     if (!VC.may("build")) return open ? `<div class="design-c-acts">${open}</div>` : "";
     if (!live) return `<div class="design-c-acts">${ui.btn("Send to an agent", "design-send", { kind: "primary", size: "sm", icon: "send", data: { n: c.n } })}${ui.btn("No change needed", "design-no-change", { kind: "ghost", size: "sm", data: { n: c.n } })}</div>`;
-    return `<div class="design-c-acts">${t.state === "review" ? ui.btn("Merge", "merge-thread", { kind: "primary", size: "sm", data: { id: t.id } }) : ""}${open}</div>`;
+    return `<div class="design-c-acts">${t.state === "review" && (s.runs.find((x) => x.thread === t.id) || {}).state !== "run" ? VC.mergeButton(s, t, "primary", "sm") : ""}${open}</div>`;
   };
 
   const versionMenu = (s, v) => ui.menu("design-version", {
@@ -290,7 +290,8 @@
     const newest = v === d.versions[0];
     const state = stateOf(s, v.n);
     const yes = d.reviewers.filter((r) => r.verdict === "approved").length;
-    const [tone, word] = state === "open" && yes && newest ? ["ok", `${yes} of ${d.reviewers.length} approved`] : VERDICT[state];
+    const unresolved = commentsOn(s, v.n).filter((c) => c.state !== "resolved").length;
+    const [tone, word] = state === "open" ? ["wait", yes && newest ? `Approved · ${ui.plural(unresolved, "comment")} unresolved` : ui.plural(unresolved, "open comment")] : VERDICT[state];
     const verdict = (r) => (MINE[r.verdict] ? `<span class="row tight small nowrap">${ui.dot(...MINE[r.verdict])}<span>${MINE[r.verdict][1]}</span></span>` : seen(s, r) < v.n ? `<span class="small quiet nowrap">hasn't seen v${v.n}</span>` : "");
     const reviewers = newest ? d.reviewers.map((r) => `<div class="row">${ui.avatar(r.name)}<span class="clip grow">${esc(r.name)}</span>${verdict(r)}</div>`).join("") : "";
     return `<section class="card design-review" aria-label="Review">
@@ -300,9 +301,9 @@
       <div class="stack">
         <div class="row">${VC.may("build") ? `<label class="grow" for="design-share">Client link</label>` : `<span class="grow">Client link</span>`}${VC.may("build") ? `<input type="checkbox" class="switch" id="design-share" data-model="design.share.on"${sh.on ? " checked" : ""}>` : `<span class="small quiet">${sh.on ? "On" : "Off"}</span>`}</div>
         ${sh.on ? `<span class="clip mono design-url" title="https://${esc(sh.url)}">${esc(sh.url)}</span>
-          ${sh.expired ? `<span class="row tight small">${ui.dot("fail", "expired")}<span>Expired ${endsOn(sh)} · choose an expiry to renew it</span></span>` : `<div class="row">${ui.btn("Copy link", "copy", { size: "sm", icon: "copy", data: { text: `https://${sh.url}` } })}<a class="small" href="#review" data-act="design-preview">Preview</a></div>`}` : ""}
+          ${sh.expired ? `<span class="row tight small">${ui.dot("fail", "expired")}<span>Expired ${endsOn(sh)} · choose an expiry to renew it</span></span>` : `<div class="row">${ui.btn("Copy link", "copy", { size: "sm", icon: "copy", data: { text: `https://${sh.url}` } })}${VC.may("build") ? `<a class="small" href="#review" data-act="design-preview">Preview</a>` : ""}</div>`}` : ""}
         ${ui.disclosure(`design-link-${s.here}`, "Link settings", `<div class="stack tight"><div class="row between"><span class="field-label">Link expires</span><span class="small quiet num">${ui.plural(sh.views, "view")}</span></div>
-          <div class="seg" role="group" aria-label="Link expires">${EXPIRES.map(([value, label]) => `<button type="button" data-act="design-expires" data-value="${value}" aria-pressed="${!sh.expired && sh.expires === value}"${VC.may("build") ? "" : " disabled"}>${label}</button>`).join("")}</div>
+          ${VC.may("build") ? `<div class="seg" role="group" aria-label="Link expires">${EXPIRES.map(([value, label]) => `<button type="button" data-act="design-expires" data-value="${value}" aria-pressed="${!sh.expired && sh.expires === value}">${label}</button>`).join("")}</div>` : sh.endsDay ? "" : `<span class="small quiet">Never expires</span>`}
           ${sh.endsDay && !sh.expired ? `<span class="small quiet">Expires ${endsOn(sh)}</span>` : ""}</div>`, { open: sh.on && sh.expired ? true : undefined })}
       </div>
     </section>`;
@@ -404,9 +405,8 @@
       if (!merged(t)) return;
       if (t.screen && !s.design.versions.length) {
         s.design.versions.unshift({ n: 1, minutesAgo: 0, by: vendor(s, t).harness, note: "First screen", fixes: [] });
-        s.design.share.on = true;
         s.ui.designVersion = 1;
-        VC.toast("Version 1 of the prototype is ready to share");
+        VC.toast("Version 1 of the prototype is ready");
         changed = true;
         return;
       }

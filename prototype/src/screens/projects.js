@@ -14,6 +14,7 @@
 .projects-card a { position: relative; z-index: 1; align-self: flex-start; max-width: 100%; }
 .projects-card .foot { margin-top: auto; padding-top: 0.5rem; display: flex; flex-direction: column; gap: 0.25rem; }
 .projects-deleted > div { display: flex; align-items: center; gap: 0.75rem; }
+.projects-deleted > div > :not(.clip) { flex: none; }
 `);
 
   /* A project's one line, from its most urgent state: what waits on the person, what is paused, what works, what is live. */
@@ -25,7 +26,7 @@
     if (asks.length === 1 && asks[0].kind === "deploy") return ["wait", "Deploy waiting on you"];
     const paused = (VC.limit(s, p) || {}).act === "open-replace-card" ? "Builds paused" : VC.pauseWord(s, p, "Builds paused at the cap");
     if (asks.length === 1 && asks[0].kind === "spend") return ["wait", paused];
-    if (asks.length) return ["wait", p.capPaused ? `${asks.length} waiting on you · ${paused}` : `${asks.length} waiting on you`];
+    if (asks.length) return ["wait", p.capPaused ? `${paused} · ${asks.length} waiting` : `${asks.length} waiting on you`];
     if (p.capPaused) return ["wait", paused];
     if (p.running) return ["run", `${p.running} running`];
     if (prod) return ["ok", "Live"];
@@ -68,7 +69,7 @@
           <div class="projects-from"><button type="button" class="plain" data-act="new-project" data-from="github">Import from GitHub</button><button type="button" class="plain" data-act="new-project" data-from="push">From your terminal</button></div>
         </fieldset>` : ""}
         ${waits.length || VC.settled(s, null).length ? `<section class="stack" aria-labelledby="projects-waiting"><h2 id="projects-waiting">Waiting on you</h2>${ui.waitList(s, waits, null)}</section>` : ""}
-        ${s.projects.length ? `<div class="grid">${order(s).map((p) => card(s, p)).join("")}</div>` : ""}
+        ${s.projects.length ? `<div class="grid">${order(s).map((p) => card(s, p)).join("")}</div>` : VC.may("build") ? "" : `<p class="quiet">No projects yet. Owners, Admins and Developers start them.${VC.may("usage") ? ` <a href="#usage" data-go="usage">Billing</a>` : ""}</p>`}
         ${deleted(s)}
       </div>`;
     },

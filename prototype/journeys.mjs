@@ -93,7 +93,7 @@ const JOURNEYS = [
     at("copy the command"); await press("Copy command"); await toast("Copied");
     at("the page says what the terminal prints"); await see("Your terminal shows a link and a code");
     at("confirm the code"); await demo("confirm-code"); await route("connect"); await toast("Signed in by device code"); await see("Signed in as mara@tidewater.example");
-    at("say what to build"); await demo("say-build"); await see("Yoga Studio created", "PRD, 2 sections", "First story", "Preview yoga-studio.preview.vibecloud.example");
+    at("say what to build"); await demo("say-build"); await see("Yoga Studio created", "PRD, 1 section", "First story", "Preview yoga-studio.preview.vibecloud.example");
     at("the first story is under its PRD section"); await tap('a[data-act="connect-open"][data-to^="prd/"]'); await see("Open the app");
     at("open the project"); await open("connect"); await press("Open Yoga Studio"); await route("chat"); await see("Yoga Studio", "First story", "Open preview"); await expect('.chat-msgs a[target="_blank"][href*="yoga-studio.preview.vibecloud.example"]', "the first message does not link the preview");
     at("import a repository from GitHub"); await reach('.rail [data-act="new-project"]'); await press("Import from GitHub", dialog()); await press("Connect GitHub", dialog()); await see("Waiting for GitHub"); await demo("github-app"); await toast("GitHub connected on tidewater"); await tap('.dialog [data-act="np-import"][data-repo="slip-waitlist"]'); await route("chat"); await see("Slip waitlist", "Imported github.com/tidewater/slip-waitlist, 142 files", "Checking");
@@ -108,10 +108,10 @@ const JOURNEYS = [
     at("run it on your computer"); await tap('button.way[data-key="start"][data-id="local"]'); await see("Waiting for your computer");
     at("the code completes"); await demo("confirm-code"); await route("chat"); await see("A kayak rental with deposits and a waiver", "2 pieces of work, all started", "0 of 2 done");
     if (await has("#start-prompt")) throw new Error("the prompt was asked again");
-    at("the plan becomes threads with previews"); await wait(50); await see("Ready for review");
+    at("the plan becomes threads with previews"); await wait(12); await see("Checking"); await wait(50); await see("Ready for review");
     at("each ready thread has its preview"); await thread("t11"); await expect('.chat-foot .strip a[target="_blank"]', "the ready thread has no Open preview"); await see("Open preview");
-    at("merge all ready"); await thread("root"); await press("Merge all ready (2)"); await toast("Merged 2"); await see("2 of 2 done", "Goal done.");
-    at("main goes to the project preview"); await wait(50); await see("Checks passed"); await expect('.chat-msgs a[target="_blank"][href*="preview.vibecloud.example"]', "no Open preview on main");
+    at("merge all ready"); await thread("root"); await press("Merge all ready (2)"); await toast("Merged 2"); await see("2 of 2 done", "All 2 done. Checking");
+    at("main goes to the project preview"); await wait(50); await see("Checks passed", "Goal done."); await expect('.chat-msgs a[target="_blank"][href*="preview.vibecloud.example"]', "no Open preview on main");
     at("the trial is on the meter"); await nav("usage"); await see("Trial credit", "Add a card");
     if (await visible('[data-go="admin"]').count()) throw new Error("a new person sees the Staff console");
   }],
@@ -130,7 +130,7 @@ const JOURNEYS = [
     at("and leaves an email"); await fill("#review-email input, input#review-email", "ines@portofastoria.example"); await page.locator('form[data-submit="review-email"]').evaluate((f) => f.requestSubmit()); await toast("ines@portofastoria.example");
     at("the builder selects the pin"); await demo("builder"); await route("design"); await tap('[data-act="design-pin"][data-n="4"]');
     at("the builder sends it to an agent"); await press("Send to an agent"); await toast("Sent to an agent");
-    at("the agent's fix is merged"); await wait(50); await press("Merge"); await wait(2); await see("v5");
+    at("the agent's fix is merged"); await wait(60); await press("Merge"); await wait(2); await see("v5");
     at("the client sees what changed"); await open("review"); await expect(".review-since", "no New since your last visit"); await see("New since your last visit", "v5");
     at("and approves"); await press("Approve v5"); await toast("Approved v5"); await see("You approved v5");
   }],
@@ -204,11 +204,11 @@ const JOURNEYS = [
   }],
   ["Change the requirements", "prd", async ({ at, press, toast, see, tap, fill, wait, expect, visible, page, has }) => {
     at("edit a PRD section"); await tap("#prd-booking .prd-text"); await fill("#prd-body", "A stay has an arrival and a departure date. No two stays may occupy the same berth on the same night. Checkout day is free for the next arrival. The harbormaster can move a stay to another berth that fits, and extend it by a night when the berth is free."); await press("Save"); await toast("out of date");
-    at("its margin says so"); await see("Stories out of date");
+    at("its margin says so"); await see("2 stories out of date");
     at("send it to an agent"); await tap('#prd-booking .prd-note [data-act="prd-start"]'); await toast("Sent to an agent"); await expect("#prd-booking .prd-note", "the note does not show the thread");
-    at("merge it there"); await wait(50); await tap('#prd-booking .prd-note [data-act="prd-merge"]'); await toast("Merged");
+    at("merge it there"); await wait(60); await tap('#prd-booking .prd-note [data-act="prd-merge"]'); await toast("Merged");
     at("the new rule is being checked"); if (!(await has('#prd-booking [data-act="prd-rule"]:has-text("extend")'))) await tap('#prd-booking [data-act="prd-story"]:has-text("Move a stay")'); await expect('#prd-booking [data-act="prd-story"]:has-text("Move a stay") [aria-label="Checking"]', "the story is not being checked"); await expect('#prd-booking [data-act="prd-rule"]:has-text("extend"):has-text("Checking")', "the new rule is not waiting for its check");
-    at("then proved"); await wait(6); await expect('#prd-booking [data-act="prd-rule"]:has-text("extend") [aria-label="proved"]', "the new rule is not proved");
+    at("then proved"); await wait(70); await expect('#prd-booking [data-act="prd-rule"]:has-text("extend") [aria-label="proved"]', "the new rule is not proved");
     if (!(await page.evaluate(() => location.hash.startsWith("#prd")))) throw new Error("the route changed");
   }],
   ["Ship and take it back", "chat", async ({ at, press, toast, see, tap, fill, route, thread, passkey, nav, has, page, dialog, wait }) => {

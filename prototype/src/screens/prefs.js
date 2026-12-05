@@ -24,7 +24,6 @@
     sessions: [
       { id: "s1", device: "MacBook Pro", app: "Chrome", lastMin: 0, here: true },
       { id: "s2", device: "iPhone", app: "VibeCloud", lastMin: 38 },
-      { id: "s3", device: "Studio Mac mini", app: "Antigravity CLI", lastMin: 2 },
       { id: "s4", device: "iPad", app: "Safari", lastMin: 5200 },
     ],
   });
@@ -32,7 +31,7 @@
   const SECTIONS = [["notifications", "Notifications"], ["approvals", "Approvals"], ["sign-in", "Sign-in"], ["appearance", "Appearance"]];
   const HOURS = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`);
   const URGENT = [["cap", "Spending alerts"], ["wallet", "Wallet warnings"], ["approval", "An approval is waiting"], ["question", "A question is waiting"]];
-  const ASK = [["desktop", "Desktop releases"], ["deletes", "Deletions"], ["secrets", "Secret changes"], ["routine", "Everything else an agent does"]];
+  const ASK = [["desktop", "Desktop releases"], ["deletes", "Deletions"], ["secrets", "Secret changes"]];
   const NEXT_PHONES = ["Pixel 9", "iPad", "Galaxy S25"];
 
   const funds = (s) => [{ org: s.org, team: s.team }, ...(s.orgs || [])].some((o) => !o.org.deleted && (o.team || []).some((m) => m.email === s.me.email && !m.pending && ["Owner", "Billing"].includes(m.role)));
@@ -84,11 +83,12 @@
       </div>`;
   };
 
+  const locked = (id) => ["deletes", "secrets"].includes(id) && !["Owner", "Admin"].includes(VC.role());
   const approvals = (s) => {
     const a = s.prefs.approve;
     return `<div class="card flush list" aria-label="Ask me first">
       <div><span class="grow">Production deploys, database restores and store submissions</span><span class="row tight small quiet nowrap prefs-always">${ui.icon("lock", 14)}Always</span></div>
-      ${ASK.map(([id, label]) => `<div><span class="grow">${label}</span><input type="checkbox" class="switch" data-act="prefs-ask" data-id="${id}" aria-label="Ask first for ${label.toLowerCase()}"${a[id] === "auto" ? "" : " checked"}></div>`).join("")}
+      ${ASK.map(([id, label]) => `<div><span class="grow">${label}</span>${locked(id) ? `<span class="row tight small quiet nowrap prefs-always">${ui.icon("lock", 14)}Always</span>` : `<input type="checkbox" class="switch" data-act="prefs-ask" data-id="${id}" aria-label="Ask first for ${label.toLowerCase()}"${a[id] === "auto" ? "" : " checked"}>`}</div>`).join("")}
       <form data-submit="save-spend"><label class="grow" for="prefs-spend">Any spend over</label><span class="row tight"><span class="quiet">$</span><input class="input num prefs-spend" id="prefs-spend" inputmode="decimal" data-model="ui.spendDraft" value="${esc(s.ui.spendDraft)}"></span></form>
     </div>`;
   };
@@ -118,6 +118,7 @@
   });
 
   VC.on("prefs-ask", (el) => {
+    if (locked(el.dataset.id)) return;
     const a = VC.state.prefs.approve;
     a[el.dataset.id] = a[el.dataset.id] === "auto" ? "ask" : "auto";
   });
@@ -226,11 +227,10 @@
           <div class="card flush list">${owned(s).map((o) => `<div><span class="stack tight grow"><strong class="clip">${esc(o.name)}</strong><span class="small quiet">${o.solo ? "Only you · closes with your account" : "You are the only owner"}</span></span>${o.solo ? "" : ui.btn("Make someone else an owner", "prefs-owner-fix", { size: "sm", data: { name: o.name } })}</div>`).join("")}</div>
           <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}</div></div>`;
       }
-      const logins = s.accounts.filter((a) => a.where === "box" && a.owner === s.me.email).length;
       const ok = s.ui.deleteDraft.trim().toLowerCase() === s.me.email;
       const paired = s.bridges.filter((b) => b.owner === s.me.email).length;
       return `<form class="stack loose" data-submit="delete-account">
-        <ul class="prefs-goes"><li>${ui.plural(s.prefs.passkeys.length, "passkey")}</li><li>${ui.plural(s.prefs.sessions.length, "signed-in device")}</li><li>${ui.plural(logins, "cloud-box login")}</li><li>${ui.plural(paired, "paired computer")}</li><li>${ui.plural(1 + (s.orgs || []).length, "membership")}</li>${closes.map((name) => `<li>${esc(name)}, closed; deleted for good in 30 days</li>`).join("")}</ul>
+        <ul class="prefs-goes"><li>${ui.plural(s.prefs.passkeys.length, "passkey")}</li><li>${ui.plural(s.prefs.sessions.length, "signed-in device")}</li>${VC.loginList(s, s.me) ? `<li>${VC.loginList(s, s.me)}</li>` : ""}<li>${ui.plural(paired, "paired computer")}</li><li>${ui.plural(1 + (s.orgs || []).length, "membership")}</li>${closes.map((name) => `<li>${esc(name)}, closed; deleted for good in 30 days</li>`).join("")}</ul>
         ${paired ? `<p class="small quiet">Logins on your own computers stay there for you to remove.</p>` : ""}
         <label class="field"><span>Type ${esc(s.me.email)}</span><input class="input" id="prefs-delete" data-model="ui.deleteDraft" data-model-live value="${esc(s.ui.deleteDraft)}" autocomplete="off" spellcheck="false"></label>
         <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ok ? ui.confirm(closes.length ? `Close ${closes.join(" and ")} and delete my account` : "Delete my account", "delete-account", { key: "deletes", what: closes.length ? `Close ${closes.join(" and ")} and delete your account` : "Delete your account", kind: "destructive" }) : ""}</div>
@@ -246,6 +246,7 @@
     const s = VC.state;
     if (s.ui.deleteDraft.trim().toLowerCase() !== s.me.email || owned(s).some((o) => !o.solo)) return;
     const closes = owned(s).map((o) => o.name);
+    if (closes.includes(s.org.name)) VC.halt(s, "Stopped: organization closed");
     [s, ...(s.orgs || [])].filter((o) => closes.includes(o.org.name)).forEach((o) => {
       o.inbox.forEach((i) => { i.done = true; });
       o.deleted.push(...o.projects.map((p) => ({ ...p, running: 0, waiting: 0, daysLeft: 30 })));

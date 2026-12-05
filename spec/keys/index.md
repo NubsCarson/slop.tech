@@ -11,16 +11,21 @@ whole cents and time is whole days. Why: [PRD, Deal keys](../product/prd.md#deal
 > pay before we use anything.
 
 On screen, redeeming is **Apply**, behind a "Have a deal key?" link at
-sign-up and in Billing, and a free-usage key is shown as Free usage. It is a
-person's step: an agent never applies a key.
+sign-up and in Billing, where the person types the key's code, and a
+free-usage key is shown as Free usage. It is a person's step: an agent never
+applies a key.
 
 ### A key is a percent key or a free-usage key, with a state, uses left and days left to its end date
 
-The organization either holds this key, holds some other key, or holds none.
-For it the model keeps how many builders it pays for, what it used of the
-allowance and paid past it this month, and what it has been charged while
-holding this key or none and the key has taken off so far, and the entries
-applying this key added to the organization's record. Staff and the
+The key also has the label staff gave it. The organization either holds
+this key, holds some other key, or holds none. For it the model keeps how
+many builders it pays for, what it used of the allowance and paid past it
+this month, and what it has been charged while holding this key or none and
+the key has taken off so far, the entries applying this key added to the
+organization's record, whether staff have suspended it, and whether its
+Billing shows that this key was revoked while it held it. A code typed into
+Apply is this key's code as issued, the same code in other capitals or with
+spaces around it, or a code that is not this key's. Staff and the
 organization's members act on the key, each as their role in
 [identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else)
 allows. The model names a free-usage key's kind `Unlimited`.
@@ -30,16 +35,18 @@ import identity as I from "../identity"
 type Kind = Percent | Unlimited
 type Status = Unissued | Active | Exhausted | Expired | Revoked
 type Terms = ListPrice | PercentOff | Waived
+type Typed = AsIssued | OtherCaseOrSpaces | NotThisCode
+type Answer = Applies | NoSuchKey | WasRevoked | EndedOn | NoUsesLeft
 type Deal = {
-  kind: Kind, percent: int, allowance: int, status: Status, usesLeft: int, daysLeft: int,
+  kind: Kind, percent: int, allowance: int, status: Status, usesLeft: int, daysLeft: int, label: str,
   held: bool, holdsOther: bool, builders: int, used: int, pastAllowance: int, charged: int, saved: int,
-  recorded: int
+  recorded: int, suspended: bool, shownRevoked: bool
 }
 
 pure val initial: Deal = {
-  kind: Percent, percent: 0, allowance: 0, status: Unissued, usesLeft: 0, daysLeft: 0,
+  kind: Percent, percent: 0, allowance: 0, status: Unissued, usesLeft: 0, daysLeft: 0, label: "",
   held: false, holdsOther: false, builders: 1, used: 0, pastAllowance: 0, charged: 0, saved: 0,
-  recorded: 0
+  recorded: 0, suspended: false, shownRevoked: false
 }
 ```
 
@@ -115,38 +122,121 @@ pure def alwaysPaysOnlyPastTheAllowance(d: Deal): bool =
   d.pastAllowance >= 0 and (d.pastAllowance > 0 implies (d.used == d.allowance and d.allowance > 0))
 ```
 
-### Redeeming needs an active key with uses left and an organization that holds no other key
+### Under a percent key the plan still includes $5 of usage a builder, and under a free-usage key the allowance takes the place of included usage
 
-Redeeming takes one use. An organization holds at most one key at a time: to
-take another it gives up the one it has, and the use it took is not returned.
-Redeeming, taking another key and giving one up are each done by a member
-who may move money, as the next rule says.
+With no key held, or a percent key, each builder the plan is paid for brings
+$5 of included usage, which usage spends before the balance
+([Billing](../billing/index.md#the-plan-is-15-a-builder-a-month-and-includes-5-of-usage-for-each-and-billing-members-and-reviewers-are-free)).
+Under a free-usage key the plan brings no included usage: the key's monthly
+allowance pays for usage instead.
 
 ```quint
-pure def canRedeem(d: Deal, by: I::Role): bool =
-  I::may(by, I::ManageCards) and d.status == Active and d.usesLeft > 0 and not(d.held) and not(d.holdsOther)
-pure def redeem(d: Deal, by: I::Role): Deal =
+pure val includedPerBuilder = 500
+pure def includedUsage(terms: Terms): int = if (terms == Waived) 0 else includedPerBuilder
+
+pure def lawTheAllowanceTakesThePlaceOfIncludedUsage(terms: Terms): bool =
+  includedUsage(ListPrice) == 500 and includedUsage(PercentOff) == includedUsage(ListPrice) and
+  includedUsage(Waived) == 0 and includedUsage(terms) >= 0
+```
+
+### Redeeming needs an active key with uses left and an organization that holds no other key
+
+Redeeming takes one use, and the code typed must be the key's. An
+organization holds at most one key at a time: to take another it gives up
+the one it has, and the use it took is not returned. Redeeming, taking
+another key and giving one up are each done by a member who may move money,
+as a later rule says, and never while the organization is suspended.
+
+```quint
+pure def canRedeem(d: Deal, typed: Typed, by: I::Role): bool =
+  I::may(by, I::ManageCards) and not(d.suspended) and matches(typed) and d.status == Active and d.usesLeft > 0 and
+  not(d.held) and not(d.holdsOther)
+pure def redeem(d: Deal, typed: Typed, by: I::Role): Deal =
   { ...d, held: true, usesLeft: d.usesLeft - 1, status: if (d.usesLeft == 1) Exhausted else Active,
     recorded: d.recorded + 1 }
 pure def canTakeOther(d: Deal, by: I::Role): bool =
-  I::may(by, I::ManageCards) and not(d.held) and not(d.holdsOther)
+  I::may(by, I::ManageCards) and not(d.suspended) and not(d.held) and not(d.holdsOther)
 pure def takeOther(d: Deal, by: I::Role): Deal = { ...d, holdsOther: true }
-pure def canGiveUp(d: Deal, by: I::Role): bool = I::may(by, I::ManageCards) and (d.held or d.holdsOther)
+pure def canGiveUp(d: Deal, by: I::Role): bool =
+  I::may(by, I::ManageCards) and not(d.suspended) and (d.held or d.holdsOther)
 pure def giveUp(d: Deal, by: I::Role): Deal = { ...d, held: false, holdsOther: false }
 
 pure def alwaysOneKeyAtATime(d: Deal): bool = not(d.held and d.holdsOther)
+```
+
+### A refused Apply changes nothing and says why: no such key, revoked, ended on its end date, or no uses left
+
+Apply answers from the code typed and the state of the key it names. A code
+that names no issued key says "No deal key <code>"; a revoked key says
+"<code> was revoked"; an expired key says "<code> ended on <date>", its end
+date; a key with no uses left says "<code> has no uses left". Typing the
+code in other capitals or with spaces around it gets the same answer as
+typing it as issued. Applying the key the organization already holds is not
+refused. A refused Apply changes nothing: no use is taken, no price changes
+and nothing is recorded.
+
+```quint
+pure def answer(d: Deal, typed: Typed): Answer =
+  if (not(matches(typed)) or d.status == Unissued) NoSuchKey
+  else if (d.status == Revoked) WasRevoked
+  else if (d.status == Expired) EndedOn
+  else if (d.status != Active or d.usesLeft <= 0) NoUsesLeft
+  else Applies
+pure def canRefuseApply(d: Deal, typed: Typed, by: I::Role): bool =
+  I::may(by, I::ManageCards) and not(d.suspended) and answer(d, typed) != Applies and not(d.held and matches(typed))
+pure def refuseApply(d: Deal, typed: Typed, by: I::Role): Deal = d
+
+pure def lawApplyAnswersFromTheKeysState(d: Deal, typed: Typed): bool =
+  val a = answer(d, typed)
+  ((a == Applies) == (matches(typed) and d.status == Active and d.usesLeft > 0)) and
+  (a == WasRevoked implies d.status == Revoked) and (a == EndedOn implies d.status == Expired) and
+  (a == NoUsesLeft implies (d.status == Active or d.status == Exhausted)) and
+  answer(d, OtherCaseOrSpaces) == answer(d, AsIssued)
+pure def lawOnlyAnAnswerableKeyIsRedeemed(d: Deal, typed: Typed, by: I::Role): bool =
+  canRedeem(d, typed, by) implies answer(d, typed) == Applies
+pure def stepARefusedApplyChangesNothing(before: Deal, via: str, after: Deal): bool =
+  via == "refuseApply" implies after == before
 ```
 
 ### Only an Owner or a Billing member applies a key or gives one up
 
 Applying a key, taking another and giving one up need ManageCards, as every
 step that moves money does: an Admin, a Developer, a Reviewer and staff do
-none of them.
+none of them, and are not answered by Apply.
 
 ```quint
-pure def lawOnlyOwnersAndBillingMembersApplyKeys(d: Deal, by: I::Role): bool =
-  (canRedeem(d, by) or canTakeOther(d, by) or canGiveUp(d, by)) implies
+pure def lawOnlyOwnersAndBillingMembersApplyKeys(d: Deal, typed: Typed, by: I::Role): bool =
+  (canRedeem(d, typed, by) or canTakeOther(d, by) or canGiveUp(d, by) or canRefuseApply(d, typed, by)) implies
     (by == I::Owner or by == I::Billing)
+```
+
+### While the organization is suspended, nobody applies, takes or gives up a key
+
+Staff suspend and reinstate the organization as
+[identity](../identity/index.md#only-staff-suspend-or-reinstate-an-organization)
+says, and while it is suspended applying, taking and giving up a key are
+refused with the rest of what changes it
+([While suspended, members only read and pay](../identity/index.md#while-suspended-members-only-read-and-pay)):
+Billing hides Apply and Give up. Its production stays up, so its charges and
+the month's plan fee go on at the price of the key it holds, and staff may
+still revoke the key, or it may reach its end date.
+
+```quint
+pure def canSuspend(d: Deal, by: I::Role): bool = by == I::Staff and not(d.suspended)
+pure def suspend(d: Deal, by: I::Role): Deal = { ...d, suspended: true }
+pure def canReinstate(d: Deal, by: I::Role): bool = by == I::Staff and d.suspended
+pure def reinstate(d: Deal, by: I::Role): Deal = { ...d, suspended: false }
+
+pure def lawNoKeyMovesWhileSuspended(d: Deal, typed: Typed, by: I::Role): bool =
+  d.suspended implies
+    not(canRedeem(d, typed, by) or canTakeOther(d, by) or canGiveUp(d, by) or canRefuseApply(d, typed, by))
+pure def stepSuspensionKeepsTheKeyHeld(before: Deal, via: str, after: Deal): bool =
+  (before.suspended and before.held and after.suspended) implies
+    (after.held or via == "revoke" or via == "elapse")
+pure def sometimesSuspendedHoldingAKey(d: Deal): bool = d.suspended and d.held and d.saved > 0
+pure val eval_witness_sometimesSuspendedHoldingAKey =
+  (("issuePercent", 50, 1, 30, "", I::Staff), ("redeem", AsIssued, I::Owner), ("suspend", I::Staff),
+   ("charge", 500, I::Owner))
 ```
 
 ### Applying a key is recorded once
@@ -219,7 +309,7 @@ pure def stepAMonthChargesThePlanFee(before: Deal, via: str, after: Deal): bool 
 pure def sometimesPastTheAllowance(d: Deal): bool =
   d.held and d.kind == Unlimited and d.used == d.allowance and d.pastAllowance > 0
 pure val eval_witness_sometimesPastTheAllowance =
-  (("issueUnlimited", 500, 1, 30, I::Staff), ("redeem", I::Owner), ("charge", 2400, I::Owner))
+  (("issueUnlimited", 500, 1, 30, "", I::Staff), ("redeem", AsIssued, I::Owner), ("charge", 2400, I::Owner))
 ```
 
 ### An organization can redeem a percent key and be charged less under it
@@ -227,7 +317,7 @@ pure val eval_witness_sometimesPastTheAllowance =
 ```quint
 pure def sometimesPercentKeyInUse(d: Deal): bool = d.held and d.kind == Percent and d.saved > 0
 pure val eval_witness_sometimesPercentKeyInUse =
-  (("issuePercent", 50, 1, 30, I::Staff), ("redeem", I::Owner), ("charge", 500, I::Owner))
+  (("issuePercent", 50, 1, 30, "", I::Staff), ("redeem", AsIssued, I::Owner), ("charge", 500, I::Owner))
 ```
 
 ## Story: Issue and revoke keys
@@ -244,19 +334,41 @@ A percent key carries no allowance, and neither does a key not yet issued.
 pure val allowanceValues = Set(0, 500, 5000)
 pure val usesValues = Set(0, 1, 2, 3)
 pure val daysValues = Set(0, 1, 7, 30)
+pure val labelValues = Set("", "Launch week")
 
-pure def canIssuePercent(d: Deal, percent: int, uses: int, days: int, by: I::Role): bool =
+pure def canIssuePercent(d: Deal, percent: int, uses: int, days: int, label: str, by: I::Role): bool =
   by == I::Staff and d.status == Unissued and 1 <= percent and percent <= 100 and uses > 0 and days > 0
-pure def issuePercent(d: Deal, percent: int, uses: int, days: int, by: I::Role): Deal =
-  { ...d, kind: Percent, percent: percent, allowance: 0, status: Active, usesLeft: uses, daysLeft: days }
-pure def canIssueUnlimited(d: Deal, allowance: int, uses: int, days: int, by: I::Role): bool =
+pure def issuePercent(d: Deal, percent: int, uses: int, days: int, label: str, by: I::Role): Deal =
+  { ...d, kind: Percent, percent: percent, allowance: 0, status: Active, usesLeft: uses, daysLeft: days, label: label }
+pure def canIssueUnlimited(d: Deal, allowance: int, uses: int, days: int, label: str, by: I::Role): bool =
   by == I::Staff and d.status == Unissued and allowance > 0 and uses > 0 and days > 0
-pure def issueUnlimited(d: Deal, allowance: int, uses: int, days: int, by: I::Role): Deal =
-  { ...d, kind: Unlimited, percent: 0, allowance: allowance, status: Active, usesLeft: uses, daysLeft: days }
+pure def issueUnlimited(d: Deal, allowance: int, uses: int, days: int, label: str, by: I::Role): Deal =
+  { ...d, kind: Unlimited, percent: 0, allowance: allowance, status: Active, usesLeft: uses, daysLeft: days,
+    label: label }
 pure def alwaysIssuedKeyIsWellFormed(d: Deal): bool =
   if (d.status == Unissued) d.allowance == 0
   else if (d.kind == Percent) (1 <= d.percent and d.percent <= 100 and d.allowance == 0)
   else d.allowance > 0
+```
+
+### Each key has its own code, matched ignoring capitals and surrounding spaces, and a label that defaults to its size
+
+Issuing a key gives it a code of the form VC-<WORD>-<4 characters>, such as
+VC-LAUNCH-7Q2K, that no other key has, so a typed code names at most one
+key. Apply reads a typed code without its surrounding spaces and without
+regard to capitals. Staff give the key a label, shown with it in Billing and
+the Staff console; a key issued with no label is labelled by its size, such
+as "50% off" or "Free usage". A key's code and label never change once it
+is issued.
+
+```quint
+pure def matches(typed: Typed): bool = typed == AsIssued or typed == OtherCaseOrSpaces
+pure def labelledBySize(d: Deal): bool = d.status != Unissued and d.label == ""
+
+pure def lawCapitalsAndSpacesDoNotMatter(typed: Typed): bool =
+  matches(OtherCaseOrSpaces) == matches(AsIssued) and matches(AsIssued) and not(matches(NotThisCode))
+pure def stepALabelNeverChanges(before: Deal, after: Deal): bool =
+  before.status != Unissued implies after.label == before.label
 ```
 
 ### A key with no uses left is exhausted and cannot be redeemed
@@ -277,7 +389,7 @@ pure def sometimesExhaustedElsewhere(d: Deal): bool = d.status == Exhausted and 
 ```quint
 pure def live(d: Deal): bool = d.status == Active or d.status == Exhausted
 pure def canRevoke(d: Deal, by: I::Role): bool = by == I::Staff and live(d)
-pure def revoke(d: Deal, by: I::Role): Deal = { ...d, status: Revoked, held: false }
+pure def revoke(d: Deal, by: I::Role): Deal = { ...d, status: Revoked, held: false, shownRevoked: d.held }
 pure def alwaysOnlyALiveKeyIsHeld(d: Deal): bool = d.held implies live(d)
 ```
 
@@ -306,14 +418,21 @@ pure def lawDaysPassingExpireAKeyOnItsEndDate(d: Deal, days: int): bool =
      else (after.status == Expired and after.daysLeft == 0))
 pure def sometimesExpiredAfterUse(d: Deal): bool = d.status == Expired and d.saved > 0
 pure val eval_witness_sometimesExpiredAfterUse =
-  (("issuePercent", 50, 1, 7, I::Staff), ("redeem", I::Owner), ("charge", 500, I::Owner), ("elapse", 7, I::Owner))
+  (("issuePercent", 50, 1, 7, "", I::Staff), ("redeem", AsIssued, I::Owner), ("charge", 500, I::Owner), ("elapse", 7, I::Owner))
 ```
 
 ### Revoking takes effect on the next charge, which is at list price
 
+The organization that held the key sees, in Billing, that the key was
+revoked and that its charges are at list price from the next one.
+
 ```quint
 pure def alwaysDeadKeyChargesListPrice(d: Deal): bool =
   (d.status == Revoked or d.status == Expired) implies termsOf(d) == ListPrice
+pure def alwaysARevokeShownIsTrue(d: Deal): bool =
+  d.shownRevoked implies (d.status == Revoked and not(d.held) and termsOf(d) == ListPrice)
+pure def stepTheHolderSeesARevoke(before: Deal, via: str, after: Deal): bool =
+  (via == "revoke" and before.held) implies after.shownRevoked
 ```
 
 ### Revoking never reaches back: what was charged stays charged
@@ -341,5 +460,5 @@ pure def stepDeadKeysStayDead(before: Deal, after: Deal): bool =
 ```quint
 pure def sometimesRevokedAfterUse(d: Deal): bool = d.status == Revoked and d.used > 0 and not(d.held)
 pure val eval_witness_sometimesRevokedAfterUse =
-  (("issueUnlimited", 500, 1, 30, I::Staff), ("redeem", I::Owner), ("charge", 100, I::Owner), ("revoke", I::Staff))
+  (("issueUnlimited", 500, 1, 30, "", I::Staff), ("redeem", AsIssued, I::Owner), ("charge", 100, I::Owner), ("revoke", I::Staff))
 ```

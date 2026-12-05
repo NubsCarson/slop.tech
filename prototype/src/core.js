@@ -16,7 +16,7 @@
     and state.here names the project whose records are at the top. A render brings ui.project's records to the top. VC.records(id) is a project's records wherever they are.
     VC.tick(fn, { each: true }) runs fn once per project, with that project's records at the top and VC.project() that project; it draws nothing and toasts nothing for a project not in view.
   Organizations: a person belongs to several. The open one's records (VC.ORG, the project records included) sit at the top; the others wait in state.orgs. VC.switchOrg(name).
-    Every account belongs to one person (owner). Subscriptions and their order follow the person into every organization (VC.switchOrg carries them); an API key or pay-as-you-go account stays in the organization it was added to. VC.personal(state) is the first kind.
+    Every account belongs to one person (owner). Subscriptions on the person's own computers and their order follow the person into every organization (VC.switchOrg carries them); a cloud box login, an API key or pay-as-you-go account stays in the organization it was added to. VC.personal(state) is the first kind.
   Markup talks back through data attributes, never inline handlers:
     data-go="screen/segment?key=value"  navigate
     data-act="name" data-*="..."     run VC.on("name", (el, event, data) => ...); the view re-renders after it
@@ -132,6 +132,7 @@ const VC = (() => {
 
   const ALWAYS = ["production", "restores", "stores"];
   const needs = (key, cents = 0) => !!key && (key === "spend" ? cents > state.prefs.approve.spendCents : ALWAYS.includes(key) || state.prefs.approve[key] !== "auto");
+  const risky = (key, cents = 0) => !!key && (key === "spend" ? cents > 500 : [...ALWAYS, "desktop", "deletes", "secrets"].includes(key));
 
   const attrs = (data) => Object.entries(data || {}).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("");
 
@@ -234,7 +235,7 @@ const VC = (() => {
   const project = () => state.projects.find((p) => p.id === (ticking ? state.here : state.ui.project)) || state.projects[0];
 
   /* A project's records and an organization's: the open one's at the top level, the rest put away. */
-  const PLACE = ["goal", "threads", "activity", "messages", "prd", "specs", "storyDrafts", "design", "runs", "runTraces", "devices", "envs", "resources", "traffic", "deploys", "secrets", "targets", "builds", "containers", "containersDeleted", "sweeps", "cache", "repo", "ship"];
+  const PLACE = ["goal", "threads", "activity", "messages", "prd", "prdRemoved", "specs", "storyDrafts", "design", "runs", "runTraces", "devices", "envs", "resources", "traffic", "deploys", "secrets", "targets", "builds", "containers", "containersDeleted", "sweeps", "cache", "repo", "ship"];
   const ORG = ["org", "projects", "deleted", "here", "records", "inbox", "billing", "team", "notices", "audit", "accounts", "failover", ...PLACE];
   const take = (from, keys) => Object.fromEntries(keys.map((k) => [k, from[k]]));
   const records = (id) => (id === state.here ? state : state.records[id]);
@@ -252,7 +253,7 @@ const VC = (() => {
     const own = personal(state);
     state.orgs.push(take(state, ORG));
     Object.assign(state, next);
-    const theirs = (id) => { const a = state.accounts.find((x) => x.id === id); return !a || (a.owner === state.me.email && (a.where === "local" || a.where === "box")); };
+    const theirs = (id) => { const a = state.accounts.find((x) => x.id === id); return !a || (a.owner === state.me.email && a.where === "local"); };
     let k = 0;
     const order = state.failover.order.map((id) => (theirs(id) ? own.failover.order[k++] : id)).filter(Boolean);
     state.accounts = [...state.accounts.filter((a) => !theirs(a.id)), ...own.accounts];
@@ -261,15 +262,15 @@ const VC = (() => {
   };
   const account = (id) => state.accounts.find((a) => a.id === id) || state.accounts[0];
   const personal = (s) => {
-    const accounts = s.accounts.filter((a) => (a.where === "local" || a.where === "box") && a.owner === s.me.email);
+    const accounts = s.accounts.filter((a) => a.where === "local" && a.owner === s.me.email);
     return { accounts, failover: { order: s.failover.order.filter((id) => accounts.some((a) => a.id === id)), lastSwitch: null } };
   };
   const vendorOf = (harness) => Object.keys(state.vendors).find((id) => state.vendors[id].harness === harness) || "claude";
 
   /* The person's role in the open organization, and the organization places each role may open. */
-  const role = () => (state.team.find((m) => m.email === state.me.email) || { role: "Owner" }).role;
-  const MAY = { agents: ["Owner", "Admin", "Developer"], usage: ["Owner", "Admin", "Billing"], team: ["Owner", "Admin", "Developer"], topUp: ["Owner", "Billing"], caps: ["Owner", "Billing"], build: ["Owner", "Admin", "Developer"], preview: ["Owner", "Admin", "Developer"] };
-  const may = (place) => !(state.org.suspended && (place === "build" || place === "caps")) && (!MAY[place] || MAY[place].includes(role()));
+  const role = () => (state.team.find((m) => m.email === state.me.email && !m.pending) || { role: null }).role;
+  const MAY = { agents: ["Owner", "Admin", "Developer"], usage: ["Owner", "Admin", "Billing"], team: ["Owner", "Admin", "Developer"], topUp: ["Owner", "Billing"], caps: ["Owner", "Billing"], build: ["Owner", "Admin", "Developer"], preview: ["Owner", "Admin", "Developer"], deleteProject: ["Owner", "Admin"] };
+  const may = (place) => (place === "admin" ? !!state.me.staff : !(state.org.suspended && ["build", "caps", "deleteProject"].includes(place)) && (!MAY[place] || MAY[place].includes(role())));
 
   const SPINE = [
     ["chat", "Chat", "chat"],
@@ -295,7 +296,7 @@ const VC = (() => {
     const paused = p.capPaused;
     const rules = r.specs.flatMap((sp) => sp.stories.flatMap((st) => st.rules));
     const failing = rules.filter((x) => x.state === "fail").length;
-    const behind = r.prd.filter((x) => x.sync === "prd" || x.sync === "spec" || x.sync === "both").length;
+    const behind = r.prd.filter((x) => x.stories.some((l) => l[2] && l[2] !== "ok")).length;
     const main = r.runs.find((x) => x.trigger === "merge");
     const live = r.envs.find((e) => e.id === "production");
     const deploy = state.inbox.some((i) => !i.done && i.project === p.id && i.kind === "deploy");
@@ -316,14 +317,15 @@ const VC = (() => {
     const cap = b.trial && !b.card ? b.trial.creditCents : b.capCents;
     const empty = unfunded(state) || cap <= 0;
     const ratio = empty ? 0 : b.spentCents / cap;
-    const paused = ratio >= 1;
+    const paused = ratio >= 1 || VC.stalled(state);
+    const why = ratio >= 1 ? pausedWord(b) : VC.pausedAs(state, { id: null, spentCents: 0 });
     return {
       when: empty ? unfundedLine() : b.trial ? `Trial, ${b.trial.daysLeft}d left` : `${b.month} usage`,
-      label: empty ? `${ui.usd(b.spentCents)} spent. ${unfundedLine()}` : `${ui.usd(b.spentCents)} of ${ui.dollars(cap)} ${b.trial && !b.card ? `trial used, ${b.trial.daysLeft} days left` : `spent in ${b.month}`}${paused ? `, ${pausedWord(b)}` : ""}`,
+      label: empty ? `${ui.usd(b.spentCents)} spent. ${unfundedLine()}` : `${ui.usd(b.spentCents)} of ${ui.dollars(cap)} ${b.trial && !b.card ? `trial used, ${b.trial.daysLeft} days left` : `spent in ${b.month}`}${paused ? `, ${why}` : ""}`,
       bar: empty ? "" : ui.meter(b.spentCents, cap, paused ? "fail" : ratio >= 0.8 ? "warn" : "", b.trial && !b.card ? "Trial credit used" : "Spend against the cap"),
       paused,
       icon: b.stop ? `<span class="tone-fail" role="img" aria-label="${stopsIn(b)}" title="${stopsIn(b)}">${ui.icon("stop", 14)}</span>`
-        : paused ? `<span class="tone-fail" role="img" aria-label="${pausedWord(b)}" title="${pausedWord(b)}">${ui.icon("pause", 14)}</span>` : "",
+        : paused ? `<span class="tone-fail" role="img" aria-label="${why}" title="${why}">${ui.icon("pause", 14)}</span>` : "",
     };
   };
 
@@ -382,11 +384,12 @@ const VC = (() => {
 
   const topbar = (name, screen) => {
     const p = project();
-    const offline = state.ui.offline ? `<span class="row tight small tone-warn nowrap" role="status" title="Reconnecting">${ui.dot("wait", "reconnecting")}<span class="reconnect-word">Reconnecting…</span></span>` : "";
+    const offline = state.ui.offline ? `<span class="row tight small tone-warn nowrap reconnect" role="status" title="Reconnecting">${ui.dot("wait", "reconnecting")}<span class="reconnect-word">Reconnecting…</span></span>` : "";
     const right = (extra) => `<div class="row right topbar-right">${offline}${extra}${may("usage") ? meterAmount() : ""}${bell()}${avatarMenu()}</div>`;
+    const running = p && p.running ? `<button type="button" class="btn sm running" data-act="open-drawer" data-name="activity" aria-label="${p.running} running" title="${p.running} running">${ui.dot("run", "running")}<span class="num">${p.running}</span><span class="running-word">running</span></button>` : "";
     if (screen.shell !== "project") {
       const title = name === "projects" ? state.org.name : name === "settings" && p ? `${p.name} settings` : screen.title || "";
-      return `<header class="topbar">${railButton}<h1 class="clip grow">${esc(title)}</h1>${right("")}</header>`;
+      return `<header class="topbar">${railButton}<h1 class="clip grow">${esc(title)}</h1>${right(name === "settings" ? running : "")}</header>`;
     }
     const status = tabStatus(p);
     const tab = ([n, l, i]) => `<a href="#${n}" data-go="${n}"${n === name ? ' aria-current="page"' : ""}>${ui.icon(i)}<span>${l}</span>${tabDot(status[n])}</a>`;
@@ -396,7 +399,6 @@ const VC = (() => {
       button: `<span class="clip">${esc(p.name)}</span>${ui.icon("down", 14)}`,
       items: [...others.map((x) => ({ label: x.name, act: "open-project", data: { id: x.id } })), others.length && "sep", { label: "Project settings", go: "settings" }, may("build") && { label: "New project", act: "new-project" }],
     });
-    const running = p.running ? `<button type="button" class="btn sm running" data-act="open-drawer" data-name="activity" aria-label="${p.running} running" title="${p.running} running">${ui.dot("run", "running")}<span class="num">${p.running}</span><span class="running-word">running</span></button>` : "";
     return `<header class="topbar">${railButton}<h1 class="sr">${esc(p.name)} · ${esc(screen.title || "")}</h1>
       <div class="phone-project">${switcher}</div>
       <nav class="spine" aria-label="Project">${SPINE.map(tab).join("")}</nav>
@@ -407,6 +409,10 @@ const VC = (() => {
   const SUPPORT = "support@vibecloud.example";
   const banner = (name) => {
     const b = state.billing;
+    const offline = state.ui.offline ? `<div class="banner reconnect-banner">${ui.dot("wait", "reconnecting")}<span class="grow">Reconnecting… live numbers hold until it is back</span></div>` : "";
+    return offline + alerts(name, b);
+  };
+  const alerts = (name, b) => {
     if (state.org.suspended) return `<div class="banner" role="status">${ui.dot("fail", "suspended")}<span class="grow">Suspended by VibeCloud. <a href="mailto:${SUPPORT}">Contact support</a></span></div>`;
     if (!b.stop) return "";
     const text = b.stop.stopped ? "Production stopped · data, domains and secrets kept 30 days" : stopsIn(b);
@@ -494,12 +500,14 @@ const VC = (() => {
     return r;
   };
 
+  const barred = (r) => (!state.me.signedIn || !screens[r.name] ? null : !may(r.name) ? screens[r.name].title : r.name === "settings" && r.seg === "delete" && !may("deleteProject") ? "Deleting a project" : null);
   const current = () => {
-    const hash = route().name;
-    const name = screens[hash] ? hash : screens.home ? "home" : Object.keys(screens)[0];
+    const r = route();
+    const name = screens[r.name] ? r.name : screens.home ? "home" : Object.keys(screens)[0];
     const needsProject = screens[name].shell === "project" || name === "review" || name === "settings";
     if (state.me.signedIn && state.org.deleted && screens.closed && screens[name].shell !== "public" && screens[name].shell !== "bare") return "closed";
-    return (needsProject && !state.projects.length) || (!may(name) && state.me.signedIn) ? (screens.projects ? "projects" : name) : name;
+    if (name === "closed" && !(state.me.signedIn && state.org.deleted)) return state.me.signedIn ? "projects" : "signin";
+    return (needsProject && !state.projects.length) || barred({ ...r, name }) ? (screens.projects ? "projects" : name) : name;
   };
 
   const keyOf = (el) => {
@@ -585,6 +593,7 @@ const VC = (() => {
 
   /* An address naming something that is not there goes to Projects and says what was not found. */
   const TARGETS = ["web", "ios", "android", "macos", "windows"];
+  const SEGS = { team: ["members", "activity"], prefs: ["notifications", "approvals", "sign-in", "appearance"], admin: ["organizations", "keys", "cleanup"], usage: [], agents: [], design: [], projects: [], closed: [] };
   const missing = (r) => {
     const rec = state.ui.project && records(state.ui.project);
     if (!state.me.signedIn || !r.name) return null;
@@ -594,13 +603,16 @@ const VC = (() => {
     if (r.name === "prd" && rec && !rec.prd.some((x) => x.id === r.seg)) return "PRD section";
     if (r.name === "ship" && !TARGETS.includes(r.seg)) return "Ship target";
     if (r.name === "settings" && !SETTINGS.some(([id]) => id === r.seg)) return "Setting";
+    if (r.name === "admin" && r.seg === "org") return state.tenants.some((t) => t.name === decodeURIComponent(r.segs[1] || "")) ? null : "Organization";
+    if (SEGS[r.name] && !SEGS[r.name].includes(r.seg)) return "Page";
     return null;
   };
   const enter = () => {
     const lost = missing(route());
-    const at = route().name;
+    const shut = barred(route());
     if (lost) { history.replaceState(null, "", "#projects"); toast(`${lost} not found`); }
-    else if (state.me.signedIn && screens[at] && !may(at)) { history.replaceState(null, "", "#projects"); toast(`${screens[at].title} is not open to your role`); }
+    else if (shut) { history.replaceState(null, "", "#projects"); toast(`${shut} is not open to your role`); }
+    else if (route().name === "closed" && state.me.signedIn && !state.org.deleted) history.replaceState(null, "", "#projects");
     const r = route();
     const screen = screens[r.name];
     if (state.ui.failed !== r.name) state.ui.failed = null;
@@ -675,8 +687,8 @@ const VC = (() => {
 
   const verdict = (verb, title) => `${verb}: ${title}`;
   const VERBS = { production: "Deploy", restores: "Replace", stores: "Submit", desktop: "Release", secrets: "Save", deletes: "Delete" };
-  const ask = (key, act, data, what) => {
-    if (data.confirmed || !needs(key, what.cents)) return false;
+  const ask = (key, act, data, what, test = needs) => {
+    if (data.confirmed || !test(key, what.cents)) return false;
     const plain = Object.fromEntries(Object.entries(data).filter(([k, v]) => k !== "act" && k !== "confirmed" && v != null));
     state.ui.pending = { act, data: plain, title: what.title, detail: what.detail || "", verb: what.verb || VERBS[key] || "Approve" };
     state.ui.dialog = "stepup";
@@ -728,10 +740,12 @@ const VC = (() => {
   ui.waitActions = (s, i) => {
     if (i.actions) return i.actions.map((a) => ui.btn(a.label, a.act, { size: "sm", icon: a.icon, data: a.data })).join("");
     if (i.kind === "wallet") return ui.topUp(s, "sm", s.billing.stop ? "danger" : "");
+    const paused = i.project && (s.projects.find((p) => p.id === i.project) || {}).capPaused;
+    if (paused && (i.kind === "question" || i.kind === "retry")) return `${VC.raiseAction(s, s.projects.find((p) => p.id === i.project), { size: "sm" })}${ui.btn("Open thread", "inbox-answer", { kind: "ghost", size: "sm", data: { id: i.id } })}`;
     if (i.kind === "question" && left(i)) return `${ui.btn("Continue on my account", "thread-adopt", { size: "sm", data: { project: i.project, id: i.thread } })}${ui.btn("Open thread", "inbox-answer", { kind: "ghost", size: "sm", data: { id: i.id } })}`;
     if (i.kind === "question") return `${optionsOf(s, i).map((o) => ui.btn(o, "answer", { size: "sm", data: { project: i.project, thread: i.thread, text: o } })).join("")}${ui.btn("Open thread", "inbox-answer", { kind: "ghost", size: "sm", data: { id: i.id } })}`;
     const verb = i.kind === "spend" ? `Raise to ${ui.dollars(i.capCents)}` : "Approve";
-    return `${ui.btn(verb, "approve", { size: "sm", icon: VC.needs(i.approve, i.cents) ? "shield" : "", data: { id: i.id } })}${ui.btn("Decline", "refuse", { kind: "ghost", size: "sm", data: { id: i.id } })}`;
+    return `${ui.btn(verb, "approve", { size: "sm", icon: VC.risky(i.approve, i.cents) ? "shield" : "", data: { id: i.id } })}${ui.btn("Decline", "refuse", { kind: "ghost", size: "sm", data: { id: i.id } })}`;
   };
   const EXPIRY_MIN = 1440;
   const where = (s, i, here) => (i.project && i.project === here ? "" : `${esc((s.projects.find((x) => x.id === i.project) || s.org).name)} · `);
@@ -739,7 +753,7 @@ const VC = (() => {
       <span class="tiny quiet">${where(s, i, here)}${ui.ago(i.minutesAgo)}${i.approve ? ` · expires in ${Math.max(1, Math.ceil((EXPIRY_MIN - i.minutesAgo) / 60))}h` : ""}</span>
       <strong>${esc(i.title)}</strong>${questionOf(i) ? `<span class="small">${esc(questionOf(i))}</span>` : ""}${i.kind === "wallet" && s.billing.stop ? `<span class="small quiet">${s.billing.stop.stopped ? "Data kept 30 days" : "Builds paused"}</span>` : ""}
       <div class="row wrap wait-acts">${ui.waitActions(s, i)}</div></div>`;
-  const settled = (s, here) => s.inbox.filter((i) => i.done && i.approve && (i.expired || (i.settledBy && i.settledBy !== s.me.name)) && settles(i) && (!here || i.project === here));
+  const settled = (s, here) => s.inbox.filter((i) => i.done && i.approve && (i.expired || (i.settledBy && i.settledBy !== s.me.name)) && settles(i)).sort((a, b) => (here ? (b.project === here) - (a.project === here) : 0));
   const settledRow = (s, i, here) => `<div class="wait-row"><span class="tiny quiet">${where(s, i, here)}${ui.ago(i.minutesAgo)}</span><strong class="quiet">${esc(i.title)}</strong>
       <span class="small quiet">${i.expired ? "Expired" : `Settled by ${esc(i.settledBy)} · ${esc(i.verdict || "Approved")}`}</span></div>`;
   ui.topUp = (s, size = "", kind = "") => (may("topUp") && s.billing.card ? ui.btn(`Add ${ui.dollars(s.billing.autoTopUp.amountCents)}`, "banner-top-up", { kind, size }) : may("topUp") ? ui.btn("Add a card", null, { kind, size, go: "usage" }) : "");
@@ -919,7 +933,7 @@ const VC = (() => {
     const unlimited = !!key && key.kind === "unlimited";
     const off = !key ? 0 : unlimited ? 1 : key.percent / 100;
     const plan = Math.round(bill.plan * (1 - off));
-    const markup = Math.floor(bill.markup * (1 - off));
+    const markup = unlimited ? 0 : bill.markup - Math.floor((bill.markup * off * 100) / 100);
     const allowance = unlimited ? Math.min(key.capCents, bill.provider) : 0;
     const spend = bill.provider + markup - allowance;
     const included = unlimited ? 0 : Math.min(bill.included || 0, spend);
@@ -990,7 +1004,7 @@ const VC = (() => {
 
   return {
     get state() { return state; },
-    applyKey, bill, paidSeats, unfunded, unfundedLine, needs, ask, lineOf, codeLapsed, verdict, questionOf,
+    applyKey, bill, paidSeats, unfunded, unfundedLine, needs, risky, ask, lineOf, codeLapsed, verdict, questionOf,
     ui, esc, put, on, act, go, toast, render, project, account, personal, vendorOf, boot, current, setText, SPINE, PLACE, ORG, records, focus, switchOrg, wallet, charge, boxId, checkBox, stopsIn,
     route, tabStatus, role, may, MAY, who: () => state.me.email.replace(/\W/g, "_"), waiting, settles, settled, hourly: (s) => Math.round(s.containers.filter((b) => b.state === "busy" || b.state === "ready").reduce((n, b) => n + b.rate, 0)), waysFor, setTheme, SETTINGS, ORG_NAV,
     can: (name) => !!actions[name],

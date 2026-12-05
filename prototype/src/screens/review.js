@@ -78,7 +78,7 @@
     shell: "bare", title: "Review",
     enter: (s) => {
       const v = newest(s);
-      if (!v || !s.design.share.on || s.design.share.expired) return;
+      if (!v || !s.design.share.on || s.design.share.expired || previewing(s)) return;
       s.design.share.views += 1;
       s.ui.pin = null;
       const who = me(s);
@@ -98,7 +98,7 @@
       const overlay = commenting ? `<button type="button" class="review-drop" data-act="review-drop" aria-label="Pin a comment on the prototype"></button>` : "";
       const put = (panel) => (commenting ? `${R.pins(s, v.n, panel)}${drop && drop.panel === panel ? `<span class="pin review-new" style="left:${drop.x}%;top:${drop.y}%">${next}</span>` : ""}` : "");
       const foot = (c) => (c.state === "resolved" || previewing(s) ? "" : reply(s));
-      const builder = s.ui.previewing && s.me.signedIn && VC.may("build");
+      const builder = previewing(s);
       return `${builder ? `<div class="review-builder small"><span class="grow">You're previewing as a client</span><a href="#design" data-act="review-back">Back to Design</a></div>` : ""}<div class="review-page">
         <header class="review-head"><div class="row"><h1 class="clip">${esc(p.name)}</h1><span class="num quiet">v${v.n}</span></div>
           <div class="row wrap">${verdict(s, v)}${who ? `<button type="button" class="btn ghost icon" data-act="review-leave" title="Not ${esc(who.name.split(" ")[0])}? Change name" aria-label="${esc(who.name)}. Change name">${ui.avatar(who.name)}</button>` : ""}</div></header>
@@ -160,7 +160,7 @@
     const s = VC.state;
     if (previewing(s)) return;
     const value = el.dataset.value;
-    if (!me(s) && !s.ui.reviewNameDraft.trim()) { Object.assign(s.ui, { reviewAsk: value, focus: "review-verdict-name" }); return; }
+    if (!me(s) && !s.ui.reviewNameDraft.trim() && s.ui.reviewAsk !== value) { Object.assign(s.ui, { reviewAsk: value, focus: "review-verdict-name" }); return; }
     const who = named(s, "review-verdict-name");
     if (!who) return;
     const n = newest(s).n;

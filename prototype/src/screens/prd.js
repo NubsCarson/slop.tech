@@ -65,19 +65,23 @@
 
   const RULE = { ok: "proved", sim: "tested on simulated runs, not proved", fail: "failing", off: "not checked", wait: "not checked" };
   const THREAD = { working: ["run", "Working"], waiting: ["wait", "Waiting on you"], review: ["wait", "Ready for review"] };
-  const HAND_IN = 8;
-  const SETTLE = 4;
+  const PRD_AHEAD = ["prd", "both"];
+  const SPEC_AHEAD = ["spec", "both"];
+  const markOf = (l) => l[2] || "ok";
+  const prdAhead = (sec) => sec.stories.filter((l) => PRD_AHEAD.includes(markOf(l)));
+  const specAhead = (sec) => sec.stories.filter((l) => SPEC_AHEAD.includes(markOf(l)));
+  const behind = (sec) => prdAhead(sec).length + specAhead(sec).length > 0;
 
-  const linked = (s, sec) => sec.stories.map(([id, title]) => {
-    const spec = s.specs.find((f) => f.id === id);
-    const at = spec ? spec.stories.findIndex((x) => x.title === title) : -1;
-    return at >= 0 && { spec, story: spec.stories[at], at };
+  const linked = (s, sec) => sec.stories.map((link) => {
+    const spec = s.specs.find((f) => f.id === link[0]);
+    const at = spec ? spec.stories.findIndex((x) => x.title === link[1]) : -1;
+    return at >= 0 && { spec, story: spec.stories[at], at, link };
   }).filter(Boolean);
   const loose = (s) => s.specs.flatMap((spec) => spec.stories.map((story, at) => ({ spec, story, at })))
     .filter(({ spec, story }) => !s.prd.some((p) => p.stories.some(([id, title]) => id === spec.id && title === story.title)));
   const merged = (t) => t.state === "done" && /^Merged/.test(t.summary);
   const threadOf = (s, sec) => s.threads.find((t) => t.prd === sec.id && THREAD[t.state]);
-  const incoming = (s, sec) => (sec.sync === "spec" || sec.sync === "both" ? linked(s, sec).flatMap(({ story }) => story.rules.map((r) => r.title)).filter((title) => !sec.body.includes(title)) : []);
+  const incoming = (s, sec) => linked(s, sec).filter(({ link }) => SPEC_AHEAD.includes(markOf(link))).flatMap(({ story }) => story.rules.map((r) => r.title)).filter((title) => !sec.body.includes(title));
   const keyOf = (spec, story) => `${spec.id}:${story.title}`;
 
   const checks = (s, r) => !!r.checking;
@@ -176,7 +180,7 @@
   const rules = (s, spec, story, at) => `<ul class="prd-rules">${story.rules.map((r, i) => {
     const key = `${spec.id}:${at}:${i}`;
     const open = s.ui.prdRule === key || s.ui.prdRule === r.title;
-    return `<li><button type="button" data-act="prd-rule" data-key="${esc(key)}" aria-expanded="${open}">${checks(s, r) && r.state === "off" ? ui.dot("run", "Checking") : ui.dot(r.state, RULE[r.state])}<span class="grow">${esc(r.title)}</span>${checks(s, r) && r.state !== "ok" ? `<span class="small quiet nowrap">Checking</span>` : ""}</button>${open ? `<pre class="code">${esc(r.quint)}</pre>` : ""}</li>`;
+    return `<li><button type="button" data-act="prd-rule" data-key="${esc(key)}" aria-expanded="${open}">${checks(s, r) && r.state === "off" ? ui.dot("run", "Checking") : ui.dot(r.state, RULE[r.state])}<span class="grow">${esc(r.title)}</span>${checks(s, r) ? `<span class="small quiet nowrap">Checking</span>` : ""}</button>${open ? `<pre class="code">${esc(r.quint)}</pre>` : ""}</li>`;
   }).join("") || `<li class="row small quiet">${ui.dot("run", "being written")}<span>Rules being written</span></li>`}</ul>`;
 
   const storyMenu = (key, title, extra = []) => ui.menu(`prd-story-${key}`, {
@@ -187,29 +191,36 @@
   const story = (s, { spec, story: st, at }, auto) => {
     const key = keyOf(spec, st);
     const open = s.ui.prdOpen[key] ?? auto(spec, st);
+    if (open) s.ui.prdOpen[key] = true;
     return `<li class="prd-story">
       <div class="prd-story-head"><button type="button" class="plain" data-act="prd-story" data-key="${esc(key)}" data-was="${open}" aria-expanded="${open}"><span class="clip grow">${esc(st.title)}</span>${count(s, st.rules)}</button>${VC.may("build") ? storyMenu(key, st.title) : ""}</div>
       ${open ? `<div class="prd-story-body">${st.as ? `<p class="quiet">${esc(st.as)}</p>` : ""}${rules(s, spec, st, at)}${ui.disclosure(`prd-diagram-${spec.id}-${at}`, "Diagram", diagram(spec))}</div>` : ""}
     </li>`;
   };
 
+  const staleOf = (n) => `${n === 1 ? "Story" : `${n} stories`} out of date`;
   const note = (s, sec) => {
     const t = threadOf(s, sec);
     const act = (html) => (VC.may("build") ? html : "");
+    const n = prdAhead(sec).length;
+    const stale = staleOf(n);
     if (t) {
-      return `<div class="prd-note"><a class="row" href="#chat/${t.id}" data-go="chat/${t.id}">${ui.dot(...THREAD[t.state])}<span>${esc(t.title)}</span></a>
-        ${t.state === "review" && VC.may("build") ? ui.btn("Merge", "prd-merge", { kind: "primary", size: "sm", data: { id: t.id } }) : ""}</div>`;
+      const [tone, word] = t.state === "waiting" && t.by !== s.me.email ? ["wait", `Waiting for ${(s.team.find((m) => m.email === t.by) || { name: "whoever started it" }).name}`] : THREAD[t.state];
+      const late = n && (sec.version || 0) > (t.prdVersion || 0);
+      const ready = t.state === "review" && (s.runs.find((r) => r.thread === t.id) || {}).state !== "run";
+      return `<div class="prd-note"><a class="row" href="#chat/${t.id}" data-go="chat/${t.id}">${ui.dot(tone, word)}<span>${esc(t.title)}</span></a>
+        ${late ? `<span class="row">${ui.dot("wait", stale)}<span>${stale}</span></span>` : ""}
+        ${ready && VC.may("build") ? (s.repo.mirror.on ? VC.mergeButton(s, t, "primary", "sm") : ui.btn("Merge", "prd-merge", { kind: "primary", size: "sm", data: { id: t.id } })) : ""}</div>`;
     }
-    const stale = `${sec.stories.length > 1 ? "Stories" : "Story"} out of date`;
-    if (sec.sync === "prd") return `<div class="prd-note"><span class="row">${ui.dot("wait", stale)}<span>${stale}</span></span>${act(ui.btn("Send to an agent", "prd-start", { size: "sm", data: { id: sec.id } }))}</div>`;
-    if (sec.sync === "spec" || sec.sync === "both") {
+    if (n && !specAhead(sec).length) return `<div class="prd-note"><span class="row">${ui.dot("wait", stale)}<span>${stale}</span></span>${act(ui.btn("Send to an agent", "prd-start", { size: "sm", data: { id: sec.id } }))}</div>`;
+    if (specAhead(sec).length) {
       const adds = incoming(s, sec);
-      const both = sec.sync === "both";
+      const both = n > 0;
       return `<div class="prd-note">${both ? `<span class="row">${ui.dot("wait", stale)}<span>${stale}</span></span>` : ""}<span class="row">${ui.dot("wait", "PRD out of date")}<span>PRD out of date</span></span>
         ${adds.length ? `<ul aria-label="In the stories, not in the PRD">${adds.map((x) => `<li>${ui.icon("plus", 12)}<span>${esc(x)}</span></li>`).join("")}</ul>` : ""}
         ${act(`<div class="row wrap">${both ? ui.btn("Send to an agent", "prd-start", { size: "sm", data: { id: sec.id } }) : ""}${ui.btn("Add to the PRD", "prd-add-to", { size: "sm", data: { id: sec.id } })}</div>`)}</div>`;
     }
-    if (sec.sync === "none" && !sec.fresh) return `<div class="prd-note"><span class="row">${ui.dot("off", "no story")}<span>No story yet</span></span>${act(ui.btn("Write the story", "prd-start", { size: "sm", data: { id: sec.id } }))}</div>`;
+    if (!linked(s, sec).length && !sec.fresh) return `<div class="prd-note"><span class="row">${ui.dot("off", "no story")}<span>No story yet</span></span>${act(ui.btn("Write the story", "prd-start", { size: "sm", data: { id: sec.id } }))}</div>`;
     return "";
   };
 
@@ -227,7 +238,7 @@
     const editing = s.ui.prdEdit === sec.id;
     const stories = linked(s, sec);
     const wanted = routed === sec.id && s.ui.prdStory;
-    const auto = (spec, st) => (routed === sec.id ? !wanted || wanted === st.title || wanted === spec.id : sec.sync !== "ok" || st.rules.some((r) => r.state === "fail" || (checks(s, r) && r.state === "off")));
+    const auto = (spec, st) => (routed === sec.id ? !wanted || wanted === st.title || wanted === spec.id : behind(sec) || st.rules.some((r) => r.state === "fail" || (checks(s, r) && r.state === "off")));
     return `<section class="prd-row prd-sec" id="prd-${sec.id}" aria-labelledby="prd-h-${sec.id}"${routed === sec.id ? ' aria-current="true"' : ""}>
       ${editing ? editor(s, sec) : `<div class="prd-title"><h2 id="prd-h-${sec.id}">${esc(sec.title)}</h2>${VC.may("build") ? ui.btn("", "prd-edit", { kind: "ghost icon sm prd-pencil", icon: "pencil", label: `Edit ${sec.title}`, data: { id: sec.id } }) : ""}</div>
         <p class="prd-text${sec.body ? "" : " empty"}"${VC.may("build") ? ` data-act="prd-edit" data-id="${sec.id}"` : ' style="cursor:auto"'}>${esc(sec.body)}</p>`}
@@ -243,8 +254,9 @@
       <h2 id="prd-loose">Stories with no PRD section</h2>
       <ul class="prd-stories">${list.map(({ spec, story: st }) => {
         const key = keyOf(spec, st);
+        const gone = (s.prdRemoved || []).find((p) => p.stories.some(([id, title]) => id === spec.id && title === st.title));
         return `<li class="prd-story"><div class="prd-story-head"><span class="clip grow">${esc(st.title)}</span>${count(s, st.rules)}
-          ${VC.may("build") ? `<span class="prd-acts">${ui.menu(`prd-link-${key}`, { kind: "btn sm", button: "Link to a section", items: s.prd.map((p) => ({ label: p.title, act: "prd-link", data: { key, id: p.id } })) })}
+          ${VC.may("build") ? `<span class="prd-acts">${ui.btn("Write the section", gone ? "prd-restore" : "prd-add", { kind: "", size: "sm", data: gone ? { id: gone.id } : { key } })}
           ${ui.btn("Remove", "open-dialog", { kind: "ghost danger", size: "sm", data: { name: "prd-remove-story", arg: key } })}</span>` : ""}</div></li>`;
       }).join("")}</ul></div></section>`;
   };
@@ -260,10 +272,11 @@
     },
     render: (s) => {
       const routed = VC.route().seg;
-      const behind = s.prd.filter((x) => x.sync === "prd" || x.sync === "spec" || x.sync === "both");
-      const jump = behind.length && !routed ? `<button type="button" class="plain link small prd-jump" data-act="prd-jump" data-id="${behind[0].id}">${ui.plural(behind.length, "section")} out of date ↓</button>` : "";
+      const late = s.prd.filter(behind);
+      const jump = late.length && !routed ? `<button type="button" class="plain link small prd-jump" data-act="prd-jump" data-id="${late[0].id}">${ui.plural(late.length, "section")} out of date ↓</button>` : "";
       return `<div class="page narrow prd-page">
-        <div class="prd-row prd-head"><div>${jump}${VC.may("build") ? ui.btn("Add section", "prd-add", { kind: "ghost", size: "sm", icon: "plus" }) : ui.readOnly()}</div></div>
+        ${s.prd.length ? "" : `<p class="prd-row quiet">No PRD yet. Add a section, or describe the app in Chat and the agent drafts it.</p>`}
+      <div class="prd-row prd-head"><div>${jump}${VC.may("build") ? ui.btn("Add section", "prd-add", { kind: "ghost", size: "sm", icon: "plus" }) : ui.readOnly()}</div></div>
         ${s.prd.map((sec) => section(s, sec, routed)).join("")}
         ${unlinked(s)}
       </div>`;
@@ -292,13 +305,14 @@
   };
   VC.on("prd-cancel", () => close(VC.state));
   let added = 0;
-  VC.on("prd-add", () => {
+  VC.on("prd-add", (el) => {
     const s = VC.state;
     if (!VC.may("build")) return;
     if (s.ui.prdEdit) close(s);
-    const sec = { id: `added-${++added}`, title: "", sync: "none", stories: [], body: "", fresh: true };
+    const x = el.dataset.key && storyOf(s, el.dataset.key);
+    const sec = { id: `added-${++added}`, title: x ? x.story.title : "", stories: x ? [[x.spec.id, x.story.title, "prd"]] : [], body: "", fresh: true };
     s.prd.push(sec);
-    Object.assign(s.ui, { prdEdit: sec.id, prdDraft: { title: "", body: "" }, focus: "prd-title" });
+    Object.assign(s.ui, { prdEdit: sec.id, prdDraft: { title: sec.title, body: "" }, focus: "prd-title" });
   });
   VC.on("prd-save", (el) => {
     const s = VC.state;
@@ -308,11 +322,15 @@
     if (!title) { VC.toast("Give the section a title"); s.ui.focus = "prd-title"; return; }
     const body = d.body.trim();
     const ahead = sec.stories.length > 0 && (title !== sec.title || body !== sec.body);
-    if (ahead) { sec.was ??= sec.body; sec.sync = sec.sync === "spec" || sec.sync === "both" ? "both" : "prd"; }
+    if (ahead) {
+      sec.was ??= sec.body;
+      sec.version = (sec.version || 0) + 1;
+      sec.stories.forEach((l) => { l[2] = SPEC_AHEAD.includes(markOf(l)) ? "both" : "prd"; });
+    }
     Object.assign(sec, { title, body });
     delete sec.fresh;
     Object.assign(s.ui, { prdEdit: null, prdDraft: null });
-    VC.toast(ahead ? `Saved. ${sec.stories.length > 1 ? "Stories" : "Story"} out of date` : "Saved");
+    VC.toast(ahead ? `Saved. ${staleOf(sec.stories.length)}` : "Saved");
   });
 
   VC.on("prd-start", (el) => {
@@ -322,7 +340,8 @@
     if (VC.project().capPaused) { VC.toast(`${VC.pauseWord(VC.state, VC.project())}. Nothing new starts`); return; }
     const title = sec.stories.length ? `Update the story: ${sec.title}` : `Write the story: ${sec.title}`;
     const opening = sec.stories.length ? `Reading "${sec.title}" in the PRD and rewriting the rules it changes.` : `Writing a story and its rules from "${sec.title}" in the PRD.`;
-    VC.startThread(s, { title, branch: `prd-${sec.id}`, summary: opening, messages: [{ from: "agent", text: opening }], prd: sec.id });
+    const t = VC.startThread(s, { title, branch: `prd-${sec.id}`, summary: opening, messages: [{ from: "agent", text: opening }], prd: sec.id, prdVersion: sec.version || 0 });
+    if (!t) return;
     VC.toast("Sent to an agent");
   });
 
@@ -342,11 +361,11 @@
     const all = { rules: s.specs.flatMap((f) => f.stories.flatMap((x) => x.rules)) };
     const { diagram: drawn, ...st } = structuredClone(s.storyDrafts[sec.id] || { title: sec.title, as: "", rules: [{ title: first, kind: kindOf(first), state: "off", checking: true, quint: quintOf(all, first, kindOf(first)) }] });
     st.rules.forEach((r) => Object.assign(r, { state: "off", checking: true, thread: t.id }));
+    st.thread = t.id;
     let spec = s.specs.find((f) => f.id === sec.id);
     if (!spec) { spec = { id: sec.id, path: `spec/${sec.id}/index.md`, title: sec.title, prd: [sec.id], stories: [], diagram: drawn }; s.specs.push(spec); }
     spec.stories.push(st);
-    sec.stories.push([spec.id, st.title]);
-    sec.sync = "prd";
+    sec.stories.push([spec.id, st.title, "ok"]);
     return `Story written: ${st.title}, ${ui.plural(st.rules.length, "rule")}.`;
   };
   const rewrite = (s, sec, t) => {
@@ -356,51 +375,80 @@
     const { title, kind } = draft || { title: fresh, kind: kindOf(fresh) };
     const mine = wordsOf(fresh);
     const score = ({ story: st }) => shared(mine, [st.title, st.as, ...st.rules.map((r) => r.title)].join(" ")) + shared(mine, st.title);
-    const best = linked(s, sec).reduce((b, x) => (!b || score(x) > score(b) ? x : b), null);
+    const ahead = linked(s, sec).filter(({ link }) => PRD_AHEAD.includes(markOf(link)));
+    const best = (ahead.length ? ahead : linked(s, sec)).reduce((b, x) => (!b || score(x) > score(b) ? x : b), null);
+    t.rewrote = ahead.map(({ link }) => link[1]);
     if (!best) return "Rules rewritten to match the PRD.";
     if (!best.story.rules.some((r) => r.title === title)) best.story.rules.push({ title, kind, state: "off", checking: true, thread: t.id, quint: quintOf(best.story, title, kind) });
-    return `Rule added to ${best.story.title}: ${title}.`;
+    const others = ahead.filter((x) => x !== best).map(({ story: st }) => st.title);
+    return `Rule added to ${best.story.title}: ${title}.${others.length ? ` Rewrote ${others.join(", ")}.` : ""}`;
   };
-  const handIn = (s, t) => {
-    const sec = sectionOf(s, t.prd);
-    if (sec && !t.prdWritten) {
-      t.prdWritten = true;
-      t.summary = sec.stories.length ? rewrite(s, sec, t) : write(s, sec, t);
-      t.diff = [24, 6];
-    }
-    VC.act("hand-in", { project: s.here, id: t.id });
+  VC.prdHandIn = (s, t) => {
+    const sec = t.prd && sectionOf(s, t.prd);
+    if (!sec || t.prdWritten) return;
+    t.prdWritten = true;
+    t.summary = sec.stories.length ? rewrite(s, sec, t) : write(s, sec, t);
+    t.diff = [24, 6];
   };
   const allRules = (s) => s.specs.flatMap((f) => f.stories.flatMap((x) => x.rules));
+  const mainRun = (s) => s.runs.find((r) => r.thread === "root" && r.state === "run");
   const reconcile = (s) => {
-    const done = s.threads.filter((t) => t.prd && merged(t));
+    const done = s.threads.filter((t) => t.prd && t.state === "done");
     done.forEach((t) => {
       const sec = sectionOf(s, t.prd);
-      if (sec) { sec.sync = "ok"; delete sec.was; }
-      allRules(s).filter((r) => r.thread === t.id).forEach((r) => { r.left = SETTLE; delete r.thread; });
+      if (merged(t)) {
+        if (sec && (sec.version || 0) <= (t.prdVersion || 0)) sec.stories.filter((l) => (t.rewrote || []).includes(l[1])).forEach((l) => { l[2] = markOf(l) === "both" ? "spec" : "ok"; });
+        if (sec && !prdAhead(sec).length) delete sec.was;
+        const run = mainRun(s);
+        allRules(s).filter((r) => r.thread === t.id).forEach((r) => { delete r.thread; Object.assign(r, run ? { state: "off", checking: run.id } : { state: "ok", checking: false }); });
+        s.specs.forEach((f) => f.stories.forEach((st) => { if (st.thread === t.id) delete st.thread; }));
+      } else {
+        s.specs.forEach((f) => {
+          f.stories.forEach((st) => { st.rules = st.rules.filter((r) => r.thread !== t.id); });
+          const gone = f.stories.filter((st) => st.thread === t.id).map((st) => st.title);
+          f.stories = f.stories.filter((st) => st.thread !== t.id);
+          s.prd.forEach((p) => { p.stories = p.stories.filter(([id, title]) => id !== f.id || !gone.includes(title)); });
+        });
+        s.specs = s.specs.filter((f) => f.stories.length);
+      }
       delete t.prd;
     });
     return done.length > 0;
   };
   const settle = (s) => {
-    const checking = s.runs.some((r) => r.state === "run");
-    const due = allRules(s).filter((r) => r.checking && !r.thread && (r.left != null ? --r.left <= 0 : !checking));
-    due.forEach((r) => { r.state = "ok"; delete r.left; delete r.checking; });
-    if (due.length && VC.current() === "prd") VC.toast(due.length === 1 ? "Rule proved" : `${due.length} rules proved`);
-    return due.length > 0;
+    let changed = false;
+    const proved = [];
+    allRules(s).forEach((r) => {
+      const own = r.thread && s.runs.find((x) => x.thread === r.thread);
+      if (own && r.ran !== own.id) Object.assign(r, { ran: own.id, checking: own.id });
+      if (r.checking === true && !r.thread) {
+        const main = mainRun(s);
+        if (main) r.checking = main.id;
+        else { Object.assign(r, { state: "ok", checking: false }); changed = true; return; }
+      }
+      const run = typeof r.checking === "string" && s.runs.find((x) => x.id === r.checking);
+      if (!run || run.state === "run") return;
+      const next = run.cancelled && s.runs.find((x) => x.thread === run.thread && x.state === "run");
+      if (next) r.checking = next.id;
+      else {
+        r.state = run.state === "ok" ? "ok" : run.cancelled ? "off" : "fail";
+        r.checking = false;
+        if (r.state === "ok" && !r.thread) proved.push(r);
+      }
+      changed = true;
+    });
+    if (proved.length && VC.current() === "prd") VC.toast(proved.length === 1 ? "Rule proved" : `${proved.length} rules proved`);
+    return changed;
   };
   VC.tick((s) => {
-    const due = s.threads.filter((t) => {
-      if (!t.prd || t.state !== "working" || !s.activity.some((x) => x.thread === t.id && !x.parent && x.state === "run")) return false;
-      t.toHandIn = (t.toHandIn ?? HAND_IN) - 1;
-      return t.toHandIn <= 0;
-    });
-    due.forEach((t) => { delete t.toHandIn; handIn(s, t); });
     const moved = reconcile(s);
-    if (settle(s) || moved || due.length) VC.render();
+    if (settle(s) || moved) VC.render();
   }, { each: true });
   VC.on("prd-merge", (el) => {
+    if (VC.state.repo.mirror.on) return;
     VC.act("merge-thread", { id: el.dataset.id });
     reconcile(VC.state);
+    settle(VC.state);
   });
 
   VC.on("prd-add-to", (el) => {
@@ -408,19 +456,21 @@
     const sec = sectionOf(s, el.dataset.id);
     const adds = incoming(s, sec);
     sec.body = [sec.body, ...adds.map((x) => `${x}.`)].join(" ").trim();
-    sec.sync = "ok";
+    sec.stories.forEach((l) => { l[2] = { spec: "ok", both: "prd", ok: adds.length ? "prd" : "ok", prd: "prd" }[markOf(l)]; });
     VC.toast(adds.length === 1 ? "1 rule added to the PRD" : `${adds.length} rules added to the PRD`);
   });
 
-  VC.on("prd-link", (el) => {
+  VC.on("prd-restore", (el) => {
     const s = VC.state;
-    const sec = sectionOf(s, el.dataset.id);
-    const [id, title] = el.dataset.key.split(/:(.*)/s);
-    sec.stories.push([id, title]);
-    const spec = s.specs.find((f) => f.id === id);
-    if (spec && !spec.prd.includes(sec.id)) spec.prd.push(sec.id);
-    if (sec.sync === "none") sec.sync = "ok";
-    VC.toast(`Linked to ${sec.title}`);
+    const sec = (s.prdRemoved || []).find((p) => p.id === el.dataset.id);
+    if (!sec || !VC.may("build")) return;
+    s.prdRemoved = s.prdRemoved.filter((p) => p !== sec);
+    sec.version = (sec.version || 0) + 1;
+    sec.stories.forEach((l) => { l[2] = SPEC_AHEAD.includes(markOf(l)) ? "both" : "prd"; });
+    s.prd.push(sec);
+    s.specs.forEach((f) => { if (sec.stories.some(([id]) => id === f.id) && !f.prd.includes(sec.id)) f.prd.push(sec.id); });
+    s.ui.reveal = `prd-${sec.id}`;
+    VC.toast(`${sec.title} is back. ${staleOf(sec.stories.length)}`);
   });
 
   const storyOf = (s, key) => {
@@ -448,9 +498,7 @@
     if (!x) return;
     x.spec.stories.splice(x.spec.stories.indexOf(x.story), 1);
     s.prd.forEach((p) => {
-      const kept = p.stories.filter(([id, title]) => id !== x.spec.id || title !== x.story.title);
-      if (kept.length < p.stories.length && !kept.length) p.sync = "none";
-      p.stories = kept;
+      p.stories = p.stories.filter(([id, title]) => id !== x.spec.id || title !== x.story.title);
     });
     if (!x.spec.stories.length) s.specs.splice(s.specs.indexOf(x.spec), 1);
     s.ui.dialog = null;
@@ -471,6 +519,7 @@
     const s = VC.state;
     const sec = sectionOf(s, el.dataset.id);
     s.prd.splice(s.prd.indexOf(sec), 1);
+    if (sec.stories.length) (s.prdRemoved ||= []).push(sec);
     s.specs.forEach((f) => { f.prd = f.prd.filter((id) => id !== sec.id); });
     Object.assign(s.ui, { prdEdit: null, prdDraft: null, dialog: null });
     VC.toast(`Removed ${sec.title || "section"}`);

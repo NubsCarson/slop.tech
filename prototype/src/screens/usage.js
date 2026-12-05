@@ -141,7 +141,7 @@
     if (wallet) return ui.topUp(s, opts.size, opts.kind) || `<span class="small quiet">An Owner or Billing member tops up</span>`;
     if (l && l.act === "open-replace-card") return VC.may("topUp") ? ui.btn(l.label, l.act, opts) : `<span class="small quiet">An Owner or Billing member replaces the card</span>`;
     if (!VC.may("caps")) return ask ? `<span class="small quiet">${ask.by === s.me.email ? "You" : esc((s.team.find((m) => m.email === ask.by) || { name: "A member" }).name)} asked the Owners and Billing members to raise the cap</span>` : l ? ui.btn("Ask to raise the cap", "ask-raise-cap", { ...opts, data: { id: p.id } }) : "";
-    if (ask) return ui.btn(`Raise to ${ui.dollars(ask.capCents)}`, "approve", { ...opts, icon: VC.needs(ask.approve, ask.cents) ? "shield" : "", data: { id: ask.id } });
+    if (ask) return ui.btn(`Raise to ${ui.dollars(ask.capCents)}`, "approve", { ...opts, icon: VC.risky(ask.approve, ask.cents) ? "shield" : "", data: { id: ask.id } });
     return l ? ui.btn(l.label, l.act, { ...opts, data: l.data }) : "";
   };
   VC.on("ask-raise-cap", (el) => {
@@ -236,7 +236,7 @@
       const used = paid - bl.planCents * n + bl.planIncludedCents * n;
       const provider = invoice ? invoice[3] : 0;
       return `<div class="scroll-x"><table class="table usage-receipt">${head}<tbody>
-        ${tr(["Usage", ui.money(provider), ui.money(used - provider), ui.money(used)])}
+        ${tr(["Subtotal", ui.money(provider), ui.money(used - provider), ui.money(used)], "sum")}
         ${tr([`Builder plan<span class="usage-sub">${n} × ${ui.dollars(bl.planCents)}</span>`, "", "", ui.money(bl.planCents * n)])}
         ${tr(["Included usage", "", "", ui.money(-bl.planIncludedCents * n)])}
         ${tr(["Total", "", "", ui.money(paid)], "sum grand")}</tbody></table></div>`;
@@ -281,7 +281,7 @@
 
   const projects = (s) => s.projects.map((p) => {
       const cap = capOf(p);
-      const inner = `<span class="row clip">${p.capPaused ? ui.dot("wait", VC.pausedAs(s, p)) : `<span class="dot" style="visibility:hidden" aria-hidden="true"></span>`}<span class="clip">${esc(p.name)}</span></span>${ui.meter(p.spentCents, cap, p.spentCents / cap >= 0.8 ? "warn" : "", `${p.name} spend against its cap`)}<span class="num small nowrap">${usd(p.spentCents)} <span class="quiet">of ${ui.dollars(cap)} cap</span></span>`;
+      const inner = `<span class="row clip">${p.capPaused ? ui.dot("wait", VC.pausedAs(s, p)) : `<span class="dot" style="visibility:hidden" aria-hidden="true"></span>`}<span class="clip">${esc(p.name)}</span></span>${ui.meter(p.spentCents, cap, tone(p.spentCents / cap), `${p.name} spend against its cap`)}<span class="num small nowrap">${usd(p.spentCents)} <span class="quiet">of ${ui.dollars(cap)} cap</span></span>`;
       return !VC.may("caps") ? `<div>${inner}</div>` : `<button type="button" data-act="open-cap" data-id="${p.id}" aria-label="${esc(p.name)}, ${usd(p.spentCents)} of the ${ui.dollars(cap)} cap, change the cap">${inner}</button>`;
     }).join("");
 
@@ -551,7 +551,6 @@
   const warning = (b) => `Production stops in ${Math.ceil(b.stop.leftSecs / 3600)}h`;
   const walletCheck = (s) => {
     const b = s.billing;
-    if (b.trial) return "";
     const auto = b.autoTopUp;
     if (auto.on && b.card && VC.wallet(s).funds < auto.belowCents) {
       if (b.declineNext) {
@@ -580,6 +579,11 @@
       if (b.stop.leftSecs > 0) return "";
       b.stop.stopped = true;
       productions(s).forEach(([, e]) => { e.state = "stopped"; });
+      s.inbox.filter((i) => !i.done && i.kind === "deploy").forEach((i) => {
+        Object.assign(i, { done: true, verdict: "Closed: production stopped" });
+        const p = s.projects.find((x) => x.id === i.project);
+        if (p) p.waiting = Math.max(0, p.waiting - 1);
+      });
       if (item) Object.assign(item, { title: "Production stopped", detail: "Data, domains and secrets kept 30 days" });
       VC.render();
       return "";

@@ -148,9 +148,10 @@
     },
   });
 
-  VC.on("agents-add", () => {
+  VC.on("agents-add", (el) => {
     const s = VC.state;
     delete s.ui.connect.add;
+    if (el.dataset.vendor) s.ui.connect.add = { vendor: el.dataset.vendor, way: "box", step: 1, box: 0, apiKey: "", limit: 25, bridge: null };
     s.ui.dialog = "add-account";
   });
   VC.dialog("add-account", {
@@ -196,7 +197,7 @@
       if (!a) return "";
       const v = s.vendors[a.vendor];
       const n = open(s, a);
-      const after = { local: `The login stays in ${v.harness} on ${a.device}.`, box: "Its box is deleted, and the login with it.", key: "The API key is deleted.", metered: "Nothing more is bought on it." }[a.where];
+      const after = { local: `The login stays in ${v.harness} on ${a.device}.`, box: "The login is deleted from your cloud box.", key: "The API key is deleted.", metered: "Nothing more is bought on it." }[a.where];
       return ui.consequence({ text: `${after}${n ? ` Its ${ui.plural(n, "open thread")} take their next turn on the next account in your order.` : ""}`, button: "Remove", act: "agents-remove", data: { id: a.id } });
     },
   });

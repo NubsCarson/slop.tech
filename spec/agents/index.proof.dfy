@@ -592,3 +592,49 @@ lemma offerMetered_ensures(w: Work, by_: Actor, vendor: Vendor, offered: bool)
     }
   }
 }
+
+// spec/agents/index.md, "When I forget my computer, its logins end here as when I sign out, never under a running turn"
+lemma forgetComputer_ensures(w: Work, by_: Actor)
+  ensures (inv(w) ==> canForgetComputer(w, by_) ==> alwaysWorkIsOnASignedInAccount(forgetComputer(w, by_)))
+  ensures (inv(w) ==> canForgetComputer(w, by_) ==> alwaysHarnessRunsWhereTheLoginIs(forgetComputer(w, by_)))
+  ensures (inv(w) ==> canForgetComputer(w, by_) ==> alwaysCloudBoxOnlyWhereOffered(forgetComputer(w, by_)))
+  ensures (inv(w) ==> canForgetComputer(w, by_) ==> alwaysPayAsYouGoOnlyWhereOffered(forgetComputer(w, by_)))
+  ensures (inv(w) ==> canForgetComputer(w, by_) ==> alwaysKeySpendIsWithinItsCap(forgetComputer(w, by_)))
+  ensures (inv(w) ==> canForgetComputer(w, by_) ==> alwaysNoKeyOrCloudBoxLoginOnceIStopBuilding(forgetComputer(w, by_)))
+  ensures (inv(w) ==> canForgetComputer(w, by_) ==> alwaysEachWindowIsWithinItsBounds(forgetComputer(w, by_)))
+  ensures (inv(w) ==> canForgetComputer(w, by_) ==> alwaysWaitingWorkIsIdle(forgetComputer(w, by_)))
+  ensures (inv(w) ==> canForgetComputer(w, by_) ==> alwaysQuestionIsOpenOnlyAtTheLimit(forgetComputer(w, by_)))
+  ensures (inv(w) ==> canForgetComputer(w, by_) ==> stepALoginIsNeverMoved(w, "forgetComputer", forgetComputer(w, by_)))
+  ensures (inv(w) ==> canForgetComputer(w, by_) ==> stepOnlyTheHarnessMovesTheReset(w, "forgetComputer", forgetComputer(w, by_)))
+  ensures (inv(w) ==> canForgetComputer(w, by_) ==> stepOnlyMyTurnsAddUsage(w, "forgetComputer", forgetComputer(w, by_)))
+  ensures (inv(w) ==> canForgetComputer(w, by_) ==> stepWaitsOnlyWhenNothingHasRoom(w, forgetComputer(w, by_)))
+  ensures (inv(w) ==> canForgetComputer(w, by_) ==> stepEachMoveSaysWhy(w, "forgetComputer", forgetComputer(w, by_)))
+  ensures (inv(w) ==> canForgetComputer(w, by_) ==> stepRunningTurnIsNotMoved(w, forgetComputer(w, by_)))
+  ensures (inv(w) ==> canForgetComputer(w, by_) ==> stepSecondAccountOnlyAfterAYes(w, "forgetComputer", forgetComputer(w, by_)))
+  ensures (inv(w) ==> canForgetComputer(w, by_) ==> stepWaitingEndsOnlyWithRoom(w, forgetComputer(w, by_)))
+{
+  if inv(w) && canForgetComputer(w, by_) {
+    var second := if onComputer(Account.SecondA, w) then removeLogin(w, by_, Account.SecondA) else w;
+    if onComputer(Account.SecondA, w) {
+      RemoveLoginFacts(w, by_, Account.SecondA);
+    }
+    var first := if onComputer(Account.FirstA, second) then removeLogin(second, by_, Account.FirstA) else second;
+    if onComputer(Account.FirstA, second) {
+      RemoveLoginFacts(second, by_, Account.FirstA);
+    }
+    var after := if onComputer(Account.OnlyB, first) then removeLogin(first, by_, Account.OnlyB) else first;
+    if onComputer(Account.OnlyB, first) {
+      RemoveLoginFacts(first, by_, Account.OnlyB);
+    }
+    assert forgetComputer(w, by_) == after;
+    assert after == w.(loginA := after.loginA, loginB := after.loginB, loginSecond := after.loginSecond,
+      consent := after.consent, account := after.account, way := after.way, reason := after.reason);
+    assert !w.turn && !after.turn;
+    assert after.loginA == w.loginA || after.loginA.SignedOut?;
+    assert after.loginB == w.loginB || after.loginB.SignedOut?;
+    assert after.loginSecond == w.loginSecond || after.loginSecond.SignedOut?;
+    assert (after.account != w.account || after.way != w.way) ==> after.reason.LoginGone?;
+    assert after.account.SecondA? ==> w.account.SecondA?;
+    assert w.account.SecondA? && !w.loginSecond.SignedOut? && !onComputer(Account.SecondA, w) ==> after.account.SecondA?;
+  }
+}

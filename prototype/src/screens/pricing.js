@@ -90,7 +90,7 @@
       line.qty += qty;
     }));
     const { rate } = terms(s);
-    lines.forEach((l) => { l.total = Math.round(l.qty * l.cents); l.pay = l.total + Math.floor(l.total * rate); });
+    lines.forEach((l) => { l.total = Math.floor(Math.round(l.qty * l.cents * 1000) / 1000); l.pay = l.total + Math.floor(l.total * rate); });
     const provider = lines.reduce((n, l) => n + l.total, 0);
     const plan = s.plans.find((p) => p.id === "builder");
     const bill = VC.applyKey(keyOf(s), { plan: plan.price * 100, provider, markup: lines.reduce((n, l) => n + Math.floor(l.total * s.billing.markup), 0), included: plan.includedCents });

@@ -3,22 +3,30 @@
 What one person's new work in one project runs on: their own subscription, in
 the vendor's harness on their computer or in their own cloud box, or a key; and
 where it goes when a limit hits. The logins, windows, keys and the order when a
-limit hits are the person's. Logins, windows and the order are the same in each
-of their projects; a key is added in one organization and serves only their
-work there, so it sits in their order only in that organization's projects.
-Only the choice among the person's accounts of one vendor, which of them new
-work uses, is kept for each project, and it is still the person's own. Two
-vendors stand for all of them, and the person
-may hold a second account with the first; one key stands for their keys. Usage
-is a percent of a window; key spend is in cents. The person's agent logins are
-the logins in their cloud box. When they stop building in an organization
-(moved to Billing, removed, leaving, or deleting their account),
+limit hits are the person's. Logins on their computer, windows and the order
+are the same in each of their projects; a cloud-box login and a key are added in
+one organization and serve only their work there, so they sit in their order
+only in that organization's projects, and a cloud box's container time and
+pay as you go are billed to that organization. Only the choice among the person's accounts of one
+vendor, which of them new work uses, is kept for each project, and it is still
+the person's own. Two vendors stand for all of them, and the person may hold a
+second account with the first; one key stands for their keys. Usage is a
+percent of a window; key spend is in cents. A cloud box is one person's in one
+organization and billed there, and its logins are that person's agent logins
+there. When they stop building in an
+organization (moved to Billing, removed, leaving, or deleting their account),
 VibeCloud deletes their agent logins and their keys there, after the running
-turn ends; a login on their computer stays theirs, and then VibeCloud only
-forgets the pairing, which this record does not cover. In the record, Me is
+turn ends. A login on their computer stays theirs: VibeCloud never removes it,
+and only forgets the computer's pairing, when the person forgets the computer
+or deletes their account ([Handoff](../handoff/index.md#story-connect-the-agent-i-already-use),
+[Identity](../identity/index.md#story-delete-my-account)). In the record, Me is
 that person, a member who may build (an Owner, an Admin or a Developer; a
 Billing member holds no account here, Identity) until they stop building in
-the organization; Teammate is any other member. Why: [PRD, Agents and subscriptions](../product/prd.md#agents-and-subscriptions).
+the organization; Teammate is any other member. Their agents act for Me only by
+running turns: an agent signs no login in or out, forgets no computer, adds or
+removes no key, and sets no limit, order or account choice, which the person
+does signed in
+([Handoff](../handoff/index.md#story-connect-the-agent-i-already-use)). Why: [PRD, Agents and subscriptions](../product/prd.md#agents-and-subscriptions).
 
 ## Story: Bring my own subscriptions
 
@@ -150,6 +158,29 @@ pure def removeLogin(w: Work, by: Actor, account: Account): Work =
   else { ...reroute(there, by), reason: LoginGone }
 ```
 
+### When I forget my computer, its logins end here as when I sign out, never under a running turn
+
+Only I forget a computer I paired, and not under a running turn; forgetting
+the pairing is all VibeCloud does to it
+([Identity](../identity/index.md#story-sign-in-and-stay-signed-in)).
+Each thread its harness drove waits, with its branch, its changes as of its last
+turn and its history, until I put a harness that can drive in charge, which may
+be in the cloud ([Handoff](../handoff/index.md#story-connect-the-agent-i-already-use)). The
+logins stay on the computer, but here each one on it, my second account's
+too, ends as when I sign out, and new work on one moves as above: no new work
+and no limit sends work to that computer until I pair it and sign in on it
+again. Logins in my cloud box are not touched.
+
+```quint
+pure def onComputer(account: Account, w: Work): bool = loginOn(account, w) == OnDevice
+pure def canForgetComputer(w: Work, by: Actor): bool =
+  by == Me and not(w.turn) and (onComputer(FirstA, w) or onComputer(SecondA, w) or onComputer(OnlyB, w))
+pure def forgetComputer(w: Work, by: Actor): Work =
+  val second = if (onComputer(SecondA, w)) removeLogin(w, by, SecondA) else w
+  val first = if (onComputer(FirstA, second)) removeLogin(second, by, FirstA) else second
+  if (onComputer(OnlyB, first)) removeLogin(first, by, OnlyB) else first
+```
+
 ### A cloud box holds a vendor's login only while VibeCloud offers it under that vendor's terms
 
 Each vendor has a switch that only VibeCloud turns, off until the vendor permits
@@ -217,6 +248,9 @@ pure val eval_witness_sometimesWorkingPayAsYouGo = (
 ### Work by a key spends up to a cap that only I set, and never past it
 
 I set a cap, and work by the key starts, only while I build in the organization.
+I set it myself, signed in; an agent of mine never does: raising a limit is a
+cap raise, never an agent's own step
+([Approvals](../approvals/index.md#story-step-up-for-anything-risky)).
 
 ```quint
 pure val centsValues = Set(0, 50, 500, 2000)
@@ -449,7 +483,7 @@ withdrawn, a limit, the move to my second account, or the window's room again.
 ```quint
 pure def reasonFor(via: str): Reason =
   if (via == "chooseAccount") Chosen else if (via == "signIn") SignedIn
-  else if (via == "removeLogin" or via == "offerBox") LoginGone else if (via == "offerMetered") PayAsYouGoGone
+  else if (via == "removeLogin" or via == "offerBox" or via == "forgetComputer") LoginGone else if (via == "offerMetered") PayAsYouGoGone
   else if (via == "reroute") AtLimit
   else if (via == "moveToSecond") SecondAccount else if (via == "resume") Resumed else Started
 pure def stepEachMoveSaysWhy(before: Work, via: str, after: Work): bool =
@@ -457,6 +491,10 @@ pure def stepEachMoveSaysWhy(before: Work, via: str, after: Work): bool =
 ```
 
 ### A running turn is never moved
+
+Its account, its way and my logins stay as they are until it ends. A handoff
+asked for during it waits for it to end and carries what it changed
+([Handoff](../handoff/index.md#story-start-on-my-computer-continue-in-the-browser)).
 
 ```quint
 pure def stepRunningTurnIsNotMoved(before: Work, after: Work): bool =

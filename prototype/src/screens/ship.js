@@ -93,7 +93,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
   const DEST = [["web", "Web", "globe"], ["ios", "iOS", "apple"], ["android", "Android", "android"], ["macos", "macOS", "desktop"], ["windows", "Windows", "desktop"]];
   const STORE = {
     ios: { track: "TestFlight", review: "Apple review", store: "App Store", submit: "Submit to App Store", maker: "Apple", tracks: ["App Store", "TestFlight (external testers)"], reason: "Demo account missing (Guideline 2.1)", device: "ios", tryVerb: "Try on iPhone", where: "mac-1", phases: [["Archive", 5], ["Sign", 3], ["Upload", 3]], done: "In TestFlight", needs: ["Apple Developer membership", "App Store Connect API key", "App record created", "Privacy answers"] },
-    android: { track: "Play testing", review: "Play review", store: "Google Play", submit: "Submit to Google Play", maker: "Google", tracks: ["Google Play", "Closed testing"], reason: "Screenshots show another app (metadata policy)", device: "android", tryVerb: "Try on Android", box: "Android build", phases: [["Bundle", 4], ["Sign", 2], ["Upload", 3]], done: "In Play testing", needs: ["Play Console account", "Play API access", "App record created"] },
+    android: { track: "Play testing", review: "Play review", store: "Google Play", submit: "Submit to Google Play", maker: "Google", tracks: ["Google Play", "Closed testing"], reason: "Screenshots show another app (metadata policy)", device: "android", tryVerb: "Try on Android", box: "Android build", phases: [["Bundle", 4], ["Sign", 2], ["Upload", 3]], done: "In Play testing", needs: ["Play Console account", "Play API access", "Play app record"] },
     macos: { file: "dmg", device: "desktop", tryVerb: "Try on Mac", where: "mac-1", phases: [["Compile", 4], ["Sign", 2], ["Notarize", 4]], done: "Notarized", needs: ["Developer ID certificate"] },
     windows: { file: "exe", device: "windows", tryVerb: "Try on PC", where: "win-1", phases: [["Compile", 4], ["Sign", 2], ["Package", 3]], done: "Installer ready", needs: ["Code signing certificate"] },
   };
@@ -105,7 +105,8 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     "App record created": { verb: "Create the app record", done: "App record created", link: "appstoreconnect.apple.com/apps" },
     "Privacy answers": { verb: "Answer privacy questions", done: "Privacy answers sent", link: "appstoreconnect.apple.com/apps" },
     "Play Console account": { verb: "Connect Play Console", done: "Play Console account connected", link: "play.google.com/console/signup", note: "$25 once, paid to Google" },
-    "Play API access": { verb: "Upload service account key", done: "Play API access granted", form: { file: ".json", fields: [] }, note: "Stored encrypted" },
+    "Play API access": { verb: "Upload service account key", done: "Play API access granted", form: { file: ".json", fields: [] }, link: "play.google.com/console/developers/api-access", note: "Stored encrypted" },
+    "Play app record": { verb: "Create the app record", done: "Play app record created", link: "play.google.com/console" },
     "Ships unsigned": { verb: "", done: "" },
   };
   const WORD = { Archive: "packaging", Bundle: "packaging", Package: "packaging", Compile: "compiling", Sign: "signing", Upload: "uploading", Notarize: "notarizing" };
@@ -128,6 +129,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
   const held = () => !!VC.project().capPaused;
   const production = (s) => s.envs.find((e) => e.id === "production");
   const stoppedLive = (s) => { const live = production(s); return !!(live && live.state === "stopped") || !!(s.billing.stop && s.billing.stop.stopped); };
+  VC.stoppedLive = stoppedLive;
   const vnum = (v) => parseInt(String(v || "v0").slice(1), 10) || 0;
   const nextVersion = (s) => `v${Math.max(0, ...s.deploys.map((d) => vnum(d.v))) + 1}`;
   const buildsOf = (s, id) => s.builds.filter((b) => b.target === id);
@@ -157,7 +159,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     const live = !!e.shipped || s.deploys.some((d) => d.what === thread.title);
     const ask = s.inbox.find((i) => i.kind === "deploy" && !i.done && i.project === s.here && (i.thread === tid || i.v === e.version));
     const stale = thread.id !== "root" && thread.state === "done";
-    const ready = thread.id === "root" || (thread.state === "review" && !thread.blocked && !thread.checksFailed);
+    const ready = thread.id === "root" || (thread.state === "review" && !thread.blocked && !thread.checksFailed && !s.repo.mirror.on);
     return { thread, run, live, ask, stale, ready, checked: e.state === "ok" && !!run && run.state === "ok" };
   };
   const deployWhat = (s, e) => {
@@ -184,7 +186,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     const main = s.runs.find((r) => r.trigger === "merge");
     if (live && live.state === "stopped") return ["fail", "production stopped"];
     if (main && main.state === "fail") return ["fail", "a check failed on the merged version"];
-    if (s.inbox.some((i) => !i.done && i.project === s.here && i.kind === "deploy")) return ["wait", "deploy waiting on you"];
+    if (s.inbox.some((i) => !i.done && i.project === s.here && i.kind === "deploy")) return ["wait", approver() ? "deploy waiting on you" : "waiting for approval"];
     if (live) return ["ok", "live"];
     return previews(s).some((e) => e.state === "ok") ? ["ok", "preview live"] : previews(s).length ? ["run", "checking"] : null;
   };
@@ -225,7 +227,8 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     const main = s.envs.find((e) => e.id === "preview-root" && e.state === "run");
     const checking = main && (!next || vnum(main.version) > vnum(next.version));
     const sv = s.ship.service;
-    const addr = live ? live.url : addressOf(s);
+    const own = customOf(s);
+    const addr = own && own.state === "ok" ? own.name : addressOf(s);
     const facts = stopped
       ? `<span class="row small">${ui.dot("fail", "stopped")}<span>${s.billing.stop ? "Production stopped" : "Production stopped · data, domains and secrets kept 30 days"}</span></span>`
       : live
@@ -244,7 +247,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     const days = Math.max(0, Math.ceil((7 * 1440 - e.deployedMin) / 1440));
     const runState = !p.run ? null : p.run.state;
     const paused = runState === "run" && p.run.held;
-    const dot = paused ? ["wait", VC.pausedAs(s, VC.project())] : e.state === "run" || runState === "run" ? ["run", "checks running"] : runState === "fail" ? ["fail", "checks failed"] : p.checked ? ["ok", "checked"] : ["off", "not checked"];
+    const dot = p.stale || (p.run && p.run.cancelled) ? ["off", "not checked"] : paused ? ["wait", VC.pausedAs(s, VC.project())] : e.state === "run" || runState === "run" ? ["run", "checks running"] : runState === "fail" ? ["fail", "checks failed"] : p.checked ? ["ok", "checked"] : ["off", "not checked"];
     const act = p.live ? "" : p.stale ? `<span class="small quiet">Closed</span>` : p.checked ? (!p.ready ? `<span class="small quiet nowrap">Checks passed · still working</span>` : e === top ? "" : deployButton(s, e, { size: "sm", label: "Deploy" }))
       : p.thread.id !== "root" && runState ? `<a class="small ship-check${runState === "fail" ? " tone-fail" : ""}" href="#chat/${p.thread.id}?panel=checks" data-go="chat/${p.thread.id}?panel=checks">${runState === "fail" ? "Checks failed" : paused ? "Paused" : "Checking"}</a>` : "";
     return `<div class="ship-ver">${ui.dot(...dot)}<span class="mono small">${esc(e.version)}</span><span class="stack tight grow">${p.thread.id === "root" ? `<span class="clip">${esc(p.thread.title)}</span>` : `<a class="clip" href="#chat/${p.thread.id}" data-go="chat/${p.thread.id}">${esc(p.thread.title)}</a>`}
@@ -323,7 +326,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     return `<section class="ship-sec" aria-labelledby="ship-address"><h2 class="ship-h" id="ship-address">Address</h2>
       <div class="card flush list">
         <div>${stoppedLive(s) ? ui.dot("fail", "stopped") : production(s) ? ui.dot("ok", "live") : ui.dot("off", "not live yet")}<span class="mono small grow clip">${esc(addressOf(s))}</span></div>
-        ${own ? `<div class="ship-ver">${stoppedLive(s) && own.state === "ok" ? ui.dot("fail", "stopped") : ui.dot(own.state, own.state === "ok" ? "live" : "waiting for DNS")}<span class="stack tight grow"><span class="mono small clip">${esc(own.name)}</span>${own.state === "wait" && own.checkedAt ? `<span class="tiny quiet">Not seen yet · checked ${own.checkedAt}</span>` : ""}${VC.may("usage") ? `<span class="tiny quiet">${ui.usd(fee)} a month</span>` : ""}</span>
+        ${own ? `<div class="ship-ver">${stoppedLive(s) && own.state === "ok" ? ui.dot("fail", "stopped") : ui.dot(own.state, own.state === "ok" ? "live" : "waiting for DNS")}<span class="stack tight grow"><span class="mono small clip">${esc(own.name)}</span><span class="tiny quiet">${own.state === "ok" ? "Live" : `Waiting for DNS${own.checkedAt ? ` · Not seen yet · checked ${own.checkedAt}` : ""}`}</span>${VC.may("usage") ? `<span class="tiny quiet">${ui.usd(fee)} a month</span>` : ""}</span>
           ${own.state === "wait" ? ui.btn("Check now", "ship-domain-check", { size: "sm", data: { name: own.name } }) : ""}
           ${approver() ? ui.btn("", "open-dialog", { kind: "ghost icon sm", icon: "trash", label: `Remove ${own.name}`, data: { name: "ship-domain-remove", arg: own.name } }) : ""}</div>` : ""}
       </div>
@@ -388,7 +391,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
         ? [step(released ? "ok" : ok ? "wait" : "off", "Public download", released ? `Build ${released.n}` : "")]
         : [step(review || answered ? "ok" : lead ? "run" : "off", m.track, lead ? `Build ${lead.n}` : ""),
           step(review ? "run" : answered ? (answered.rejected ? "fail" : "ok") : "off", m.review, review ? `Build ${review.n}` : answered ? `Build ${answered.n}` : "", null, answered && answered.rejected ? "rejected" : null),
-          step(answered && answered.live ? "ok" : "off", answered && answered.live ? answered.live : m.store, answered && answered.live ? `Build ${answered.n}` : "")]),
+          step(answered && answered.live ? "ok" : "off", answered && answered.live ? answered.live : (review || answered || {}).track || m.store, answered && answered.live ? `Build ${answered.n}` : "")]),
     ];
     return `<ol class="steps ship-steps" aria-label="From your part to release">${parts.join("")}</ol>`;
   };
@@ -413,7 +416,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
             ${n.form.fields.map((name) => `<label class="field"><span>${esc(name)}</span><input class="input mono" type="${name === "Password" ? "password" : "text"}" data-model="ui.shipNeed.${id}-${i}.fields.${name.replace(/\s/g, "")}" value="${esc(f.fields[name.replace(/\s/g, "")] || "")}" autocomplete="off"></label>`).join("")}</div>
           ${f.note ? `<span class="small tone-fail" role="alert">${esc(f.note)}</span>` : ""}<div class="row"><button type="submit" class="btn${(undone(t) || [])[0] === text ? " primary" : " sm"}">${esc(n.verb)}</button></div></form>`;
       }
-      return `<span class="stack tight grow"><span>${esc(text)}</span>${note}</span>${n.link && (undone(t) || [])[0] !== text ? `<a class="small nowrap" href="https://${esc(n.link)}" target="_blank" rel="noopener">${esc(n.link.split("/")[0])} ↗</a>` : ""}${ui.btn("Mark done", "ship-need", { kind: "ghost", size: "sm", data: { id, i } })}`;
+      return `<span class="stack tight grow"><span>${esc(text)}</span>${note}${n.link && (undone(t) || [])[0] !== text ? `<a class="small" href="https://${esc(n.link)}" target="_blank" rel="noopener">${esc(n.link.split("/")[0])} ↗</a>` : ""}</span>${ui.btn("Mark done", "ship-need", { kind: "ghost", size: "sm", data: { id, i } })}`;
     };
     return `<ol class="card flush list" aria-label="Your part">${t.needs.map(([text, ok], i) => `<li class="ship-todo">${ok ? `<span class="tone-ok" role="img" aria-label="done">${ui.icon("check")}</span><span class="grow quiet">${esc(text)}</span>` : `<span class="ship-todo-dot">${ui.dot("off", "to do")}</span>${todo(text, i)}`}</li>`).join("")}</ol>`;
   };
@@ -525,7 +528,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
           const done = live ? i < d.step : replay ? i < replay.at : i < d.step;
           return `<li${now ? ' aria-current="step"' : ""}><span class="mark-slot">${done ? `<span class="tone-ok" role="img" aria-label="done">${ui.icon("check", 14)}</span>` : now ? ui.dot("run", "now") : ui.dot("off", "to do")}</span><span class="${done || now ? "" : "quiet"}">${esc(text)}</span></li>`;
         }).join("")}</ol>` : ""}
-        <div class="row wrap">${live ? ui.stop("ship-try-stop", { size: "", data: { id: d.id }, label: `Stop the session on ${d.name}` })
+        <div class="row wrap">${live ? (!VC.may("build") || s.org.suspended ? "" : ui.stop("ship-try-stop", { size: "", data: { id: d.id }, label: `Stop the session on ${d.name}` }))
           : `${recorded && !replay ? ui.btn("Watch recording", "ship-watch", { kind: "ghost", icon: "play", data: { id: d.id } }) : ""}${id !== "web" && !held() && VC.may("build") ? ui.btn("Try again", "ship-try", { data: { device: d.id, target: id } }) : ""}`}</div>
       </div>
     </section>`;
@@ -580,6 +583,8 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     const s = VC.state;
     const e = s.envs.find((x) => x.id === el.dataset.id);
     const { thread } = promotion(s, e);
+    if (stoppedLive(s)) { VC.toast("Production stopped. Top up first"); return; }
+    if (thread.state === "review" && s.repo.mirror.on) { VC.toast("Merge its pull request on GitHub first"); return; }
     if (VC.ask("production", "ship-deploy", el.dataset, deployWhat(s, e))) return;
     s.ui.dialog = null;
     if (s.ship.failNext) {
@@ -605,6 +610,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     const e = s.envs.find((x) => x.id === el.dataset.id);
     const { thread, ask } = promotion(s, e);
     if (ask || !VC.may("build")) return;
+    if (stoppedLive(s)) { VC.toast("Production stopped. Top up first"); return; }
     s.inbox.unshift({ id: `deploy-${s.here}-${thread.id}-${s.inbox.length}`, project: s.here, thread: thread.id, kind: "deploy", approve: "production", ...deployWhat(s, e), by: s.me.email, done: false, minutesAgo: 0 });
     VC.project().waiting += 1;
     VC.toast("Asked for production");
@@ -634,6 +640,8 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     const d = VC.state.ship.domains.find((x) => x.name === el.dataset.name);
     if (!d.checkedAt) { d.checkedAt = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); return; }
     d.state = "ok";
+    VC.project().url = d.name;
+    if (production(VC.state)) production(VC.state).url = d.name;
     VC.toast(`${d.name} is live`);
   });
   VC.dialog("ship-domain-remove", {
@@ -643,6 +651,9 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
   VC.on("ship-domain-remove", (el) => {
     const s = VC.state;
     s.ship.domains = s.ship.domains.filter((d) => d.name !== el.dataset.name);
+    const addr = addressOf(s);
+    VC.project().url = addr;
+    if (production(s)) production(s).url = addr;
     s.audit.unshift({ icon: "link", what: `Removed the domain ${el.dataset.name} from ${VC.project().name}`, by: s.me.name, channel: "web", minutesAgo: 0 });
     s.ui.dialog = null;
     VC.toast(`Removed ${el.dataset.name}`);
@@ -748,7 +759,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     const need = t.needs[Number(el.dataset.i)];
     const n = NEEDS[need[0]] || {};
     const f = n.form && VC.state.ui.shipNeed[`${el.dataset.id}-${el.dataset.i}`];
-    if (f) {
+    if (f && !el.dataset.unsigned) {
       const missing = [...(f.file ? [] : [`the ${n.form.file} file`]), ...n.form.fields.filter((name) => !String(f.fields[name.replace(/\s/g, "")] || "").trim())];
       f.note = missing.length ? `Add ${missing.join(" and ")}` : null;
       if (f.note) return;
@@ -859,6 +870,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
 
   VC.on("ship-try", (el) => {
     const s = VC.state;
+    if (!VC.may("build")) return;
     let d = s.devices.find((x) => x.id === el.dataset.device);
     if (!d) { d = deviceOf(s, el.dataset.device); s.devices.push(d); }
     const newest = buildsOf(s, el.dataset.target).find((b) => b.state === "ok");
@@ -868,6 +880,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
   });
   const tried = (s, d) => { if (d.thread && s.messages[d.thread]) s.messages[d.thread].push({ from: "system", card: { kind: "tried", device: d.id } }); };
   VC.on("ship-try-stop", (el) => {
+    if (!VC.may("build")) return;
     const d = VC.state.devices.find((x) => x.id === el.dataset.id);
     d.state = "off";
     tried(VC.state, d);
@@ -893,7 +906,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     if (!r) return;
     free(s, r);
     Object.assign(r, { state: "off", cancelled: true, costCents: VC_RUN_CENTS(r.secs) });
-    r.stages.forEach((x) => { if (x[1] === "run" || x[1] === "wait") x[1] = "off"; });
+    r.stages.forEach((x) => { if (x[1] === "run" || x[1] === "wait") x[1] = x[1] === "run" ? "cut" : "off"; });
   });
 
   VC.tick((s) => {

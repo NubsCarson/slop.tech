@@ -91,7 +91,7 @@
     const d = s.ui.secret;
     const may = approver();
     return `${s.secrets.length ? `<div class="card flush list set-rows">${s.secrets.map((x) => `<div class="set-row set-sec"><span class="set-sec-what"><span class="mono small clip">${esc(x.name)}</span><span class="small quiet nowrap">${esc(x.env)} · set <span class="num">${ui.ago(x.setMin)}</span> ago</span></span>
-        ${may ? ui.btn("", "open-dialog", { kind: "ghost icon sm", icon: "trash", label: `Remove ${x.name}`, data: { name: "settings-secret-remove", arg: `${x.name}|${x.env}` } }) : ""}</div>`).join("")}</div>` : ""}
+        ${may ? ui.btn("", "open-dialog", { kind: "ghost icon sm", icon: "trash", label: `Remove ${x.name}`, data: { name: "settings-secret-remove", arg: `${x.name}|${x.env}` } }) : ""}</div>`).join("")}</div>` : `<p class="quiet">No secrets yet.${may ? "" : " Owners and Admins set them."}</p>`}
       ${!may ? (s.org.suspended ? ui.readOnly() : "") : s.ui.secretAdd ? `<form class="card set-secret" data-submit="settings-secret-save">
           <label class="field"><span>Name</span><input class="input mono" id="settings-secret-name" data-model="ui.secret.name" value="${esc(d.name)}" placeholder="STRIPE_SECRET_KEY" autocomplete="off" spellcheck="false"></label>
           <label class="field"><span>Value</span><input class="input mono" type="password" data-model="ui.secret.value" value="${esc(d.value)}" autocomplete="off"></label>
@@ -106,14 +106,15 @@
   };
   const machineRow = (s, c) => {
     const t = s.threads.find((x) => x.id === c.thread);
+    const halt = s.org.suspended || VC.project().capPaused;
     const state = c.state === "busy" ? `<span class="row small">${ui.dot("run", "busy")}<span>Busy</span></span>`
       : `<span class="set-idle" data-tick="mach-idle-${c.id}">${idleLine(s, c)}</span>`;
     return `<div class="set-mach">
       <span class="set-what stack tight" title="${esc(c.id)}, ${esc(c.size)}"><span class="clip">${esc(nameOf(c))}</span><span class="mono tiny quiet set-id">${esc(c.id)}</span></span>
       <span class="set-thread small clip">${t ? `<a href="#chat/${t.id}" data-go="chat/${t.id}">${esc(t.title)}</a>` : ""}</span>
       <span class="set-state stack tight">${state}${c.start === "cold" ? `<span class="row tiny tone-warn">${ui.dot("wait", "cold start")}Cold start, ${c.startSecs}s</span>` : ""}</span>
-      <span class="set-cost money small">${VC.may("usage") ? ui.cents(c.rate) : ""}</span>
-      <span class="set-acts">${!VC.may("build") ? "" : c.state === "ready" ? ui.btn("Sleep now", "settings-sleep", { kind: "ghost", size: "sm", data: { id: c.id } }) : ""}${c.state === "busy" || !VC.may("build") ? "" : ui.btn("", "open-dialog", { kind: "ghost icon sm", icon: "trash", label: `Delete ${nameOf(c)} ${c.id}`, data: { name: "settings-machine-delete", arg: c.id } })}</span>
+      <span class="set-cost money small${halt ? " quiet" : ""}">${VC.may("usage") ? ui.cents(c.rate) : ""}</span>
+      <span class="set-acts">${!VC.may("build") || c.role === "Warm spare" ? "" : c.state === "ready" ? ui.btn("Sleep now", "settings-sleep", { kind: "ghost", size: "sm", data: { id: c.id } }) : ""}${c.state === "busy" || c.role === "Warm spare" || !VC.may("build") ? "" : ui.btn("", "open-dialog", { kind: "ghost icon sm", icon: "trash", label: `Delete ${nameOf(c)} ${c.id}`, data: { name: "settings-machine-delete", arg: c.id } })}</span>
     </div>`;
   };
   const machines = (s) => {
@@ -124,16 +125,16 @@
     const perHour = VC.hourly(s);
     const snaps = s.containers.filter((c) => c.start === "snapshot").map((c) => c.startSecs).sort((a, b) => a - b);
     const start = snaps.length ? snaps[Math.floor(snaps.length / 2)] : 3;
-    const spares = s.containers.filter((c) => c.role === "Warm spare").length;
+    const spares = s.containers.filter((c) => c.role === "Warm spare" && c.state === "ready").length;
     const saved = s.sweeps.reduce((n, x) => n + (x.savedCents || 0), 0);
     const sweep = (x) => `<div><span class="num small quiet" style="width:2.5rem;flex:none">${ui.ago(x.minutesAgo)}</span><span class="grow small">${esc(x.what)}${x.box ? ` <span class="mono tiny quiet nowrap">${esc(x.box)}</span>` : ""}</span>${x.savedCents && VC.may("usage") ? `<span class="money small tone-ok">${ui.cents(x.savedCents)}</span>` : ""}</div>`;
-    return `<div class="row base wrap" style="gap:0.25rem 1.25rem"><span><span class="big">${up.length}</span> <span class="quiet">awake</span></span>${VC.may("usage") ? `<span><span class="big money">${ui.usd(perHour)}</span> <span class="quiet">an hour</span></span>` : ""}
+    return `<div class="row base wrap" style="gap:0.25rem 1.25rem"><span><span class="big">${up.length}</span> <span class="quiet">awake</span></span>${!VC.may("usage") ? "" : halt ? `<span class="quiet">${esc(halt)} · not charged</span>` : `<span><span class="big money">${ui.usd(perHour)}</span> <span class="quiet">an hour</span></span>`}
         <span class="small quiet" title="${ui.dur(s.cache.savedMin * 60)} not spent installing">New machines start in about ${start}s (${Math.round(s.cache.hitRate * 100)}% from cache)</span></div>
       ${up.length ? `<div class="card flush list set-machs"><div class="set-mach head" aria-hidden="true"><span>What</span><span>Thread</span><span>State</span><span class="set-cost">${VC.may("usage") ? "Per hour" : ""}</span><span></span></div>${up.map((c) => machineRow(s, c)).join("")}</div>` : ""}
       ${asleep.length ? ui.disclosure(`settings-asleep-${s.here}`, `Asleep, free (${asleep.length})`, `${halt ? `<div class="row small wrap">${ui.dot("wait", "nothing starts")}<span class="grow">${esc(halt)}${VC.may("build") ? ". You can wake them once builds resume" : ""}</span>${s.org.suspended ? "" : VC.raiseAction(s, VC.project(), { kind: "ghost", size: "sm" })}</div>` : ""}<div class="card flush list">${asleep.map((c) => `<div class="set-asleep"><span class="stack tight" title="${esc(c.id)}, ${esc(c.size)}"><span class="clip">${esc(nameOf(c))}</span><span class="mono tiny quiet set-id">${esc(c.id)}</span></span>
           <span class="set-when small quiet nowrap">Asleep ${ui.ago(c.asleepMin || 0)} · deleted in ${ui.until(Math.max(0, pol.keepDays * 1440 - (c.asleepMin || 0)))}</span>
           <span class="set-acts row tight">${!VC.may("build") || halt ? "" : ui.btn("Wake", "settings-wake", { kind: "ghost", size: "sm", data: { id: c.id } })}${!VC.may("build") ? "" : ui.btn("", "open-dialog", { kind: "ghost icon sm", icon: "trash", label: `Delete ${nameOf(c)} ${c.id}`, data: { name: "settings-machine-delete", arg: c.id } })}</span></div>`).join("")}</div>`) : ""}
-      <p class="small quiet">Idle machines sleep after ${pol.idleMin} minutes and are deleted after ${ui.plural(pol.keepDays, "day")} asleep; ${halt ? "no spare is kept while nothing can start" : `${spares || 1} spare kept ready`}.</p>
+      <p class="small quiet">Idle machines sleep after ${pol.idleMin} minutes and are deleted after ${ui.plural(pol.keepDays, "day")} asleep; ${halt ? "no spare is kept while nothing can start" : spares ? `${ui.plural(spares, "spare")} kept ready` : "a spare is kept while threads are starting"}.</p>
       ${s.sweeps.length ? `<div class="stack tight"><div class="row between"><strong class="small">Cleaned up</strong>${VC.may("usage") ? `<span class="small quiet">Saved <span class="money">${ui.usd(saved)}</span> this month</span>` : ""}</div>
         <div class="card flush list">${s.sweeps.slice(0, 3).map(sweep).join("")}</div>
         ${s.sweeps.length > 3 ? ui.disclosure(`settings-swept-${s.here}`, "Show more", `<div class="card flush list">${s.sweeps.slice(3).map(sweep).join("")}</div>`) : ""}</div>` : ""}`;
@@ -239,7 +240,7 @@
   });
 
   const find = (s, id) => s.containers.find((c) => c.id === id);
-  const sleep = (c) => Object.assign(c, { state: "hibernated", rate: 0, idleSecs: 0, asleepMin: 0 });
+  const sleep = (c) => Object.assign(c, { state: "hibernated", rate: 0, idleSecs: 0, asleepMin: 0 }, c.role === "Warm spare" ? { role: "Agent workspace" } : {});
   const remove = (s, c) => {
     s.containers = s.containers.filter((x) => x.id !== c.id);
     s.threads.filter((t) => t.container === c.id).forEach((t) => { t.container = null; });
@@ -288,6 +289,10 @@
     }
     s.ui.dialog = null;
     m.on = !m.on;
+    if (m.on) s.inbox.filter((i) => !i.done && i.kind === "deploy" && i.project === s.here && (s.threads.find((t) => t.id === i.thread) || {}).state === "review").forEach((i) => {
+      Object.assign(i, { done: true, verdict: "Closed: synced to GitHub" });
+      VC.project().waiting = Math.max(0, VC.project().waiting - 1);
+    });
     VC.toast(m.on ? `Syncing to ${m.target}` : "Sync to GitHub stopped");
   });
   VC.dialog("settings-sync", {

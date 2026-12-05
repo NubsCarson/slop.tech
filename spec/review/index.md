@@ -22,17 +22,18 @@ The builder is a member who may build in the project (an Owner, an Admin or
 a Developer, [Identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else));
 a Billing member only reads; a Reviewer reaches only the share link. The
 reviewer here is the client who opens the share link, who needs no account
-and is no member.
+and is no member. Anyone with the link opens it, a signed-in member too; only
+an opening tells the two apart.
 
 ```quint
 type Actor = Builder | Agent | Reviewer | Platform
 type Expiry = NoExpiry | ExpiresLater | Expired
 type Feedback = Commented | Replied | Approved | ChangesWanted
-type Review = { version: int, linkOn: bool, expiry: Expiry, reviewers: Set[int], subscribers: Set[int], seen: int -> int, openComments: int, sentComments: int, resolvedComments: int, replies: int, approvedBy: Set[int], changesBy: Set[int] }
+type Review = { version: int, linkOn: bool, expiry: Expiry, reviewers: Set[int], subscribers: Set[int], seen: int -> int, openComments: int, sentComments: int, resolvedComments: int, replies: int, approvedBy: Set[int], changesBy: Set[int], views: int }
 type Notice = TellReviewers({ resolved: int, version: int }) | TellBuilder({ what: Feedback, version: int })
 type Outcome = { state: Review, out: List[Notice] }
 
-pure val initial: Review = { version: 1, linkOn: false, expiry: NoExpiry, reviewers: Set(), subscribers: Set(), seen: Map(), openComments: 0, sentComments: 0, resolvedComments: 0, replies: 0, approvedBy: Set(), changesBy: Set() }
+pure val initial: Review = { version: 1, linkOn: false, expiry: NoExpiry, reviewers: Set(), subscribers: Set(), seen: Map(), openComments: 0, sentComments: 0, resolvedComments: 0, replies: 0, approvedBy: Set(), changesBy: Set(), views: 0 }
 
 pure val whoValues = Set(1, 2)
 pure val onVersionValues = Set(1, 2, 3)
@@ -87,6 +88,22 @@ pure def stepNoExpiryNeverExpires(before: Review, after: Review): bool =
   before.expiry == NoExpiry implies after.expiry != Expired
 ```
 
+### The link counts how often it was opened by people who are not signed-in members of the organization; a builder's Preview is not counted
+
+On screen this count is the views in the link settings. Each opening of the
+link while it opens adds one, unless the person opening it is signed in as a
+member of the organization, whatever their role. A builder's Preview does not
+open the link and is not counted. Giving a name, adding an email, a comment, a
+reply or a verdict is no new opening. The count never goes down: turning the
+link off, setting or clearing an expiry and a new version keep it.
+
+```quint
+pure def stepViewsCountOutsideOpenings(before: Review, after: Review): bool =
+  after.views == before.views or (after.views == before.views + 1 and linkOpens(before))
+
+pure def sometimesLinkViewed(r: Review): bool = r.views > 0
+```
+
 ### A reviewer comments, replies or gives a verdict only after giving a name, with no account
 
 The link opens to anyone while it is on and has not expired, and asks for
@@ -122,7 +139,7 @@ pure def alwaysSubscribersAreReviewers(r: Review): bool = r.subscribers.subseteq
 ```quint
 pure def alwaysCountsMakeSense(r: Review): bool =
   r.version >= 1 and r.openComments >= 0 and r.sentComments >= 0 and
-  r.resolvedComments >= 0 and r.replies >= 0
+  r.resolvedComments >= 0 and r.replies >= 0 and r.views >= 0
 ```
 
 ### A client can be in through the link, and a link a client used can expire
@@ -176,8 +193,13 @@ pure def sendToAgent(r: Review, by: Actor): Review =
 
 ### A comment whose agent thread closes without merging is open again
 
-VibeCloud takes it back from the agent when the thread closes, with no new
-version and no notice. The builder can then send it to an agent again or mark
+A thread closes without merging when the person closes it
+([Chat](../chat/index.md#the-person-can-close-a-thread-without-merging-it-and-everything-under-it-stops))
+or drops it from its goal ([Swarm](../swarm/index.md#story-give-a-goal-and-let-it-run)),
+whether it was working, retrying, waiting on them or ready for review. Steering
+the thread back to work does not close it, and the comment stays with the
+agent. VibeCloud takes it back from the agent when the thread closes, with no
+new version and no notice. The builder can then send it to an agent again or mark
 it as needing no change, and the version can be approved.
 
 ```quint
@@ -237,7 +259,7 @@ pure def stepClosedLinkLetsNothingIn(before: Review, after: Review): bool =
   not(linkOpens(before)) implies
     (after.reviewers.subseteq(before.reviewers) and after.subscribers.subseteq(before.subscribers) and
      after.seen == before.seen and commentsMade(after) == commentsMade(before) and
-     after.replies == before.replies and
+     after.replies == before.replies and after.views == before.views and
      after.approvedBy.subseteq(before.approvedBy) and after.changesBy.subseteq(before.changesBy))
 ```
 
@@ -320,12 +342,14 @@ pure def stepNoticesAreExactly(before: Review, after: Review, out: List[Notice])
 
 A visit is when someone opens the link, which needs no name, or when a
 reviewer gives their name; what is new for them is every version after the
-one they saw then.
+one they saw then. An opening by someone not signed in as a member of the
+organization adds one to the link's views; a member's does not.
 
 ```quint
-pure def canOpenLink(r: Review, who: int, by: Actor): bool =
+pure def canOpenLink(r: Review, who: int, member: bool, by: Actor): bool =
   by == Reviewer and linkOpens(r)
-pure def openLink(r: Review, who: int, by: Actor): Review = { ...r, seen: r.seen.put(who, r.version) }
+pure def openLink(r: Review, who: int, member: bool, by: Actor): Review =
+  { ...r, seen: r.seen.put(who, r.version), views: if (member) r.views else r.views + 1 }
 
 pure def seenBy(r: Review, who: int): int = if (r.seen.keys().contains(who)) r.seen.get(who) else 0
 pure def newSince(r: Review, who: int): int = r.version - seenBy(r, who)

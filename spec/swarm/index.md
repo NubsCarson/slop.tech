@@ -20,10 +20,10 @@ A blocked task depends on one that is neither merged nor dropped yet. A goal
 is a draft until it is planned, then runs until it is done or stopped. It
 knows its project's parallel limit, how many places the rest of the project
 holds, whether the project allows auto-merge, whether it is mirrored to
-GitHub and whether it is paused, how many of its tasks ready for
-review passed their checks, how many are marked Checks failed and how many
-are marked Can't merge, and whether its result passed the checks, and it
-counts the branches its tasks were given.
+GitHub, whether it is paused and whether its organization is suspended, how
+many of its tasks ready for review passed their checks, how many are marked
+Checks failed and how many are marked Can't merge, and whether its result
+passed the checks, and it counts the branches its tasks were given.
 
 I, a member who may build in the project (an Owner, an Admin or a
 Developer, [Identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else)),
@@ -37,15 +37,15 @@ type Attempt = First | Second
 type Actor = Person | Onlooker | Chat | Checks | VibeCloud
 type Goal = {
   phase: Phase, limit: int, elsewhere: int, autoMerge: bool, mirrored: bool, paused: bool,
-  blocked: int, ready: int, running: int, retrying: int, review: int, reviewPassed: int,
-  reviewFailed: int, cantMerge: int, waiting: int, stopped: int, merged: int, dropped: int,
+  suspended: bool, blocked: int, ready: int, running: int, retrying: int, review: int,
+  reviewPassed: int, reviewFailed: int, cantMerge: int, waiting: int, stopped: int, merged: int, dropped: int,
   branches: int, checked: bool
 }
 
 pure val initial: Goal = {
   phase: Draft, limit: defaultLimit, elsewhere: 0, autoMerge: false, mirrored: false,
-  paused: false, blocked: 0, ready: 0, running: 0, retrying: 0, review: 0, reviewPassed: 0,
-  reviewFailed: 0, cantMerge: 0, waiting: 0, stopped: 0, merged: 0, dropped: 0, branches: 0,
+  paused: false, suspended: false, blocked: 0, ready: 0, running: 0, retrying: 0, review: 0,
+  reviewPassed: 0, reviewFailed: 0, cantMerge: 0, waiting: 0, stopped: 0, merged: 0, dropped: 0, branches: 0,
   checked: false
 }
 
@@ -57,8 +57,13 @@ pure def total(g: Goal): int = unfinished(g) + g.stopped + g.merged + g.dropped
 
 ### Planning splits a goal that had no tasks into tasks, at least one of which can start at once
 
-Planning gives the goal its project's parallel limit, from 1 to 16, which
-it keeps. Until then it has no task and no branch, and holds no place.
+Planning gives the goal its project's parallel limit, from 1 to 16, and a
+later change to the limit reaches it too
+([below](#a-member-who-may-build-changes-the-parallel-limit-at-any-time-and-it-applies-to-the-tasks-that-start-from-then-on)).
+Until then it has no task and no branch, and holds no place. Nothing is
+planned while the project is paused or its organization is suspended; the
+composer's Plan, which starts nothing, still answers
+([Chat](../chat/index.md#in-plan-the-project-chat-starts-no-thread)).
 
 ```quint
 pure val tasksValues = Set(0, 1, 2, 3, 12)
@@ -66,7 +71,8 @@ pure val startableValues = Set(0, 1, 2, 12)
 pure val limitValues = Set(0, 1, 2, 8, 16, 17)
 
 pure def canPlanGoal(g: Goal, tasks: int, startable: int, limit: int): bool =
-  g.phase == Draft and 0 < startable and startable <= tasks and 1 <= limit and limit <= maxLimit
+  g.phase == Draft and not(g.paused) and not(g.suspended) and 0 < startable and
+    startable <= tasks and 1 <= limit and limit <= maxLimit
 pure def planGoal(g: Goal, tasks: int, startable: int, limit: int): Goal =
   { ...g, phase: Running, limit: limit, blocked: tasks - startable, ready: startable }
 
@@ -114,12 +120,15 @@ pure def handIn(g: Goal, attempt: Attempt): Goal =
 ### Failing checks send a task ready for review back to running when a place is free, and are not a failure
 
 Only the platform's checks say that a task ready for review failed them,
-only of one they have not yet judged, and never while the project is paused. Nobody has to act: the task takes a place under the parallel
-limit again, as a running task on its first attempt, so a failure after it
-is still retried once. While no place is free it stays ready for review,
-marked Checks failed, and the checks say nothing more of it until a place is
-free; then they send it back. Until then I may still merge or drop it, but
-the chat does not merge it. A task marked Can't merge is set aside from its
+only of one they have not yet judged, and never while the project is paused
+or its organization is suspended. Nobody has to act: the task takes a place
+under the parallel limit again, as a running task on its first attempt, so a
+failure after it is still retried once. While no place is free it stays
+ready for review, marked Checks failed, and the checks say nothing more of
+it until a place is free; then they send it back, unless a suspension has
+stopped the goal
+([below](#suspending-the-organization-stops-its-running-goal-and-reinstating-it-restarts-nothing)).
+Until then I may still merge or drop it, but the chat does not merge it. A task marked Can't merge is set aside from its
 checks until it is rebased, since the rebase discards what they said
 ([below](#a-task-whose-merge-conflicts-with-main-stays-ready-for-review-marked-cant-merge-until-i-have-it-rebased)).
 
@@ -127,13 +136,14 @@ checks until it is rebased, since the rebase discards what they said
 pure def unjudged(g: Goal): int = g.review - g.reviewPassed - g.reviewFailed - g.cantMerge
 
 pure def canFailChecks(g: Goal, by: Actor): bool =
-  g.phase == Running and unjudged(g) > 0 and by == Checks and not(g.paused)
+  g.phase == Running and unjudged(g) > 0 and by == Checks and not(g.paused) and not(g.suspended)
 pure def failChecks(g: Goal, by: Actor): Goal =
   if (room(g) > 0) { ...g, review: g.review - 1, running: g.running + 1 }
   else { ...g, reviewFailed: g.reviewFailed + 1 }
 
 pure def canReopen(g: Goal, by: Actor): bool =
-  g.phase == Running and g.reviewFailed > 0 and room(g) > 0 and by == Checks and not(g.paused)
+  g.phase == Running and g.reviewFailed > 0 and room(g) > 0 and by == Checks and not(g.paused) and
+    not(g.suspended)
 pure def reopen(g: Goal, by: Actor): Goal =
   { ...g, review: g.review - 1, reviewFailed: g.reviewFailed - 1, running: g.running + 1 }
 
@@ -156,19 +166,19 @@ pure val eval_witness_canReopen =
 A task is a thread of the project, and its merge follows the thread's rules
 in [Chat](../chat/index.md#the-person-merges-a-thread-that-is-ready-for-review-the-project-chat-only-with-auto-merge-on-and-checks-passed).
 Only I turn auto-merge on or off, in the project's settings, where it is
-called Merge when checks pass. Only the platform's checks say that a task
+called Merge when checks pass, and not while the organization is suspended. Only the platform's checks say that a task
 ready for review passed them, only of one they have not yet judged, never
 while the project is paused, and no more tasks passed than are
 ready for review. I merge a task whether its checks passed, failed or have
 not reported, also while the project is paused, since merging
-spends nothing; the chat merges only one that passed, and waits while the
+spends nothing, but not while the organization is suspended; the chat merges only one that passed, and waits while the
 project is paused. While the project is mirrored to GitHub I merge on the
 task's pull request there and the chat merges nothing. Nobody merges a task
 marked Can't merge. I can still merge after stopping the goal; the chat
 cannot.
 
 ```quint
-pure def canSetAutoMerge(g: Goal, by: Actor): bool = by == Person
+pure def canSetAutoMerge(g: Goal, by: Actor): bool = by == Person and not(g.suspended)
 pure def setAutoMerge(g: Goal, allowed: bool, by: Actor): Goal = { ...g, autoMerge: allowed }
 
 pure def canPassTask(g: Goal, by: Actor): bool =
@@ -176,8 +186,8 @@ pure def canPassTask(g: Goal, by: Actor): bool =
 pure def passTask(g: Goal, by: Actor): Goal = { ...g, reviewPassed: g.reviewPassed + 1 }
 
 pure def mayMerge(g: Goal, which: Mine, by: Actor): bool =
-  (g.phase == Running or (g.phase == Stopped and by == Person)) and
-  which != Stuck and which != Conflicted and mineOf(which, g) > 0 and
+  (g.phase == Running or (g.phase == Stopped and by == Person)) and not(g.suspended) and
+  readyForReview(which) and which != Conflicted and mineOf(which, g) > 0 and
   (by == Person or
     (by == Chat and g.autoMerge and which == Passed and not(g.paused) and not(g.mirrored)))
 
@@ -196,9 +206,11 @@ pure def alwaysPassedAreReadyForReview(g: Goal): bool =
 On screen it is Sync to GitHub in the project's settings, as for every
 thread of the project
 ([Chat](../chat/index.md#only-the-person-turns-the-projects-mirror-to-github-on-or-off)).
+Nobody changes it while the organization is suspended.
 
 ```quint
-pure def canSetMirrored(g: Goal, on: bool, by: Actor): bool = by == Person and on != g.mirrored
+pure def canSetMirrored(g: Goal, on: bool, by: Actor): bool =
+  by == Person and on != g.mirrored and not(g.suspended)
 pure def setMirrored(g: Goal, on: bool, by: Actor): Goal = { ...g, mirrored: on }
 ```
 
@@ -254,40 +266,91 @@ pure val eval_witness_canRebase =
    ("conflictWithMain", Unchecked, Person), ("rebase", Person))
 ```
 
-### Merging a task, or my dropping one that waits on me or is ready for review, releases the tasks that depended on it
+### Merging a task, or my dropping one that has started and is not stopped, releases the tasks that depended on it
 
-Dropping a task is my decision that the goal goes on without it, so the
-tasks that depended on it stop waiting for it. When the task was the last
-one ahead of those blocked, it releases at least one of them: dependencies
-never form a circle.
+Dropping a task is my decision that the goal goes on without it, as Close
+without merging is for any thread
+([Chat](../chat/index.md#the-person-can-close-a-thread-without-merging-it-and-everything-under-it-stops)),
+so the tasks that depended on it stop waiting for it. I drop a task that is
+running, retrying, waits on me or is ready for review, also while the
+project is paused but not while the organization is suspended. A running or
+retrying task stops at once, everything under it stops, its place is free
+for a ready task and its branch is kept; a pending retry goes with it. A
+task that asks me a question or waits for an approval is running here,
+since it keeps its place. When the task was the last one ahead of those
+blocked, it releases at least one of them: dependencies never form a
+circle.
 
-A task that waits on me is Stuck; one ready for review is Conflicted when
-it is marked Can't merge, else Unchecked, Passed or ChecksFailed, as its
-checks said.
+A task that is running is Working and one retrying is Retrying; one that
+waits on me is Stuck; one ready for review is Conflicted when it is marked
+Can't merge, else Unchecked, Passed or ChecksFailed, as its checks said.
 
 ```quint
-type Mine = Stuck | Unchecked | Passed | ChecksFailed | Conflicted
+type Mine = Working | Retrying | Stuck | Unchecked | Passed | ChecksFailed | Conflicted
+pure def readyForReview(which: Mine): bool =
+  which == Unchecked or which == Passed or which == ChecksFailed or which == Conflicted
 pure def releases(unblocks: int, g: Goal): bool =
   0 <= unblocks and unblocks <= g.blocked and
   ((g.blocked > 0 and ahead(g) == 1) implies unblocks > 0)
 pure def mineOf(which: Mine, g: Goal): int =
-  if (which == Stuck) g.waiting
+  if (which == Working) g.running
+  else if (which == Retrying) g.retrying
+  else if (which == Stuck) g.waiting
   else if (which == Passed) g.reviewPassed
   else if (which == ChecksFailed) g.reviewFailed
   else if (which == Conflicted) g.cantMerge
   else unjudged(g)
 pure def takeOne(which: Mine, g: Goal): Goal =
-  if (which == Stuck) { ...g, waiting: g.waiting - 1 }
+  if (which == Working) { ...g, running: g.running - 1 }
+  else if (which == Retrying) { ...g, retrying: g.retrying - 1 }
+  else if (which == Stuck) { ...g, waiting: g.waiting - 1 }
   else if (which == Passed) { ...g, review: g.review - 1, reviewPassed: g.reviewPassed - 1 }
   else if (which == ChecksFailed) { ...g, review: g.review - 1, reviewFailed: g.reviewFailed - 1 }
   else if (which == Conflicted) { ...g, review: g.review - 1, cantMerge: g.cantMerge - 1 }
   else { ...g, review: g.review - 1 }
 
 pure def canDropTask(g: Goal, which: Mine, unblocks: int, by: Actor): bool =
-  (g.phase == Running or g.phase == Stopped) and mineOf(which, g) > 0 and by == Person and releases(unblocks, g)
+  (g.phase == Running or g.phase == Stopped) and not(g.suspended) and mineOf(which, g) > 0 and
+    by == Person and releases(unblocks, g)
 pure def dropTask(g: Goal, which: Mine, unblocks: int, by: Actor): Goal =
   val taken = takeOne(which, g)
   { ...taken, dropped: g.dropped + 1, blocked: g.blocked - unblocks, ready: g.ready + unblocks }
+```
+
+### A place freed by dropping a running task goes to a ready one
+
+```quint
+pure def sometimesDroppedWhileRunning(g: Goal): bool =
+  g.phase == Running and g.dropped > 0 and active(g) == g.limit and g.waiting == 0 and
+    g.review == 0 and g.merged == 0
+
+pure val eval_witness_sometimesDroppedWhileRunning =
+  (("planGoal", 2, 2, 1, Chat), ("dispatch", Chat), ("dropTask", Working, 0, Person),
+   ("dispatch", Chat))
+```
+
+### I can steer a task that is ready for review back to running when a place is free
+
+A task is a thread, and I steer it as any thread
+([Chat](../chat/index.md#the-person-can-steer-a-thread-that-is-working-or-ready-for-review-and-it-goes-back-to-work)).
+Steering a task that is ready for review, whatever its checks said and also
+when it is marked Can't merge, puts an agent on it again: it takes a place
+under the parallel limit, as a running task on its first attempt, and what
+its checks or its merge said no longer counts. It needs a free place, a
+project that is not paused and a goal that still runs. Steering a task that
+is already running changes none of the counts, and a task that waits on me
+is steered by sending it back for another try.
+
+```quint
+pure def canSteerTask(g: Goal, which: Mine, by: Actor): bool =
+  g.phase == Running and by == Person and readyForReview(which) and mineOf(which, g) > 0 and
+    room(g) > 0 and not(g.paused)
+pure def steerTask(g: Goal, which: Mine, by: Actor): Goal =
+  { ...takeOne(which, g), running: g.running + 1 }
+
+pure val eval_witness_canSteerTask =
+  (("planGoal", 1, 1, 8, Chat), ("dispatch", Chat), ("handIn", First, Chat),
+   ("passTask", Checks), ("steerTask", Passed, Person))
 ```
 
 ### A goal is done only when no task is left and the checks pass on the result
@@ -303,18 +366,23 @@ pure def alwaysDoneIsCheckedAndEmpty(g: Goal): bool =
 
 ### The checks run on the result once no task is left, and adding a task discards what they said
 
-When the checks fail the goal runs on: the chat adds a task to fix what
-they found, and the checks run again on the new result. Only the chat adds
-a task, at any time while the goal runs, and the task is ready at once.
-Only the platform's checks say what they found, and they report nothing
-while the project is paused.
+The checks on the result are those of main after the goal's last merge:
+every merge to main is checked as a push to a branch is, and a newer merge
+cancels a run on main that is still running
+([Checks](../checks/index.md)). When they fail, the failed run opens in the
+project chat and on the merged task's thread at the stage that failed, and
+the goal runs on: the chat adds a task to fix what they found, and the
+checks run again on the new result once it is merged. Only the chat adds a
+task, at any time while the goal runs and the project is not paused, and
+the task is ready at once. Only the platform's checks say what they found,
+and they report nothing while the project is paused.
 
 ```quint
 pure def canRecordChecks(g: Goal, by: Actor): bool =
   g.phase == Running and unfinished(g) == 0 and by == Checks and not(g.paused)
 pure def recordChecks(g: Goal, passed: bool, by: Actor): Goal = { ...g, checked: passed }
 
-pure def canAddTask(g: Goal, by: Actor): bool = g.phase == Running and by == Chat
+pure def canAddTask(g: Goal, by: Actor): bool = g.phase == Running and by == Chat and not(g.paused)
 pure def addTask(g: Goal, by: Actor): Goal = { ...g, ready: g.ready + 1, checked: false }
 
 pure def alwaysChecksAreOfTheFinalResult(g: Goal): bool =
@@ -372,28 +440,57 @@ pure val eval_witness_sometimesChainFinished =
 > its own branch and in its own container, so that a goal takes as long as
 > its longest chain of tasks and not the sum of them.
 
-### A project never runs more tasks at once than its parallel limit, 8 unless the project sets another
+### A project starts a task only while it runs fewer than its parallel limit, 8 unless the project sets another
 
 The limit is the project's, not the goal's: the tasks the rest of the
 project runs, under its other goals and threads, hold places too. A task
-that is ready for review holds none. The limit is 1 to 16, 8 by default; on
-screen it is Threads at once, in the project's settings, which only a
-member who may build changes.
+that is ready for review holds none. A task starts, is retried by hand, is
+sent back by its checks, is steered or is rebased only while a place is
+free, so the project never runs more than its limit, except for the tasks
+that already ran when it was lowered.
 
 ```quint
 pure val defaultLimit = 8
 pure val maxLimit = 16
 pure def room(g: Goal): int = g.limit - active(g) - g.elsewhere
 
-pure def alwaysWithinParallelLimit(g: Goal): bool =
-  1 <= g.limit and g.limit <= maxLimit and active(g) + g.elsewhere <= g.limit
+pure def stepStartsOnlyWithinTheLimit(before: Goal, after: Goal): bool =
+  active(after) > active(before) implies active(after) + after.elsewhere <= after.limit
 ```
 
-### VibeCloud tells a running goal how many places the rest of its project holds, never more than are free
+### A member who may build changes the parallel limit at any time, and it applies to the tasks that start from then on
+
+The limit is 1 to 16, 8 by default; on screen it is Threads at once, in the
+project's settings, which only a member who may build changes, also while a
+goal runs, and nobody changes while the organization is suspended. VibeCloud
+tells each running goal the new limit. A lowered limit stops no task that
+already runs: those over it go on until they are handed in, fail, stop or
+are dropped, and no task starts until a place is free under the new limit.
+A raised limit lets ready tasks start at once.
+
+```quint
+pure def canSetLimit(g: Goal, limit: int, by: Actor): bool =
+  g.phase == Running and by == VibeCloud and 1 <= limit and limit <= maxLimit and limit != g.limit
+pure def setLimit(g: Goal, limit: int, by: Actor): Goal = { ...g, limit: limit }
+
+pure def alwaysLimitIsOneToSixteen(g: Goal): bool = 1 <= g.limit and g.limit <= maxLimit
+```
+
+### Tasks that already run go on when the limit is lowered below them
+
+```quint
+pure def sometimesOverALoweredLimit(g: Goal): bool = g.phase == Running and room(g) < 0
+
+pure val eval_witness_sometimesOverALoweredLimit =
+  (("planGoal", 2, 2, 8, Chat), ("dispatch", Chat), ("setLimit", 1, VibeCloud))
+```
+
+### VibeCloud tells a running goal how many places the rest of its project holds, which grows only into places that are free
 
 ```quint
 pure def canProjectRuns(g: Goal, elsewhere: int, by: Actor): bool =
-  g.phase == Running and by == VibeCloud and 0 <= elsewhere and active(g) + elsewhere <= g.limit
+  g.phase == Running and by == VibeCloud and 0 <= elsewhere and
+    (elsewhere <= g.elsewhere or active(g) + elsewhere <= g.limit)
 pure def projectRuns(g: Goal, elsewhere: int, by: Actor): Goal = { ...g, elsewhere: elsewhere }
 ```
 
@@ -430,13 +527,17 @@ pure def alwaysOneBranchPerStartedTask(g: Goal): bool =
 ### VibeCloud pauses and resumes a project, and what runs goes on
 
 The platform pauses the project when its spend reaches its cap, when the
-wallet is empty or after a declined plan charge, and resumes it when the cap
-is raised, the wallet is funded or the plan is paid
+wallet is empty or after a declined plan charge
 ([Billing](../billing/index.md#builds-and-previews-are-paused-exactly-when-the-months-spend-has-reached-the-cap-the-wallet-is-empty-or-the-plan-charge-was-declined),
-[a project's own cap](../billing/index.md#a-projects-builds-and-previews-are-paused-exactly-when-its-own-spend-has-reached-its-own-cap-or-everyones-are)).
-While it is paused no task starts, is sent back or is rebased, the checks
-report nothing and the chat merges nothing; a task that already runs may still be
-handed in or fail, and I may still merge, drop or stop.
+[a project's own cap](../billing/index.md#a-projects-builds-and-previews-are-paused-exactly-when-its-own-spend-has-reached-its-own-cap-or-everyones-are)),
+and resumes it when the cap is raised, the wallet is funded, the plan is
+paid or a new month clears its spend
+([Billing](../billing/index.md#only-raising-a-cap-topping-up-paying-the-plan-making-the-organization-or-a-new-month-resumes-builds)).
+While it is paused no goal is planned or added to, no task starts, is sent
+back, is steered or is rebased, the checks report nothing and the chat
+merges nothing; the composer's Plan still plans, since it starts nothing. A
+task that already runs may still be handed in or fail, and I may still
+merge, drop or stop.
 
 ```quint
 pure def canPauseProject(g: Goal, paused: bool, by: Actor): bool = by == VibeCloud and paused != g.paused
@@ -453,8 +554,10 @@ pure val eval_witness_sometimesMergedWhilePaused =
    ("pauseProject", true, VibeCloud), ("mergeTask", 0, Unchecked, Person))
 ```
 
-### Only I stop a goal, and its running tasks stop and keep their branches
+### I stop a goal, and its running tasks stop and keep their branches
 
+Only I press Stop the goal; a suspension of the organization stops it too
+([below](#suspending-the-organization-stops-its-running-goal-and-reinstating-it-restarts-nothing)).
 A stopped goal runs nothing again, and only a stopped goal has stopped
 tasks. Its other tasks stay where they stood: none is sent back, and I can
 still merge or drop those ready for review or waiting on me.
@@ -466,6 +569,47 @@ pure def stopGoal(g: Goal, by: Actor): Goal =
 
 pure def alwaysStoppedRunsNothing(g: Goal): bool =
   if (g.phase == Stopped) active(g) == 0 else g.stopped == 0
+```
+
+### Suspending the organization stops its running goal, and reinstating it restarts nothing
+
+When staff suspend the organization
+([Identity](../identity/index.md#suspending-an-organization-stops-its-sessions-containers-and-cloud-boxes-and-nothing-new-starts-until-it-is-reinstated)),
+VibeCloud stops its running goal as Stop the goal does, shown as Stopped:
+suspended: its running and retrying tasks stop and keep their branches, and
+pending retries and queued starts are dropped. A task marked Checks failed
+stays ready for review and is not sent back, a ready task does not start,
+and a task that waits on me is not sent back. While the organization is
+suspended no goal is planned, and I merge, drop, stop or change nothing here.
+Reinstating it restarts nothing: the goal stays stopped, I may merge or drop
+what is ready for review, and a member who may build starts the rest again
+as a new goal.
+
+```quint
+pure def canSetSuspended(g: Goal, on: bool, by: Actor): bool = by == VibeCloud and on != g.suspended
+pure def setSuspended(g: Goal, on: bool, by: Actor): Goal =
+  if (on and g.phase == Running)
+    { ...g, suspended: true, phase: Stopped, stopped: g.stopped + active(g), running: 0, retrying: 0 }
+  else { ...g, suspended: on }
+
+pure def alwaysSuspendedRunsNothing(g: Goal): bool =
+  g.suspended implies (g.phase != Running and active(g) == 0)
+
+pure def stepReinstatingRestartsNothing(before: Goal, after: Goal): bool =
+  (before.suspended and not(after.suspended)) implies
+    (after.phase == before.phase and active(after) == 0 and after.ready == before.ready and
+      after.reviewFailed == before.reviewFailed)
+```
+
+### A task marked Checks failed stays ready for review after a suspension is lifted
+
+```quint
+pure def sometimesChecksFailedKeptAfterReinstating(g: Goal): bool =
+  not(g.suspended) and g.phase == Stopped and g.reviewFailed > 0 and g.stopped > 0
+
+pure val eval_witness_sometimesChecksFailedKeptAfterReinstating =
+  (("planGoal", 2, 2, 1, Chat), ("dispatch", Chat), ("handIn", First, Chat), ("dispatch", Chat),
+   ("failChecks", Checks), ("setSuspended", true, VibeCloud), ("setSuspended", false, VibeCloud))
 ```
 
 ### No branch is deleted, whether the goal runs, is stopped or finishes

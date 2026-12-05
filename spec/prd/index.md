@@ -32,14 +32,16 @@ which they leave unchanged.
 The section is written or not, and has a version that counts its edits; so
 has each story. The section keeps the stories it links to, the stories that
 link back, and for each story the two versions, its own and the story's, at
-which they last agreed. A PRD starts with a section that has no story yet.
+which they last agreed, and the version of the section that the story's
+latest agent thread read (0 before any). A PRD starts with a section that has
+no story yet.
 
 ```quint
-type Story = { specVersion: int, prdAt: int, specAt: int }
+type Story = { specVersion: int, prdAt: int, specAt: int, readAt: int }
 type Section = { written: bool, prdVersion: int, stories: Set[int], toStories: Set[int], toSection: Set[int], versions: int -> Story }
 
 pure val initial: Section = { written: true, prdVersion: 1, stories: Set(), toStories: Set(), toSection: Set(), versions: Map() }
-pure val unwritten: Story = { specVersion: 0, prdAt: 0, specAt: 0 }
+pure val unwritten: Story = { specVersion: 0, prdAt: 0, specAt: 0, readAt: 0 }
 pure val idValues = Set(1, 2)
 
 pure def storyOf(id: int, s: Section): Story = s.versions.getOr(id, unwritten)
@@ -102,15 +104,25 @@ pure def stepSpecChangeMarksSpecAhead(before: Section, after: Section): bool =
 
 ### A mark is cleared by bringing the other side up to date
 
-An agent or a person rewrites the side that is behind. That is a new version
-of it, and both ends of that link are then recorded as reconciled where they
-stand. When both moved, either side may be the one rewritten.
+Send to an agent starts a thread that reads the section as it stands, while
+the story is PRD ahead, and records the version it read; sending again starts
+a thread on the text as it then stands. Merging that thread, whether the
+agent or a person in the thread wrote the change, rewrites the story, a new
+version of it, and records the link as reconciled at the story's
+new version and at the version of the section the thread read, which is
+newer than the one the link last agreed at; a merge of a thread that read no
+newer text reconciles nothing. Add to the PRD rewrites the section to agree
+with the story, a new version of the PRD, and both ends are recorded where
+they stand. When both moved, either side may be the one rewritten.
 
 ```quint
-pure def canCatchUpStory(s: Section, id: int): bool = linked(s, id) and prdMoved(s, id)
+pure def canSendToAgent(s: Section, id: int): bool = linked(s, id) and prdMoved(s, id)
+pure def sendToAgent(s: Section, id: int): Section = { ...s, versions: s.versions.put(id, { ...storyOf(id, s), readAt: s.prdVersion }) }
+
+pure def canCatchUpStory(s: Section, id: int): bool = linked(s, id) and storyOf(id, s).readAt > storyOf(id, s).prdAt
 pure def catchUpStory(s: Section, id: int): Section =
   val rewritten = storyOf(id, s).specVersion + 1
-  { ...s, versions: s.versions.put(id, { specVersion: rewritten, prdAt: s.prdVersion, specAt: rewritten }) }
+  { ...s, versions: s.versions.put(id, { ...storyOf(id, s), specVersion: rewritten, prdAt: storyOf(id, s).readAt, specAt: rewritten }) }
 
 pure def canCatchUpPrd(s: Section, id: int): bool = linked(s, id) and specMoved(s, id)
 pure def catchUpPrd(s: Section, id: int): Section =
@@ -137,6 +149,11 @@ pure def stepSpecAheadWaitsForARewrite(before: Section, after: Section): bool =
 
 ### Both ends are reconciled together, at versions they have reached
 
+The story's end is reconciled at its version as it stands; the section's end
+at the section's version as it stands or, for a merged agent thread, at the
+version that thread read. A thread reads only a version the section has
+reached.
+
 ```quint
 pure def reconciledIn(before: Section, after: Section, id: int): bool =
   storyOf(id, after).prdAt != storyOf(id, before).prdAt or storyOf(id, after).specAt != storyOf(id, before).specAt
@@ -145,9 +162,13 @@ pure def alwaysReconciledVersionsWereReached(s: Section): bool =
   s.stories.forall(id => 0 <= storyOf(id, s).prdAt and storyOf(id, s).prdAt <= s.prdVersion and
     0 <= storyOf(id, s).specAt and storyOf(id, s).specAt <= storyOf(id, s).specVersion)
 
+pure def alwaysThreadsReadAReachedVersion(s: Section): bool =
+  s.stories.forall(id => 0 <= storyOf(id, s).readAt and storyOf(id, s).readAt <= s.prdVersion)
+
 pure def stepReconciledTogether(before: Section, after: Section): bool =
   after.stories.forall(id => reconciledIn(before, after, id) implies
-    (storyOf(id, after).prdAt == after.prdVersion and storyOf(id, after).specAt == storyOf(id, after).specVersion))
+    ((storyOf(id, after).prdAt == after.prdVersion or storyOf(id, after).prdAt == storyOf(id, before).readAt) and
+      storyOf(id, after).specAt == storyOf(id, after).specVersion))
 ```
 
 ### A new version of the PRD is ahead of every story but one it was rewritten to agree with
@@ -162,6 +183,21 @@ pure def stepNewPrdVersionReachesEveryStory(before: Section, after: Section): bo
 
 pure def stepOneLinkIsReconciledAtATime(before: Section, after: Section): bool =
   after.stories.forall(a => after.stories.forall(b => (reconciledIn(before, after, a) and reconciledIn(before, after, b)) implies a == b))
+```
+
+### A merged agent thread reconciles the link at the version of the section it read, so an edit saved after it read leaves the story PRD ahead
+
+Editing a section while its story is being rewritten is not lost: the merge
+clears the mark only for the text the agent read, and the later edit shows
+"Story out of date" again until a thread that read it is merged.
+
+```quint
+pure def stepMergeReconcilesTheVersionItRead(before: Section, after: Section): bool =
+  before.stories.forall(id => (reconciledIn(before, after, id) and after.prdVersion == before.prdVersion) implies
+    storyOf(id, after).prdAt == storyOf(id, before).readAt)
+
+pure def sometimesEditSavedDuringAThread(s: Section): bool =
+  s.stories.exists(id => linked(s, id) and standing(s, id) == PrdAhead and storyOf(id, s).specVersion >= 2 and storyOf(id, s).prdAt >= 2)
 ```
 
 ### Both sides can move before anyone reconciles them, an edited link can come back in step, and one story can be left behind while another is in step
@@ -202,7 +238,7 @@ pure def hasNoStory(s: Section): bool = s.written and s.toStories.size() == 0
 pure def canWriteStory(s: Section, id: int): bool = s.written and not(s.stories.contains(id))
 pure def writeStory(s: Section, id: int): Section =
   { ...s, stories: s.stories.union(Set(id)), toStories: s.toStories.union(Set(id)), toSection: s.toSection.union(Set(id)),
-    versions: s.versions.put(id, { specVersion: 1, prdAt: s.prdVersion, specAt: 1 }) }
+    versions: s.versions.put(id, { specVersion: 1, prdAt: s.prdVersion, specAt: 1, readAt: 0 }) }
 
 pure def alwaysWrittenSectionLinksItsStories(s: Section): bool = s.written implies s.stories.subseteq(s.toStories)
 ```

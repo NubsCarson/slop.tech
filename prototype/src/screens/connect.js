@@ -4,8 +4,8 @@
 
   VC.css(`
 .public-body > .page.connect { max-width: 36rem; gap: 2rem; padding-top: clamp(1rem, 5vw, 3rem); }
-.connect-term { display: flex; flex-direction: column; gap: 0.375rem; padding: 1rem; max-height: none; white-space: normal; }
-.connect-term > div { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+.connect-term { display: flex; flex-direction: column; gap: 0.375rem; padding: 1rem; max-height: none; white-space: normal; overflow-wrap: anywhere; }
+.connect-term > div { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; }
 .connect-term a { color: inherit; text-decoration: underline; text-decoration-color: var(--input); text-underline-offset: 2px; }
 .connect-term a:hover { color: var(--brand); }
 .connect-term .sign { color: var(--muted-foreground); flex: none; }
@@ -22,21 +22,23 @@
     const v = s.vendors[id];
     const stage = s.ui.connectStage;
     const line = (html) => `<div>${html}</div>`;
-    const ok = (html) => line(`${ui.dot("ok", "done")}<span class="clip">${html}</span>`);
+    const ok = (html) => line(`${ui.dot("ok", "done")}<span>${html}</span>`);
     const lines = [];
     if (stage === 1) return "";
     if (stage === 2) lines.push(line(`${ui.dot("run", "waiting")}<span class="quiet">${esc(v.harness)} is ready</span>`));
     if (stage === 3) {
-      const fresh = VC_FRESH({ name: named(s), url: `${slug(s)}.vibecloud.example`, short: "" }, said(s), s.me.name);
-      const [prd, story] = VC_MADE(fresh);
-      const section = (fresh.prd.find((x) => x.stories.length) || fresh.prd[0]).id;
+      const made = VC.records(s.ui.connectMade);
+      const p = s.projects.find((x) => x.id === s.ui.connectMade);
+      const [prd, story] = VC_MADE(made);
+      const section = (made.prd.find((x) => x.stories.length) || made.prd[0]).id;
       const to = (where, html) => `<a href="#" data-act="connect-open" data-to="${where}">${html}</a>`;
-      lines.push(line(`<span class="sign">&gt;</span><span class="clip">${esc(said(s))}</span>`),
-        ok(to("chat", `${esc(named(s))} created`)),
+      lines.push(line(`<span class="sign">&gt;</span><span>${esc(said(s))}</span>`),
+        ok(to("chat", `${esc(p.name)} created`)),
         ok(to("prd", esc(prd))),
         ok(to(`prd/${section}`, esc(story))),
-        ok(`<a href="https://${esc(slug(s))}.preview.vibecloud.example" target="_blank" rel="noopener">Preview ${esc(slug(s))}.preview.vibecloud.example ↗</a>`));
+        ok(`<a href="https://${esc(p.url.replace(".vibecloud.example", ".preview.vibecloud.example"))}" target="_blank" rel="noopener">Preview ${esc(p.url.replace(".vibecloud.example", ".preview.vibecloud.example"))} ↗</a>`));
     }
+    if (stage === 4) lines.push(line(`<span class="sign">&gt;</span><span>${esc(said(s))}</span>`), line(`${ui.dot("fail", "refused")}<span>${esc(s.ui.connectRefused)}</span>`));
     return `<div class="log connect-term" role="group" aria-label="${esc(v.harness)} terminal">${lines.join("")}</div>`;
   };
 
@@ -55,7 +57,7 @@
       const primary = stage === 3 ? ui.btn(`Open ${named(s)}`, "connect-open", { kind: "primary", icon: "arrow", data: { to: "chat" } }) : "";
       return `<div class="page connect">
         <h1>Use your agent</h1>
-        ${ui.connectAgent(s, "connect", { ways: false, printed: true, done: stage >= 2 ? `Signed in as ${s.me.email}. Also runs threads on ${COMPUTER}` : "" })}
+        ${ui.connectAgent(s, "connect", { ways: false, printed: true, done: stage >= 2 ? `Signed in as ${s.me.email}.${VC.may("build") ? ` Also runs threads on ${COMPUTER}` : ""}` : "" })}
         ${inst.or ? `<span class="small quiet">${esc(inst.or)}</span>` : ""}
         ${terminal(s)}
         ${primary ? `<div class="row">${primary}</div>` : ""}
@@ -77,10 +79,11 @@
     if (s.ui.connectStage === 1) signedIn();
     else if (s.ui.connectStage === 2) {
       const before = new Set(s.projects.map((p) => p.id));
-      s.ui.newProject = { name: named(s), prompt: said(s), start: "agent", from: "prompt", repo: null, stay: true };
+      s.ui.newProject = { name: named(s), prompt: said(s), start: "agent", from: "prompt", repo: null, stay: true, device: COMPUTER };
       VC.act("create-project");
       s.ui.connectMade = (s.projects.find((p) => !before.has(p.id)) || {}).id || null;
-      s.ui.connectStage = 3;
+      s.ui.connectRefused = !VC.may("build") ? `Your role (${VC.role()}) cannot create projects` : VC.unfunded(s) ? VC.unfundedLine() : VC.stalled(s) ? `${VC.pauseWord(s, { spentCents: 0 })}. Nothing new starts` : "Nothing was made";
+      s.ui.connectStage = s.ui.connectMade ? 3 : 4;
     }
   });
   VC.on("connect-open", (el) => {
