@@ -31,30 +31,10 @@ jobs:
       - run: pnpm exec spec ci chromium
       - run: pnpm check --frozen
       - run: |
-          free -m; nproc
-          git status --ignored --porcelain | cut -c4- | cut -d/ -f1-2 | sort | uniq -c | sort -rn | head -40
-          cat > /tmp/lintfiles.mjs <<'EOS'
-          import { execSync } from "node:child_process";
-          import { createRequire } from "node:module";
-          const require = createRequire(process.cwd() + "/package.json");
-          const { ESLint } = require("eslint");
-          const eslint = new ESLint();
-          const files = execSync("git ls-files -co", { maxBuffer: 1 << 30 }).toString().split("\n").filter((f) => f && !f.includes("node_modules/"));
-          const counts = new Map();
-          let total = 0, bytes = 0;
-          for (const f of files) {
-            if (await eslint.isPathIgnored(f)) continue;
-            const cfg = await eslint.calculateConfigForFile(f).catch(() => undefined);
-            if (!cfg) continue;
-            total++;
-            try { bytes += (await import("node:fs")).statSync(f).size; } catch {}
-            const key = f.split("/").slice(0, 2).join("/");
-            counts.set(key, (counts.get(key) ?? 0) + 1);
-          }
-          console.log("total", total, "bytes", bytes);
-          for (const [k, v] of [...counts].sort((a, b) => b[1] - a[1]).slice(0, 40)) console.log(v, k);
-          EOS
-          node /tmp/lintfiles.mjs
+          ls -la ~/.cache/vibestack | head -20
+          NODE_OPTIONS=--max-old-space-size=6144 timeout 600 pnpm exec eslint . --concurrency off --debug > /tmp/eslint-debug.log 2>&1; echo "exit $?"
+          grep -nE "Lint|lint|heap|memory" /tmp/eslint-debug.log | tail -40
+          tail -60 /tmp/eslint-debug.log | cut -c1-300
       - run: pnpm lint
         env:
           NODE_OPTIONS: --max-old-space-size=6144
