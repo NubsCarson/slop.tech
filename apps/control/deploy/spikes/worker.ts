@@ -164,12 +164,10 @@ const noSuchProject = (repo: RepoRef) => Response.json({ error: `there is no pro
 const notPermitted = (repo: RepoRef, needs: Permission) => Response.json({ error: `your role in ${repo.org} may not ${needs} in ${repo.project}` }, { status: 403 });
 
 // spec/projects/index.md, "A member can clone the repository from the moment it is set up until the project is purged"; spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else"
-type Needs = Permission | "Clone";
-
-const forMember = async (env: SpikeEnv, subject: string, repo: RepoRef, needs: Needs, handler: () => Promise<Response>) => {
+const forMember = async (env: SpikeEnv, subject: string, repo: RepoRef, needs: Permission, handler: () => Promise<Response>) => {
   const roles = (await rolesIn(env, subject, repo.org)).filter(seated);
   if (roles.length === 0) return noSuchProject(repo);
-  if (needs !== "Clone" && !roles.some((role) => may(role, needs))) return notPermitted(repo, needs);
+  if (!roles.some((role) => may(role, needs))) return notPermitted(repo, needs);
   return handler().catch((error: unknown) => {
     if (error instanceof RepoMissing) return noSuchProject(repo);
     if (error instanceof RestDeferred) return deferred(error);

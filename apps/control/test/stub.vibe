@@ -53,11 +53,11 @@ const personOf = (viewer: Acting) => match (viewer.principal) {
 
 const members = host<Org, { readonly type: "none" }, unknown, Org>(
   { module: "identity", initial: orgInitial, apply: never, decodeEvent: never, decodeState: never },
-  { cell: "org", self: succeed(undefined), reads: (key, viewer) => (personOf(viewer) === key ? needsNothing : "ManageMembers"), lens: { load: (key) => succeed({ ...orgInitial, developers: 1, billers: 1, watched: roster[key] ?? "Outsider" }), write: () => Effect.void } },
+  { cell: "org", self: succeed(undefined), reads: (key, viewer) => (personOf(viewer) === key ? needsNothing : "ManageMembers"), lens: { load: (key) => succeed({ ...orgInitial, developers: 1, billers: 1, hasAccount: true, watched: roster[key] ?? "Outsider" }), write: () => Effect.void } },
 )
 
 const walletOf = (atItsCap: boolean): Wallet => ({
-  ...walletInitial, balance: 1000, spent: 500, buildsPaused: false, projectSpent: atItsCap ? 500 : 0, projectCap: 500, projectPaused: atItsCap,
+  ...walletInitial, made: true, balance: 1000, spent: 500, buildsPaused: false, projectSpent: atItsCap ? 500 : 0, projectCap: 500, projectPaused: atItsCap,
 })
 
 const wallets = host<Wallet, { readonly type: "none" }, unknown, Wallet>(
