@@ -31,4 +31,6 @@ jobs:
       - run: pnpm exec spec ci chromium
       - run: pnpm check --frozen
       - run: pnpm lint
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
       - run: pnpm test:deploy
