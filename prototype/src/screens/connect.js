@@ -1,146 +1,94 @@
 (() => {
   const { ui, esc } = VC;
-  VC_SEED.ui.connectStage = 1;
+  Object.assign(VC_SEED.ui, { connectStage: 1, connectFor: "claude", connectMade: null });
 
   VC.css(`
-.connect-agents { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.5rem; }
-.connect-agents > .card { display: flex; flex-direction: column; align-items: center; gap: 0.375rem; padding: 0.75rem 0.25rem; text-align: center; }
-.connect-agents > .card[disabled], .connect-ways > .card[disabled] { color: var(--muted-foreground); cursor: not-allowed; }
-.connect-agents > .card[disabled]:hover, .connect-ways > .card[disabled]:hover { border-color: var(--border); }
-.connect-agents .clip { max-width: 100%; }
-.connect-say { font-family: var(--sans); }
-.connect-wire { display: grid; grid-template-columns: minmax(0, 1.15fr) clamp(1.25rem, 6vw, 4rem) minmax(0, 0.85fr) clamp(1rem, 4vw, 3rem) minmax(0, 1.25fr); align-items: stretch; }
-.connect-ways { display: grid; grid-auto-rows: 1fr; gap: 0.5rem; }
-.connect-ways > .card { padding: 0.625rem 0.75rem; }
-.connect-fan { width: 100%; height: 100%; color: var(--input); }
-.connect-fan path { fill: none; stroke: currentColor; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-.connect-fan path.on { stroke: var(--brand); stroke-width: 2.5; }
-.connect-link { align-self: center; border-top: 2.5px solid var(--brand); }
-.connect-node { display: flex; flex-direction: column; justify-content: center; gap: 0.5rem; }
-.connect-wire > .connect-node { align-self: center; }
-.connect-hub { align-items: center; text-align: center; }
-.connect-off { background: none; box-shadow: inset 0 0 0 1.5px var(--input); color: var(--muted-foreground); }
-.connect-node code { font-size: 0.75rem; }
-.connect-hand { display: grid; grid-template-columns: clamp(5.25rem, 22vw, 11rem) minmax(0, 1fr) clamp(5.25rem, 22vw, 11rem); gap: 0.5rem; align-items: stretch; }
-.connect-lanes { display: grid; grid-auto-rows: minmax(2rem, 1fr); align-items: center; min-width: 0; }
-.connect-lane { display: flex; align-items: center; gap: 0.375rem; min-width: 0; font-size: 0.8125rem; }
-.connect-lane > i { flex: 1 1 1rem; min-width: 0.75rem; border-top: 1.5px solid currentColor; margin-right: -0.5rem; }
-.connect-lane > code { flex: 0 1 auto; }
-.connect-lane.stays { color: var(--muted-foreground); }
-.connect-lane.stays > i { flex: 0 0 1.5rem; border-top-style: dashed; margin-right: 0; }
-@media (max-width: 40rem) {
-  .connect-agents .small { font-size: 0.6875rem; }
-  .connect-ways > .card { padding: 0.5rem; }
-  .connect-ways > .card > svg, .connect-wire .num.quiet { display: none; }
-  .connect-wire .connect-node, .connect-hand .connect-node { padding: 0.625rem; font-size: 0.8125rem; }
-  .connect-lane > code { display: none; }
-}
+.public-body > .page.connect { max-width: 36rem; gap: 2rem; padding-top: clamp(1rem, 5vw, 3rem); }
+.connect-term { display: flex; flex-direction: column; gap: 0.375rem; padding: 1rem; max-height: none; white-space: normal; overflow-wrap: anywhere; }
+.connect-term > div { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; }
+.connect-term a { color: inherit; text-decoration: underline; text-decoration-color: var(--input); text-underline-offset: 2px; }
+.connect-term a:hover { color: var(--brand); }
+.connect-term .sign { color: var(--muted-foreground); flex: none; }
 `);
 
-  const open = (s, way, agent) => s.ways.find((w) => w.id === way).open.includes(agent);
-
-  ui.agentPicker = (s, act, way) => `<div class="connect-agents" role="group" aria-label="Agent">${Object.entries(s.vendors).map(([id, v]) => {
-    const ok = !way || open(s, way, id);
-    return `<button type="button" class="card pick" data-act="${act}" data-id="${id}" aria-pressed="${id === s.ui.connectAgent}"${ok ? "" : ` disabled title="Needs the vendor's approval"`}>${ui.mark(id, ok ? "lg" : "lg connect-off")}<span class="small clip">${esc(v.name)}</span></button>`;
-  }).join("")}</div>`;
-
-  const said = (s) => s.ui.prompt.trim() || s.connect.says[0];
-  const named = (s) => (s.ui.prompt.trim() ? said(s).split(/\s+/).slice(0, 3).join(" ") : "Yoga Studio");
+  const COMPUTER = "MacBook Air";
+  const said = (s) => s.connect.says[0];
+  const named = (s) => VC_NAME(said(s));
   const slug = (s) => named(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const vendorOf = (s) => (s.ui.connect.connect || { vendor: "claude" }).vendor;
 
-  const terminal = (s, id) => {
+  const terminal = (s) => {
+    const id = vendorOf(s);
     const v = s.vendors[id];
-    const inst = s.connect.installs[id];
     const stage = s.ui.connectStage;
-    const done = (html) => `${ui.dot("ok", "done")} ${html}`;
-    const lines = [`<span class="quiet">${inst.sign}</span> ${esc(inst.cmd)}`, `Open <span class="tone-brand">${s.connect.link}</span> and enter <strong class="nowrap">${s.connect.code}</strong>`];
-    if (stage === 1) lines.push(`${ui.dot("run", "waiting")} <span class="quiet">Waiting for the code</span>`);
-    if (stage >= 2) lines.push(done(`Signed in as ${esc(s.me.email)}`), done(`${esc(v.harness)} can call VibeCloud`));
-    if (stage === 3) lines.push(`<span class="quiet">&gt;</span> ${esc(said(s))}`, done(`Project <strong>${esc(named(s))}</strong>`), ...VC_MADE(VC_FRESH({ name: named(s), url: `${slug(s)}.vibecloud.example`, short: "" }, said(s))).map(done), done(`Preview <span class="tone-brand">${esc(slug(s))}.preview.vibecloud.example</span>`));
-    const [label, act, icon] = [["Enter the code", "connect-next", "key"], ["Say what to build", "connect-next", "chat"], ["Open the project", "connect-open", "arrow"]][stage - 1];
-    return `<div class="log" role="img" aria-label="${esc(v.harness)} terminal">${lines.join("\n")}</div>
-      <div class="row">${ui.btn(label, act, { kind: "primary", icon })}${stage > 1 ? ui.btn("", "set", { kind: "ghost icon", icon: "undo", label: "Start over", data: { path: "ui.connectStage", value: 1 } }) : ""}</div>`;
-  };
-
-  const says = (s) => `<div class="stack tight">${s.connect.says.map((text) => `<div class="cmd connect-say">${ui.icon("chat", 14)}<span class="grow clip">${esc(text)}</span><button type="button" class="btn ghost icon sm" data-act="copy" data-text="${esc(text)}" aria-label="Copy: ${esc(text)}">${ui.icon("copy", 14)}</button></div>`).join("")}</div>`;
-
-  const limits = (s, id) => {
-    const a = s.me.signedIn && s.accounts.find((x) => x.vendor === id && x.windows.length);
-    if (!a) return "";
-    const used = (w) => `${Math.round(w.used * 100)}%`;
-    return `<a class="card pick stack" href="#agents" data-go="agents" aria-label="${esc(a.label)} limits: ${a.windows.map((w) => `${esc(w.name)} ${used(w)} used`).join(", ")}">
-      <span class="row small">${ui.mark(id)}<span class="clip">${esc(a.label)}</span></span>
-      ${a.windows.map((w) => `<span class="row small"><span style="flex:0 0 4rem">${esc(w.name)}</span><span class="grow">${ui.meter(w.used, 1, w.used > 0.75 ? "warn" : "", `${w.name} window used`)}</span><span class="num">${used(w)}</span></span>`).join("")}</a>`;
-  };
-
-  const wire = (s, id) => {
-    const v = s.vendors[id];
-    const at = s.ways.findIndex((w) => w.id === s.ui.connectWhere);
-    const path = (i) => `<path${i === at ? ' class="on"' : ""} d="M0 ${10 + i * 20}C20 ${10 + i * 20} 20 30 40 30"/>`;
-    return `<figure class="connect-wire" aria-label="${esc(v.harness)} talks to the VibeCloud connector, and heavy commands run in the project container, not on the laptop">
-      <div class="connect-ways" role="group" aria-label="Where the agent runs">${s.ways.map((w) => {
-        const ok = w.open.includes(id);
-        return `<button type="button" class="card pick row" data-act="set" data-path="ui.connectWhere" data-value="${w.id}" aria-pressed="${w.id === s.ui.connectWhere}"${ok ? "" : " disabled"}>${ui.icon(w.icon, 20)}<span class="stack tight grow"><strong>${w.name}</strong><span class="small quiet">${ok ? (w.id === "key" ? "Cloud container" : esc(v.harness)) : "Needs the vendor's approval"}</span>${w.id === "local" ? `<span class="row tiny quiet"><span>CPU</span><span class="grow">${ui.meter(6, 100, "", "Laptop CPU")}</span><span class="num">6%</span></span>` : ""}</span></button>`;
-      }).join("")}</div>
-      <svg class="connect-fan" viewBox="0 0 40 60" preserveAspectRatio="none" aria-hidden="true">${[0, 1, 2].filter((i) => i !== at).map(path).join("")}${path(at)}</svg>
-      <div class="card connect-node connect-hub">${ui.icon("cloud", 24)}<strong>VibeCloud connector</strong></div>
-      <i class="connect-link" aria-hidden="true"></i>
-      <div class="card connect-node"><span class="row">${ui.icon("box", 20)}<strong class="grow">Project container</strong></span>
-        ${s.connect.heavy.map(([cmd, tone, secs]) => `<span class="row small">${ui.dot(tone, tone === "ok" ? "done" : tone === "run" ? "running" : "queued")}<code class="grow clip">${cmd}</code><span class="num quiet">${secs ? ui.dur(secs) : ""}</span></span>`).join("")}
-        <span class="row tiny quiet"><span>CPU</span><span class="grow">${ui.meter(82, 100, "brand", "Container CPU")}</span><span class="num">82%</span></span></div>
-    </figure>`;
-  };
-
-  const handoff = (s, id) => {
-    const live = s.threads.find((x) => x.state === "working" && VC.account(x.account).where === "local");
-    const t = live || s.threads[0];
-    if (!t) return "";
-    const to = s.ui.connectWhere === "key" || !open(s, "box", id) ? s.ways[2] : s.ways[1];
-    const moves = [["branch", "Branch", t.branch], ["doc", "Uncommitted changes", `+${t.diff[0]} −${t.diff[1]}`], ["comment", "A note", t.summary]];
-    return `<div class="stack"><figure class="connect-hand" aria-label="Continuing in the cloud moves the branch, the uncommitted changes and a note. The login never moves.">
-      <div class="card connect-node">${ui.icon("desktop", 20)}<strong>Laptop</strong><span class="row tight small">${ui.icon("key", 14)}<span>Login</span></span></div>
-      <div class="connect-lanes">
-        ${moves.map(([icon, label, detail]) => `<div class="connect-lane">${ui.icon(icon, 14)}<span class="nowrap">${label}</span><code class="clip quiet">${esc(detail)}</code><i></i>${ui.icon("arrow", 14)}</div>`).join("")}
-        <div class="connect-lane stays">${ui.icon("key", 14)}<span class="nowrap">Login</span><i></i><span class="tone-fail">${ui.icon("x", 14)}</span></div>
-      </div>
-      <div class="card connect-node">${ui.icon(to.icon, 20)}<strong>${to.id === "box" ? "Cloud box" : "Cloud container"}</strong><span class="row tight small">${ui.icon("key", 14)}<span>${to.id === "box" ? "Its own login" : "Your key"}</span></span></div>
-    </figure>
-    ${s.me.signedIn && live ? `<div class="row">${ui.btn("Try it on a thread", "connect-try", { icon: "cloud", data: { id: live.id } })}</div>` : ""}</div>`;
+    const line = (html) => `<div>${html}</div>`;
+    const ok = (html) => line(`${ui.dot("ok", "done")}<span>${html}</span>`);
+    const lines = [];
+    if (stage === 1) return "";
+    if (stage === 2) lines.push(line(`${ui.dot("run", "waiting")}<span class="quiet">${esc(v.harness)} is ready</span>`));
+    if (stage === 3) {
+      const made = VC.records(s.ui.connectMade);
+      const p = s.projects.find((x) => x.id === s.ui.connectMade);
+      const [prd, story] = VC_MADE(made);
+      const section = (made.prd.find((x) => x.stories.length) || made.prd[0]).id;
+      const to = (where, html) => `<a href="#" data-act="connect-open" data-to="${where}">${html}</a>`;
+      lines.push(line(`<span class="sign">&gt;</span><span>${esc(said(s))}</span>`),
+        ok(to("chat", `${esc(p.name)} created`)),
+        ok(to("prd", esc(prd))),
+        ok(to(`prd/${section}`, esc(story))),
+        ok(`<a href="https://${esc(p.url.replace(".vibecloud.example", ".preview.vibecloud.example"))}" target="_blank" rel="noopener">Preview ${esc(p.url.replace(".vibecloud.example", ".preview.vibecloud.example"))} ↗</a>`));
+    }
+    if (stage === 4) lines.push(line(`<span class="sign">&gt;</span><span>${esc(said(s))}</span>`), line(`${ui.dot("fail", "refused")}<span>${esc(s.ui.connectRefused)}</span>`));
+    return `<div class="log connect-term" role="group" aria-label="${esc(v.harness)} terminal">${lines.join("")}</div>`;
   };
 
   VC.screen("connect", {
-    shell: "public", title: "Connect your agent",
+    shell: "public", title: "Use your agent", ownPrimary: (s) => s.ui.connectStage === 3,
+    enter: (s, r) => {
+      const vendor = r.params.agent;
+      if (!vendor || !s.vendors[vendor]) return;
+      s.ui.connect.connect = { vendor: "claude", way: "local", step: 1, box: 0, apiKey: "", limit: 25, bridge: null, ...(s.ui.connect.connect || {}), vendor };
+    },
     render: (s) => {
-      const id = s.ui.connectAgent;
+      const id = vendorOf(s);
+      if (s.ui.connectFor !== id) Object.assign(s.ui, { connectFor: id, connectStage: 1, connectMade: null });
       const inst = s.connect.installs[id];
-      return `<div class="page">
-        <div class="stack"><h1>Connect your agent</h1>${ui.agentPicker(s, "connect-agent")}</div>
-        <div class="split even">
-          <div class="stack">${ui.cmd(inst.cmd)}${inst.or ? `<div class="row small quiet">${ui.icon("link", 14)}<span>${esc(inst.or)}</span></div>` : ""}${terminal(s, id)}</div>
-          <div class="stack">${says(s)}${limits(s, id)}</div>
-        </div>
-        ${wire(s, id)}
-        ${handoff(s, id)}
+      const stage = s.ui.connectStage;
+      const primary = stage === 3 ? ui.btn(`Open ${named(s)}`, "connect-open", { kind: "primary", icon: "arrow", data: { to: "chat" } }) : "";
+      return `<div class="page connect">
+        <h1>Use your agent</h1>
+        ${ui.connectAgent(s, "connect", { ways: false, printed: true, done: stage >= 2 ? `Signed in as ${s.me.email}.${VC.may("build") ? ` Also runs threads on ${COMPUTER}` : ""}` : "" })}
+        ${inst.or ? `<span class="small quiet">${esc(inst.or)}</span>` : ""}
+        ${terminal(s)}
+        ${primary ? `<div class="row">${primary}</div>` : ""}
       </div>`;
     },
   });
 
-  VC.on("connect-agent", (el) => {
+  const signedIn = () => {
     const s = VC.state;
-    s.ui.connectAgent = el.dataset.id;
-    s.ui.connectStage = 1;
-    if (!open(s, s.ui.connectWhere, el.dataset.id)) s.ui.connectWhere = "local";
-  });
+    if (s.ui.connectStage !== 1) return;
+    s.me.signedIn = true;
+    VC.harnessOn(s, vendorOf(s), COMPUTER);
+    s.ui.connectStage = 2;
+    VC.toast("Signed in by device code");
+  };
+  VC.on("connected-connect", signedIn);
   VC.on("connect-next", () => {
     const s = VC.state;
-    if (s.ui.connectStage === 1) { s.me.signedIn = true; VC.toast("Signed in by device code"); }
-    s.ui.connectStage += 1;
+    if (s.ui.connectStage === 1) signedIn();
+    else if (s.ui.connectStage === 2) {
+      const before = new Set(s.projects.map((p) => p.id));
+      s.ui.newProject = { name: named(s), prompt: said(s), start: "agent", from: "prompt", repo: null, stay: true, device: COMPUTER };
+      VC.act("create-project");
+      s.ui.connectMade = (s.projects.find((p) => !before.has(p.id)) || {}).id || null;
+      s.ui.connectRefused = !VC.may("build") ? `Your role (${VC.role()}) cannot create projects` : VC.unfunded(s) ? VC.unfundedLine() : VC.stalled(s) ? `${VC.pauseWord(s, { spentCents: 0 })}. Nothing new starts` : "Nothing was made";
+      s.ui.connectStage = s.ui.connectMade ? 3 : 4;
+    }
   });
-  VC.on("connect-try", (el) => { Object.assign(VC.state.ui, { project: VC.state.here, thread: el.dataset.id }); VC.go("chat"); });
-  VC.on("connect-open", () => {
+  VC.on("connect-open", (el) => {
     const s = VC.state;
-    s.ui.newProject = { name: named(s), prompt: said(s), start: "agent", from: "prompt", repo: null };
-    Object.assign(s.ui, { connectStage: 1, prompt: "" });
-    VC.act("create-project");
+    if (s.ui.connectMade) s.ui.project = s.ui.connectMade;
+    VC.go(el.dataset.to || "chat");
   });
 })();

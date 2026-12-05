@@ -37,10 +37,9 @@ VC.tick((s) => {
 
   s.envs.filter((e) => e.state === "run").forEach((e) => {
     const run = s.runs.find((r) => `preview-${r.thread}` === e.id);
+    if (run && run.state === "fail" && e.id === "preview-root") { e.state = "fail"; changed = true; return; }
     if (!run || run.state !== "ok") return;
     Object.assign(e, { state: "ok", deployedMin: 0 });
-    const p = s.projects.find((x) => x.id === s.here);
-    if (p && p.spine.ship[1] === "preview after the check") p.spine.ship = ["ok", "preview live"];
     changed = true;
   });
 
@@ -48,10 +47,9 @@ VC.tick((s) => {
     if (c.state !== "busy" && c.state !== "ready") return;
     c.billedSecs += 1;
     if (c.state === "ready") c.idleSecs += 1;
-    VC.charge(c.rate / 3600, VC.lineOf(c), 1);
+    const cents = VC.charge(c.rate / 3600, VC.lineOf(c), 1);
     const t = s.threads.find((x) => x.id === c.thread);
-    if (t) t.costCents += c.rate / 3600;
-    VC.setText(`billed-${c.id}`, VC.ui.dur(c.billedSecs));
+    if (t) t.costCents += cents;
     VC.setText(`idle-${c.id}`, VC.ui.dur(c.idleSecs));
   });
   if (changed) VC.render();

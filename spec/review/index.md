@@ -12,19 +12,28 @@ Why: [PRD, Prototype and client review](../product/prd.md#prototype-and-client-r
 > prototype, with no account to create, so that their feedback starts the
 > moment they open it.
 
+On screen the share link is the client link.
+
 ### A prototype has a newest version, a share link, named reviewers, comments and verdicts
 
 A verdict counts for the newest version, which is the one the link opens.
 
+The builder is a member who may build in the project (an Owner, an Admin or
+a Developer, [Identity](../identity/index.md#each-role-may-do-what-its-row-of-the-permission-table-says-and-nothing-else));
+a Billing member only reads; a Reviewer reaches only the share link. The
+reviewer here is the client who opens the share link, who needs no account
+and is no member. Anyone with the link opens it, a signed-in member too; only
+an opening tells the two apart.
+
 ```quint
-type Actor = Builder | Agent | Reviewer
+type Actor = Builder | Agent | Reviewer | Platform
 type Expiry = NoExpiry | ExpiresLater | Expired
 type Feedback = Commented | Replied | Approved | ChangesWanted
-type Review = { version: int, linkOn: bool, expiry: Expiry, reviewers: Set[int], subscribers: Set[int], seen: int -> int, openComments: int, sentComments: int, resolvedComments: int, replies: int, approvedBy: Set[int], changesBy: Set[int] }
+type Review = { version: int, linkOn: bool, expiry: Expiry, reviewers: Set[int], subscribers: Set[int], seen: int -> int, openComments: int, sentComments: int, resolvedComments: int, replies: int, approvedBy: Set[int], changesBy: Set[int], views: int }
 type Notice = TellReviewers({ resolved: int, version: int }) | TellBuilder({ what: Feedback, version: int })
 type Outcome = { state: Review, out: List[Notice] }
 
-pure val initial: Review = { version: 1, linkOn: false, expiry: NoExpiry, reviewers: Set(), subscribers: Set(), seen: Map(), openComments: 0, sentComments: 0, resolvedComments: 0, replies: 0, approvedBy: Set(), changesBy: Set() }
+pure val initial: Review = { version: 1, linkOn: false, expiry: NoExpiry, reviewers: Set(), subscribers: Set(), seen: Map(), openComments: 0, sentComments: 0, resolvedComments: 0, replies: 0, approvedBy: Set(), changesBy: Set(), views: 0 }
 
 pure val whoValues = Set(1, 2)
 pure val onVersionValues = Set(1, 2, 3)
@@ -79,20 +88,48 @@ pure def stepNoExpiryNeverExpires(before: Review, after: Review): bool =
   before.expiry == NoExpiry implies after.expiry != Expired
 ```
 
-### A reviewer gets in by giving a name, with no account
+### The link counts how often it was opened by people who are not signed-in members of the organization; a builder's Preview is not counted
 
-The name is all that is asked; an email is optional. From then on the
-prototype knows that reviewer by their number. Giving the name again counts
-as a visit, and an email given then counts as if given the first time. Only
-a reviewer who gave a name has given an email.
+On screen this count is the views in the link settings. Each opening of the
+link while it opens adds one, unless the person opening it is signed in as a
+member of the organization, whatever their role. A builder's Preview does not
+open the link and is not counted. Giving a name, adding an email, a comment, a
+reply or a verdict is no new opening. The count never goes down: turning the
+link off, setting or clearing an expiry and a new version keep it.
+
+```quint
+pure def stepViewsCountOutsideOpenings(before: Review, after: Review): bool =
+  after.views == before.views or (after.views == before.views + 1 and linkOpens(before))
+
+pure def sometimesLinkViewed(r: Review): bool = r.views > 0
+```
+
+### A reviewer comments, replies or gives a verdict only after giving a name, with no account
+
+The link opens to anyone while it is on and has not expired, and asks for
+nothing. A name is asked before a reviewer's first comment, reply or
+verdict, and is all that is asked; an email is optional. From then on the
+prototype knows that reviewer by their number, and only a reviewer it knows
+comments, replies or gives a verdict. A reviewer is known by the browser that
+gave the name; the same name typed in another browser is a new reviewer, and
+Change name starts a new reviewer, so a reviewer gives a name once. A named
+reviewer without an email may add one at any time while the link opens;
+adding it is not a visit. Only a reviewer who gave a name has given an email.
 
 ```quint
 pure def canJoinReview(r: Review, who: int, withName: bool, by: Actor): bool =
-  by == Reviewer and linkOpens(r) and withName
+  by == Reviewer and linkOpens(r) and withName and not(r.reviewers.contains(who))
 pure def joinReview(r: Review, who: int, withName: bool, withEmail: bool, by: Actor): Review =
   { ...r, reviewers: r.reviewers.union(Set(who)),
     subscribers: if (withEmail) r.subscribers.union(Set(who)) else r.subscribers,
     seen: r.seen.put(who, r.version) }
+
+pure def gaveName(r: Review, who: int): bool = r.reviewers.contains(who)
+
+pure def canAddEmail(r: Review, who: int, by: Actor): bool =
+  by == Reviewer and linkOpens(r) and gaveName(r, who) and not(r.subscribers.contains(who))
+pure def addEmail(r: Review, who: int, by: Actor): Review =
+  { ...r, subscribers: r.subscribers.union(Set(who)) }
 
 pure def alwaysSubscribersAreReviewers(r: Review): bool = r.subscribers.subseteq(r.reviewers)
 ```
@@ -102,7 +139,7 @@ pure def alwaysSubscribersAreReviewers(r: Review): bool = r.subscribers.subseteq
 ```quint
 pure def alwaysCountsMakeSense(r: Review): bool =
   r.version >= 1 and r.openComments >= 0 and r.sentComments >= 0 and
-  r.resolvedComments >= 0 and r.replies >= 0
+  r.resolvedComments >= 0 and r.replies >= 0 and r.views >= 0
 ```
 
 ### A client can be in through the link, and a link a client used can expire
@@ -119,11 +156,16 @@ pure def sometimesLinkExpired(r: Review): bool =
 > version is approved, so that the builder knows exactly what to change and
 > when I am happy.
 
+On screen the verdicts read Approve and Ask for changes, a reviewer changes
+theirs with Change my verdict, and the builder closes a comment without a
+change with No change needed. The builder's Preview shows the client page
+read-only.
+
 ### Only a reviewer who gave a name comments
 
 ```quint
 pure def canComment(r: Review, who: int, by: Actor): bool =
-  by == Reviewer and linkOpens(r) and r.reviewers.contains(who)
+  by == Reviewer and linkOpens(r) and gaveName(r, who)
 pure def comment(r: Review, who: int, by: Actor): Outcome =
   { state: { ...r, openComments: r.openComments + 1 }, out: List(TellBuilder({ what: Commented, version: r.version })) }
 
@@ -134,7 +176,7 @@ pure def commentsMade(r: Review): int = r.openComments + r.sentComments + r.reso
 
 ```quint
 pure def canReply(r: Review, who: int, by: Actor): bool =
-  by == Reviewer and linkOpens(r) and r.reviewers.contains(who) and commentsMade(r) > 0
+  by == Reviewer and linkOpens(r) and gaveName(r, who) and commentsMade(r) > 0
 pure def reply(r: Review, who: int, by: Actor): Outcome =
   { state: { ...r, replies: r.replies + 1 }, out: List(TellBuilder({ what: Replied, version: r.version })) }
 
@@ -149,18 +191,41 @@ pure def sendToAgent(r: Review, by: Actor): Review =
   { ...r, openComments: r.openComments - 1, sentComments: r.sentComments + 1 }
 ```
 
-### Each named reviewer gives at most one verdict on the newest version: approved, or changes wanted
+### A comment whose agent thread closes without merging is open again
+
+A thread closes without merging when the person closes it
+([Chat](../chat/index.md#the-person-can-close-a-thread-without-merging-it-and-everything-under-it-stops))
+or drops it from its goal ([Swarm](../swarm/index.md#story-give-a-goal-and-let-it-run)),
+whether it was working, retrying, waiting on them or ready for review. Steering
+the thread back to work does not close it, and the comment stays with the
+agent. VibeCloud takes it back from the agent when the thread closes, with no
+new version and no notice. The builder can then send it to an agent again or mark
+it as needing no change, and the version can be approved.
+
+```quint
+pure def canReturnToOpen(r: Review, by: Actor): bool = by == Platform and r.sentComments > 0
+pure def returnToOpen(r: Review, by: Actor): Review =
+  { ...r, sentComments: r.sentComments - 1, openComments: r.openComments + 1 }
+
+pure val eval_witness_canApprove =
+  (("share", Builder), ("joinReview", 1, true, false, Reviewer), ("comment", 1, Reviewer), ("sendToAgent", Builder), ("returnToOpen", Platform), ("markNoChangeNeeded", Builder), ("approve", 1, 1, Reviewer))
+```
+
+### Each named reviewer holds at most one verdict on the newest version, approved or changes wanted, and may change it
 
 A verdict names the version it is for, and is refused once a newer one is
 out: a reviewer still looking at the old version cannot approve the new one
 unseen. Nobody is counted under both verdicts, and everyone counted gave a
-name.
+name. A reviewer who already gave a verdict on the newest version does not
+give a second one; they change theirs to the other, which moves them from
+one to the other and tells the builder once, as a new verdict does. Nobody
+changes another reviewer's verdict.
 
 ```quint
 pure def gaveVerdict(r: Review, who: int): bool = r.approvedBy.contains(who) or r.changesBy.contains(who)
 
 pure def mayGiveVerdict(r: Review, who: int, onVersion: int, by: Actor): bool =
-  by == Reviewer and linkOpens(r) and r.reviewers.contains(who) and onVersion == r.version and
+  by == Reviewer and linkOpens(r) and gaveName(r, who) and onVersion == r.version and
   not(gaveVerdict(r, who))
 
 pure def canApprove(r: Review, who: int, onVersion: int, by: Actor): bool = mayGiveVerdict(r, who, onVersion, by)
@@ -171,44 +236,73 @@ pure def canWantChanges(r: Review, who: int, onVersion: int, by: Actor): bool = 
 pure def wantChanges(r: Review, who: int, onVersion: int, by: Actor): Outcome =
   { state: { ...r, changesBy: r.changesBy.union(Set(who)) }, out: List(TellBuilder({ what: ChangesWanted, version: r.version })) }
 
+pure def canChangeVerdict(r: Review, who: int, onVersion: int, by: Actor): bool =
+  by == Reviewer and linkOpens(r) and onVersion == r.version and gaveVerdict(r, who)
+pure def changeVerdict(r: Review, who: int, onVersion: int, by: Actor): Outcome =
+  if (r.approvedBy.contains(who))
+    { state: { ...r, approvedBy: r.approvedBy.exclude(Set(who)), changesBy: r.changesBy.union(Set(who)) }, out: List(TellBuilder({ what: ChangesWanted, version: r.version })) }
+  else
+    { state: { ...r, approvedBy: r.approvedBy.union(Set(who)), changesBy: r.changesBy.exclude(Set(who)) }, out: List(TellBuilder({ what: Approved, version: r.version })) }
+
+pure val eval_witness_canChangeVerdict =
+  (("share", Builder), ("joinReview", 1, true, false, Reviewer), ("comment", 1, Reviewer), ("wantChanges", 1, 1, Reviewer), ("markNoChangeNeeded", Builder), ("changeVerdict", 1, 1, Reviewer))
+
 pure def alwaysOneVerdictEach(r: Review): bool =
   r.approvedBy.subseteq(r.reviewers) and r.changesBy.subseteq(r.reviewers) and
   r.approvedBy.forall(w => not(r.changesBy.contains(w)))
 ```
 
-### Nobody gets in, comes back, adds an email, comments, replies or gives a verdict through a link that is off or expired
+### Nobody opens, comes back, adds an email, comments, replies or gives a verdict through a link that is off or expired
 
 ```quint
 pure def stepClosedLinkLetsNothingIn(before: Review, after: Review): bool =
   not(linkOpens(before)) implies
     (after.reviewers.subseteq(before.reviewers) and after.subscribers.subseteq(before.subscribers) and
      after.seen == before.seen and commentsMade(after) == commentsMade(before) and
-     after.replies == before.replies and
+     after.replies == before.replies and after.views == before.views and
      after.approvedBy.subseteq(before.approvedBy) and after.changesBy.subseteq(before.changesBy))
 ```
 
-### Verdicts belong to a version: a new version starts with none, and nothing else takes a verdict back
+### Verdicts belong to a version: a new version starts with none, and otherwise a verdict is taken back only by its reviewer changing it to the other
+
+When one reviewer changes their verdict, theirs moves to the other and every
+other verdict stands.
 
 ```quint
 pure def stepNewVersionHasNoVerdicts(before: Review, after: Review): bool =
   after.version > before.version implies (after.approvedBy.size() == 0 and after.changesBy.size() == 0)
 
+pure def sameBut(a: Set[int], b: Set[int], w: int): bool =
+  a.forall(x => x == w or b.contains(x)) and b.forall(x => x == w or a.contains(x))
+
+pure def movedVerdict(before: Review, after: Review, w: int): bool =
+  sameBut(before.approvedBy, after.approvedBy, w) and sameBut(before.changesBy, after.changesBy, w) and
+  ((before.approvedBy.contains(w) and not(after.approvedBy.contains(w)) and after.changesBy.contains(w)) or
+   (before.changesBy.contains(w) and not(after.changesBy.contains(w)) and after.approvedBy.contains(w)))
+
 pure def stepVerdictsStandUntilNewVersion(before: Review, after: Review): bool =
   (not(before.approvedBy.subseteq(after.approvedBy)) or not(before.changesBy.subseteq(after.changesBy))) implies
-    after.version > before.version
+    (after.version > before.version or before.reviewers.exists(w => movedVerdict(before, after, w)))
 ```
 
-### A comment is resolved only by a new version, after it was sent to an agent, and no comment is ever lost
+### A comment is resolved by a new version after it was sent to an agent, or by the builder marking it as needing no change, and no comment is ever lost
 
-There is no other way to resolve one: a comment that needs no change still
-waits for the builder to send it and for a version that counts it as merged.
-Comments are counted for the prototype, not for each version, so one left on
-an older version is still unresolved on the newest.
+The builder marks an open comment, one not with an agent, as needing no
+change, and it is resolved at once, with no new version and no notice.
+There is no other way to resolve one. Comments are counted for the
+prototype, not for each version, so one left on an older version is still
+unresolved on the newest.
 
 ```quint
-pure def stepResolvedByNewVersion(before: Review, after: Review): bool =
+pure def canMarkNoChangeNeeded(r: Review, by: Actor): bool = by == Builder and r.openComments > 0
+pure def markNoChangeNeeded(r: Review, by: Actor): Review =
+  { ...r, openComments: r.openComments - 1, resolvedComments: r.resolvedComments + 1 }
+
+pure def stepResolvedByVersionOrNoChange(before: Review, after: Review): bool =
   after.resolvedComments > before.resolvedComments implies
-    (after.version > before.version and after.resolvedComments - before.resolvedComments <= before.sentComments)
+    ((after.version > before.version and after.resolvedComments - before.resolvedComments <= before.sentComments) or
+     (after.version == before.version and after.resolvedComments == before.resolvedComments + 1 and
+      after.openComments == before.openComments - 1))
 
 pure def stepCommentsAreKept(before: Review, after: Review): bool =
   commentsMade(after) >= commentsMade(before) and after.resolvedComments >= before.resolvedComments
@@ -227,8 +321,10 @@ pure def newVersionNotices(before: Review, after: Review): List[Notice] =
 
 ### Each comment, reply and verdict tells the builder once, and nothing else does
 
-The notice says what happened and on which version; the builder's channels
-carry it. A step leaves no notice but this one and the one for a new version.
+The notice says what happened and on which version. It goes to every member
+who may build in the project, on their paired channels and within their quiet
+hours: one that falls in them arrives when they end. A step leaves no notice
+but this one and the one for a new version.
 
 ```quint
 pure def feedbackNotices(before: Review, after: Review): List[Notice] =
@@ -244,13 +340,16 @@ pure def stepNoticesAreExactly(before: Review, after: Review, out: List[Notice])
 
 ### The link shows each reviewer the versions published since they last opened it
 
-A reviewer's visit is when they give their name or open the link again;
-what is new for them is every version after the one they saw then.
+A visit is when someone opens the link, which needs no name, or when a
+reviewer gives their name; what is new for them is every version after the
+one they saw then. An opening by someone not signed in as a member of the
+organization adds one to the link's views; a member's does not.
 
 ```quint
-pure def canOpenLink(r: Review, who: int, by: Actor): bool =
-  by == Reviewer and linkOpens(r) and r.reviewers.contains(who)
-pure def openLink(r: Review, who: int, by: Actor): Review = { ...r, seen: r.seen.put(who, r.version) }
+pure def canOpenLink(r: Review, who: int, member: bool, by: Actor): bool =
+  by == Reviewer and linkOpens(r)
+pure def openLink(r: Review, who: int, member: bool, by: Actor): Review =
+  { ...r, seen: r.seen.put(who, r.version), views: if (member) r.views else r.views + 1 }
 
 pure def seenBy(r: Review, who: int): int = if (r.seen.keys().contains(who)) r.seen.get(who) else 0
 pure def newSince(r: Review, who: int): int = r.version - seenBy(r, who)
@@ -260,8 +359,12 @@ pure def alwaysSeenIsNotAhead(r: Review): bool = r.reviewers.forall(w => seenBy(
 
 ### A version is approved when a verdict was given, none wants changes and no comment is unresolved
 
-A comment sent to an agent stays unresolved until a version with its change
-is published, and that version waits for verdicts of its own.
+A comment marked as needing no change counts as resolved. A comment sent to
+an agent stays unresolved until a version with its change is published, and
+that version waits for verdicts of its own; if its thread closes without
+merging, it is open again. A reviewer who asked for changes approves the same
+version by changing their verdict, so a builder who answers every comment with
+no change needed publishes nothing new to be approved.
 
 ```quint
 pure def approved(r: Review): bool =
@@ -278,6 +381,16 @@ pure def sometimesApprovedAfterChanges(r: Review): bool =
 
 pure val eval_witness_sometimesApprovedAfterChanges =
   (("share", Builder), ("joinReview", 1, true, true, Reviewer), ("comment", 1, Reviewer), ("sendToAgent", Builder), ("publish", 1, Agent), ("approve", 1, 2, Reviewer))
+```
+
+### A version can be approved once the builder marks the client's comment as needing no change
+
+```quint
+pure def sometimesApprovedWithNoChange(r: Review): bool =
+  approved(r) and r.version == 1 and r.resolvedComments > 0
+
+pure val eval_witness_sometimesApprovedWithNoChange =
+  (("share", Builder), ("joinReview", 1, true, false, Reviewer), ("comment", 1, Reviewer), ("markNoChangeNeeded", Builder), ("approve", 1, 1, Reviewer))
 ```
 
 ### A client who gave an email can come back to versions they have not seen

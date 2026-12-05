@@ -50,6 +50,7 @@ lemma RemoveStoryTakesOne(s: Section, id: int)
 lemma writeStory_ensures(s: Section, id: int)
   ensures (inv(s) ==> canWriteStory(s, id) ==> alwaysPrdHasAVersion(writeStory(s, id)))
   ensures (inv(s) ==> canWriteStory(s, id) ==> alwaysReconciledVersionsWereReached(writeStory(s, id)))
+  ensures (inv(s) ==> canWriteStory(s, id) ==> alwaysThreadsReadAReachedVersion(writeStory(s, id)))
   ensures (inv(s) ==> canWriteStory(s, id) ==> alwaysLinkGoesBothWays(writeStory(s, id)))
   ensures (inv(s) ==> canWriteStory(s, id) ==> alwaysLinkHasBothEnds(writeStory(s, id)))
   ensures (inv(s) ==> canWriteStory(s, id) ==> alwaysWrittenSectionLinksItsStories(writeStory(s, id)))
@@ -61,6 +62,7 @@ lemma writeStory_ensures(s: Section, id: int)
   ensures (inv(s) ==> canWriteStory(s, id) ==> stepReconciledTogether(s, writeStory(s, id)))
   ensures (inv(s) ==> canWriteStory(s, id) ==> stepNewPrdVersionReachesEveryStory(s, writeStory(s, id)))
   ensures (inv(s) ==> canWriteStory(s, id) ==> stepOneLinkIsReconciledAtATime(s, writeStory(s, id)))
+  ensures (inv(s) ==> canWriteStory(s, id) ==> stepMergeReconcilesTheVersionItRead(s, writeStory(s, id)))
   ensures (inv(s) ==> canWriteStory(s, id) ==> stepWrittenStoryStartsInStep(s, writeStory(s, id)))
   ensures (inv(s) ==> canWriteStory(s, id) ==> stepRemovedStoryTakesOnlyItsLink(s, writeStory(s, id)))
   ensures (inv(s) ==> canWriteStory(s, id) ==> stepRemovedSectionLeavesItsStories(s, writeStory(s, id)))
@@ -76,6 +78,7 @@ lemma writeStory_ensures(s: Section, id: int)
 lemma removeStory_ensures(s: Section, id: int)
   ensures (inv(s) ==> canRemoveStory(s, id) ==> alwaysPrdHasAVersion(removeStory(s, id)))
   ensures (inv(s) ==> canRemoveStory(s, id) ==> alwaysReconciledVersionsWereReached(removeStory(s, id)))
+  ensures (inv(s) ==> canRemoveStory(s, id) ==> alwaysThreadsReadAReachedVersion(removeStory(s, id)))
   ensures (inv(s) ==> canRemoveStory(s, id) ==> alwaysLinkGoesBothWays(removeStory(s, id)))
   ensures (inv(s) ==> canRemoveStory(s, id) ==> alwaysLinkHasBothEnds(removeStory(s, id)))
   ensures (inv(s) ==> canRemoveStory(s, id) ==> alwaysWrittenSectionLinksItsStories(removeStory(s, id)))
@@ -87,6 +90,7 @@ lemma removeStory_ensures(s: Section, id: int)
   ensures (inv(s) ==> canRemoveStory(s, id) ==> stepReconciledTogether(s, removeStory(s, id)))
   ensures (inv(s) ==> canRemoveStory(s, id) ==> stepNewPrdVersionReachesEveryStory(s, removeStory(s, id)))
   ensures (inv(s) ==> canRemoveStory(s, id) ==> stepOneLinkIsReconciledAtATime(s, removeStory(s, id)))
+  ensures (inv(s) ==> canRemoveStory(s, id) ==> stepMergeReconcilesTheVersionItRead(s, removeStory(s, id)))
   ensures (inv(s) ==> canRemoveStory(s, id) ==> stepWrittenStoryStartsInStep(s, removeStory(s, id)))
   ensures (inv(s) ==> canRemoveStory(s, id) ==> stepRemovedStoryTakesOnlyItsLink(s, removeStory(s, id)))
   ensures (inv(s) ==> canRemoveStory(s, id) ==> stepRemovedSectionLeavesItsStories(s, removeStory(s, id)))
@@ -102,4 +106,41 @@ lemma removeStory_ensures(s: Section, id: int)
       assert s.written ==> kept in after.toStories;
     }
   }
+}
+
+// spec/prd/index.md, "A section counts its story's rules failing and proved out of all of them, leads with the failing when any fail, and reads Checking while any is being checked"
+lemma ProvedCountBounds(a: int, rules: seq<Shown>)
+  ensures a <= Std.Collections.Seq.FoldLeft((n: int, r: Shown) => (if ruleState(r.rule).Proved? then (n + 1) else n), a, rules) <= a + |rules|
+  decreases |rules|
+{
+  if |rules| > 0 {
+    ProvedCountBounds(if ruleState(rules[0].rule).Proved? then a + 1 else a, rules[1..]);
+  }
+}
+
+lemma lawCountIsProvedOutOfAll_ensures(rules: seq<Shown>)
+  ensures (lawCountIsProvedOutOfAll(rules) == true)
+{
+  ProvedCountBounds(0, rules);
+}
+
+lemma FailingAndProvedBounds(f: int, p: int, rules: seq<Shown>)
+  ensures f <= Std.Collections.Seq.FoldLeft((n: int, r: Shown) => (if ruleState(r.rule).Failing? then (n + 1) else n), f, rules)
+  ensures Std.Collections.Seq.FoldLeft((n: int, r: Shown) => (if ruleState(r.rule).Failing? then (n + 1) else n), f, rules)
+    + Std.Collections.Seq.FoldLeft((n: int, r: Shown) => (if ruleState(r.rule).Proved? then (n + 1) else n), p, rules) <= f + p + |rules|
+  ensures (Std.Collections.Seq.FoldLeft((n: int, r: Shown) => (if ruleState(r.rule).Failing? then (n + 1) else n), f, rules) > f)
+    == (exists r :: r in rules && ruleState(r.rule).Failing?)
+  decreases |rules|
+{
+  if |rules| > 0 {
+    var r0 := rules[0];
+    FailingAndProvedBounds(if ruleState(r0.rule).Failing? then f + 1 else f, if ruleState(r0.rule).Proved? then p + 1 else p, rules[1..]);
+    assert forall r :: r in rules <==> (r == r0 || r in rules[1..]);
+  }
+}
+
+lemma lawCountLeadsWithTheFailing_ensures(rules: seq<Shown>)
+  ensures (lawCountLeadsWithTheFailing(rules) == true)
+{
+  FailingAndProvedBounds(0, 0, rules);
 }

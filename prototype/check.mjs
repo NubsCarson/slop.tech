@@ -9,7 +9,10 @@ const flag = (name) => args.includes(name);
 const option = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
 const from = option("--from", root);
 const out = option("--out", join(from, ".shots"));
-const routes = args.filter((a, i) => !a.startsWith("--") && args[i - 1] !== "--out" && args[i - 1] !== "--from");
+const ROUTES = ["home", "pricing", "signin", "start", "connect", "projects", "chat", "prd", "design", "review", "ship", "settings", "agents", "usage", "team", "prefs", "admin", "settings/delete"];
+const ALIASES = { specs: "prd", runs: "chat", containers: "settings/machines", cache: "settings/machines", repo: "settings/code" };
+const named = args.filter((a, i) => !a.startsWith("--") && args[i - 1] !== "--out" && args[i - 1] !== "--from");
+const routes = named.length ? named : ROUTES;
 const sizes = flag("--phone") ? [["phone", 400, 800]] : flag("--desktop") ? [["desktop", 1360, 850]] : [["desktop", 1360, 850], ["phone", 400, 800]];
 const themes = flag("--dark") ? ["dark"] : flag("--both") ? ["light", "dark"] : ["light"];
 
@@ -25,6 +28,11 @@ for (const route of routes) {
       page.on("pageerror", (e) => errors.push(String(e)));
       await page.goto(`${pathToFileURL(join(from, "index.html"))}#${route}`);
       await page.waitForTimeout(250);
+      const alias = /^runs\?device=/.test(route) ? "ship/" : ALIASES[route.split(/[/?]/)[0]];
+      const landed = (await page.evaluate(() => location.hash)).slice(1);
+      if (alias && !landed.startsWith(alias)) errors.push(`#${route} stayed on #${landed}, not #${alias}`);
+      const shifted = await page.evaluate(() => { const bar = document.querySelector(".topbar"); return bar && (document.scrollingElement.scrollTop || Math.round(bar.getBoundingClientRect().top)); });
+      if (shifted) errors.push(`the page scrolled the top bar away by ${shifted}px`);
       const overflow = await page.evaluate(() => {
         const wide = [...document.querySelectorAll("#app *")].filter((el) => {
           const r = el.getBoundingClientRect();
@@ -37,7 +45,7 @@ for (const route of routes) {
         });
         return { page: document.documentElement.scrollWidth - innerWidth, elements: wide.slice(0, 5).map((el) => `${el.tagName.toLowerCase()}.${el.className}`.slice(0, 80)) };
       });
-      const file = join(out, `${route}-${size}-${theme}.png`);
+      const file = join(out, `${route.replace(/[/?=&]/g, "_")}-${size}-${theme}.png`);
       await page.screenshot({ path: file });
       results.push({ route, size, theme, errors, overflow, file });
       await page.close();
