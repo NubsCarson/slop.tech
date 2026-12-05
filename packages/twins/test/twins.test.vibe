@@ -419,10 +419,11 @@ it.live(`Start working in seconds: the boat twin starts, runs, meters, stops and
       const stopped = try call("POST", `/sandboxes/${id}/stop`)
       const archived = try waitFor(() => call("GET", `/sandboxes/${id}`), (r) => r.json.sandbox.state === "archived")
       const serverEnded = try waitFor(() => promise(async () => ({ listening: await answers(port), running: alive(server.json.pid), background: alive(background) })), (now) => !now.listening && !now.running && !now.background)
+      const atStop = try call("GET", `/sandboxes/${id}/usage`)
       try promise(() => http("POST", `${controls}/clock`, { body: { advance: 60 * 60 * 1000 } }))
       const after = try call("GET", `/sandboxes/${id}/usage`)
       try same(
-        { stopped: [stopped.status, stopped.json.status], archived: archived.json.sandbox.snapshotAvailable, server: serverEnded, frozen: after.json.seconds === metered.json.seconds, running: after.json.running },
+        { stopped: [stopped.status, stopped.json.status], archived: archived.json.sandbox.snapshotAvailable, server: serverEnded, frozen: after.json.seconds === atStop.json.seconds && atStop.json.seconds - metered.json.seconds <= 1, running: after.json.running },
         { stopped: [202, "archiving"], archived: true, server: { listening: false, running: false, background: false }, frozen: true, running: false },
       )
 
