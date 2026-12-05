@@ -31,8 +31,8 @@ jobs:
       - run: pnpm exec spec ci chromium
       - run: pnpm check --frozen
       - run: |
-          ls -la ~/.cache/vibestack | head -20
-          NODE_OPTIONS=--max-old-space-size=6144 timeout 600 pnpm exec eslint . --concurrency off --debug > /tmp/eslint-debug.log 2>&1; echo "exit $?"
+          set +e; date
+          NODE_OPTIONS=--max-old-space-size=6144 timeout 600 pnpm exec eslint . --concurrency off --debug > /tmp/eslint-debug.log 2>&1; echo "exit $?"; date; wc -l /tmp/eslint-debug.log
           grep -nE "Lint|lint|heap|memory" /tmp/eslint-debug.log | tail -40
           tail -60 /tmp/eslint-debug.log | cut -c1-300
       - run: pnpm lint
