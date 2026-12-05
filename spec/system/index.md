@@ -15,7 +15,10 @@ The control plane hands two of these definitions to the cell runtime:
 `quantum` is the length of a lease and `mayWork` decides each renewal,
 reading the wallet as the box's project sees it. The containers host ends a
 run and hibernates its box at the end of a lease that was not renewed, which
-is why time never passes a lease a box is still awake on. A box asks for a
+is why time never passes a lease a box is still awake on. Whether a box's
+project is stopped reaches its container as news that may come late: it
+hurries a stop, and a suspension puts the box to sleep at once, but it
+decides nothing a lease does not. A box asks for a
 lease only once it has sent a reading of all the work it has done, and its
 organization grants one only once it has taken that reading, running one
 quantum from the moment the box asked. Nothing here waits on how fast a
@@ -33,7 +36,9 @@ that its organization has not yet charged was done within one lease.
 A box asks only when it has no work left unreported, and its ask names
 the minute it asked and the number of its last reading. The organization's
 cell answers an ask from what its wallet and its standing say at the moment
-it reads the ask. While the organization may work, it answers only once it
+it reads the ask. It may work once it is made, while neither its builds nor
+the box's project are paused, and while it is open and not suspended. While
+the organization may work, it answers only once it
 has taken the reading the ask names, and grants a lease of one quantum, ten
 minutes, from the minute the box asked. A box keeps one ask in flight at a
 time; the network may still repeat it.
@@ -73,7 +78,7 @@ pure def msgAt(s: System, j: int): Msg = s.net.nthOr(j, noMsg)
 pure def inNet(s: System, j: int): bool = j >= 0 and j < s.net.length()
 pure def isBox(i: int): bool = i == 0 or i == 1
 pure def mayWork(w: B::Wallet, o: I::Org): bool =
-  not(w.buildsPaused) and not(w.projectPaused) and not(o.suspended) and o.phase == I::Active
+  w.made and not(w.buildsPaused) and not(w.projectPaused) and not(o.suspended) and o.phase == I::Active
 
 pure def takenOf(s: System, i: int): int = if (i == 0) s.taken0 else s.taken1
 pure def unread(s: System, i: int): int = boxAt(s, i).worked - boxAt(s, i).reported
@@ -110,17 +115,25 @@ pure def take(s: System, j: int): System =
 ### A box starts, wakes or takes a run only on a live lease
 
 Restoring, ending a run, hibernating and being destroyed need no lease:
-each is under its own container rule and nothing more. Going to sleep when
-idle is the containers spec's own business and leaves leases alone, so it is
-not repeated here.
+each is under its own container rule and nothing more. Starting, waking and
+taking a run keep the container's own guards too, so none of them happens
+while the container has heard that its project is stopped. Waking, putting
+to sleep and destroying a box are steps of a member who may build; here a
+Developer takes them, and the container's cell puts a box to sleep at the
+end of its lease with the same step. Going to sleep when idle is the
+containers spec's own business and leaves leases alone, so it is not
+repeated here.
 
 ```quint
 pure def live(b: Box, now: int): bool = b.until > now
+pure val builder = C::Developer
 
 pure def canProvision(s: System, i: int): bool = isBox(i) and live(boxAt(s, i), s.now) and (if (i == 0) C::canProvision(s.c0) else C::canProvision(s.c1))
 pure def provision(s: System, i: int): System = if (i == 0) { ...s, c0: C::provision(s.c0) } else { ...s, c1: C::provision(s.c1) }
-pure def canWake(s: System, i: int): bool = isBox(i) and live(boxAt(s, i), s.now) and (if (i == 0) C::canWake(s.c0) else C::canWake(s.c1))
-pure def wake(s: System, i: int): System = if (i == 0) { ...s, c0: C::wake(s.c0) } else { ...s, c1: C::wake(s.c1) }
+pure def canWake(s: System, i: int): bool =
+  isBox(i) and live(boxAt(s, i), s.now) and (if (i == 0) C::canWake(s.c0, builder) else C::canWake(s.c1, builder))
+pure def wake(s: System, i: int): System =
+  if (i == 0) { ...s, c0: C::wake(s.c0, builder) } else { ...s, c1: C::wake(s.c1, builder) }
 pure def canStartRun(s: System, i: int): bool = isBox(i) and live(boxAt(s, i), s.now) and (if (i == 0) C::canStartRun(s.c0) else C::canStartRun(s.c1))
 pure def startRun(s: System, i: int): System = if (i == 0) { ...s, c0: C::startRun(s.c0) } else { ...s, c1: C::startRun(s.c1) }
 
@@ -128,10 +141,34 @@ pure def canRestore(s: System, i: int): bool = isBox(i) and (if (i == 0) C::canR
 pure def restore(s: System, i: int): System = if (i == 0) { ...s, c0: C::restore(s.c0) } else { ...s, c1: C::restore(s.c1) }
 pure def canEndRun(s: System, i: int): bool = isBox(i) and (if (i == 0) C::canEndRun(s.c0) else C::canEndRun(s.c1))
 pure def endRun(s: System, i: int): System = if (i == 0) { ...s, c0: C::endRun(s.c0) } else { ...s, c1: C::endRun(s.c1) }
-pure def canHibernate(s: System, i: int): bool = isBox(i) and (if (i == 0) C::canHibernate(s.c0) else C::canHibernate(s.c1))
-pure def hibernate(s: System, i: int): System = if (i == 0) { ...s, c0: C::hibernate(s.c0) } else { ...s, c1: C::hibernate(s.c1) }
-pure def canDestroy(s: System, i: int): bool = isBox(i) and (if (i == 0) C::canDestroy(s.c0) else C::canDestroy(s.c1))
-pure def destroy(s: System, i: int): System = if (i == 0) { ...s, c0: C::destroy(s.c0) } else { ...s, c1: C::destroy(s.c1) }
+pure def canHibernate(s: System, i: int): bool =
+  isBox(i) and (if (i == 0) C::canHibernate(s.c0, builder) else C::canHibernate(s.c1, builder))
+pure def hibernate(s: System, i: int): System =
+  if (i == 0) { ...s, c0: C::hibernate(s.c0, builder) } else { ...s, c1: C::hibernate(s.c1, builder) }
+pure def canDestroy(s: System, i: int): bool =
+  isBox(i) and (if (i == 0) C::canDestroy(s.c0, builder) else C::canDestroy(s.c1, builder))
+pure def destroy(s: System, i: int): System =
+  if (i == 0) { ...s, c0: C::destroy(s.c0, builder) } else { ...s, c1: C::destroy(s.c1, builder) }
+```
+
+### A box's container hears late whether its project is stopped, and a suspension puts it to sleep at once
+
+Its project is stopped while the wallet, as the project sees it, pauses its
+builds, and at once while the organization is suspended: the news is the
+platform's own step under the container's rule, and may arrive any time
+after the change, or not before the lease ends. Hearing a stop at once ends
+the box's run and puts it to sleep, or sends it back to cold if it was
+still being provisioned; hearing a pause stops nothing already running.
+
+```quint
+pure def projectStopped(s: System): bool = s.wallet.projectPaused or s.org.suspended
+pure def canHearStop(s: System, i: int): bool =
+  isBox(i) and
+    (if (i == 0) C::canSetStopped(s.c0, projectStopped(s), s.org.suspended)
+     else C::canSetStopped(s.c1, projectStopped(s), s.org.suspended))
+pure def hearStop(s: System, i: int): System =
+  if (i == 0) { ...s, c0: C::setStopped(s.c0, projectStopped(s), s.org.suspended) }
+  else { ...s, c1: C::setStopped(s.c1, projectStopped(s), s.org.suspended) }
 ```
 
 ### Time passes a minute at a time, never past a lease a box is still awake on
@@ -159,10 +196,13 @@ pure def workedFor(s: System, i: int): Box =
 pure def passAMinute(s: System): System = { ...s, now: s.now + 1, box0: workedFor(s, 0), box1: workedFor(s, 1) }
 ```
 
-### The world: an email verified, a card added, a top-up, a cap changed, another project spending, a suspension
+### The world: the organization made, a card added, a top-up, a cap changed, another project spending, the plan paid or declined, a suspension
 
-Each is the part's own step under its own rule. After each, the
-organization either may work or has stopped since a known minute.
+Each is the part's own step under its own rule. Making the organization
+grants the trial only to a maker who has had none, and nothing is charged
+before it is made; a declined plan charge pauses builds as the cap does,
+until the plan is paid. After each, the organization either may work or has
+stopped since a known minute.
 
 ```quint
 pure def withParts(w: B::Wallet, o: I::Org, s: System): System =
@@ -173,13 +213,15 @@ pure def withParts(w: B::Wallet, o: I::Org, s: System): System =
   else if (s.stoppedSince < 0) { ...parts, stoppedSince: s.now, stops: s.stops + 1 }
   else parts
 
-pure val cardValues = Set(4242)
+pure val cardValues = Set(4242, 1881)
+pure val hadTrialValues = Set(false, true)
 pure val amountValues = Set(1000)
 pure val capValues = Set(400, 5000)
 pure val costValues = Set(50, 500)
 
-pure def canVerifyEmail(s: System): bool = B::canVerifyEmail(s.wallet)
-pure def verifyEmail(s: System): System = withParts(B::verifyEmail(s.wallet), s.org, s)
+pure def canMakeOrganization(s: System, hadTrial: bool): bool = B::canMakeOrganization(s.wallet, hadTrial)
+pure def makeOrganization(s: System, hadTrial: bool): System =
+  withParts(B::makeOrganization(s.wallet, hadTrial), s.org, s)
 pure def canAddCard(s: System, card: int): bool = B::canReplaceCard(s.wallet, card, I::Owner)
 pure def addCard(s: System, card: int): System = withParts(B::replaceCard(s.wallet, card, I::Owner), s.org, s)
 pure def canTopUp(s: System, amount: int): bool = B::canTopUp(s.wallet, amount, I::Owner)
@@ -188,6 +230,10 @@ pure def canChangeCap(s: System, cap: int): bool = B::canChangeCap(s.wallet, cap
 pure def changeCap(s: System, cap: int): System = withParts(B::changeCap(s.wallet, cap, I::Owner), s.org, s)
 pure def canSpendElsewhere(s: System, cost: int): bool = B::canCharge(s.wallet, cost, P::Building, false)
 pure def spendElsewhere(s: System, cost: int): System = withParts(B::charge(s.wallet, cost, P::Building, false), s.org, s)
+pure def canPayPlan(s: System): bool = B::canPayPlan(s.wallet)
+pure def payPlan(s: System): System = withParts(B::payPlan(s.wallet), s.org, s)
+pure def canDeclinePlan(s: System): bool = B::canDeclinePlan(s.wallet)
+pure def declinePlan(s: System): System = withParts(B::declinePlan(s.wallet), s.org, s)
 pure def canSuspend(s: System): bool = I::canSuspend(s.org, I::Staff)
 pure def suspend(s: System): System = withParts(s.wallet, I::suspend(s.org, I::Staff), s)
 pure def canReinstate(s: System): bool = I::canReinstate(s.org, I::Staff)
@@ -389,18 +435,21 @@ pure def alwaysAbsorbedWithinAQuantumPerStop(s: System): bool = and {
 The wallet, the organization and each container change here only by their
 own steps, under their own guards, so what each part's spec promises of
 itself holds here too: no balance, credit or spend is negative, included
-usage stays within what was paid for, builds are paused exactly at the cap
-or with no funds, and a busy box has a run.
+usage stays within what was paid for, builds are paused exactly at the cap,
+with no funds or after a declined plan charge, a declined plan is unpaid, a
+busy box has a run, and a box stopped at once is neither awake nor being
+provisioned.
 
 ```quint
 pure def alwaysEachPartKeepsItsRules(s: System): bool = and {
   B::alwaysNothingIsNegative(s.wallet), B::alwaysPausedAtTheCap(s.wallet),
-  B::alwaysIncludedUsageWithinWhatWasPaidFor(s.wallet),
+  B::alwaysIncludedUsageWithinWhatWasPaidFor(s.wallet), B::alwaysADeclinedPlanIsUnpaid(s.wallet),
   C::alwaysBusyHasRun(s.c0), C::alwaysBusyHasRun(s.c1),
+  C::alwaysHaltedRunsNothing(s.c0), C::alwaysHaltedRunsNothing(s.c1),
 }
 ```
 
-### Sometimes: work paused and slept, a repeated reading was ignored, a reading was absorbed, work resumed after a stop, an ask waited for its reading, a stop absorbed most of a quantum of one box's work
+### Sometimes: work paused and slept, a repeated reading was ignored, a reading was absorbed, work resumed after a stop, an ask waited for its reading, a stop absorbed most of a quantum of one box's work, a declined plan stopped work, a suspension put a box that had worked to sleep at once
 
 ```quint
 pure def sometimesPausedWorkSlept(s: System): bool =
@@ -412,21 +461,30 @@ pure def sometimesAnAskWaitedForItsReading(s: System): bool =
   mayWork(s.wallet, s.org) and msgAt(s, 1).kind == Ask and not(canAnswer(s, 1))
 pure def sometimesAStopAbsorbedMostOfAQuantumOfOneBox(s: System): bool =
   s.box0.absorbedThisStop >= (quantum - 1) * minute
+pure def sometimesADeclinedPlanStoppedWork(s: System): bool =
+  s.wallet.planDeclined and s.stoppedSince >= 0 and s.box0.readings >= 1
+pure def sometimesASuspensionSleptABoxAtOnce(s: System): bool =
+  s.c0.halted and s.c0.phase == C::Hibernated and s.c0.runs >= 1
 
-pure val eval_witness_sometimesAReadingWasAbsorbed = ("verifyEmail", ("ask", 0), ("answer", 0), ("take", 0),
+pure val eval_witness_sometimesAReadingWasAbsorbed = (("makeOrganization", false), ("ask", 0), ("answer", 0), ("take", 0),
   ("provision", 0), ("restore", 0), ("startRun", 0), "passAMinute", ("meter", 0), ("spendElsewhere", 500), ("chargeReading", 0))
-pure val eval_witness_sometimesPausedWorkSlept = ("verifyEmail", ("ask", 0), ("answer", 0), ("take", 0),
+pure val eval_witness_sometimesPausedWorkSlept = (("makeOrganization", false), ("ask", 0), ("answer", 0), ("take", 0),
   ("provision", 0), ("restore", 0), ("startRun", 0), "passAMinute", ("meter", 0), ("spendElsewhere", 500), ("chargeReading", 0),
   ("endRun", 0), ("hibernate", 0))
-pure val eval_witness_sometimesWorkResumedAfterAStop = ("verifyEmail", ("ask", 0), ("answer", 0), ("take", 0),
+pure val eval_witness_sometimesWorkResumedAfterAStop = (("makeOrganization", false), ("ask", 0), ("answer", 0), ("take", 0),
   ("provision", 0), ("restore", 0), ("startRun", 0), "passAMinute", ("meter", 0), ("spendElsewhere", 500), ("chargeReading", 0),
   ("addCard", 4242), ("topUp", 1000))
-pure val eval_witness_sometimesARepeatedReadingWasIgnored = ("verifyEmail", ("ask", 0), ("answer", 0), ("take", 0),
+pure val eval_witness_sometimesARepeatedReadingWasIgnored = (("makeOrganization", false), ("ask", 0), ("answer", 0), ("take", 0),
   ("provision", 0), ("restore", 0), ("startRun", 0), "passAMinute", ("meter", 0), ("repeat", 0), ("chargeReading", 0),
   ("chargeReading", 0))
-pure val eval_witness_sometimesAnAskWaitedForItsReading = ("verifyEmail", ("ask", 0), ("answer", 0), ("take", 0),
+pure val eval_witness_sometimesAnAskWaitedForItsReading = (("makeOrganization", false), ("ask", 0), ("answer", 0), ("take", 0),
   ("provision", 0), ("restore", 0), ("startRun", 0), "passAMinute", ("meter", 0), ("ask", 0))
-pure val eval_witness_sometimesAStopAbsorbedMostOfAQuantumOfOneBox = ("verifyEmail", ("ask", 0), ("answer", 0), ("take", 0),
+pure val eval_witness_sometimesAStopAbsorbedMostOfAQuantumOfOneBox = (("makeOrganization", false), ("ask", 0), ("answer", 0), ("take", 0),
   ("provision", 0), ("restore", 0), ("startRun", 0), ("spendElsewhere", 500), "passAMinute", "passAMinute", "passAMinute",
   "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", "passAMinute", ("meter", 0), ("chargeReading", 0))
+pure val eval_witness_sometimesADeclinedPlanStoppedWork = (("makeOrganization", false), ("ask", 0), ("answer", 0),
+  ("take", 0), ("provision", 0), ("restore", 0), ("startRun", 0), "passAMinute", ("meter", 0), ("chargeReading", 0),
+  ("addCard", 4242), "declinePlan")
+pure val eval_witness_sometimesASuspensionSleptABoxAtOnce = (("makeOrganization", false), ("ask", 0), ("answer", 0),
+  ("take", 0), ("provision", 0), ("restore", 0), ("startRun", 0), "suspend", ("hearStop", 0))
 ```

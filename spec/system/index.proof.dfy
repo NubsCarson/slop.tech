@@ -1,19 +1,19 @@
-lemma verifyEmail_ensures(s: System)
-  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysEveryAwakeBoxHoldsALiveLease(verifyEmail(s)))
-  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysNoLeaseReachesPastAQuantum(verifyEmail(s)))
-  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysStoppedExactlyWhenItMayNotWork(verifyEmail(s)))
-  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysLeasesEndWithinAQuantumOfAStop(verifyEmail(s)))
-  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysNothingAwakeAQuantumAfterAStop(verifyEmail(s)))
-  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysEachReadingCountedOnce(verifyEmail(s)))
-  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysAReadingReportsSomeWork(verifyEmail(s)))
-  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysAnAskCoversTheWorkBeforeIt(verifyEmail(s)))
-  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysABoxOwesAtMostAQuantum(verifyEmail(s)))
-  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysAbsorbedWithinAQuantumPerStop(verifyEmail(s)))
-  ensures (inv(s) ==> canVerifyEmail(s) ==> alwaysEachPartKeepsItsRules(verifyEmail(s)))
+lemma makeOrganization_ensures(s: System, hadTrial: bool)
+  ensures (inv(s) ==> canMakeOrganization(s, hadTrial) ==> alwaysEveryAwakeBoxHoldsALiveLease(makeOrganization(s, hadTrial)))
+  ensures (inv(s) ==> canMakeOrganization(s, hadTrial) ==> alwaysNoLeaseReachesPastAQuantum(makeOrganization(s, hadTrial)))
+  ensures (inv(s) ==> canMakeOrganization(s, hadTrial) ==> alwaysStoppedExactlyWhenItMayNotWork(makeOrganization(s, hadTrial)))
+  ensures (inv(s) ==> canMakeOrganization(s, hadTrial) ==> alwaysLeasesEndWithinAQuantumOfAStop(makeOrganization(s, hadTrial)))
+  ensures (inv(s) ==> canMakeOrganization(s, hadTrial) ==> alwaysNothingAwakeAQuantumAfterAStop(makeOrganization(s, hadTrial)))
+  ensures (inv(s) ==> canMakeOrganization(s, hadTrial) ==> alwaysEachReadingCountedOnce(makeOrganization(s, hadTrial)))
+  ensures (inv(s) ==> canMakeOrganization(s, hadTrial) ==> alwaysAReadingReportsSomeWork(makeOrganization(s, hadTrial)))
+  ensures (inv(s) ==> canMakeOrganization(s, hadTrial) ==> alwaysAnAskCoversTheWorkBeforeIt(makeOrganization(s, hadTrial)))
+  ensures (inv(s) ==> canMakeOrganization(s, hadTrial) ==> alwaysABoxOwesAtMostAQuantum(makeOrganization(s, hadTrial)))
+  ensures (inv(s) ==> canMakeOrganization(s, hadTrial) ==> alwaysAbsorbedWithinAQuantumPerStop(makeOrganization(s, hadTrial)))
+  ensures (inv(s) ==> canMakeOrganization(s, hadTrial) ==> alwaysEachPartKeepsItsRules(makeOrganization(s, hadTrial)))
 {
-  if inv(s) && canVerifyEmail(s) {
-    OwedFollowsTheParts(billing_verifyEmail(s.wallet), s.org, s);
-    StopFollowsTheParts(billing_verifyEmail(s.wallet), s.org, s);
+  if inv(s) && canMakeOrganization(s, hadTrial) {
+    OwedFollowsTheParts(billing_makeOrganization(s.wallet, hadTrial), s.org, s);
+    StopFollowsTheParts(billing_makeOrganization(s.wallet, hadTrial), s.org, s);
   }
 }
 
@@ -94,6 +94,44 @@ lemma spendElsewhere_ensures(s: System, cost: int)
   }
 }
 
+lemma payPlan_ensures(s: System)
+  ensures (inv(s) ==> canPayPlan(s) ==> alwaysEveryAwakeBoxHoldsALiveLease(payPlan(s)))
+  ensures (inv(s) ==> canPayPlan(s) ==> alwaysNoLeaseReachesPastAQuantum(payPlan(s)))
+  ensures (inv(s) ==> canPayPlan(s) ==> alwaysStoppedExactlyWhenItMayNotWork(payPlan(s)))
+  ensures (inv(s) ==> canPayPlan(s) ==> alwaysLeasesEndWithinAQuantumOfAStop(payPlan(s)))
+  ensures (inv(s) ==> canPayPlan(s) ==> alwaysNothingAwakeAQuantumAfterAStop(payPlan(s)))
+  ensures (inv(s) ==> canPayPlan(s) ==> alwaysEachReadingCountedOnce(payPlan(s)))
+  ensures (inv(s) ==> canPayPlan(s) ==> alwaysAReadingReportsSomeWork(payPlan(s)))
+  ensures (inv(s) ==> canPayPlan(s) ==> alwaysAnAskCoversTheWorkBeforeIt(payPlan(s)))
+  ensures (inv(s) ==> canPayPlan(s) ==> alwaysABoxOwesAtMostAQuantum(payPlan(s)))
+  ensures (inv(s) ==> canPayPlan(s) ==> alwaysAbsorbedWithinAQuantumPerStop(payPlan(s)))
+  ensures (inv(s) ==> canPayPlan(s) ==> alwaysEachPartKeepsItsRules(payPlan(s)))
+{
+  if inv(s) && canPayPlan(s) {
+    OwedFollowsTheParts(billing_payPlan(s.wallet), s.org, s);
+    StopFollowsTheParts(billing_payPlan(s.wallet), s.org, s);
+  }
+}
+
+lemma declinePlan_ensures(s: System)
+  ensures (inv(s) ==> canDeclinePlan(s) ==> alwaysEveryAwakeBoxHoldsALiveLease(declinePlan(s)))
+  ensures (inv(s) ==> canDeclinePlan(s) ==> alwaysNoLeaseReachesPastAQuantum(declinePlan(s)))
+  ensures (inv(s) ==> canDeclinePlan(s) ==> alwaysStoppedExactlyWhenItMayNotWork(declinePlan(s)))
+  ensures (inv(s) ==> canDeclinePlan(s) ==> alwaysLeasesEndWithinAQuantumOfAStop(declinePlan(s)))
+  ensures (inv(s) ==> canDeclinePlan(s) ==> alwaysNothingAwakeAQuantumAfterAStop(declinePlan(s)))
+  ensures (inv(s) ==> canDeclinePlan(s) ==> alwaysEachReadingCountedOnce(declinePlan(s)))
+  ensures (inv(s) ==> canDeclinePlan(s) ==> alwaysAReadingReportsSomeWork(declinePlan(s)))
+  ensures (inv(s) ==> canDeclinePlan(s) ==> alwaysAnAskCoversTheWorkBeforeIt(declinePlan(s)))
+  ensures (inv(s) ==> canDeclinePlan(s) ==> alwaysABoxOwesAtMostAQuantum(declinePlan(s)))
+  ensures (inv(s) ==> canDeclinePlan(s) ==> alwaysAbsorbedWithinAQuantumPerStop(declinePlan(s)))
+  ensures (inv(s) ==> canDeclinePlan(s) ==> alwaysEachPartKeepsItsRules(declinePlan(s)))
+{
+  if inv(s) && canDeclinePlan(s) {
+    OwedFollowsTheParts(billing_declinePlan(s.wallet), s.org, s);
+    StopFollowsTheParts(billing_declinePlan(s.wallet), s.org, s);
+  }
+}
+
 lemma suspend_ensures(s: System)
   ensures (inv(s) ==> canSuspend(s) ==> alwaysEveryAwakeBoxHoldsALiveLease(suspend(s)))
   ensures (inv(s) ==> canSuspend(s) ==> alwaysNoLeaseReachesPastAQuantum(suspend(s)))
@@ -159,7 +197,7 @@ lemma chargeReading_ensures(s: System, j: int)
         ChargeKeepsTheWalletsRules(t.wallet, cost, true);
         StopFollowsTheParts(billing_charge(t.wallet, cost, billing__prices_Meter.Building, true), t.org, t.(charged := t.charged + cost));
       } else {
-        assert s.wallet.projectPaused;
+        assert !s.wallet.made || s.wallet.projectPaused;
         assert !mayWork(s.wallet, s.org);
       }
     }
@@ -180,7 +218,9 @@ lemma initialHolds_ensures()
 
 lemma ChargeKeepsTheWalletsRules(w: billing_Wallet, cost: int, inProject: bool)
   requires cost > 0 && billing_alwaysNothingIsNegative(w) && billing_alwaysIncludedUsageWithinWhatWasPaidFor(w)
+  requires billing_alwaysADeclinedPlanIsUnpaid(w)
   ensures billing_alwaysNothingIsNegative(billing_charge(w, cost, billing__prices_Meter.Building, inProject))
+  ensures billing_alwaysADeclinedPlanIsUnpaid(billing_charge(w, cost, billing__prices_Meter.Building, inProject))
   ensures billing_alwaysPausedAtTheCap(billing_charge(w, cost, billing__prices_Meter.Building, inProject))
   ensures billing_alwaysIncludedUsageWithinWhatWasPaidFor(billing_charge(w, cost, billing__prices_Meter.Building, inProject))
 {
