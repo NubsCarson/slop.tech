@@ -119,10 +119,10 @@ it(`Web list URLs, Control D1 list envelopes, and Quint Org/Wallet cell states d
   const person = "per_01J00000000000000000000001" as PersonId
 
   const urls = [
-    listUrl("https://vibecloud.example", { kind: "projects", org }),
-    listUrl("https://vibecloud.example", { kind: "running", org, project }),
-    listUrl("https://vibecloud.example", { kind: "waiting", org, person }),
-    listUrl("https://vibecloud.example", { kind: "sections", org, project }),
+    listUrl("https://slop.example", { kind: "projects", org }),
+    listUrl("https://slop.example", { kind: "running", org, project }),
+    listUrl("https://slop.example", { kind: "waiting", org, person }),
+    listUrl("https://slop.example", { kind: "sections", org, project }),
   ]
   for (const raw of urls) {
     const parsed = new URL(raw)

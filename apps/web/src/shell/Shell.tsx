@@ -105,8 +105,8 @@ export function PersonShell({ runtime, viewer, route, children }: { readonly run
     <ToastProvider>
       <div className="flex min-h-dvh flex-col bg-background pt-safe-top">
         <header className="flex min-h-14 shrink-0 items-center gap-2 border-b border-border bg-card px-2 py-2 md:gap-3 md:px-4">
-          <Link to={to.home(viewer)} aria-label="VibeCloud" className="flex items-center rounded-md p-1.5 text-foreground no-underline hover:bg-muted">
-            <Icon name="cloud" className="size-5.5" />
+          <Link to={to.home(viewer)} aria-label="slop.tech" className="flex items-center gap-2 rounded-md p-1.5 font-semibold tracking-tight text-foreground no-underline hover:bg-muted">
+            <Icon name="brand" className="size-5.5" />
           </Link>
           <h1 className="min-w-0 flex-1 truncate text-base font-semibold tracking-tight">{route.title}</h1>
           <YourAccount where={{ runtime, viewer, route }} />

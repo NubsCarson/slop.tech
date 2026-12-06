@@ -1,10 +1,10 @@
 // spec/handoff/index.md, "Story: Connect the agent I already use"; spec/billing/index.md, "Story: Know what everything costs"
 export const vendors = {
-  claude: { name: "Claude", harness: "Claude Code", short: "Cl", install: "/plugin install vibecloud", or: "Claude Desktop: Settings → Connectors → add VibeCloud" },
-  codex: { name: "Codex", harness: "Codex CLI", short: "Cx", install: "vibecloud connect codex", or: "ChatGPT: add the VibeCloud app" },
-  antigravity: { name: "Antigravity", harness: "Antigravity CLI", short: "Ag", install: "vibecloud connect antigravity", or: undefined },
-  grok: { name: "Grok Build", harness: "Grok CLI", short: "Gk", install: "vibecloud connect grok", or: undefined },
-  muse: { name: "Muse", harness: "Muse CLI", short: "Mu", install: "vibecloud connect muse", or: undefined },
+  claude: { name: "Claude", harness: "Claude Code", short: "Cl", install: "/plugin install slop", or: "Claude Desktop: Settings → Connectors → add slop.tech" },
+  codex: { name: "Codex", harness: "Codex CLI", short: "Cx", install: "slop connect codex", or: "ChatGPT: add the slop.tech app" },
+  antigravity: { name: "Antigravity", harness: "Antigravity CLI", short: "Ag", install: "slop connect antigravity", or: undefined },
+  grok: { name: "Grok Build", harness: "Grok CLI", short: "Gk", install: "slop connect grok", or: undefined },
+  muse: { name: "Muse", harness: "Muse CLI", short: "Mu", install: "slop connect muse", or: undefined },
 } as const
 
 export type Vendor = keyof typeof vendors

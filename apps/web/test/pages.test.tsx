@@ -1,4 +1,4 @@
-// spec/handoff/index.md, "Story: Connect the agent I already use"; spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it"; spec/identity/index.md, "Story: Work as a team"; spec/prd/index.md, "Story: Follow a link both ways"; spec/review/index.md, "Story: Share a prototype with a client"; spec/chat/index.md, "Story: Talk to one chat per project"; spec/builds/index.md, "Story: Try it on a device I don't own"
+// spec/handoff/index.md, "Story: Connect the agent I already use"; spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it"; spec/projects/index.md, "Story: Start a project from a prompt"; spec/identity/index.md, "Story: Work as a team"; spec/prd/index.md, "Story: Follow a link both ways"; spec/review/index.md, "Story: Share a prototype with a client"; spec/chat/index.md, "Story: Talk to one chat per project"; spec/builds/index.md, "Story: Try it on a device I don't own"
 // @vitest-environment happy-dom
 import { assert, it } from "@effect/vitest"
 import { reservedSlugs } from "@vc/kit"
@@ -55,7 +55,53 @@ const typeCode = (code: string) => {
 
 const journey = 60_000
 
-it(`Connect the agent I already use: a code the signed-out site does not know is wrong or expired, and a typed code keeps a way back only to this site (spec/handoff/index.md, "Story: Connect the agent I already use"; spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it")`, async () => {
+it(`Connect the agent I already use: home shows slop.tech branding, Open in your agent deeplinks before the chat with no diagram, price cards, or header agent link, and device codes keep a way back only to this site (spec/handoff/index.md, "Story: Connect the agent I already use"; spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it"; spec/projects/index.md, "Story: Start a project from a prompt")`, async () => {
+  const home = open("/")
+  await home.shows("Open in your agent")
+  await vi.waitFor(() => assert.strictEqual(document.title, "slop.tech"))
+  assert.notInclude(home.text(), "VibeCloud")
+  assert.notInclude(home.text(), "per builder, a month")
+  assert.notInclude(home.text(), "$15")
+  assert.isNull(document.querySelector("figure"))
+
+  const header = document.querySelector("header") ?? assert.fail("no header")
+  assert.include(header.textContent ?? "", "slop.tech")
+  assert.isNull(header.querySelector('a[href="/connect"]'))
+  assert.notInclude(header.textContent ?? "", "Use your agent")
+  assert.notInclude(header.textContent ?? "", "Connect your agent")
+
+  const agentSection = document.querySelector('section[aria-labelledby="open-in-agent-heading"]') ?? assert.fail("no agent deeplink section")
+  const promptForm = document.querySelector("main form") ?? assert.fail("no prompt form")
+  assert.isTrue(Boolean(agentSection.compareDocumentPosition(promptForm) & Node.DOCUMENT_POSITION_FOLLOWING))
+
+  const expectedPrompt = "Connect to https://slop.tech and help me build an app."
+  const encoded = encodeURIComponent(expectedPrompt)
+  const expectedLinks = [
+    ["Claude Desktop", `claude://claude.ai/new?q=${encoded}`],
+    ["Antigravity Desktop", `antigravity://open?prompt=${encoded}`],
+    ["Grok Build", `cursor://anysphere.cursor-deeplink/prompt?text=${encodeURIComponent(encoded)}`],
+    ["ChatGPT Desktop", `codex://threads/new?prompt=${encoded}&mode=chat`],
+  ] as const
+  const agentAnchors = [...agentSection.querySelectorAll<HTMLAnchorElement>("a")]
+  assert.deepStrictEqual(
+    agentAnchors.map((a) => [a.textContent?.trim(), a.getAttribute("href")]),
+    expectedLinks.map(([label, hrefValue]) => [label, hrefValue]),
+  )
+
+  const promptArea = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="What do you want to build?"]') ?? assert.fail("no prompt textarea")
+  act(() => {
+    Reflect.set(HTMLTextAreaElement.prototype, "value", "Yoga studio booking", promptArea)
+    promptArea.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  const draftEncoded = encodeURIComponent("Connect to https://slop.tech and build: Yoga studio booking")
+  await vi.waitFor(() =>
+    assert.strictEqual(
+      agentSection.querySelector<HTMLAnchorElement>('a[href^="claude://"]')?.getAttribute("href"),
+      `claude://claude.ai/new?q=${draftEncoded}`,
+    ),
+  )
+  await home.close()
+
   const unknown = open("/signin?code=HBRK-4471&agent=codex")
   await unknown.shows("That code is wrong or expired. Run the command again.")
   assert.notInclude(unknown.text(), "wants to")
@@ -83,7 +129,7 @@ it(`Work as a team: every page of the site's own opens under its own title, and 
   for (const pattern of own) {
     for (const [value] of orgPlaces) {
       const page = open(href(pattern, { link: value, ask: value, section: value }))
-      await vi.waitFor(() => assert.strictEqual(document.title, `${routes[pattern].title} · VibeCloud`, pattern))
+      await vi.waitFor(() => assert.strictEqual(document.title, `${routes[pattern].title} · slop.tech`, pattern))
       await page.close()
     }
   }

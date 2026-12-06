@@ -8,8 +8,8 @@ const FORBIDDEN_PLACEHOLDERS = [
   "Not implemented",
   "Coming soon",
   "[object Object]",
-  "undefined · VibeCloud",
-  "NaN · VibeCloud",
+  "undefined · slop.tech",
+  "NaN · slop.tech",
 ] as const
 
 const PROJECT_SPINE = ["Chat", "PRD", "Design", "Ship"] as const
@@ -25,7 +25,7 @@ const routeState = extract((state) => {
   const badSegment = /\/\/|\/(?:undefined|null|NaN)(?:\/|$)/.test(pathname)
   const validProtocol = protocol === "http:" || protocol === "https:"
   return {
-    valid: validProtocol && !badSegment && title.length > 0 && title.endsWith("VibeCloud"),
+    valid: validProtocol && !badSegment && title.length > 0 && title.endsWith("slop.tech"),
   }
 })
 

@@ -112,8 +112,8 @@ async function startLoopbackServer(options: LoopbackOptions = {}) {
   const reviewState: ReviewState = {
     project: "Harbor Booking",
     versions: [
-      { n: 2, minutesAgo: 15, url: "https://proto.vibecloud.example/harbor/v2" },
-      { n: 1, minutesAgo: 200, url: "https://proto.vibecloud.example/harbor/v1" },
+      { n: 2, minutesAgo: 15, url: "https://proto.slop.example/harbor/v2" },
+      { n: 1, minutesAgo: 200, url: "https://proto.slop.example/harbor/v1" },
     ],
     comments: [
       { n: 1, v: 2, x: 40, y: 30, by: "Nadia (Client)", text: "Make the deposit total bolder", state: "open", replies: [] },
@@ -166,7 +166,7 @@ async function startLoopbackServer(options: LoopbackOptions = {}) {
           state: "review",
           harness: "Claude Code",
           where: "MacBook Air",
-          previewUrl: "t1.harbor.vibecloud.example",
+          previewUrl: "t1.harbor.slop.example",
           diffFilename: "src/deposits.ts",
           diff: "@@ -1,2 +1,3 @@\n export const minDays = 2\n-export const refundPct = 50\n+export const refundPct = 80\n+export const graceHours = 24",
           checkLog: "pnpm check: all green",
@@ -180,7 +180,7 @@ async function startLoopbackServer(options: LoopbackOptions = {}) {
             { id: "m2", from: "agent", text: "Updated deposit policy and tests." },
           ],
         },
-        { id: "t2", title: "Berth calendar", state: "review", previewUrl: "t2.harbor.vibecloud.example", messages: [] },
+        { id: "t2", title: "Berth calendar", state: "review", previewUrl: "t2.harbor.slop.example", messages: [] },
       ],
     },
     "project:tidewater/harbor/prd/": {
@@ -207,18 +207,18 @@ async function startLoopbackServer(options: LoopbackOptions = {}) {
     },
     "project:tidewater/harbor/review/": {
       versions: reviewState.versions,
-      share: { on: true, link: "https://vibecloud.example/r/harbor-abc", expiresDays: 14, opens: 3 },
+      share: { on: true, link: "https://slop.example/r/harbor-abc", expiresDays: 14, opens: 3 },
       comments: reviewState.comments,
     },
     "project:tidewater/harbor/hosting/ship": {
       web: {
-        production: { version: "v12", url: "harbor.vibecloud.example", state: "live" },
-        previews: [{ version: "v13", title: "Grace period refund", url: "v13.harbor.vibecloud.example", state: "ok" }],
+        production: { version: "v12", url: "harbor.slop.example", state: "live" },
+        previews: [{ version: "v13", title: "Grace period refund", url: "v13.harbor.slop.example", state: "ok" }],
         deploys: [
           { v: "v12", what: "Berth calendar", minutesAgo: 60, live: true },
           { v: "v11", what: "Initial launch", minutesAgo: 400 },
         ],
-        domains: [{ name: "book.tidewater.example", state: "wait", target: "apps.vibecloud.example" }],
+        domains: [{ name: "book.tidewater.example", state: "wait", target: "apps.slop.example" }],
         restorePoints: [{ id: "rp1", label: "Before v12 migration", minutesAgo: 65 }],
         services: [
           { kind: "postgres", state: "off", monthCents: 1500 },
@@ -232,7 +232,7 @@ async function startLoopbackServer(options: LoopbackOptions = {}) {
           logs: [{ at: "09:40", verb: "GET", path: "/api/berths", status: 200, ms: 18 }],
         },
       },
-      pwa: { installable: false, manifestUrl: "https://harbor.vibecloud.example/manifest.webmanifest" },
+      pwa: { installable: false, manifestUrl: "https://harbor.slop.example/manifest.webmanifest" },
       targets: [
         {
           id: "ios",
@@ -254,25 +254,25 @@ async function startLoopbackServer(options: LoopbackOptions = {}) {
           needs: [{ id: "dev-id", label: "Developer ID certificate", done: true }],
           builds: [{ n: 2, state: "ok", step: "Notarized" }],
           testers: [],
-          feedUrl: "https://releases.vibecloud.example/harbor/macos/latest.json",
+          feedUrl: "https://releases.slop.example/harbor/macos/latest.json",
         },
         {
           id: "windows",
           needs: [{ id: "win-cert", label: "Code signing certificate", done: true }],
           builds: [{ n: 1, state: "ok", step: "Installer ready" }],
           testers: [],
-          feedUrl: "https://releases.vibecloud.example/harbor/windows/latest.json",
+          feedUrl: "https://releases.slop.example/harbor/windows/latest.json",
         },
       ],
       sessions: [
         { id: "sim-1", device: "ios", state: "run", idleMinutes: 8 },
-        { id: "rec-1", device: "ios", state: "ended", idleMinutes: 0, recordingUrl: "https://r2.vibecloud.example/rec-1.mp4", daysLeft: 29 },
+        { id: "rec-1", device: "ios", state: "ended", idleMinutes: 0, recordingUrl: "https://r2.slop.example/rec-1.mp4", daysLeft: 29 },
       ],
     },
     "project:tidewater/harbor/projects/settings": {
       autoMerge: false,
       maxParallel: 8,
-      cloneUrl: "https://vibecloud.example/tidewater/harbor.git",
+      cloneUrl: "https://slop.example/tidewater/harbor.git",
       githubSync: false,
       githubRepo: "tidewater/harbor",
       cacheHitPercent: 94,
@@ -299,7 +299,7 @@ async function startLoopbackServer(options: LoopbackOptions = {}) {
       passkeyPresentedMinutesAgo: 2,
       sessions: [
         { id: "s1", device: "MacBook Pro", app: "Chrome", lastMinutes: 0, here: true },
-        { id: "s2", device: "iPhone", app: "VibeCloud", lastMinutes: 15, here: false },
+        { id: "s2", device: "iPhone", app: "slop.tech", lastMinutes: 15, here: false },
       ],
       push: false,
       telegram: { paired: false, code: "K7M-4QD" },
@@ -453,8 +453,8 @@ async function startLoopbackServer(options: LoopbackOptions = {}) {
             autoMerge: false,
             goal: { id: "g-new", title: typeof body.prompt === "string" ? body.prompt : name, done: 0, total: 2, running: true },
             threads: [
-              { id: "t10", title: "Booking deposits", state: "review", previewUrl: `t10.${id}.vibecloud.example`, messages: [] },
-              { id: "t11", title: "Waiver form", state: "review", previewUrl: `t11.${id}.vibecloud.example`, messages: [] },
+              { id: "t10", title: "Booking deposits", state: "review", previewUrl: `t10.${id}.slop.example`, messages: [] },
+              { id: "t11", title: "Waiver form", state: "review", previewUrl: `t11.${id}.slop.example`, messages: [] },
             ],
           }
         }
@@ -494,7 +494,7 @@ async function startLoopbackServer(options: LoopbackOptions = {}) {
           })
           publish("project:tidewater/harbor/review/", {
             versions: [...reviewState.versions],
-            share: { on: true, link: "https://vibecloud.example/r/harbor-abc", expiresDays: 14, opens: 4 },
+            share: { on: true, link: "https://slop.example/r/harbor-abc", expiresDays: 14, opens: 4 },
             comments: [...reviewState.comments],
           })
         }
@@ -663,7 +663,7 @@ const journeyTimeout = 30_000
 it(`Journey 1 — First app from my agent: connect Claude, confirm device code over loopback HTTP, and open agent project (spec/handoff/index.md, "Story: Connect the agent I already use"; spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it")`, async () => {
   const page = await mountLoopback("/connect", { signedIn: false })
   await page.shows("Use your agent")
-  await page.shows("/plugin install vibecloud")
+  await page.shows("/plugin install slop")
 
   clickLink("Enter the code")
   await page.lands("/signin?device=1&back=%2Fconnect")
@@ -686,7 +686,7 @@ it(`Journey 1 — First app from my agent: connect Claude, confirm device code o
   act(() => navigate("/tidewater/harbor/chat/t1"))
   await page.shows("Deposit refund flow")
   clickButton("Preview")
-  await page.shows("t1.harbor.vibecloud.example")
+  await page.shows("t1.harbor.slop.example")
   await page.close()
 }, journeyTimeout)
 
@@ -787,13 +787,13 @@ it(`Journey 4 — Client review: share link, client opens bare /r/:link, posts p
   await client.close()
 
   const builder = await mountLoopback("/tidewater/harbor/design")
-  await builder.shows("https://vibecloud.example/r/harbor-abc")
+  await builder.shows("https://slop.example/r/harbor-abc")
   const pin = document.querySelector<HTMLButtonElement>('button[aria-label="Comment 1"]') ?? assert.fail("no pin 1")
   act(() => pin.click())
   clickButton("Send to agent")
   await vi.waitFor(() => assert.isTrue(builder.srv.toolCalls.some((c) => c.tool === "review_sendToAgent")))
 
-  builder.srv.reviewState.versions.unshift({ n: 3, minutesAgo: 0, url: "https://proto.vibecloud.example/harbor/v3" })
+  builder.srv.reviewState.versions.unshift({ n: 3, minutesAgo: 0, url: "https://proto.slop.example/harbor/v3" })
   builder.srv.reviewState.since = { versions: [3], fixed: [1] }
 
   act(() => navigate("/r/harbor-abc"))
@@ -855,12 +855,12 @@ it(`Journey 6 — Ship to the stores: iOS/Android/macOS/Windows/PWA targets, che
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "builds_submitForReview")))
 
   clickButton("macOS")
-  await page.shows("https://releases.vibecloud.example/harbor/macos/latest.json")
+  await page.shows("https://releases.slop.example/harbor/macos/latest.json")
   clickButton("Release download")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "builds_publishDownload")))
 
   clickButton("Windows")
-  await page.shows("https://releases.vibecloud.example/harbor/windows/latest.json")
+  await page.shows("https://releases.slop.example/harbor/windows/latest.json")
 
   clickButton("PWA")
   clickButton("Make it installable")
@@ -944,7 +944,7 @@ it(`Journey 9 — A deal key: redeem VC-LAUNCH-50 over loopback HTTP and see liv
 
 it(`Journey 10 — Leaving: GitHub sync, Export archive, Delete & Restore project, #closed org recovery, and ?invite= acceptance (spec/projects/index.md, "Story: Keep my work mine"; spec/identity/index.md, "Story: Close the organization"; spec/identity/index.md, "Story: Work as a team")`, async () => {
   const page = await mountLoopback("/tidewater/harbor/settings/code")
-  await page.shows("git clone https://vibecloud.example/tidewater/harbor.git")
+  await page.shows("git clone https://slop.example/tidewater/harbor.git")
   clickButton("Export")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "projects_exportProject")))
   await page.shows("harbor-export.tar.gz")
@@ -1019,7 +1019,7 @@ it(`Journey 11 — Change the requirements: edit PRD section in place, live SSE 
 
 it(`Journey 12 — Ship and take it back: deploy v13, 1-click rollback to v11, custom domain, and write-only secrets never echoed to DOM (spec/hosting/index.md, "Story: Ship to production safely"; spec/hosting/index.md, "Story: Use my own domain"; spec/hosting/index.md, "Story: Keep secrets in their environment"; spec/hosting/index.md, "Story: Run a long-lived backend")`, async () => {
   const page = await mountLoopback("/tidewater/harbor/ship/web")
-  await page.shows("harbor.vibecloud.example")
+  await page.shows("harbor.slop.example")
   await page.shows("book.tidewater.example")
   clickButton("Deploy v13 to production")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "hosting_promote")))

@@ -327,7 +327,7 @@ export function SettingsScreen({ where }: { readonly where: Where }) {
   const secrets = localSecrets ?? live?.secrets ?? []
   const containers = localContainers ?? live?.containers ?? []
   const sweeps = live?.sweeps ?? []
-  const cloneUrl = live?.cloneUrl ?? `https://vibecloud.example/${where.org}/${projectId}.git`
+  const cloneUrl = live?.cloneUrl ?? `https://slop.tech/${where.org}/${projectId}.git`
   const githubSync = githubSyncOverride ?? live?.githubSync ?? false
   const isDeleted = deletedOverride ?? (live?.deletedDaysLeft !== undefined)
 
