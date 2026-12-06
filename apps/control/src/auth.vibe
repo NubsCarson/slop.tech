@@ -8,7 +8,7 @@ import { adminAc, memberAc, ownerAc } from "better-auth/plugins/organization/acc
 import { mcp } from "@better-auth/mcp"
 import { oauthDeviceAuthorization } from "@better-auth/oauth-provider"
 import { passkey } from "@better-auth/passkey"
-import { isReservedSlug } from "@vc/kit"
+import { CloudflareEmailReply, cloudflareEmailAddress, cloudflareEmailOutcome, cloudflareEmailUrl, isReservedSlug } from "@vc/kit"
 import type { AskId, ClockShape, Endpoints, PersonId } from "@vc/kit"
 
 export interface EmailDeliveryConfig {
@@ -197,28 +197,25 @@ effect function postJson(url: string, body: unknown, headers: Record<string, str
 }
 
 export async function sendTransactionalEmail(config: EmailDeliveryConfig, mail: TransactionalMail): Promise<EmailSendOutcome> {
-  const base = config.endpoint.replace(/\/+$/, "")
-  const url = `${base}/client/v4/accounts/${encodeURIComponent(config.accountId)}/email/send`
+  const url = cloudflareEmailUrl(config.endpoint, config.accountId)
   const headers: Record<string, string> = { authorization: `Bearer ${config.token}` }
   if (mail.idempotencyKey !== undefined) headers["idempotency-key"] = mail.idempotencyKey
   const payload = {
-    from: config.from,
+    from: cloudflareEmailAddress(config.from),
     to: Array.isArray(mail.to) ? mail.to : [mail.to],
     subject: mail.subject,
     text: mail.text,
     ...(mail.html !== undefined ? { html: mail.html } : {}),
   }
   const reply = await Effect.runPromise(Effect.provide(postJson(url, payload, headers), FetchHttpClient.layer))
-  const parsed = reply.body as {
-    readonly success?: boolean
-    readonly result?: EmailSendOutcome
-    readonly errors?: ReadonlyArray<{ readonly message?: string }>
-  } | undefined
-  if (reply.status < 200 || reply.status >= 300 || parsed?.success !== true || parsed.result === undefined) {
-    const reason = parsed?.errors?.[0]?.message ?? `HTTP ${reply.status}`
-    throw new Error(`transactional email delivery failed: ${reason}`)
+  if (reply.status < 200 || reply.status >= 300) {
+    throw new Error(`transactional email delivery failed: HTTP ${reply.status}`)
   }
-  return parsed.result
+  const parsed = await Effect.runPromise(Effect.option(Schema.decodeUnknownEffect(CloudflareEmailReply)(reply.body)))
+  if (Option.isNone(parsed)) throw new Error("transactional email delivery returned an invalid receipt")
+  const outcome = cloudflareEmailOutcome(parsed.value.result)
+  if (!outcome.accepted) throw new Error(`transactional email delivery failed: ${outcome.status}`)
+  return outcome
 }
 
 export async function verifyTurnstile(config: TurnstileConfig, token: string, remoteip?: string): Promise<TurnstileOutcome> {

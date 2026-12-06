@@ -45,8 +45,8 @@ export async function prebuild(entry: string): Promise<string> {
     plugins: [vibeModules],
     external,
     platform: "neutral",
-    resolve: { conditionNames: ["workerd", "worker", "import", "default"] },
-    output: { file: out, format: "esm" },
+    resolve: { conditionNames: ["workerd", "worker", "import", "default"], mainFields: ["module", "main"] },
+    output: { file: out, format: "esm", codeSplitting: false },
     write: true,
   });
   return out;

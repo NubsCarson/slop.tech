@@ -1,0 +1,30 @@
+// spec/identity/index.md, "Story: Sign in and stay signed in"; spec/approvals/index.md, "Story: Answer from anywhere"; spec/review/index.md, "Story: Share a prototype with a client"
+export schema CloudflareEmailReply {
+  readonly success: true
+  readonly result: {
+    readonly message_id: string
+    readonly delivered: ReadonlyArray<string>
+    readonly queued: ReadonlyArray<string>
+    readonly permanent_bounces: ReadonlyArray<string>
+    readonly suppressed_recipients?: ReadonlyArray<string>
+  }
+}
+
+export function cloudflareEmailUrl(endpoint: string, accountId: string): string {
+  return `${endpoint.replace(/\/+$/, "")}/client/v4/accounts/${encodeURIComponent(accountId)}/email/sending/send`
+}
+
+export function cloudflareEmailAddress(configured: string): string {
+  const address = configured.trim()
+  return /<([^<>@\s]+@[^<>@\s]+)>$/.exec(address)?.[1] ?? address
+}
+
+export function cloudflareEmailOutcome(result: CloudflareEmailReply["result"]) {
+  const bounced = result.permanent_bounces.length > 0
+  const suppressed = (result.suppressed_recipients?.length ?? 0) > 0
+  const accepted = result.delivered.length > 0 || result.queued.length > 0
+  const status = accepted
+    ? bounced || suppressed ? "partial" : result.queued.length > 0 ? "queued" : "sent"
+    : suppressed && !bounced ? "suppressed" : "bounced"
+  return { id: result.message_id, status, delivered: result.delivered, accepted }
+}
