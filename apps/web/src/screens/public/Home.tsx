@@ -1,13 +1,25 @@
-// spec/projects/index.md, "Story: Start a project from a prompt"; spec/handoff/index.md, "Story: Connect the agent I already use"
-import { Badge, Button, Skeleton, Textarea } from "@repo/ui"
-import { useRef, useState } from "react"
+// spec/projects/index.md, "Story: Start a project from a prompt"; spec/handoff/index.md, "Story: Connect the agent I already use"; spec/chat/index.md, "Story: Attach files to a prompt or message"
+import { Badge, Button, cn, Input, Skeleton, Textarea } from "@repo/ui"
+import { type ChangeEvent, type ClipboardEvent, type DragEvent, useRef, useState } from "react"
+import { AttachmentChips } from "../../AttachmentChips.tsx"
+import {
+  ALLOWED_ATTACHMENT_ACCEPT,
+  clearHomeDraft,
+  loadHomeDraft,
+  type PromptAttachment,
+  readBrowserFiles,
+  saveHomeDraft,
+  toAttachmentInput,
+} from "../../attachments.ts"
 import type { ProjectRow } from "../../frames.vibe"
 import { Icon } from "../../Icon.tsx"
 import { Link } from "../../Link.tsx"
-import { navigate } from "../../location.ts"
+import { type Kept, navigate } from "../../location.ts"
+import { attempt } from "../../run.ts"
 import type { Viewer } from "../../session.vibe"
 import { type AppRuntime, projectsOf, useFrame, valueOf } from "../../shell/watches.ts"
 import { to } from "../../shell/where.ts"
+import { callTool } from "../../transport.vibe"
 import { agentDeeplinks, agentPrompt } from "./agentLinks.ts"
 import { AgentMark } from "./AgentMark.tsx"
 
@@ -16,6 +28,9 @@ const statusOf = (project: ProjectRow): { readonly variant: "warning" | "info" |
   if (project.running > 0) return { variant: "info", label: `${project.running} running` }
   return { variant: "success", label: "Ready" }
 }
+
+const slugify = (text: string) =>
+  text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "new-project"
 
 const copyPrompt = (text: string) => {
   if (typeof navigator === "undefined" || navigator.clipboard === undefined) return
@@ -108,15 +123,109 @@ function RecentProjects({ runtime, viewer }: { readonly runtime: AppRuntime; rea
   )
 }
 
-export function Home({ runtime, viewer, kept }: { readonly runtime: AppRuntime; readonly viewer: Viewer | undefined; readonly kept: string | undefined }) {
-  const [prompt, setPrompt] = useState(kept ?? "")
+export function Home({ runtime, viewer, kept }: { readonly runtime: AppRuntime; readonly viewer: Viewer | undefined; readonly kept: Kept }) {
+  const [prompt, setPrompt] = useState(() => kept.prompt ?? loadHomeDraft().prompt)
+  const [attachments, setAttachments] = useState<ReadonlyArray<PromptAttachment>>(() =>
+    kept.attachments && kept.attachments.length > 0 ? kept.attachments : loadHomeDraft().attachments,
+  )
+  const [attachError, setAttachError] = useState<string | undefined>(undefined)
+  const [dragging, setDragging] = useState(false)
+  const [starting, setStarting] = useState(false)
   const fieldRef = useRef<HTMLTextAreaElement>(null)
-  const start = () => {
-    const text = prompt.trim()
-    if (!text) return fieldRef.current?.focus()
-    const home = viewer?.orgs[0]
-    navigate(home ? `/${encodeURIComponent(home.id)}` : "/signin?mode=join", { kept: { prompt: text } })
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const updatePrompt = (next: string) => {
+    setPrompt(next)
+    saveHomeDraft({ prompt: next, attachments })
   }
+
+  const addFiles = async (files: ReadonlyArray<File>) => {
+    if (files.length === 0) return
+    const result = await readBrowserFiles(files, attachments)
+    if (!result.ok) {
+      setAttachError(result.message)
+      return
+    }
+    const next = [...attachments, ...result.attachments]
+    setAttachments(next)
+    setAttachError(undefined)
+    saveHomeDraft({ prompt, attachments: next })
+  }
+
+  const removeAttachment = (id: string) => {
+    const next = attachments.filter((item) => item.id !== id)
+    setAttachments(next)
+    setAttachError(undefined)
+    saveHomeDraft({ prompt, attachments: next })
+  }
+
+  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const selected = event.currentTarget.files
+    if (!selected || selected.length === 0) return
+    const files = [...selected]
+    event.currentTarget.value = ""
+    void addFiles(files)
+  }
+
+  const handleDrop = (event: DragEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setDragging(false)
+    const dropped = [...event.dataTransfer.files]
+    if (dropped.length > 0) void addFiles(dropped)
+  }
+
+  const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const pasted = [...event.clipboardData.files]
+    if (pasted.length === 0) return
+    const hasText = event.clipboardData.getData("text/plain").length > 0
+    if (!hasText) event.preventDefault()
+    void addFiles(pasted)
+  }
+
+  const start = async () => {
+    const text = prompt.trim()
+    if (!text && attachments.length === 0) return fieldRef.current?.focus()
+    saveHomeDraft({ prompt: text, attachments })
+    const home = viewer?.orgs[0]
+    if (!home) {
+      navigate(viewer ? "/start" : "/signin?mode=join", { kept: { prompt: text, attachments } })
+      return
+    }
+    setStarting(true)
+    const fallbackTitle = attachments[0]?.name.replace(/\.[^.]+$/, "") || "New project"
+    const name = text ? text.split(/\s+/).slice(0, 4).join(" ") : fallbackTitle
+    const id = slugify(name)
+    const promptForCreate = text || `Attached ${attachments.map((item) => item.name).join(", ")}`
+    const created = await attempt(runtime, callTool("projects_create", {
+      org: home.id,
+      id,
+      name,
+      source: "prompt",
+      prompt: promptForCreate,
+    }))
+    if (created.kind === "failed" || created.value.kind === "refused") {
+      setStarting(false)
+      navigate(`/${encodeURIComponent(home.id)}`, { kept: { prompt: text, attachments } })
+      return
+    }
+    const payload = attachments.map(toAttachmentInput)
+    const started = await attempt(runtime, callTool("chat_startThread", {
+      org: home.id,
+      project: id,
+      thread: "root",
+      mode: "build",
+      ...(text ? { prompt: text, message: text } : {}),
+      ...(payload.length > 0 ? { attachments: payload } : {}),
+    }))
+    setStarting(false)
+    if (started.kind === "ok" && started.value.kind === "done") {
+      clearHomeDraft()
+      navigate(to.chat(home.id, id), { kept: { sentTurn: { text, attachments } } })
+      return
+    }
+    navigate(to.chat(home.id, id), { kept: { prompt: text, attachments } })
+  }
+
   return (
     <div className={`mx-auto flex w-full max-w-4xl flex-col gap-10 ${viewer ? "pt-6 sm:pt-12" : "pt-10 sm:pt-20"}`}>
       <section className="mx-auto flex w-full max-w-3xl flex-col gap-7">
@@ -129,21 +238,78 @@ export function Home({ runtime, viewer, kept }: { readonly runtime: AppRuntime; 
           </p>
         </div>
         <form
-          className="mx-auto flex w-full max-w-2xl flex-col gap-2 rounded-xl border border-input bg-card p-3 shadow-sm transition-shadow focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20"
-          onSubmit={(event) => { event.preventDefault(); start() }}
+          data-dragging={dragging ? "true" : "false"}
+          onDragEnter={(event) => {
+            event.preventDefault()
+            setDragging(true)
+          }}
+          onDragOver={(event) => {
+            event.preventDefault()
+            setDragging(true)
+          }}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false)
+          }}
+          onDrop={handleDrop}
+          className={cn(
+            "mx-auto flex w-full max-w-2xl flex-col gap-2 rounded-xl border border-input bg-card p-3 shadow-sm transition-all focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
+            dragging && "border-ring bg-accent/20 ring-2 ring-ring/20",
+          )}
+          onSubmit={(event) => {
+            event.preventDefault()
+            void start()
+          }}
         >
+          <span className="sr-only">
+            <Input
+              ref={fileInputRef}
+              type="file"
+              accept={ALLOWED_ATTACHMENT_ACCEPT}
+              multiple
+              aria-label="Add files"
+              onChange={handleFileChange}
+            />
+          </span>
           <Textarea
             ref={fieldRef}
             aria-label="What do you want to build?"
             placeholder="A booking page for my yoga studio with class passes"
             value={prompt}
-            onChange={(event) => setPrompt(event.target.value)}
-            onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); start() } }}
+            onChange={(event) => updatePrompt(event.target.value)}
+            onPaste={handlePaste}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                event.preventDefault()
+                void start()
+              }
+            }}
             className="min-h-26 resize-none border-0 bg-transparent px-1 py-1 text-base focus-visible:ring-0"
           />
+          <AttachmentChips attachments={attachments} onRemove={removeAttachment} className="px-1 pt-0.5" />
+          {attachError ? (
+            <p role="alert" className="px-1 text-xs text-destructive">
+              {attachError}
+            </p>
+          ) : null}
           <div className="flex items-center justify-between gap-2 pt-1">
-            <span className="hidden pl-1 text-xs text-muted-foreground sm:inline">⌘↵ to start</span>
-            <Button type="submit" className="ml-auto"><Icon name="arrow" className="size-3.5" />Start</Button>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={starting}
+                onClick={() => fileInputRef.current?.click()}
+                className="h-8 gap-1.5 px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+              >
+                <Icon name="paperclip" className="size-3.5" />
+                Add files
+              </Button>
+              <span className="hidden text-xs text-muted-foreground sm:inline">⌘↵ to start</span>
+            </div>
+            <Button type="submit" disabled={starting} loading={starting} className="ml-auto">
+              <Icon name="arrow" className="size-3.5" />
+              Start
+            </Button>
           </div>
         </form>
         <AgentBar draft={prompt} />

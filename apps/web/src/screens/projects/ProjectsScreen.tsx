@@ -1,4 +1,4 @@
-// spec/projects/index.md, "Story: Start a project from a prompt"; spec/chat/index.md, "Story: Decide what waits on me"
+// spec/projects/index.md, "Story: Start a project from a prompt"; spec/chat/index.md, "Story: Decide what waits on me"; spec/chat/index.md, "Story: Attach files to a prompt or message"
 import {
   Alert,
   Badge,
@@ -22,6 +22,8 @@ import {
 import type { InstanceKey, OrgId, ProjectId } from "@vc/kit"
 import { Schema } from "effect"
 import { useState } from "react"
+import { AttachmentChips } from "../../AttachmentChips.tsx"
+import { clearHomeDraft, loadHomeDraft, type PromptAttachment, saveHomeDraft, toAttachmentInput } from "../../attachments.ts"
 import type { ProjectRow, Watch } from "../../frames.vibe"
 import { Link } from "../../Link.tsx"
 import { navigate } from "../../location.ts"
@@ -181,7 +183,8 @@ export function ProjectsScreen({ where }: { readonly where: Where }) {
   const meter = valueOf(useFrame(where.runtime, meterOf(where.org), "missing"))
   const waiting = valueOf(useFrame(where.runtime, waitingOf(where.org, where.viewer.id)))?.waiting ?? []
   const deleted = valueOf(useFrame(where.runtime, canManage ? deletedOf(where.org) : undefined, "missing"))?.deleted ?? []
-  const [quickPrompt, setQuickPrompt] = useState("")
+  const [quickPrompt, setQuickPrompt] = useState(() => loadHomeDraft().prompt)
+  const [quickAttachments, setQuickAttachments] = useState<ReadonlyArray<PromptAttachment>>(() => loadHomeDraft().attachments)
   const [quickBusy, setQuickBusy] = useState(false)
   const [modal, setModal] = useState<{ readonly open: boolean; readonly source: CreateSource }>({ open: false, source: "prompt" })
   const [createdLocal, setCreatedLocal] = useState<ReadonlyArray<ProjectRow>>([])
@@ -197,20 +200,40 @@ export function ProjectsScreen({ where }: { readonly where: Where }) {
 
   const startFromPrompt = async () => {
     const trimmed = quickPrompt.trim()
-    if (!trimmed || blocked) return
+    if ((!trimmed && quickAttachments.length === 0) || blocked) return
     setQuickBusy(true)
-    const name = trimmed.split(/\s+/).slice(0, 4).join(" ")
+    const fallbackTitle = quickAttachments[0]?.name.replace(/\.[^.]+$/, "") || "New project"
+    const name = trimmed ? trimmed.split(/\s+/).slice(0, 4).join(" ") : fallbackTitle
     const id = slugify(name)
-    const outcome = await attempt(where.runtime, callTool("projects_create", { org: where.org, id, name, source: "prompt", prompt: trimmed }))
-    setQuickBusy(false)
+    const promptForCreate = trimmed || `Attached ${quickAttachments.map((item) => item.name).join(", ")}`
+    const outcome = await attempt(where.runtime, callTool("projects_create", { org: where.org, id, name, source: "prompt", prompt: promptForCreate }))
     if (outcome.kind === "failed" || outcome.value.kind === "refused") {
+      setQuickBusy(false)
       toast({ title: "Could not start project", variant: "danger" })
       return
     }
+    const carried = quickAttachments
+    let sentTurn: { readonly text: string; readonly attachments: ReadonlyArray<PromptAttachment> } | undefined
+    if (carried.length > 0) {
+      const started = await attempt(where.runtime, callTool("chat_startThread", {
+        org: where.org,
+        project: id,
+        thread: "root",
+        mode: "build",
+        ...(trimmed ? { prompt: trimmed, message: trimmed } : {}),
+        attachments: carried.map(toAttachmentInput),
+      }))
+      if (started.kind === "ok" && started.value.kind === "done") {
+        sentTurn = { text: trimmed, attachments: carried }
+      }
+    }
+    setQuickBusy(false)
     setQuickPrompt("")
+    setQuickAttachments([])
+    clearHomeDraft()
     setCreatedLocal((prev) => [{ id, name, running: 1, waiting: 0 }, ...prev])
     toast({ title: `Started ${name}`, variant: "success" })
-    navigate(to.chat(where.org, id))
+    navigate(to.chat(where.org, id), sentTurn ? { kept: { sentTurn } } : carried.length > 0 ? { kept: { prompt: trimmed, attachments: carried } } : {})
   }
 
   const restoreProject = async (id: string, name: string) => {
@@ -268,6 +291,14 @@ export function ProjectsScreen({ where }: { readonly where: Where }) {
               New project
             </Button>
           </form>
+          <AttachmentChips
+            attachments={quickAttachments}
+            onRemove={(id) => {
+              const next = quickAttachments.filter((item) => item.id !== id)
+              setQuickAttachments(next)
+              saveHomeDraft({ prompt: quickPrompt, attachments: next })
+            }}
+          />
           <div className="flex flex-wrap gap-4 pl-1 text-xs text-muted-foreground">
             <button
               type="button"

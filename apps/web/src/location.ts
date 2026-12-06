@@ -1,8 +1,16 @@
 import { useSyncExternalStore } from "react"
+import { isPromptAttachment, type PromptAttachment } from "./attachments.ts"
 import { type AliasFacts, canonical, match, type Route } from "./routes.ts"
+
+export interface SentTurn {
+  readonly text: string
+  readonly attachments: ReadonlyArray<PromptAttachment>
+}
 
 export interface Kept {
   readonly prompt?: string
+  readonly attachments?: ReadonlyArray<PromptAttachment>
+  readonly sentTurn?: SentTurn
 }
 
 export interface Here {
@@ -15,8 +23,27 @@ export interface Here {
 const listeners = new Set<() => void>()
 let here: Here | undefined
 
-const keptOf = (state: unknown): Kept =>
-  typeof state === "object" && state !== null && "prompt" in state && typeof state.prompt === "string" ? { prompt: state.prompt } : {}
+const sentTurnOf = (value: unknown): SentTurn | undefined => {
+  if (typeof value !== "object" || value === null) return undefined
+  const record = value as Record<string, unknown>
+  if (typeof record.text !== "string") return undefined
+  const attachments = Array.isArray(record.attachments) ? record.attachments.filter(isPromptAttachment) : []
+  if (record.text.trim() === "" && attachments.length === 0) return undefined
+  return { text: record.text, attachments }
+}
+
+const keptOf = (state: unknown): Kept => {
+  if (typeof state !== "object" || state === null) return {}
+  const record = state as Record<string, unknown>
+  const prompt = typeof record.prompt === "string" ? record.prompt : undefined
+  const attachments = Array.isArray(record.attachments) ? record.attachments.filter(isPromptAttachment) : undefined
+  const sentTurn = sentTurnOf(record.sentTurn)
+  return {
+    ...(prompt === undefined ? {} : { prompt }),
+    ...(attachments !== undefined && attachments.length > 0 ? { attachments } : {}),
+    ...(sentTurn === undefined ? {} : { sentTurn }),
+  }
+}
 
 function read(): Here {
   const to = canonical(window.location)
@@ -37,8 +64,14 @@ export function settle(facts: AliasFacts) {
 
 export function navigate(to: string, options: { readonly replace?: boolean; readonly kept?: Kept } = {}) {
   const state = options.kept ?? {}
-  if (options.replace) window.history.replaceState(state, "", to)
-  else window.history.pushState(state, "", to)
+  const fallback = state.prompt === undefined ? {} : { prompt: state.prompt }
+  try {
+    if (options.replace) window.history.replaceState(state, "", to)
+    else window.history.pushState(state, "", to)
+  } catch {
+    if (options.replace) window.history.replaceState(fallback, "", to)
+    else window.history.pushState(fallback, "", to)
+  }
   changed()
 }
 
