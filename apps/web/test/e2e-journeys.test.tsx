@@ -721,7 +721,7 @@ it(`Journey 2 — First app in the browser: home prompt preserved through sign-u
   await clickButton("Start")
   await vi.waitFor(() => assert.isTrue(authed.srv.toolCalls.some((c) => c.tool === "projects_create")))
 
-  act(() => navigate("/tidewater/kayak-rental/chat"))
+  await authed.lands("/tidewater/kayak-rental/chat")
   await authed.shows("Booking deposits")
   await clickButton("Merge all ready (2)")
   await vi.waitFor(() => assert.isTrue(authed.srv.toolCalls.some((c) => c.tool === "chat_mergeReady")))
@@ -796,6 +796,7 @@ it(`Journey 4 — Client review: share link, client opens bare /r/:link, posts p
   act(() => pin.click())
   await clickButton("Send to agent")
   await vi.waitFor(() => assert.isTrue(builder.srv.toolCalls.some((c) => c.tool === "review_sendToAgent")))
+  await builder.lands("/tidewater/harbor/chat/t-rev")
 
   builder.srv.reviewState.versions.unshift({ n: 3, minutesAgo: 0, url: "https://proto.slop.example/harbor/v3" })
   builder.srv.reviewState.since = { versions: [3], fixed: [1] }
@@ -1018,6 +1019,7 @@ it(`Journey 11 — Change the requirements: edit PRD section in place, live SSE 
   await page.shows("noOverRefund")
   await clickButton("Write the story")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "prd_writeStory")))
+  await page.lands("/tidewater/harbor/chat/t-rev")
   await page.close()
 }, journeyTimeout)
 
