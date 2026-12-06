@@ -226,11 +226,13 @@ export function makeHttpTransport(options: HttpTransportOptions = {}) {
           }
         })
 
-        return effect {
-          closed = true
-          controller?.abort()
-          try Fiber.interrupt(fiber)
-        }
+        try Effect.addFinalizer(() =>
+          effect {
+            closed = true
+            controller?.abort()
+            try Fiber.interrupt(fiber)
+          },
+        )
       })
     },
   })

@@ -40,9 +40,12 @@ const modeOf = (route: Route): Mode => (route.query.get("mode") === "join" ? "jo
 
 function NotFound({ viewer }: { readonly viewer: Viewer | undefined }) {
   return (
-    <EmptyState title="Not found">
-      <Link to={viewer ? to.home(viewer) : "/"}>{viewer ? "Your projects" : "Home"}</Link>
-    </EmptyState>
+    <>
+      <h1 className="sr-only">Not found</h1>
+      <EmptyState title="Not found">
+        <Link to={viewer ? to.home(viewer) : "/"}>{viewer ? "Your projects" : "Home"}</Link>
+      </EmptyState>
+    </>
   )
 }
 
