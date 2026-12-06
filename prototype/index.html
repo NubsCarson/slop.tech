@@ -398,9 +398,49 @@ body:has(.overlay, .drawer) .toasts { bottom: auto; top: calc(0.5rem + env(safe-
 .msg .body { min-width: 0; display: flex; flex-direction: column; gap: 0.375rem; }
 .msg.me { flex-direction: row-reverse; }
 .msg.me .body { background: var(--accent); padding: 0.5rem 0.75rem; border-radius: var(--radius); max-width: 85%; }
-.composer { border: 1px solid var(--input); border-radius: calc(var(--radius) + 2px); background: var(--card); padding: 0.5rem; display: flex; flex-direction: column; gap: 0.5rem; }
+.composer { position: relative; border: 1px solid var(--input); border-radius: calc(var(--radius) + 2px); background: var(--card); padding: 0.5rem; display: flex; flex-direction: column; gap: 0.5rem; }
 .composer textarea { border: 0; outline: 0; background: none; resize: none; width: 100%; min-height: 2.75rem; padding: 0.25rem 0.375rem; }
 .composer:focus-within { border-color: var(--ring); box-shadow: 0 0 0 1px var(--ring); }
+.composer.drag-over { border-color: var(--brand); box-shadow: 0 0 0 2px color-mix(in oklch, var(--brand) 25%, transparent); background: color-mix(in oklch, var(--accent) 45%, var(--card)); }
+.composer-foot { gap: 0.5rem; }
+.composer-tools { gap: 0.375rem; flex-wrap: wrap; }
+.composer-attach { color: var(--muted-foreground); }
+.composer-attach:hover { color: var(--foreground); }
+.composer-attachments { display: flex; flex-wrap: wrap; gap: 0.375rem; padding: 0 0.25rem; min-width: 0; }
+.composer-att-error {
+  display: flex; align-items: flex-start; gap: 0.5rem;
+  padding: 0.375rem 0.625rem; border-radius: calc(var(--radius) - 2px);
+  background: color-mix(in oklch, var(--destructive) 10%, var(--card));
+  border: 1px solid color-mix(in oklch, var(--destructive) 35%, var(--border));
+}
+.att-error-dismiss { flex: none; padding: 0 0.25rem; font-size: 1rem; line-height: 1; cursor: pointer; }
+.att-chip {
+  display: inline-flex; align-items: center; gap: 0.375rem; max-width: 100%; min-width: 0;
+  padding: 0.25rem 0.375rem 0.25rem 0.5rem; border-radius: calc(var(--radius) - 2px);
+  border: 1px solid var(--border); background: var(--muted); font-size: 0.75rem; line-height: 1.3;
+}
+.att-thumb { width: 1.375rem; height: 1.375rem; border-radius: 3px; object-fit: cover; flex: none; border: 1px solid var(--border); }
+.att-kind {
+  flex: none; padding: 0.0625rem 0.3125rem; border-radius: 3px;
+  background: var(--card); border: 1px solid var(--border);
+  font: 500 0.6875rem/1.2 var(--mono); color: var(--muted-foreground);
+}
+.att-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 12rem; font-weight: 500; }
+.att-size { flex: none; white-space: nowrap; }
+.att-remove {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 1.25rem; height: 1.25rem; border: 0; border-radius: 4px; background: none;
+  color: var(--muted-foreground); font-size: 0.9375rem; line-height: 1; padding: 0;
+}
+.att-remove:hover { background: var(--card); color: var(--foreground); }
+.msg-attachments { display: flex; flex-wrap: wrap; gap: 0.375rem; min-width: 0; }
+.msg-att {
+  display: inline-flex; align-items: center; gap: 0.375rem; max-width: 100%; min-width: 0;
+  padding: 0.25rem 0.5rem; border-radius: calc(var(--radius) - 2px);
+  border: 1px solid var(--border); background: var(--card); color: var(--foreground);
+  font-size: 0.75rem; line-height: 1.3;
+}
+.msg-att-thumb { width: 2rem; height: 2rem; border-radius: 4px; object-fit: cover; flex: none; border: 1px solid var(--border); }
 
 /* prototype canvas and pins */
 .canvas { position: relative; background: var(--muted); border-radius: var(--radius); overflow: hidden; }
@@ -615,8 +655,126 @@ const VC = (() => {
     cloud: "M7 18a4 4 0 01-.6-7.96A6 6 0 0118 9.5 4.25 4.25 0 0117.5 18z",
     apple: "M12 7.5c-2.2-1.6-6.5-.9-6.5 4 0 4 2.6 8 4.6 8 .9 0 1.2-.5 1.9-.5s1 .5 1.9.5c2 0 4.6-4 4.6-8 0-4.9-4.3-5.6-6.5-4zM12 7.5c0-2 1-3.5 3-4",
     android: "M5 17a7 7 0 0114 0zM8.5 5.5l2 3.5M15.5 5.5l-2 3.5M9.5 13.5h.01M14.5 13.5h.01",
+    paperclip: "M21.44 11.05l-8.49 8.49a5.5 5.5 0 01-7.78-7.78l9.19-9.19a3.5 3.5 0 014.95 4.95l-9.2 9.19a1.5 1.5 0 01-2.12-2.12l8.49-8.48",
   };
   const FILLED = new Set(["stop", "more"]);
+
+  /* Prompt and chat file attachments: five allowed kinds, 10 files / 10 MiB each / 25 MiB total per turn. */
+  const ATT_ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.svg,.html,.htm,.pdf,.md,.markdown,.txt,image/*,text/html,application/pdf,text/markdown,text/plain";
+  const ATT_SUMMARY = "Images, HTML, PDF, Markdown, or text files";
+  const ATT_MAX_FILES = 10;
+  const ATT_MAX_BYTES = 10485760;
+  const ATT_MAX_TOTAL_BYTES = 26214400;
+  const ATT_EXT_KIND = {
+    ".png": "Image", ".jpg": "Image", ".jpeg": "Image", ".webp": "Image", ".gif": "Image", ".svg": "Image",
+    ".html": "Html", ".htm": "Html", ".pdf": "Pdf", ".md": "Markdown", ".markdown": "Markdown", ".txt": "Text",
+  };
+  const ATT_EXT_MIME = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml",
+    ".html": "text/html", ".htm": "text/html", ".pdf": "application/pdf", ".md": "text/markdown", ".markdown": "text/markdown", ".txt": "text/plain",
+  };
+  const ATT_DEFAULT_MIME = { Image: "image/png", Html: "text/html", Pdf: "application/pdf", Markdown: "text/markdown", Text: "text/plain" };
+  const ATT_KIND_LABEL = { Image: "Image", Html: "HTML", Pdf: "PDF", Markdown: "Markdown", Text: "Text" };
+  let attSeq = 0;
+
+  const attExt = (name) => {
+    const trimmed = String(name || "").trim().toLowerCase();
+    const dot = trimmed.lastIndexOf(".");
+    return dot > 0 && dot < trimmed.length - 1 ? trimmed.slice(dot) : "";
+  };
+  const attNormalizeMime = (mime) => String(mime || "").split(";")[0].trim().toLowerCase();
+  const attClassifyMime = (mime) => {
+    if (!mime || mime === "application/octet-stream") return null;
+    if (mime.startsWith("image/")) return "Image";
+    if (mime === "text/html") return "Html";
+    if (mime === "application/pdf") return "Pdf";
+    if (mime === "text/markdown" || mime === "text/x-markdown") return "Markdown";
+    if (mime === "text/plain") return "Text";
+    return "unsupported";
+  };
+  const attClassify = (name, mimeType) => {
+    const extKind = ATT_EXT_KIND[attExt(name)] || null;
+    const mimeKind = attClassifyMime(attNormalizeMime(mimeType));
+    if (mimeKind === "unsupported") return null;
+    if (!mimeKind) return extKind;
+    if (!extKind) return mimeKind;
+    if (extKind === mimeKind) return extKind;
+    if (mimeKind === "Text" && (extKind === "Markdown" || extKind === "Html")) return extKind;
+    return null;
+  };
+  const attCanonicalMime = (name, kind, mimeType) => {
+    const mime = attNormalizeMime(mimeType);
+    if (mime && mime !== "application/octet-stream") {
+      if (kind === "Markdown" && mime === "text/plain") return "text/markdown";
+      if (kind === "Html" && mime === "text/plain") return "text/html";
+      return mime;
+    }
+    return ATT_EXT_MIME[attExt(name)] || ATT_DEFAULT_MIME[kind];
+  };
+  const attFormatBytes = (bytes) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`);
+  const attValidate = (incoming, existing = []) => {
+    let count = existing.length;
+    let totalBytes = existing.reduce((sum, item) => sum + item.bytes, 0);
+    const accepted = [];
+    for (const raw of incoming) {
+      if (!raw) continue;
+      const name = String(raw.name || "").trim() || "unnamed file";
+      const bytes = typeof raw.bytes === "number" ? raw.bytes : raw.size;
+      const mimeType = typeof raw.mimeType === "string" ? raw.mimeType : raw.type;
+      const kind = attClassify(name, mimeType);
+      if (!kind) return { ok: false, message: `${name} is not a supported file type. Allowed: ${ATT_SUMMARY}.` };
+      if (!Number.isSafeInteger(bytes) || bytes < 0) return { ok: false, message: `${name} has an invalid file size.` };
+      if (bytes > ATT_MAX_BYTES) return { ok: false, message: `${name} is larger than the ${attFormatBytes(ATT_MAX_BYTES)} per-file limit.` };
+      if (count + 1 > ATT_MAX_FILES) return { ok: false, message: `At most ${ATT_MAX_FILES} files can be attached per message.` };
+      if (totalBytes + bytes > ATT_MAX_TOTAL_BYTES) return { ok: false, message: `Attachments exceed the ${attFormatBytes(ATT_MAX_TOTAL_BYTES)} total per-message limit.` };
+      attSeq += 1;
+      accepted.push({
+        id: `att_${attSeq}_${name.replace(/[^A-Za-z0-9._-]/g, "_")}`,
+        name,
+        mimeType: attCanonicalMime(name, kind, mimeType),
+        kind,
+        bytes,
+        previewUrl: null,
+        _file: raw,
+      });
+      count += 1;
+      totalBytes += bytes;
+    }
+    return { ok: true, attachments: accepted, totalBytes };
+  };
+  const attAdd = (path, errPath, fileList) => {
+    const incoming = Array.from(fileList || []);
+    if (!incoming.length) return false;
+    const existing = get(path) || [];
+    const res = attValidate(incoming, existing);
+    if (!res.ok) {
+      if (errPath) put(errPath, res.message);
+      return false;
+    }
+    if (errPath) put(errPath, "");
+    const added = res.attachments.map(({ _file, ...att }) => {
+      if (att.kind === "Image" && typeof FileReader !== "undefined" && _file instanceof Blob && _file.size > 0) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const url = typeof reader.result === "string" ? reader.result : "";
+          if (!url) return;
+          const img = new Image();
+          img.onload = () => { att.previewUrl = url; render(); };
+          img.src = url;
+        };
+        try { reader.readAsDataURL(_file); } catch (e) { /* ignore unreadable preview */ }
+      }
+      return att;
+    });
+    put(path, [...existing, ...added]);
+    return true;
+  };
+  const attRemove = (path, errPath, id) => {
+    const existing = get(path) || [];
+    put(path, existing.filter((x) => x.id !== id));
+    if (errPath) put(errPath, "");
+  };
+  const attachments = { accept: ATT_ACCEPT, maxFiles: ATT_MAX_FILES, maxBytes: ATT_MAX_BYTES, maxTotalBytes: ATT_MAX_TOTAL_BYTES, kindLabel: ATT_KIND_LABEL, classify: attClassify, formatBytes: attFormatBytes, validate: attValidate, add: attAdd, remove: attRemove };
 
   const ALWAYS = ["production", "restores", "stores"];
   const needs = (key, cents = 0) => !!key && (key === "spend" ? cents > state.prefs.approve.spendCents : ALWAYS.includes(key) || state.prefs.approve[key] !== "auto");
@@ -702,13 +860,36 @@ const VC = (() => {
       `<section class="strip${tone ? ` ${tone}` : ""}" aria-label="${esc(label || "")}"><div class="strip-row">${lead}<div class="stack tight grow"><strong>${text}</strong>${meta ? `<span class="small quiet">${meta}</span>` : ""}</div><div class="row wrap strip-acts">${actions.join("")}</div></div>${body}</section>`,
 
     readOnly: () => `<span class="small quiet">Read only ${state.org.suspended ? "while suspended" : `for the ${esc(role())} role`}</span>`,
+    attachmentsList: (items) => {
+      if (!items || !items.length) return "";
+      const chip = (a) => `<span class="msg-att" role="listitem" data-att-kind="${esc(a.kind)}">${a.previewUrl ? `<img class="msg-att-thumb" src="${esc(a.previewUrl)}" alt="${esc(a.name)}">` : ""}<span class="att-kind">${esc(ATT_KIND_LABEL[a.kind] || a.kind)}</span><span class="att-name" title="${esc(a.name)}">${esc(a.name)}</span><span class="att-size num quiet">${esc(attFormatBytes(a.bytes))}</span></span>`;
+      return `<div class="msg-attachments" role="list" aria-label="Attached files">${items.map(chip).join("")}</div>`;
+    },
+    composerAttachments: (path, errPath) => {
+      const items = path ? (get(path) || []) : [];
+      const error = errPath ? (get(errPath) || "") : "";
+      const chips = items.length
+        ? `<div class="composer-attachments" role="list" aria-label="Attached files">${items.map((a) => `<span class="att-chip" role="listitem" data-att-kind="${esc(a.kind)}">${a.previewUrl ? `<img class="att-thumb" src="${esc(a.previewUrl)}" alt="">` : ""}<span class="att-kind">${esc(ATT_KIND_LABEL[a.kind] || a.kind)}</span><span class="att-name" title="${esc(a.name)}">${esc(a.name)}</span><span class="att-size num quiet">${esc(attFormatBytes(a.bytes))}</span><button type="button" class="att-remove" data-act="att-remove" data-path="${esc(path)}" data-err="${esc(errPath || "")}" data-id="${esc(a.id)}" aria-label="Remove ${esc(a.name)}" title="Remove ${esc(a.name)}">×</button></span>`).join("")}</div>`
+        : "";
+      const notice = error
+        ? `<div class="composer-att-error small tone-fail" role="alert"><span class="grow">${esc(error)}</span><button type="button" class="plain quiet att-error-dismiss" data-act="att-clear-error" data-err="${esc(errPath || "")}" aria-label="Dismiss error">×</button></div>`
+        : "";
+      return chips + notice;
+    },
     composer: (o) => {
       const value = esc(get(o.model) ?? "");
       const verb = `<button type="submit" class="btn ${o.primary === false ? "" : "primary"}">${o.icon === false ? "" : ui.icon(o.icon || "arrow", 14)}<span>${esc(o.verb || "Send")}</span></button>`;
       const label = `<label class="sr" for="${o.id}">${esc(o.label || o.placeholder)}</label>`;
       if (o.line) return `<form class="composer line" data-submit="${o.submit}">${label}<input id="${o.id}" data-model="${o.model}" value="${value}" placeholder="${esc(o.placeholder)}" autocomplete="off">${verb}</form>`;
-      return `<form class="composer" data-submit="${o.submit}">${label}<textarea id="${o.id}" data-model="${o.model}" placeholder="${esc(o.placeholder)}">${value}</textarea>
-        <div class="row between">${o.mode ? ui.seg(o.mode, [["plan", "Plan"], ["build", "Build"]], { label: "Mode" }) : "<span></span>"}${verb}</div></form>`;
+      const attach = o.attachments
+        ? `<input type="file" id="${o.id}-files" class="sr" multiple accept="${ATT_ACCEPT}" data-att-input="${esc(o.attachments)}" data-att-err="${esc(o.attachmentError || "")}"><button type="button" class="btn ghost sm composer-attach" data-att-pick="${o.id}-files">${ui.icon("paperclip", 14)}<span>Add files</span></button>`
+        : "";
+      const dropAttrs = o.attachments ? ` data-drop-attachments="${esc(o.attachments)}" data-drop-error="${esc(o.attachmentError || "")}"` : "";
+      const left = o.mode || attach
+        ? `<div class="row composer-tools">${o.mode ? ui.seg(o.mode, [["plan", "Plan"], ["build", "Build"]], { label: "Mode" }) : ""}${attach}</div>`
+        : "<span></span>";
+      return `<form class="composer" data-submit="${o.submit}"${dropAttrs}>${label}<textarea id="${o.id}" data-model="${o.model}" placeholder="${esc(o.placeholder)}">${value}</textarea>${o.attachments ? ui.composerAttachments(o.attachments, o.attachmentError) : ""}
+        <div class="row between wrap composer-foot">${left}${verb}</div></form>`;
     },
 
     dealKey: (o) => (state.ui.dealOpen === o.id
@@ -1172,6 +1353,8 @@ const VC = (() => {
   });
   on("toast", (el) => toast(el.dataset.text));
   on("load-retry", () => { Object.assign(state.ui, { failed: null, loading: current() }); });
+  on("att-remove", (el) => attRemove(el.dataset.path, el.dataset.err, el.dataset.id));
+  on("att-clear-error", (el) => { if (el.dataset.err) put(el.dataset.err, ""); });
 
   const verdict = (verb, title) => `${verb}: ${title}`;
   const VERBS = { production: "Deploy", restores: "Replace", stores: "Submit", desktop: "Release", secrets: "Save", deletes: "Delete" };
@@ -1354,6 +1537,12 @@ const VC = (() => {
     if (state.prefs.theme && state.prefs.theme !== "system") setTheme(state.prefs.theme);
     document.addEventListener("click", (ev) => {
       if (!ev.target.closest("#app, #toasts")) return;
+      const pick = ev.target.closest("[data-att-pick]");
+      if (pick) {
+        const input = document.getElementById(pick.dataset.attPick);
+        if (input) input.click();
+        return;
+      }
       if (state.ui.rail && !ev.target.closest(".rail")) { state.ui.rail = false; render(); return; }
       const goEl = ev.target.closest("[data-go]");
       let actEl = ev.target.closest("[data-act]");
@@ -1390,7 +1579,50 @@ const VC = (() => {
       else if (el.hasAttribute("data-model-live") || el.type === "checkbox") render();
     };
     document.addEventListener("input", bind);
-    document.addEventListener("change", bind);
+    document.addEventListener("change", (ev) => {
+      const attInput = ev.target.closest("[data-att-input]");
+      if (attInput) {
+        if (attInput.files && attInput.files.length) {
+          attAdd(attInput.dataset.attInput, attInput.dataset.attErr, attInput.files);
+          attInput.value = "";
+          render();
+        }
+        return;
+      }
+      bind(ev);
+    });
+    document.addEventListener("dragover", (ev) => {
+      const drop = ev.target.closest("[data-drop-attachments]");
+      if (!drop) return;
+      ev.preventDefault();
+      drop.classList.add("drag-over");
+    });
+    document.addEventListener("dragleave", (ev) => {
+      const drop = ev.target.closest("[data-drop-attachments]");
+      if (!drop || drop.contains(ev.relatedTarget)) return;
+      drop.classList.remove("drag-over");
+    });
+    document.addEventListener("drop", (ev) => {
+      const drop = ev.target.closest("[data-drop-attachments]");
+      if (!drop) return;
+      ev.preventDefault();
+      drop.classList.remove("drag-over");
+      const files = ev.dataTransfer && ev.dataTransfer.files;
+      if (files && files.length) {
+        attAdd(drop.dataset.dropAttachments, drop.dataset.dropError, files);
+        render();
+      }
+    });
+    document.addEventListener("paste", (ev) => {
+      const drop = ev.target.closest("[data-drop-attachments]");
+      if (!drop) return;
+      const files = ev.clipboardData && ev.clipboardData.files;
+      if (files && files.length) {
+        ev.preventDefault();
+        attAdd(drop.dataset.dropAttachments, drop.dataset.dropError, files);
+        render();
+      }
+    });
     document.addEventListener("submit", (ev) => {
       ev.preventDefault();
       const fn = actions[ev.target.dataset.submit];
@@ -1492,7 +1724,7 @@ const VC = (() => {
 
   return {
     get state() { return state; },
-    applyKey, bill, paidSeats, unfunded, unfundedLine, needs, risky, ask, lineOf, codeLapsed, verdict, questionOf,
+    applyKey, bill, paidSeats, unfunded, unfundedLine, needs, risky, ask, lineOf, codeLapsed, verdict, questionOf, attachments,
     ui, esc, put, on, act, go, toast, render, project, account, personal, vendorOf, boot, current, setText, SPINE, PLACE, ORG, records, focus, switchOrg, wallet, charge, boxId, checkBox, stopsIn,
     route, tabStatus, role, may, MAY, who: () => state.me.email.replace(/\W/g, "_"), waiting, settles, settled, hourly: (s) => Math.round(s.containers.filter((b) => b.state === "busy" || b.state === "ready").reduce((n, b) => n + b.rate, 0)), waysFor, setTheme, SETTINGS, ORG_NAV,
     can: (name) => !!actions[name],
@@ -1568,11 +1800,11 @@ const VC_BUILD_RATE = (where, boxes) => VC_RATES[/^mac/.test(where) ? "M4, 8 cor
 const VC_SEED = {
   ui: {
     project: "harbor", rail: false, drawer: null, dialog: null, dialogArg: null, focus: null,
-    thread: "root", buildMode: "build", draft: "", prompt: "", menu: null, reveal: null, dealOpen: null, prdStory: null,
+    thread: "root", buildMode: "build", draft: "", draftAttachments: [], draftAttachmentError: "", prompt: "", promptAttachments: [], promptAttachmentError: "", menu: null, reveal: null, dealOpen: null, prdStory: null,
     prdSection: "booking", prdEdit: null,
     designVersion: 4, pin: 2, reviewName: "", reviewDraft: "", reviewMode: "comment",
     keyDraft: "", joinKey: null,
-    signinStep: "choose", newProject: { name: "", prompt: "", start: "browser", from: "prompt", repo: null },
+    signinStep: "choose", newProject: { name: "", prompt: "", attachments: [], attachmentError: "", start: "browser", from: "prompt", repo: null },
     connect: {},
   },
 
@@ -3734,7 +3966,10 @@ const VC_DERIVE = (o) => {
   };
 
   const message = (s, m, t, at) => {
-    if (m.from === "me") return `<div class="msg me"><div class="body">${esc(m.text)}</div></div>`;
+    if (m.from === "me") {
+      const atts = ui.attachmentsList(m.attachments);
+      return `<div class="msg me"><div class="body">${m.text ? `<span>${esc(m.text)}</span>` : ""}${atts}</div></div>`;
+    }
     if (m.needs) {
       const n = needing(s).length;
       return n ? `<div class="msg">${coordinator}<div class="body grow"><button type="button" class="plain link" data-act="chat-needs">${ui.plural(n, "thread")} need${n === 1 ? "s" : ""} you</button></div></div>` : "";
@@ -4068,8 +4303,8 @@ const VC_DERIVE = (o) => {
       const pinned = VC.may("build") || VC.project().capPaused ? strip(s, t, tab) : "";
       const primary = !tab && !/class="btn primary/.test(pinned) && !(!t && goalOpen(chat(s)) && ready(s).length >= 2 && !s.repo.mirror.on && !VC.project().capPaused);
       const composer = !VC.may("build") ? `<p class="chat-read">${ui.readOnly()}</p>` : t && t.state === "done" ? `<p class="chat-read">${merged(t) ? "Merged" : "Closed"}</p>` : (!t && !mine(s).length) || (t && (VC.project().capPaused || t.left || theirs(s, t))) ? "" : ui.composer(t
-        ? { id: "chat-input", model: "ui.draft", placeholder: "Message this thread", verb: "Send", icon: "send", submit: "send", primary }
-        : { id: "chat-input", model: "ui.draft", placeholder: "Say what to build", verb: "Send", icon: "send", submit: "send", mode: "ui.buildMode", primary });
+        ? { id: "chat-input", model: "ui.draft", attachments: "ui.draftAttachments", attachmentError: "ui.draftAttachmentError", placeholder: "Message this thread", verb: "Send", icon: "send", submit: "send", primary }
+        : { id: "chat-input", model: "ui.draft", attachments: "ui.draftAttachments", attachmentError: "ui.draftAttachmentError", placeholder: "Say what to build", verb: "Send", icon: "send", submit: "send", mode: "ui.buildMode", primary });
       return `<div class="chat-grid${at ? "" : " show-list"}${tab ? " paneled" : ""}">
         <div class="chat-list">${list(s, at || "root")}</div>
         <section class="chat-main" aria-label="${t ? esc(t.title) : "Project chat"}">
@@ -4098,12 +4333,12 @@ const VC_DERIVE = (o) => {
   VC.on("running-open", (el) => Object.assign(VC.state.ui, { drawer: "activity", runningFor: el.dataset.id, reveal: `running-${el.dataset.id}` }));
   VC.afterRender((s) => { if (s.ui.drawer !== "activity") s.ui.runningFor = null; });
 
-  const steer = (s, c, p, t, text) => {
+  const steer = (s, c, p, t, text, attachments = []) => {
     const ask = asks(s, t)[0];
     const why = t.state === "done" ? (merged(t) ? "Merged" : "Closed") : t.left ? "Continue it on your account first" : theirs(s, t) ? `${starterName(s, t)} answers this question` : t.fresh ? "It starts when a place is free" : t.state === "waiting" && ask && ask.kind !== "question" ? `It waits on: ${ask.title}` : t.state !== "working" && !room(c, p) ? "It goes back to work when a place is free" : "";
     if (why) { VC.toast(why); return false; }
-    if (ask && ask.kind === "question") { VC.act("answer", { thread: t.id, text }); return true; }
-    say(c, t.id, { from: "me", text });
+    if (ask && ask.kind === "question") { VC.act("answer", { thread: t.id, text, attachments }); return true; }
+    say(c, t.id, { from: "me", text, ...(attachments.length ? { attachments } : {}) });
     const a = VC.account(t.account);
     if (t.state === "working") resume(s, c, p, t); else work(s, c, p, t);
     if (asleep(s, a)) {
@@ -4116,7 +4351,8 @@ const VC_DERIVE = (o) => {
     const s = VC.state;
     const c = chat(s);
     const text = s.ui.draft.trim();
-    if (!text) return;
+    const attachments = [...(s.ui.draftAttachments || [])];
+    if (!text && !attachments.length) return;
     if (/^\/(goal|swarm)$/.test(text)) { VC.toast("Say what to build"); return; }
     const id = viewing(s) || "root";
     const plan = id === "root" && s.ui.buildMode === "plan";
@@ -4124,15 +4360,22 @@ const VC_DERIVE = (o) => {
     if (id === "root" && !plan && !chosen(s, order(s)).length) { VC.toast("Connect your agent first"); return; }
     s.ui.dialog = null;
     if (id !== "root") {
-      if (steer(s, c, VC.project(), thread(s, id), text)) s.ui.draft = "";
+      if (steer(s, c, VC.project(), thread(s, id), text, attachments)) {
+        s.ui.draft = "";
+        s.ui.draftAttachments = [];
+        s.ui.draftAttachmentError = "";
+      }
       return;
     }
     s.ui.draft = "";
-    say(c, id, { from: "me", text });
+    s.ui.draftAttachments = [];
+    s.ui.draftAttachmentError = "";
+    say(c, id, { from: "me", text, ...(attachments.length ? { attachments } : {}) });
+    const promptForWork = text || attachments.map((a) => a.name).join(", ");
     if (plan) {
-      const pieces = piecesOf(c, goalText(text));
-      say(c, id, { from: "agent", text: pieces.length > 1 ? `${pieces.length} pieces: ${pieces.join(", ").toLowerCase()}.` : "One thread, about ten minutes.", build: text });
-    } else buildOrAsk(s, text);
+      const pieces = piecesOf(c, goalText(promptForWork));
+      say(c, id, { from: "agent", text: pieces.length > 1 ? `${pieces.length} pieces: ${pieces.join(", ").toLowerCase()}.` : "One thread, about ten minutes.", build: promptForWork });
+    } else buildOrAsk(s, promptForWork);
   });
 
   VC.on("build-plan", (el) => {
@@ -4155,7 +4398,7 @@ const VC_DERIVE = (o) => {
     build(VC.state, text, !!el.dataset.add);
   });
 
-  VC.on("answer", (el) => {
+  VC.on("answer", (el, ev, data) => {
     const s = VC.state;
     const p = el.dataset.project ? s.projects.find((x) => x.id === el.dataset.project) : VC.project();
     const c = chatOf(s, p.id);
@@ -4164,7 +4407,8 @@ const VC_DERIVE = (o) => {
     if (!t || t.state !== "waiting" || !VC.may("build") || (item && !VC.settles(item))) return;
     if (p.capPaused) { VC.toast(`${VC.pauseWord(VC.state, p)}. Nothing new starts`); return; }
     if (t.left) { VC.toast("Continue it on your account first"); return; }
-    say(c, t.id, { from: "me", text: el.dataset.text });
+    const attachments = Array.isArray(data && data.attachments) ? data.attachments : [];
+    say(c, t.id, { from: "me", text: el.dataset.text, ...(attachments.length ? { attachments } : {}) });
     const a = VC.account(t.account);
     const reply = "Thanks. Writing the rule and its proof now; the PRD section will follow.";
     if (asleep(s, a)) {
@@ -4647,7 +4891,7 @@ const VC_DERIVE = (o) => {
   VC.dialog("new-project", {
     title: "New project", wide: true,
     render: (s) => ui.projectFrom(s, `<form class="stack loose" data-submit="create-project">
-        <div class="composer"><label class="sr" for="np-prompt">What do you want to build?</label><textarea id="np-prompt" data-model="ui.newProject.prompt" placeholder="What do you want to build?">${esc(s.ui.newProject.prompt)}</textarea></div>
+        <div class="composer" data-drop-attachments="ui.newProject.attachments" data-drop-error="ui.newProject.attachmentError"><label class="sr" for="np-prompt">What do you want to build?</label><textarea id="np-prompt" data-model="ui.newProject.prompt" placeholder="What do you want to build?">${esc(s.ui.newProject.prompt)}</textarea>${ui.composerAttachments("ui.newProject.attachments", "ui.newProject.attachmentError")}<div class="row between wrap composer-foot"><div class="row composer-tools"><input type="file" id="np-prompt-files" class="sr" multiple accept="${VC.attachments.accept}" data-att-input="ui.newProject.attachments" data-att-err="ui.newProject.attachmentError"><button type="button" class="btn ghost sm composer-attach" data-att-pick="np-prompt-files">${ui.icon("paperclip", 14)}<span>Add files</span></button></div></div></div>
         <label class="field"><span>Name (optional)</span><input class="input" id="np-name" data-model="ui.newProject.name" value="${esc(s.ui.newProject.name)}" autocomplete="off"></label>
         <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}<button type="submit" class="btn primary">${ui.icon("arrow", 14)}<span>Start</span></button></div>
       </form>`),
@@ -4679,21 +4923,23 @@ const VC_DERIVE = (o) => {
     const repo = from === "github" ? s.github.repos.find((r) => r.name === s.ui.newProject.repo) : from === "push" ? s.github.pushed : null;
     if (from === "github" && !repo) { VC.toast("Pick a repository first"); return; }
     const prompt = repo ? "" : s.ui.newProject.prompt.trim();
+    const attachments = repo ? [] : [...(s.ui.newProject.attachments || [])];
     const typed = s.ui.newProject.name.trim();
-    if (!repo && !prompt && !typed) { VC.toast("Say what to build first"); return; }
+    if (!repo && !prompt && !typed && !attachments.length) { VC.toast("Say what to build first"); return; }
+    const promptForWork = prompt || attachments.map((a) => a.name).join(", ");
     const agent = s.ui.newProject.start === "agent";
     const stay = !!s.ui.newProject.stay;
-    if (prompt && !agent && !mine(s).length && (VC.current() === "projects" || s.ui.dialog === "new-project")) {
+    if ((prompt || attachments.length) && !agent && !mine(s).length && (VC.current() === "projects" || s.ui.dialog === "new-project")) {
       s.ui.afterAdd = "create-project";
       VC.act("agents-add");
       return;
     }
-    if (prompt && !agent && !mine(s).length) {
+    if ((prompt || attachments.length) && !agent && !mine(s).length) {
       Object.assign(s.ui, { dialog: null, startDone: null });
       VC.go("start");
       return;
     }
-    const name = typed || (repo ? repo.name.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : VC_NAME(prompt));
+    const name = typed || (repo ? repo.name.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : VC_NAME(prompt || (attachments[0] ? attachments[0].name.replace(/\.[^.]+$/, "") : "")));
     const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
     const taken = (x) => [...s.projects, ...s.deleted].some((p) => p.id === x);
     const id = taken(base) ? `${base}-${s.projects.length + s.deleted.length + 1}` : base;
@@ -4701,19 +4947,19 @@ const VC_DERIVE = (o) => {
       running: 0, waiting: 0, spentCents: 0, url: `${id}.slop.tech`, targets: ["web"], autoMerge: false, maxParallel: 8, accounts: {},
       spine: { design: ["off", "no prototype"] } };
     s.projects.unshift(p);
-    s.records[id] = VC_FRESH(p, prompt, s.me.name, false);
+    s.records[id] = VC_FRESH(p, promptForWork, s.me.name, false);
     s.records[id].repo.mirror.target = `github.com/${s.github.account}/${id}`;
     if (repo) imported(s, s.records[id], p, repo, from);
     VC.focus(id);
     if (!repo) VC.charge(s.runs[0].costCents, "Checks", s.runs[0].secs);
-    Object.assign(s.ui, { newProject: { name: "", prompt: "", start: "browser", from: "prompt", repo: null }, project: id, thread: "root", dialog: null });
+    Object.assign(s.ui, { newProject: { name: "", prompt: "", attachments: [], attachmentError: "", start: "browser", from: "prompt", repo: null }, project: id, thread: "root", dialog: null });
     const c = chat(s);
-    if (prompt) say(c, "root", { from: "me", text: prompt });
-    if (prompt && agent) {
+    if (prompt || attachments.length) say(c, "root", { from: "me", text: prompt, ...(attachments.length ? { attachments } : {}) });
+    if ((prompt || attachments.length) && agent) {
       const by = mine(s).find((a) => a.where === "local" && a.device === s.ui.newProject.device) || mine(s).find((a) => a.where === "local");
-      build(s, prompt, false, by && by.id);
+      build(s, promptForWork, false, by && by.id);
       say(c, "root", { from: "agent", card: { kind: "made", env: s.envs[0].id } });
-    } else if (prompt) build(s, prompt);
+    } else if (prompt || attachments.length) build(s, promptForWork);
     if (!agent) VC.toast(repo ? `${name} created. Checking` : `${name} created`);
     if (!stay) VC.go("chat");
   });
@@ -5392,7 +5638,7 @@ const VC_DERIVE = (o) => {
     render: (s) => `<div class="page home">
         <section class="home-hero">
           <h1 class="display">What do you want to build?</h1>
-          ${ui.composer({ id: "home-prompt", model: "ui.prompt", label: "What do you want to build?", placeholder: "A booking page for my yoga studio with class passes", verb: "Start", submit: "home-start" })}
+          ${ui.composer({ id: "home-prompt", model: "ui.prompt", attachments: "ui.promptAttachments", attachmentError: "ui.promptAttachmentError", label: "What do you want to build?", placeholder: "A booking page for my yoga studio with class passes", verb: "Start", submit: "home-start" })}
           ${agentDeeplinks()}
         </section>
         ${recentProjects(s)}
@@ -5401,9 +5647,10 @@ const VC_DERIVE = (o) => {
 
   VC.on("home-start", () => {
     const s = VC.state;
-    if (!s.ui.prompt.trim()) { VC.state.ui.focus = "home-prompt"; return; }
+    const atts = s.ui.promptAttachments || [];
+    if (!s.ui.prompt.trim() && !atts.length) { VC.state.ui.focus = "home-prompt"; return; }
     if (!s.me.signedIn) { VC.go("signin?mode=join"); return; }
-    Object.assign(s.ui, { newProject: { name: "", prompt: s.ui.prompt, start: "browser", from: "prompt", repo: null }, prompt: "", buildMode: "build" });
+    Object.assign(s.ui, { newProject: { name: "", prompt: s.ui.prompt, attachments: [...atts], attachmentError: "", start: "browser", from: "prompt", repo: null }, prompt: "", promptAttachments: [], promptAttachmentError: "", buildMode: "build" });
     VC.act("create-project");
   });
 })();
@@ -8199,8 +8446,9 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
       if (r.params.invite) return invite(s, r.params.invite);
       const join = s.ui.signinMode === "join";
       const prompt = s.ui.prompt.trim();
+      const atts = s.ui.promptAttachments || [];
       return `<div class="page signin"><h1>${join ? "Start free" : "Sign in"}</h1>
-        ${prompt ? `<div class="msg me"><div class="body">${esc(prompt)}</div></div>` : ""}
+        ${prompt || atts.length ? `<div class="msg me"><div class="body">${prompt ? `<span>${esc(prompt)}</span>` : ""}${ui.attachmentsList(atts)}</div></div>` : ""}
         ${join ? `<div class="signin-trial" role="img" aria-label="Trial: $5 of usage, 30 days, no card"><span>$5 of usage</span><span>30 days</span><span>No card</span></div>` : ""}
         ${doors(s, join ? "signin-join" : "signin-back", !join)}
         ${join ? ui.deal.field(s, "signin-key") : ""}
@@ -8241,7 +8489,13 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
 
   const keep = (s) => {
     s.ui.signinStep = "choose";
-    if (s.ui.prompt.trim()) { s.ui.newProject = { ...s.ui.newProject, prompt: s.ui.prompt, from: "prompt" }; s.ui.prompt = ""; }
+    const atts = s.ui.promptAttachments || [];
+    if (s.ui.prompt.trim() || atts.length) {
+      s.ui.newProject = { ...s.ui.newProject, prompt: s.ui.prompt, attachments: [...atts], attachmentError: "", from: "prompt" };
+      s.ui.prompt = "";
+      s.ui.promptAttachments = [];
+      s.ui.promptAttachmentError = "";
+    }
   };
   VC.on("signin-back", (el) => {
     const s = VC.state;
@@ -8249,7 +8503,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     s.ui.joinKey = null;
     VC.toast(`Signed in with ${el.dataset.how}`);
     if (route().params.code) { s.ui.signinStep = "choose"; return; }
-    const prompt = s.ui.prompt.trim();
+    const prompt = s.ui.prompt.trim() || (s.ui.promptAttachments || []).length > 0;
     keep(s);
     VC.go("projects");
     if (prompt) s.ui.dialog = "new-project";
@@ -8331,7 +8585,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     const a = addAccount(s, d || el.dataset);
     VC.toast(`${s.vendors[a.vendor].harness} connected`);
     s.ui.connect.start = { ...s.ui.connect.start, step: 1, box: 0, apiKey: "" };
-    if (s.ui.newProject.prompt.trim()) {
+    if (s.ui.newProject.prompt.trim() || (s.ui.newProject.attachments || []).length) {
       Object.assign(s.ui, { startDone: null, buildMode: "build" });
       Object.assign(s.ui.newProject, { start: "browser", from: "prompt", repo: null });
       VC.act("create-project");
@@ -8348,7 +8602,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     if (s.projects.length > before) s.ui.startDone = null;
   });
 
-  const composer = () => ui.composer({ id: "start-prompt", model: "ui.newProject.prompt", label: "What do you want to build?", placeholder: "A booking page for my yoga studio with class passes", verb: "Start", submit: "start-create" });
+  const composer = () => ui.composer({ id: "start-prompt", model: "ui.newProject.prompt", attachments: "ui.newProject.attachments", attachmentError: "ui.newProject.attachmentError", label: "What do you want to build?", placeholder: "A booking page for my yoga studio with class passes", verb: "Start", submit: "start-create" });
 
   VC.screen("start", {
     shell: "public", title: "Connect your agent",
@@ -8360,6 +8614,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     render: (s) => {
       const done = s.ui.startDone;
       const prompt = s.ui.newProject.prompt.trim();
+      const atts = s.ui.newProject.attachments || [];
       if (done) {
         return `<div class="page start"><h1>What do you want to build?</h1>
           <div class="start-done small">${ui.dot("ok", "connected")}<span>${esc(s.vendors[done.vendor].harness)}${done.where ? ` · ${esc(done.where)}` : ""}</span></div>
@@ -8367,7 +8622,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
         </div>`;
       }
       return `<div class="page start"><h1>Connect your agent</h1>
-        ${prompt ? `<div class="msg me"><div class="body">${esc(prompt)}</div></div>` : ""}
+        ${prompt || atts.length ? `<div class="msg me"><div class="body">${prompt ? `<span>${esc(prompt)}</span>` : ""}${ui.attachmentsList(atts)}</div></div>` : ""}
         ${ui.connectAgent(s, "start")}
       </div>`;
     },

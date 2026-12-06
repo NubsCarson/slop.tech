@@ -100,7 +100,7 @@
     render: (s) => `<div class="page home">
         <section class="home-hero">
           <h1 class="display">What do you want to build?</h1>
-          ${ui.composer({ id: "home-prompt", model: "ui.prompt", label: "What do you want to build?", placeholder: "A booking page for my yoga studio with class passes", verb: "Start", submit: "home-start" })}
+          ${ui.composer({ id: "home-prompt", model: "ui.prompt", attachments: "ui.promptAttachments", attachmentError: "ui.promptAttachmentError", label: "What do you want to build?", placeholder: "A booking page for my yoga studio with class passes", verb: "Start", submit: "home-start" })}
           ${agentDeeplinks()}
         </section>
         ${recentProjects(s)}
@@ -109,9 +109,10 @@
 
   VC.on("home-start", () => {
     const s = VC.state;
-    if (!s.ui.prompt.trim()) { VC.state.ui.focus = "home-prompt"; return; }
+    const atts = s.ui.promptAttachments || [];
+    if (!s.ui.prompt.trim() && !atts.length) { VC.state.ui.focus = "home-prompt"; return; }
     if (!s.me.signedIn) { VC.go("signin?mode=join"); return; }
-    Object.assign(s.ui, { newProject: { name: "", prompt: s.ui.prompt, start: "browser", from: "prompt", repo: null }, prompt: "", buildMode: "build" });
+    Object.assign(s.ui, { newProject: { name: "", prompt: s.ui.prompt, attachments: [...atts], attachmentError: "", start: "browser", from: "prompt", repo: null }, prompt: "", promptAttachments: [], promptAttachmentError: "", buildMode: "build" });
     VC.act("create-project");
   });
 })();

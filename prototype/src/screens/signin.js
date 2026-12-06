@@ -136,8 +136,9 @@
       if (r.params.invite) return invite(s, r.params.invite);
       const join = s.ui.signinMode === "join";
       const prompt = s.ui.prompt.trim();
+      const atts = s.ui.promptAttachments || [];
       return `<div class="page signin"><h1>${join ? "Start free" : "Sign in"}</h1>
-        ${prompt ? `<div class="msg me"><div class="body">${esc(prompt)}</div></div>` : ""}
+        ${prompt || atts.length ? `<div class="msg me"><div class="body">${prompt ? `<span>${esc(prompt)}</span>` : ""}${ui.attachmentsList(atts)}</div></div>` : ""}
         ${join ? `<div class="signin-trial" role="img" aria-label="Trial: $5 of usage, 30 days, no card"><span>$5 of usage</span><span>30 days</span><span>No card</span></div>` : ""}
         ${doors(s, join ? "signin-join" : "signin-back", !join)}
         ${join ? ui.deal.field(s, "signin-key") : ""}
@@ -178,7 +179,13 @@
 
   const keep = (s) => {
     s.ui.signinStep = "choose";
-    if (s.ui.prompt.trim()) { s.ui.newProject = { ...s.ui.newProject, prompt: s.ui.prompt, from: "prompt" }; s.ui.prompt = ""; }
+    const atts = s.ui.promptAttachments || [];
+    if (s.ui.prompt.trim() || atts.length) {
+      s.ui.newProject = { ...s.ui.newProject, prompt: s.ui.prompt, attachments: [...atts], attachmentError: "", from: "prompt" };
+      s.ui.prompt = "";
+      s.ui.promptAttachments = [];
+      s.ui.promptAttachmentError = "";
+    }
   };
   VC.on("signin-back", (el) => {
     const s = VC.state;
@@ -186,7 +193,7 @@
     s.ui.joinKey = null;
     VC.toast(`Signed in with ${el.dataset.how}`);
     if (route().params.code) { s.ui.signinStep = "choose"; return; }
-    const prompt = s.ui.prompt.trim();
+    const prompt = s.ui.prompt.trim() || (s.ui.promptAttachments || []).length > 0;
     keep(s);
     VC.go("projects");
     if (prompt) s.ui.dialog = "new-project";
@@ -268,7 +275,7 @@
     const a = addAccount(s, d || el.dataset);
     VC.toast(`${s.vendors[a.vendor].harness} connected`);
     s.ui.connect.start = { ...s.ui.connect.start, step: 1, box: 0, apiKey: "" };
-    if (s.ui.newProject.prompt.trim()) {
+    if (s.ui.newProject.prompt.trim() || (s.ui.newProject.attachments || []).length) {
       Object.assign(s.ui, { startDone: null, buildMode: "build" });
       Object.assign(s.ui.newProject, { start: "browser", from: "prompt", repo: null });
       VC.act("create-project");
@@ -285,7 +292,7 @@
     if (s.projects.length > before) s.ui.startDone = null;
   });
 
-  const composer = () => ui.composer({ id: "start-prompt", model: "ui.newProject.prompt", label: "What do you want to build?", placeholder: "A booking page for my yoga studio with class passes", verb: "Start", submit: "start-create" });
+  const composer = () => ui.composer({ id: "start-prompt", model: "ui.newProject.prompt", attachments: "ui.newProject.attachments", attachmentError: "ui.newProject.attachmentError", label: "What do you want to build?", placeholder: "A booking page for my yoga studio with class passes", verb: "Start", submit: "start-create" });
 
   VC.screen("start", {
     shell: "public", title: "Connect your agent",
@@ -297,6 +304,7 @@
     render: (s) => {
       const done = s.ui.startDone;
       const prompt = s.ui.newProject.prompt.trim();
+      const atts = s.ui.newProject.attachments || [];
       if (done) {
         return `<div class="page start"><h1>What do you want to build?</h1>
           <div class="start-done small">${ui.dot("ok", "connected")}<span>${esc(s.vendors[done.vendor].harness)}${done.where ? ` · ${esc(done.where)}` : ""}</span></div>
@@ -304,7 +312,7 @@
         </div>`;
       }
       return `<div class="page start"><h1>Connect your agent</h1>
-        ${prompt ? `<div class="msg me"><div class="body">${esc(prompt)}</div></div>` : ""}
+        ${prompt || atts.length ? `<div class="msg me"><div class="body">${prompt ? `<span>${esc(prompt)}</span>` : ""}${ui.attachmentsList(atts)}</div></div>` : ""}
         ${ui.connectAgent(s, "start")}
       </div>`;
     },

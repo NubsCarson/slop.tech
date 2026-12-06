@@ -127,8 +127,126 @@ const VC = (() => {
     cloud: "M7 18a4 4 0 01-.6-7.96A6 6 0 0118 9.5 4.25 4.25 0 0117.5 18z",
     apple: "M12 7.5c-2.2-1.6-6.5-.9-6.5 4 0 4 2.6 8 4.6 8 .9 0 1.2-.5 1.9-.5s1 .5 1.9.5c2 0 4.6-4 4.6-8 0-4.9-4.3-5.6-6.5-4zM12 7.5c0-2 1-3.5 3-4",
     android: "M5 17a7 7 0 0114 0zM8.5 5.5l2 3.5M15.5 5.5l-2 3.5M9.5 13.5h.01M14.5 13.5h.01",
+    paperclip: "M21.44 11.05l-8.49 8.49a5.5 5.5 0 01-7.78-7.78l9.19-9.19a3.5 3.5 0 014.95 4.95l-9.2 9.19a1.5 1.5 0 01-2.12-2.12l8.49-8.48",
   };
   const FILLED = new Set(["stop", "more"]);
+
+  /* Prompt and chat file attachments: five allowed kinds, 10 files / 10 MiB each / 25 MiB total per turn. */
+  const ATT_ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.svg,.html,.htm,.pdf,.md,.markdown,.txt,image/*,text/html,application/pdf,text/markdown,text/plain";
+  const ATT_SUMMARY = "Images, HTML, PDF, Markdown, or text files";
+  const ATT_MAX_FILES = 10;
+  const ATT_MAX_BYTES = 10485760;
+  const ATT_MAX_TOTAL_BYTES = 26214400;
+  const ATT_EXT_KIND = {
+    ".png": "Image", ".jpg": "Image", ".jpeg": "Image", ".webp": "Image", ".gif": "Image", ".svg": "Image",
+    ".html": "Html", ".htm": "Html", ".pdf": "Pdf", ".md": "Markdown", ".markdown": "Markdown", ".txt": "Text",
+  };
+  const ATT_EXT_MIME = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml",
+    ".html": "text/html", ".htm": "text/html", ".pdf": "application/pdf", ".md": "text/markdown", ".markdown": "text/markdown", ".txt": "text/plain",
+  };
+  const ATT_DEFAULT_MIME = { Image: "image/png", Html: "text/html", Pdf: "application/pdf", Markdown: "text/markdown", Text: "text/plain" };
+  const ATT_KIND_LABEL = { Image: "Image", Html: "HTML", Pdf: "PDF", Markdown: "Markdown", Text: "Text" };
+  let attSeq = 0;
+
+  const attExt = (name) => {
+    const trimmed = String(name || "").trim().toLowerCase();
+    const dot = trimmed.lastIndexOf(".");
+    return dot > 0 && dot < trimmed.length - 1 ? trimmed.slice(dot) : "";
+  };
+  const attNormalizeMime = (mime) => String(mime || "").split(";")[0].trim().toLowerCase();
+  const attClassifyMime = (mime) => {
+    if (!mime || mime === "application/octet-stream") return null;
+    if (mime.startsWith("image/")) return "Image";
+    if (mime === "text/html") return "Html";
+    if (mime === "application/pdf") return "Pdf";
+    if (mime === "text/markdown" || mime === "text/x-markdown") return "Markdown";
+    if (mime === "text/plain") return "Text";
+    return "unsupported";
+  };
+  const attClassify = (name, mimeType) => {
+    const extKind = ATT_EXT_KIND[attExt(name)] || null;
+    const mimeKind = attClassifyMime(attNormalizeMime(mimeType));
+    if (mimeKind === "unsupported") return null;
+    if (!mimeKind) return extKind;
+    if (!extKind) return mimeKind;
+    if (extKind === mimeKind) return extKind;
+    if (mimeKind === "Text" && (extKind === "Markdown" || extKind === "Html")) return extKind;
+    return null;
+  };
+  const attCanonicalMime = (name, kind, mimeType) => {
+    const mime = attNormalizeMime(mimeType);
+    if (mime && mime !== "application/octet-stream") {
+      if (kind === "Markdown" && mime === "text/plain") return "text/markdown";
+      if (kind === "Html" && mime === "text/plain") return "text/html";
+      return mime;
+    }
+    return ATT_EXT_MIME[attExt(name)] || ATT_DEFAULT_MIME[kind];
+  };
+  const attFormatBytes = (bytes) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`);
+  const attValidate = (incoming, existing = []) => {
+    let count = existing.length;
+    let totalBytes = existing.reduce((sum, item) => sum + item.bytes, 0);
+    const accepted = [];
+    for (const raw of incoming) {
+      if (!raw) continue;
+      const name = String(raw.name || "").trim() || "unnamed file";
+      const bytes = typeof raw.bytes === "number" ? raw.bytes : raw.size;
+      const mimeType = typeof raw.mimeType === "string" ? raw.mimeType : raw.type;
+      const kind = attClassify(name, mimeType);
+      if (!kind) return { ok: false, message: `${name} is not a supported file type. Allowed: ${ATT_SUMMARY}.` };
+      if (!Number.isSafeInteger(bytes) || bytes < 0) return { ok: false, message: `${name} has an invalid file size.` };
+      if (bytes > ATT_MAX_BYTES) return { ok: false, message: `${name} is larger than the ${attFormatBytes(ATT_MAX_BYTES)} per-file limit.` };
+      if (count + 1 > ATT_MAX_FILES) return { ok: false, message: `At most ${ATT_MAX_FILES} files can be attached per message.` };
+      if (totalBytes + bytes > ATT_MAX_TOTAL_BYTES) return { ok: false, message: `Attachments exceed the ${attFormatBytes(ATT_MAX_TOTAL_BYTES)} total per-message limit.` };
+      attSeq += 1;
+      accepted.push({
+        id: `att_${attSeq}_${name.replace(/[^A-Za-z0-9._-]/g, "_")}`,
+        name,
+        mimeType: attCanonicalMime(name, kind, mimeType),
+        kind,
+        bytes,
+        previewUrl: null,
+        _file: raw,
+      });
+      count += 1;
+      totalBytes += bytes;
+    }
+    return { ok: true, attachments: accepted, totalBytes };
+  };
+  const attAdd = (path, errPath, fileList) => {
+    const incoming = Array.from(fileList || []);
+    if (!incoming.length) return false;
+    const existing = get(path) || [];
+    const res = attValidate(incoming, existing);
+    if (!res.ok) {
+      if (errPath) put(errPath, res.message);
+      return false;
+    }
+    if (errPath) put(errPath, "");
+    const added = res.attachments.map(({ _file, ...att }) => {
+      if (att.kind === "Image" && typeof FileReader !== "undefined" && _file instanceof Blob && _file.size > 0) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const url = typeof reader.result === "string" ? reader.result : "";
+          if (!url) return;
+          const img = new Image();
+          img.onload = () => { att.previewUrl = url; render(); };
+          img.src = url;
+        };
+        try { reader.readAsDataURL(_file); } catch (e) { /* ignore unreadable preview */ }
+      }
+      return att;
+    });
+    put(path, [...existing, ...added]);
+    return true;
+  };
+  const attRemove = (path, errPath, id) => {
+    const existing = get(path) || [];
+    put(path, existing.filter((x) => x.id !== id));
+    if (errPath) put(errPath, "");
+  };
+  const attachments = { accept: ATT_ACCEPT, maxFiles: ATT_MAX_FILES, maxBytes: ATT_MAX_BYTES, maxTotalBytes: ATT_MAX_TOTAL_BYTES, kindLabel: ATT_KIND_LABEL, classify: attClassify, formatBytes: attFormatBytes, validate: attValidate, add: attAdd, remove: attRemove };
 
   const ALWAYS = ["production", "restores", "stores"];
   const needs = (key, cents = 0) => !!key && (key === "spend" ? cents > state.prefs.approve.spendCents : ALWAYS.includes(key) || state.prefs.approve[key] !== "auto");
@@ -214,13 +332,36 @@ const VC = (() => {
       `<section class="strip${tone ? ` ${tone}` : ""}" aria-label="${esc(label || "")}"><div class="strip-row">${lead}<div class="stack tight grow"><strong>${text}</strong>${meta ? `<span class="small quiet">${meta}</span>` : ""}</div><div class="row wrap strip-acts">${actions.join("")}</div></div>${body}</section>`,
 
     readOnly: () => `<span class="small quiet">Read only ${state.org.suspended ? "while suspended" : `for the ${esc(role())} role`}</span>`,
+    attachmentsList: (items) => {
+      if (!items || !items.length) return "";
+      const chip = (a) => `<span class="msg-att" role="listitem" data-att-kind="${esc(a.kind)}">${a.previewUrl ? `<img class="msg-att-thumb" src="${esc(a.previewUrl)}" alt="${esc(a.name)}">` : ""}<span class="att-kind">${esc(ATT_KIND_LABEL[a.kind] || a.kind)}</span><span class="att-name" title="${esc(a.name)}">${esc(a.name)}</span><span class="att-size num quiet">${esc(attFormatBytes(a.bytes))}</span></span>`;
+      return `<div class="msg-attachments" role="list" aria-label="Attached files">${items.map(chip).join("")}</div>`;
+    },
+    composerAttachments: (path, errPath) => {
+      const items = path ? (get(path) || []) : [];
+      const error = errPath ? (get(errPath) || "") : "";
+      const chips = items.length
+        ? `<div class="composer-attachments" role="list" aria-label="Attached files">${items.map((a) => `<span class="att-chip" role="listitem" data-att-kind="${esc(a.kind)}">${a.previewUrl ? `<img class="att-thumb" src="${esc(a.previewUrl)}" alt="">` : ""}<span class="att-kind">${esc(ATT_KIND_LABEL[a.kind] || a.kind)}</span><span class="att-name" title="${esc(a.name)}">${esc(a.name)}</span><span class="att-size num quiet">${esc(attFormatBytes(a.bytes))}</span><button type="button" class="att-remove" data-act="att-remove" data-path="${esc(path)}" data-err="${esc(errPath || "")}" data-id="${esc(a.id)}" aria-label="Remove ${esc(a.name)}" title="Remove ${esc(a.name)}">×</button></span>`).join("")}</div>`
+        : "";
+      const notice = error
+        ? `<div class="composer-att-error small tone-fail" role="alert"><span class="grow">${esc(error)}</span><button type="button" class="plain quiet att-error-dismiss" data-act="att-clear-error" data-err="${esc(errPath || "")}" aria-label="Dismiss error">×</button></div>`
+        : "";
+      return chips + notice;
+    },
     composer: (o) => {
       const value = esc(get(o.model) ?? "");
       const verb = `<button type="submit" class="btn ${o.primary === false ? "" : "primary"}">${o.icon === false ? "" : ui.icon(o.icon || "arrow", 14)}<span>${esc(o.verb || "Send")}</span></button>`;
       const label = `<label class="sr" for="${o.id}">${esc(o.label || o.placeholder)}</label>`;
       if (o.line) return `<form class="composer line" data-submit="${o.submit}">${label}<input id="${o.id}" data-model="${o.model}" value="${value}" placeholder="${esc(o.placeholder)}" autocomplete="off">${verb}</form>`;
-      return `<form class="composer" data-submit="${o.submit}">${label}<textarea id="${o.id}" data-model="${o.model}" placeholder="${esc(o.placeholder)}">${value}</textarea>
-        <div class="row between">${o.mode ? ui.seg(o.mode, [["plan", "Plan"], ["build", "Build"]], { label: "Mode" }) : "<span></span>"}${verb}</div></form>`;
+      const attach = o.attachments
+        ? `<input type="file" id="${o.id}-files" class="sr" multiple accept="${ATT_ACCEPT}" data-att-input="${esc(o.attachments)}" data-att-err="${esc(o.attachmentError || "")}"><button type="button" class="btn ghost sm composer-attach" data-att-pick="${o.id}-files">${ui.icon("paperclip", 14)}<span>Add files</span></button>`
+        : "";
+      const dropAttrs = o.attachments ? ` data-drop-attachments="${esc(o.attachments)}" data-drop-error="${esc(o.attachmentError || "")}"` : "";
+      const left = o.mode || attach
+        ? `<div class="row composer-tools">${o.mode ? ui.seg(o.mode, [["plan", "Plan"], ["build", "Build"]], { label: "Mode" }) : ""}${attach}</div>`
+        : "<span></span>";
+      return `<form class="composer" data-submit="${o.submit}"${dropAttrs}>${label}<textarea id="${o.id}" data-model="${o.model}" placeholder="${esc(o.placeholder)}">${value}</textarea>${o.attachments ? ui.composerAttachments(o.attachments, o.attachmentError) : ""}
+        <div class="row between wrap composer-foot">${left}${verb}</div></form>`;
     },
 
     dealKey: (o) => (state.ui.dealOpen === o.id
@@ -684,6 +825,8 @@ const VC = (() => {
   });
   on("toast", (el) => toast(el.dataset.text));
   on("load-retry", () => { Object.assign(state.ui, { failed: null, loading: current() }); });
+  on("att-remove", (el) => attRemove(el.dataset.path, el.dataset.err, el.dataset.id));
+  on("att-clear-error", (el) => { if (el.dataset.err) put(el.dataset.err, ""); });
 
   const verdict = (verb, title) => `${verb}: ${title}`;
   const VERBS = { production: "Deploy", restores: "Replace", stores: "Submit", desktop: "Release", secrets: "Save", deletes: "Delete" };
@@ -866,6 +1009,12 @@ const VC = (() => {
     if (state.prefs.theme && state.prefs.theme !== "system") setTheme(state.prefs.theme);
     document.addEventListener("click", (ev) => {
       if (!ev.target.closest("#app, #toasts")) return;
+      const pick = ev.target.closest("[data-att-pick]");
+      if (pick) {
+        const input = document.getElementById(pick.dataset.attPick);
+        if (input) input.click();
+        return;
+      }
       if (state.ui.rail && !ev.target.closest(".rail")) { state.ui.rail = false; render(); return; }
       const goEl = ev.target.closest("[data-go]");
       let actEl = ev.target.closest("[data-act]");
@@ -902,7 +1051,50 @@ const VC = (() => {
       else if (el.hasAttribute("data-model-live") || el.type === "checkbox") render();
     };
     document.addEventListener("input", bind);
-    document.addEventListener("change", bind);
+    document.addEventListener("change", (ev) => {
+      const attInput = ev.target.closest("[data-att-input]");
+      if (attInput) {
+        if (attInput.files && attInput.files.length) {
+          attAdd(attInput.dataset.attInput, attInput.dataset.attErr, attInput.files);
+          attInput.value = "";
+          render();
+        }
+        return;
+      }
+      bind(ev);
+    });
+    document.addEventListener("dragover", (ev) => {
+      const drop = ev.target.closest("[data-drop-attachments]");
+      if (!drop) return;
+      ev.preventDefault();
+      drop.classList.add("drag-over");
+    });
+    document.addEventListener("dragleave", (ev) => {
+      const drop = ev.target.closest("[data-drop-attachments]");
+      if (!drop || drop.contains(ev.relatedTarget)) return;
+      drop.classList.remove("drag-over");
+    });
+    document.addEventListener("drop", (ev) => {
+      const drop = ev.target.closest("[data-drop-attachments]");
+      if (!drop) return;
+      ev.preventDefault();
+      drop.classList.remove("drag-over");
+      const files = ev.dataTransfer && ev.dataTransfer.files;
+      if (files && files.length) {
+        attAdd(drop.dataset.dropAttachments, drop.dataset.dropError, files);
+        render();
+      }
+    });
+    document.addEventListener("paste", (ev) => {
+      const drop = ev.target.closest("[data-drop-attachments]");
+      if (!drop) return;
+      const files = ev.clipboardData && ev.clipboardData.files;
+      if (files && files.length) {
+        ev.preventDefault();
+        attAdd(drop.dataset.dropAttachments, drop.dataset.dropError, files);
+        render();
+      }
+    });
     document.addEventListener("submit", (ev) => {
       ev.preventDefault();
       const fn = actions[ev.target.dataset.submit];
@@ -1004,7 +1196,7 @@ const VC = (() => {
 
   return {
     get state() { return state; },
-    applyKey, bill, paidSeats, unfunded, unfundedLine, needs, risky, ask, lineOf, codeLapsed, verdict, questionOf,
+    applyKey, bill, paidSeats, unfunded, unfundedLine, needs, risky, ask, lineOf, codeLapsed, verdict, questionOf, attachments,
     ui, esc, put, on, act, go, toast, render, project, account, personal, vendorOf, boot, current, setText, SPINE, PLACE, ORG, records, focus, switchOrg, wallet, charge, boxId, checkBox, stopsIn,
     route, tabStatus, role, may, MAY, who: () => state.me.email.replace(/\W/g, "_"), waiting, settles, settled, hourly: (s) => Math.round(s.containers.filter((b) => b.state === "busy" || b.state === "ready").reduce((n, b) => n + b.rate, 0)), waysFor, setTheme, SETTINGS, ORG_NAV,
     can: (name) => !!actions[name],

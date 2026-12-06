@@ -61,11 +61,11 @@ const VC_BUILD_RATE = (where, boxes) => VC_RATES[/^mac/.test(where) ? "M4, 8 cor
 const VC_SEED = {
   ui: {
     project: "harbor", rail: false, drawer: null, dialog: null, dialogArg: null, focus: null,
-    thread: "root", buildMode: "build", draft: "", prompt: "", menu: null, reveal: null, dealOpen: null, prdStory: null,
+    thread: "root", buildMode: "build", draft: "", draftAttachments: [], draftAttachmentError: "", prompt: "", promptAttachments: [], promptAttachmentError: "", menu: null, reveal: null, dealOpen: null, prdStory: null,
     prdSection: "booking", prdEdit: null,
     designVersion: 4, pin: 2, reviewName: "", reviewDraft: "", reviewMode: "comment",
     keyDraft: "", joinKey: null,
-    signinStep: "choose", newProject: { name: "", prompt: "", start: "browser", from: "prompt", repo: null },
+    signinStep: "choose", newProject: { name: "", prompt: "", attachments: [], attachmentError: "", start: "browser", from: "prompt", repo: null },
     connect: {},
   },
 

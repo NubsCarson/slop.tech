@@ -617,7 +617,10 @@
   };
 
   const message = (s, m, t, at) => {
-    if (m.from === "me") return `<div class="msg me"><div class="body">${esc(m.text)}</div></div>`;
+    if (m.from === "me") {
+      const atts = ui.attachmentsList(m.attachments);
+      return `<div class="msg me"><div class="body">${m.text ? `<span>${esc(m.text)}</span>` : ""}${atts}</div></div>`;
+    }
     if (m.needs) {
       const n = needing(s).length;
       return n ? `<div class="msg">${coordinator}<div class="body grow"><button type="button" class="plain link" data-act="chat-needs">${ui.plural(n, "thread")} need${n === 1 ? "s" : ""} you</button></div></div>` : "";
@@ -951,8 +954,8 @@
       const pinned = VC.may("build") || VC.project().capPaused ? strip(s, t, tab) : "";
       const primary = !tab && !/class="btn primary/.test(pinned) && !(!t && goalOpen(chat(s)) && ready(s).length >= 2 && !s.repo.mirror.on && !VC.project().capPaused);
       const composer = !VC.may("build") ? `<p class="chat-read">${ui.readOnly()}</p>` : t && t.state === "done" ? `<p class="chat-read">${merged(t) ? "Merged" : "Closed"}</p>` : (!t && !mine(s).length) || (t && (VC.project().capPaused || t.left || theirs(s, t))) ? "" : ui.composer(t
-        ? { id: "chat-input", model: "ui.draft", placeholder: "Message this thread", verb: "Send", icon: "send", submit: "send", primary }
-        : { id: "chat-input", model: "ui.draft", placeholder: "Say what to build", verb: "Send", icon: "send", submit: "send", mode: "ui.buildMode", primary });
+        ? { id: "chat-input", model: "ui.draft", attachments: "ui.draftAttachments", attachmentError: "ui.draftAttachmentError", placeholder: "Message this thread", verb: "Send", icon: "send", submit: "send", primary }
+        : { id: "chat-input", model: "ui.draft", attachments: "ui.draftAttachments", attachmentError: "ui.draftAttachmentError", placeholder: "Say what to build", verb: "Send", icon: "send", submit: "send", mode: "ui.buildMode", primary });
       return `<div class="chat-grid${at ? "" : " show-list"}${tab ? " paneled" : ""}">
         <div class="chat-list">${list(s, at || "root")}</div>
         <section class="chat-main" aria-label="${t ? esc(t.title) : "Project chat"}">
@@ -981,12 +984,12 @@
   VC.on("running-open", (el) => Object.assign(VC.state.ui, { drawer: "activity", runningFor: el.dataset.id, reveal: `running-${el.dataset.id}` }));
   VC.afterRender((s) => { if (s.ui.drawer !== "activity") s.ui.runningFor = null; });
 
-  const steer = (s, c, p, t, text) => {
+  const steer = (s, c, p, t, text, attachments = []) => {
     const ask = asks(s, t)[0];
     const why = t.state === "done" ? (merged(t) ? "Merged" : "Closed") : t.left ? "Continue it on your account first" : theirs(s, t) ? `${starterName(s, t)} answers this question` : t.fresh ? "It starts when a place is free" : t.state === "waiting" && ask && ask.kind !== "question" ? `It waits on: ${ask.title}` : t.state !== "working" && !room(c, p) ? "It goes back to work when a place is free" : "";
     if (why) { VC.toast(why); return false; }
-    if (ask && ask.kind === "question") { VC.act("answer", { thread: t.id, text }); return true; }
-    say(c, t.id, { from: "me", text });
+    if (ask && ask.kind === "question") { VC.act("answer", { thread: t.id, text, attachments }); return true; }
+    say(c, t.id, { from: "me", text, ...(attachments.length ? { attachments } : {}) });
     const a = VC.account(t.account);
     if (t.state === "working") resume(s, c, p, t); else work(s, c, p, t);
     if (asleep(s, a)) {
@@ -999,7 +1002,8 @@
     const s = VC.state;
     const c = chat(s);
     const text = s.ui.draft.trim();
-    if (!text) return;
+    const attachments = [...(s.ui.draftAttachments || [])];
+    if (!text && !attachments.length) return;
     if (/^\/(goal|swarm)$/.test(text)) { VC.toast("Say what to build"); return; }
     const id = viewing(s) || "root";
     const plan = id === "root" && s.ui.buildMode === "plan";
@@ -1007,15 +1011,22 @@
     if (id === "root" && !plan && !chosen(s, order(s)).length) { VC.toast("Connect your agent first"); return; }
     s.ui.dialog = null;
     if (id !== "root") {
-      if (steer(s, c, VC.project(), thread(s, id), text)) s.ui.draft = "";
+      if (steer(s, c, VC.project(), thread(s, id), text, attachments)) {
+        s.ui.draft = "";
+        s.ui.draftAttachments = [];
+        s.ui.draftAttachmentError = "";
+      }
       return;
     }
     s.ui.draft = "";
-    say(c, id, { from: "me", text });
+    s.ui.draftAttachments = [];
+    s.ui.draftAttachmentError = "";
+    say(c, id, { from: "me", text, ...(attachments.length ? { attachments } : {}) });
+    const promptForWork = text || attachments.map((a) => a.name).join(", ");
     if (plan) {
-      const pieces = piecesOf(c, goalText(text));
-      say(c, id, { from: "agent", text: pieces.length > 1 ? `${pieces.length} pieces: ${pieces.join(", ").toLowerCase()}.` : "One thread, about ten minutes.", build: text });
-    } else buildOrAsk(s, text);
+      const pieces = piecesOf(c, goalText(promptForWork));
+      say(c, id, { from: "agent", text: pieces.length > 1 ? `${pieces.length} pieces: ${pieces.join(", ").toLowerCase()}.` : "One thread, about ten minutes.", build: promptForWork });
+    } else buildOrAsk(s, promptForWork);
   });
 
   VC.on("build-plan", (el) => {
@@ -1038,7 +1049,7 @@
     build(VC.state, text, !!el.dataset.add);
   });
 
-  VC.on("answer", (el) => {
+  VC.on("answer", (el, ev, data) => {
     const s = VC.state;
     const p = el.dataset.project ? s.projects.find((x) => x.id === el.dataset.project) : VC.project();
     const c = chatOf(s, p.id);
@@ -1047,7 +1058,8 @@
     if (!t || t.state !== "waiting" || !VC.may("build") || (item && !VC.settles(item))) return;
     if (p.capPaused) { VC.toast(`${VC.pauseWord(VC.state, p)}. Nothing new starts`); return; }
     if (t.left) { VC.toast("Continue it on your account first"); return; }
-    say(c, t.id, { from: "me", text: el.dataset.text });
+    const attachments = Array.isArray(data && data.attachments) ? data.attachments : [];
+    say(c, t.id, { from: "me", text: el.dataset.text, ...(attachments.length ? { attachments } : {}) });
     const a = VC.account(t.account);
     const reply = "Thanks. Writing the rule and its proof now; the PRD section will follow.";
     if (asleep(s, a)) {
@@ -1530,7 +1542,7 @@
   VC.dialog("new-project", {
     title: "New project", wide: true,
     render: (s) => ui.projectFrom(s, `<form class="stack loose" data-submit="create-project">
-        <div class="composer"><label class="sr" for="np-prompt">What do you want to build?</label><textarea id="np-prompt" data-model="ui.newProject.prompt" placeholder="What do you want to build?">${esc(s.ui.newProject.prompt)}</textarea></div>
+        <div class="composer" data-drop-attachments="ui.newProject.attachments" data-drop-error="ui.newProject.attachmentError"><label class="sr" for="np-prompt">What do you want to build?</label><textarea id="np-prompt" data-model="ui.newProject.prompt" placeholder="What do you want to build?">${esc(s.ui.newProject.prompt)}</textarea>${ui.composerAttachments("ui.newProject.attachments", "ui.newProject.attachmentError")}<div class="row between wrap composer-foot"><div class="row composer-tools"><input type="file" id="np-prompt-files" class="sr" multiple accept="${VC.attachments.accept}" data-att-input="ui.newProject.attachments" data-att-err="ui.newProject.attachmentError"><button type="button" class="btn ghost sm composer-attach" data-att-pick="np-prompt-files">${ui.icon("paperclip", 14)}<span>Add files</span></button></div></div></div>
         <label class="field"><span>Name (optional)</span><input class="input" id="np-name" data-model="ui.newProject.name" value="${esc(s.ui.newProject.name)}" autocomplete="off"></label>
         <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}<button type="submit" class="btn primary">${ui.icon("arrow", 14)}<span>Start</span></button></div>
       </form>`),
@@ -1562,21 +1574,23 @@
     const repo = from === "github" ? s.github.repos.find((r) => r.name === s.ui.newProject.repo) : from === "push" ? s.github.pushed : null;
     if (from === "github" && !repo) { VC.toast("Pick a repository first"); return; }
     const prompt = repo ? "" : s.ui.newProject.prompt.trim();
+    const attachments = repo ? [] : [...(s.ui.newProject.attachments || [])];
     const typed = s.ui.newProject.name.trim();
-    if (!repo && !prompt && !typed) { VC.toast("Say what to build first"); return; }
+    if (!repo && !prompt && !typed && !attachments.length) { VC.toast("Say what to build first"); return; }
+    const promptForWork = prompt || attachments.map((a) => a.name).join(", ");
     const agent = s.ui.newProject.start === "agent";
     const stay = !!s.ui.newProject.stay;
-    if (prompt && !agent && !mine(s).length && (VC.current() === "projects" || s.ui.dialog === "new-project")) {
+    if ((prompt || attachments.length) && !agent && !mine(s).length && (VC.current() === "projects" || s.ui.dialog === "new-project")) {
       s.ui.afterAdd = "create-project";
       VC.act("agents-add");
       return;
     }
-    if (prompt && !agent && !mine(s).length) {
+    if ((prompt || attachments.length) && !agent && !mine(s).length) {
       Object.assign(s.ui, { dialog: null, startDone: null });
       VC.go("start");
       return;
     }
-    const name = typed || (repo ? repo.name.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : VC_NAME(prompt));
+    const name = typed || (repo ? repo.name.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : VC_NAME(prompt || (attachments[0] ? attachments[0].name.replace(/\.[^.]+$/, "") : "")));
     const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
     const taken = (x) => [...s.projects, ...s.deleted].some((p) => p.id === x);
     const id = taken(base) ? `${base}-${s.projects.length + s.deleted.length + 1}` : base;
@@ -1584,19 +1598,19 @@
       running: 0, waiting: 0, spentCents: 0, url: `${id}.slop.tech`, targets: ["web"], autoMerge: false, maxParallel: 8, accounts: {},
       spine: { design: ["off", "no prototype"] } };
     s.projects.unshift(p);
-    s.records[id] = VC_FRESH(p, prompt, s.me.name, false);
+    s.records[id] = VC_FRESH(p, promptForWork, s.me.name, false);
     s.records[id].repo.mirror.target = `github.com/${s.github.account}/${id}`;
     if (repo) imported(s, s.records[id], p, repo, from);
     VC.focus(id);
     if (!repo) VC.charge(s.runs[0].costCents, "Checks", s.runs[0].secs);
-    Object.assign(s.ui, { newProject: { name: "", prompt: "", start: "browser", from: "prompt", repo: null }, project: id, thread: "root", dialog: null });
+    Object.assign(s.ui, { newProject: { name: "", prompt: "", attachments: [], attachmentError: "", start: "browser", from: "prompt", repo: null }, project: id, thread: "root", dialog: null });
     const c = chat(s);
-    if (prompt) say(c, "root", { from: "me", text: prompt });
-    if (prompt && agent) {
+    if (prompt || attachments.length) say(c, "root", { from: "me", text: prompt, ...(attachments.length ? { attachments } : {}) });
+    if ((prompt || attachments.length) && agent) {
       const by = mine(s).find((a) => a.where === "local" && a.device === s.ui.newProject.device) || mine(s).find((a) => a.where === "local");
-      build(s, prompt, false, by && by.id);
+      build(s, promptForWork, false, by && by.id);
       say(c, "root", { from: "agent", card: { kind: "made", env: s.envs[0].id } });
-    } else if (prompt) build(s, prompt);
+    } else if (prompt || attachments.length) build(s, promptForWork);
     if (!agent) VC.toast(repo ? `${name} created. Checking` : `${name} created`);
     if (!stay) VC.go("chat");
   });

@@ -128,19 +128,98 @@ const JOURNEYS = [
       return navItems.length === 1 && navItems[0] === "Sign in";
     });
     if (!signedOutHeaderOk) throw new Error("signed-out header does not show a single Sign in button");
-    await see("Open in your agent"); await fill("#home-prompt", "A kayak rental with deposits and a waiver"); await press("Start"); await route("signin?mode=join"); await see("Start free", "A kayak rental with deposits and a waiver", "$5 of usage", "No card");
-    at("sign up by email"); await fill("#signin-email", "sam@kayaks.example"); await press("Email me a link"); await see("Check your email", "sam@kayaks.example"); if (await has('#app [data-act="signin-join"]')) throw new Error("the page opens the link itself"); await demo("email-link"); await toast("sam@kayaks.example confirmed. Trial started"); await route("start"); await see("Connect your agent", "A kayak rental with deposits and a waiver");
+    await see("Open in your agent", "Add files"); await fill("#home-prompt", "A kayak rental with deposits and a waiver");
+    at("reject an unsupported file without losing the home draft");
+    const homeAcceptOk = await page.evaluate(() => {
+      const input = document.querySelector("#home-prompt-files");
+      return input && input.getAttribute("accept") === ".png,.jpg,.jpeg,.webp,.gif,.svg,.html,.htm,.pdf,.md,.markdown,.txt,image/*,text/html,application/pdf,text/markdown,text/plain";
+    });
+    if (!homeAcceptOk) throw new Error("home file input missing expected accept attribute");
+    await page.locator("#home-prompt-files").setInputFiles({ name: "archive.zip", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    await see("archive.zip is not a supported file type");
+    if ((await page.locator("#home-prompt").inputValue()) !== "A kayak rental with deposits and a waiver") throw new Error("home draft lost after rejected attachment");
+    const capsOk = await page.evaluate(() => {
+      const overFile = VC.attachments.validate([{ name: "huge.pdf", mimeType: "application/pdf", bytes: 10485761 }]);
+      const ten = Array.from({ length: 10 }, (_, i) => ({ name: `f${i}.txt`, mimeType: "text/plain", bytes: 100 }));
+      const overCount = VC.attachments.validate([...ten, { name: "f10.txt", mimeType: "text/plain", bytes: 100 }]);
+      const big = Array.from({ length: 3 }, (_, i) => ({ name: `p${i}.pdf`, mimeType: "application/pdf", bytes: 9 * 1024 * 1024 }));
+      const overTotal = VC.attachments.validate(big);
+      return !overFile.ok && overFile.message.includes("10.0 MB")
+        && !overCount.ok && overCount.message.includes("At most 10 files")
+        && !overTotal.ok && overTotal.message.includes("25.0 MB");
+    });
+    if (!capsOk) throw new Error("attachment count or byte caps were not enforced");
+    at("attach all five allowed file kinds on home and remove one");
+    await page.locator("#home-prompt-files").setInputFiles([
+      { name: "mockup.png", mimeType: "image/png", buffer: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]) },
+      { name: "landing.html", mimeType: "text/html", buffer: Buffer.from("<h1>Kayak Rental</h1>") },
+      { name: "waiver.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n") },
+      { name: "notes.md", mimeType: "text/markdown", buffer: Buffer.from("# Notes\nDeposit rules") },
+      { name: "copy.txt", mimeType: "text/plain", buffer: Buffer.from("Plain text copy") },
+    ]);
+    await see("mockup.png", "landing.html", "waiver.pdf", "notes.md", "copy.txt");
+    const homeKindsOk = await page.evaluate(() => {
+      const kinds = [...document.querySelectorAll(".composer-attachments .att-kind")].map((el) => el.textContent.trim());
+      return ["Image", "HTML", "PDF", "Markdown", "Text"].every((k) => kinds.includes(k)) && !document.querySelector(".composer-att-error");
+    });
+    if (!homeKindsOk) throw new Error("home composer did not render all five attachment kind badges or did not clear error");
+    await press("Remove copy.txt");
+    if (await has('.composer-attachments .att-chip:has-text("copy.txt")')) throw new Error("removed attachment chip stayed in home composer");
+    await press("Start"); await route("signin?mode=join"); await see("Start free", "A kayak rental with deposits and a waiver", "mockup.png", "landing.html", "waiver.pdf", "notes.md", "$5 of usage", "No card");
+    at("sign up by email"); await fill("#signin-email", "sam@kayaks.example"); await press("Email me a link"); await see("Check your email", "sam@kayaks.example"); if (await has('#app [data-act="signin-join"]')) throw new Error("the page opens the link itself"); await demo("email-link"); await toast("sam@kayaks.example confirmed. Trial started"); await route("start"); await see("Connect your agent", "A kayak rental with deposits and a waiver", "mockup.png", "waiver.pdf");
     at("Claude is preselected"); await expect('[data-act="connect-vendor"][data-key="start"][data-id="claude"][aria-checked="true"]', "Claude is not preselected");
     if (await has('button.way[data-id="metered"]')) throw new Error("the trial offers pay as you go");
     at("run it on your computer"); await tap('button.way[data-key="start"][data-id="local"]'); await see("Waiting for your computer");
     at("the code completes"); await demo("confirm-code"); await route("chat"); await see("A kayak rental with deposits and a waiver", "2 pieces of work, all started", "0 of 2 done");
     if (await has("#start-prompt")) throw new Error("the prompt was asked again");
+    at("carried home attachments render on the first chat turn");
+    const carriedOk = await page.evaluate(() => {
+      const names = [...document.querySelectorAll(".chat-msgs .msg.me .msg-att .att-name")].map((el) => el.textContent.trim());
+      return ["mockup.png", "landing.html", "waiver.pdf", "notes.md"].every((n) => names.includes(n));
+    });
+    if (!carriedOk) throw new Error("home attachments were not carried onto the first chat message");
     at("the plan becomes threads with previews"); await wait(12); await see("Checking"); await wait(50); await see("Ready for review");
     at("each ready thread has its preview"); await thread("t11"); await expect('.chat-foot .strip a[target="_blank"]', "the ready thread has no Open preview"); await see("Open preview");
     at("merge all ready"); await thread("root"); await press("Merge all ready (2)"); await toast("Merged 2"); await see("2 of 2 done", "All 2 done. Checking");
     at("main goes to the project preview"); await wait(50); await see("Checks passed", "Goal done."); await expect('.chat-msgs a[target="_blank"][href*="preview.slop.tech"]', "no Open preview on main");
+    at("attach files in chat composer, reject unsupported, and render on sent message");
+    await press("Plan");
+    await fill("#chat-input", "Use the updated pricing copy and diagram");
+    await page.locator("#chat-input-files").setInputFiles({ name: "installer.exe", mimeType: "application/x-msdownload", buffer: Buffer.from("MZ") });
+    await see("installer.exe is not a supported file type");
+    if ((await page.locator("#chat-input").inputValue()) !== "Use the updated pricing copy and diagram") throw new Error("chat draft lost after rejected attachment");
+    await page.locator("#chat-input-files").setInputFiles([
+      { name: "pricing.txt", mimeType: "text/plain", buffer: Buffer.from("Half day $35") },
+      { name: "flow.svg", mimeType: "image/svg+xml", buffer: Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>") },
+    ]);
+    await see("pricing.txt", "flow.svg");
+    await press("Send");
+    const chatSentOk = await page.evaluate(() => {
+      const msgs = [...document.querySelectorAll(".chat-msgs .msg.me")];
+      const last = msgs[msgs.length - 1];
+      const names = last ? [...last.querySelectorAll(".msg-att .att-name")].map((el) => el.textContent.trim()) : [];
+      return names.includes("pricing.txt") && names.includes("flow.svg") && !document.querySelector(".composer-attachments");
+    });
+    if (!chatSentOk) throw new Error("chat attachments did not render on sent turn or clear from composer");
     at("the trial is on the meter"); await nav("usage"); await see("Trial credit", "Add a card");
     if (await visible('[data-go="admin"]').count()) throw new Error("a new person sees the Staff console");
+    at("signed-in home carries dropped attachment directly into chat");
+    await open("home");
+    await fill("#home-prompt", "Add a kayak weather banner");
+    await page.evaluate(() => {
+      const form = document.querySelector("form.composer[data-drop-attachments]");
+      const dt = new DataTransfer();
+      dt.items.add(new File(["# Weather\nCheck NOAA"], "weather.md", { type: "text/markdown" }));
+      form.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+    });
+    await see("weather.md");
+    await press("Start");
+    await route("chat");
+    const directCarryOk = await page.evaluate(() => {
+      const names = [...document.querySelectorAll(".chat-msgs .msg.me .msg-att .att-name")].map((el) => el.textContent.trim());
+      return names.includes("weather.md");
+    });
+    if (!directCarryOk) throw new Error("signed-in home dropped attachment did not carry into chat");
   }],
   ["Start local, continue in the cloud", "chat", async ({ at, press, toast, see, tap, fill, dialog, demo, thread, expect }) => {
     at("close the laptop mid-task"); await demo("sleep"); await thread("t1"); await see("Claude Code · MacBook Pro", "asleep");
