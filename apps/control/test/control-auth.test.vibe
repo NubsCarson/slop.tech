@@ -1,0 +1,681 @@
+// spec/identity/index.md, "Story: Sign in and stay signed in"; spec/identity/index.md, "Story: Answer a support question"; spec/identity/index.md, "Story: Close the organization"; spec/review/index.md, "Story: Comment and approve as a client"; spec/projects/index.md, "Story: Keep my work mine"; spec/projects/index.md, "Story: Start a project from a prompt"; spec/billing/index.md, "Story: Know what everything costs"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/hosting/index.md, "Story: Preview every change"
+import { assert, it } from "@effect/vitest"
+import { cellName, ids, type CellRef, type Command, type OrgId, type PersonId } from "@vc/kit"
+import { inCells, scratchDir } from "@vc/harness"
+import { Twins, startTwins } from "@vc/twins"
+import {
+  controlSchedules,
+  d1ListsStore,
+  d1PermitStore,
+  d1ReviewLinks,
+  d1StaffAudit,
+  d1Tombstones,
+  dispatchQueue,
+  dispatchScheduled,
+  ensureAuthSchema,
+  listStaffAudit,
+  makeAuth,
+  mintRunToken,
+  mintStaffToken,
+  policiesFor,
+  productionCredentials,
+  registerReviewLink,
+  revokeReviewLink,
+  serveLocal,
+  twinClock,
+  type DispatchedSweep,
+  type QueueMessageLike,
+} from "../src/index.ts"
+import { Cells } from "../src/cells.vibe"
+import { ListsService } from "../src/lists.vibe"
+import { memoryD1 } from "./d1.ts"
+import {
+  capped,
+  container,
+  developer,
+  org,
+  outsider,
+  owner,
+  payer,
+  project,
+  roster,
+  stubAreas,
+  stubCredentials,
+} from "./stub.vibe"
+
+module node {
+  import { execFile } from "node:child_process"
+  import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+  import { createServer } from "node:http"
+  import { tmpdir } from "node:os"
+  import path from "node:path"
+  import { promisify } from "node:util"
+
+  const runFile = promisify(execFile)
+
+  export async function httpCall(
+    handler: (request: Request) => Promise<Response>,
+    url: string,
+    init: { readonly method?: string; readonly headers?: Record<string, string>; readonly body?: string | Uint8Array<ArrayBuffer> } = {},
+  ) {
+    const response = await handler(new Request(url, { method: init.method ?? "GET", headers: init.headers, body: init.body }))
+    const text = await response.text()
+    let body: unknown
+    try {
+      body = text === "" ? undefined : JSON.parse(text)
+    } catch {
+      body = text
+    }
+    const setCookies = response.headers.getSetCookie ? response.headers.getSetCookie() : []
+    return { status: response.status, headers: Object.fromEntries(response.headers), setCookies, body, text }
+  }
+
+  export async function twinJson(url: string, init?: RequestInit): Promise<Record<string, unknown>> {
+    const res = await fetch(url, init)
+    return (await res.json()) as Record<string, unknown>
+  }
+
+  export async function openSse(
+    handler: (request: Request) => Promise<Response>,
+    url: string,
+    headers: Record<string, string>,
+  ) {
+    const response = await handler(new Request(url, { method: "GET", headers }))
+    const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader()
+    let buffered = ""
+    return {
+      status: response.status,
+      next: async (): Promise<readonly [string, Record<string, unknown>] | undefined> => {
+        if (reader === undefined) return undefined
+        while (!buffered.includes("\n\n")) {
+          const chunk = await reader.read()
+          if (chunk.done) return undefined
+          buffered += chunk.value
+        }
+        const [head = "", ...rest] = buffered.split("\n\n")
+        buffered = rest.join("\n\n")
+        const [event = "", data = "{}"] = head.split("\n").map((line) => line.replace(/^(event|data): /, ""))
+        return [event, JSON.parse(data) as Record<string, unknown>]
+      },
+      close: async (): Promise<void> => {
+        if (reader !== undefined) await reader.cancel()
+      },
+    }
+  }
+
+  export async function withHttpBridge<A>(
+    handler: (request: Request) => Promise<Response>,
+    work: (origin: string) => Promise<A>,
+  ): Promise<A> {
+    const server = createServer(async (req, res) => {
+      const origin = `http://127.0.0.1:${(server.address() as { readonly port: number }).port}`
+      const chunks: Array<Buffer> = []
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      const raw = Buffer.concat(chunks)
+      const headers = new Headers()
+      for (const [k, v] of Object.entries(req.headers)) {
+        if (typeof v === "string") headers.set(k, v)
+        else if (Array.isArray(v)) headers.set(k, v.join(", "))
+      }
+      const method = req.method ?? "GET"
+      const hasBody = method !== "GET" && method !== "HEAD" && raw.byteLength > 0
+      const response = await handler(new Request(`${origin}${req.url ?? "/"}`, { method, headers, ...(hasBody ? { body: raw } : {}) }))
+      res.statusCode = response.status
+      response.headers.forEach((value, key) => res.setHeader(key, value))
+      const out = Buffer.from(await response.arrayBuffer())
+      res.end(out)
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const port = (server.address() as { readonly port: number }).port
+    try {
+      return await work(`http://127.0.0.1:${port}`)
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  }
+
+  export async function gitPushAndClone(remoteUrl: string, token: string): Promise<{ readonly sha: string; readonly clonedContent: string }> {
+    const dir = mkdtempSync(path.join(tmpdir(), "vc-git-edge-"))
+    const work = path.join(dir, "work")
+    const clone = path.join(dir, "clone")
+    const authHeader = `Authorization: Bearer ${token}`
+    const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "Ada", GIT_AUTHOR_EMAIL: "ada@vibecloud.test", GIT_COMMITTER_NAME: "Ada", GIT_COMMITTER_EMAIL: "ada@vibecloud.test" }
+    try {
+      await runFile("git", ["init", "-b", "main", work], { env })
+      writeFileSync(path.join(work, "hello.txt"), "from production git edge\n")
+      await runFile("git", ["-C", work, "add", "hello.txt"], { env })
+      await runFile("git", ["-C", work, "commit", "-m", "initial"], { env })
+      const sha = (await runFile("git", ["-C", work, "rev-parse", "HEAD"], { env })).stdout.trim()
+      await runFile("git", ["-C", work, "-c", `http.extraHeader=${authHeader}`, "push", remoteUrl, "HEAD:refs/heads/main"], { env })
+      await runFile("git", ["-c", `http.extraHeader=${authHeader}`, "clone", remoteUrl, clone], { env })
+      const clonedContent = (await runFile("git", ["-C", clone, "show", "HEAD:hello.txt"], { env })).stdout
+      return { sha, clonedContent }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  /** @throws {never} */
+  export function pktLine(text: string): string {
+    const len = (text.length + 4).toString(16).padStart(4, "0")
+    return `${len}${text}`
+  }
+}
+import { gitPushAndClone, httpCall, openSse, pktLine, twinJson, withHttpBridge } from node
+
+const base = "https://vibecloud.test"
+const authSecret = "test-control-auth-secret-0123456789abcdef0123456789abcdef"
+const staffSecret = "test-control-staff-secret-0123456789abcdef0123456789abcdef"
+const emailTwinToken = "cf_twin_token"
+const otherOrg = "org_01JDW000000000000000000009" as OrgId
+
+function cookiePair(setCookies: ReadonlyArray<string>): string {
+  return setCookies.map((c) => c.split(";")[0] ?? "").filter((c) => c !== "").join("; ")
+}
+
+it.live(`Sign in and stay signed in: Better Auth over D1 enforces Turnstile, delivers magic-link mail via Cloudflare Email twin, rate-limits per email, tombstones closed org slugs, wires social OAuth to the OAuth twin, and authenticates real session cookies on control routes (spec/identity/index.md, "Story: Sign in and stay signed in"; spec/identity/index.md, "Story: Close the organization")`, () => effect {
+  provide startTwins(["clock", "email", "turnstile", "oauth"]) {
+    const { endpoints } = try Twins
+    const clock = twinClock(endpoints.clock)
+    const mem = memoryD1()
+    const cells = try inCells(stubAreas, { policy: policiesFor("20"), dir: scratchDir() })
+    const tombstones = d1Tombstones(mem.db)
+    const auth = try makeAuth({
+      database: mem.db as never,
+      origin: base,
+      secret: authSecret,
+      clock,
+      endpoints,
+      secrets: {
+        CF_EMAIL_TOKEN: emailTwinToken,
+        CF_ACCOUNT_ID: "00000000000000000000000000000001",
+        EMAIL_FROM: "VibeCloud <auth@vibecloud.test>",
+        TURNSTILE_SECRET: "1x0000000000000000000000000000000AA",
+        GITHUB_CLIENT_ID: "Iv1.vc",
+        GITHUB_CLIENT_SECRET: "twin-github-client-secret",
+      },
+      tombstones,
+      emailRateLimit: { windowMs: 10 * 60_000, max: 3 },
+    })
+    try promise(() => ensureAuthSchema(auth, mem.db))
+    const creds = productionCredentials({
+      auth: () => Promise.resolve(auth),
+      origin: () => base,
+      clock,
+      secret: authSecret,
+      staffSecret,
+    })
+    const handler = try serveLocal(stubAreas, {
+      at: cells.at,
+      settle: cells.settle(),
+      clock,
+      credentials: creds,
+      auth: { handle: (req) => auth.handler(req) },
+    })
+
+    const noTurnstile = try promise(() => httpCall(handler, `${base}/auth/sign-in/magic-link`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "ada@vibecloud.test" }),
+    }))
+    const failTurnstile = try promise(() => httpCall(handler, `${base}/auth/sign-in/magic-link`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-turnstile-response": "XXXX.DUMMY.FAIL.XXXX" },
+      body: JSON.stringify({ email: "ada@vibecloud.test" }),
+    }))
+    const sent = try promise(() => httpCall(handler, `${base}/auth/sign-in/magic-link`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-turnstile-response": "XXXX.DUMMY.TOKEN.XXXX" },
+      body: JSON.stringify({ email: "ada@vibecloud.test" }),
+    }))
+
+    const inbox = try promise(() => twinJson(`${endpoints.email}/__twin/messages`))
+    const messages = (inbox.messages ?? []) as ReadonlyArray<{ readonly to: ReadonlyArray<string>; readonly links: ReadonlyArray<string> }>
+    const magicUrl = messages[0]?.links.find((l) => l.includes("/auth/magic-link/verify")) ?? ""
+    const verified = try promise(() => httpCall(handler, magicUrl, { method: "GET" }))
+    const cookie = cookiePair(verified.setCookies)
+    const sessionInfo = try promise(() => httpCall(handler, `${base}/auth/get-session`, { method: "GET", headers: { cookie } }))
+    const userId = ((sessionInfo.body as { readonly user?: { readonly id?: string } })?.user?.id ?? "") as PersonId
+    roster[userId] = "Owner"
+
+    const calledWithSession = try promise(() => httpCall(handler, `${base}/api/v1/tools/notes_add`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ org, project, text: "signed in by real cookie" }),
+    }))
+
+    const mintTs = () => promise(async () => {
+      const res = await twinJson(`${endpoints.turnstile}/__twin/tokens`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pass: true }),
+      })
+      return String(res.token ?? "")
+    })
+    const tsReplay = try promise(() => httpCall(handler, `${base}/auth/sign-in/magic-link`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-turnstile-response": "XXXX.DUMMY.TOKEN.XXXX", "cf-connecting-ip": "10.0.0.9" },
+      body: JSON.stringify({ email: "ada@vibecloud.test" }),
+    }))
+    const tok2 = try mintTs()
+    const rate2 = try promise(() => httpCall(handler, `${base}/auth/sign-in/magic-link`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-turnstile-response": tok2, "cf-connecting-ip": "10.0.0.2" },
+      body: JSON.stringify({ email: "ada@vibecloud.test" }),
+    }))
+    const tok3 = try mintTs()
+    const rate3 = try promise(() => httpCall(handler, `${base}/auth/sign-in/magic-link`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-turnstile-response": tok3, "cf-connecting-ip": "10.0.0.3" },
+      body: JSON.stringify({ email: "ada@vibecloud.test" }),
+    }))
+    const tok4 = try mintTs()
+    const rate4 = try promise(() => httpCall(handler, `${base}/auth/sign-in/magic-link`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-turnstile-response": tok4, "cf-connecting-ip": "10.0.0.4" },
+      body: JSON.stringify({ email: "ada@vibecloud.test" }),
+    }))
+
+    try promise(() => tombstones.add("closed-co", org, 1000))
+    const tombstonedOrg = try promise(() => httpCall(handler, `${base}/auth/organization/create`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ name: "Closed Co", slug: "closed-co" }),
+    }))
+    const freshOrg = try promise(() => httpCall(handler, `${base}/auth/organization/create`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ name: "Fresh Co", slug: "fresh-co" }),
+    }))
+
+    const socialInit = try promise(() => httpCall(handler, `${base}/auth/sign-in/social`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "github", callbackURL: `${base}/` }),
+    }))
+    const discovery = try promise(() => httpCall(handler, `${base}/.well-known/oauth-authorization-server`))
+
+    try Effect.try(() => mem.close())
+    try Effect.try(() => {
+      assert.strictEqual(noTurnstile.status, 403)
+      assert.strictEqual(failTurnstile.status, 403)
+      assert.strictEqual(sent.status, 200)
+      assert.strictEqual(messages.length, 1)
+      assert.ok(magicUrl.includes("/auth/magic-link/verify"))
+      assert.notStrictEqual(cookie, "")
+      assert.notStrictEqual(userId, "")
+      assert.strictEqual(calledWithSession.status, 200)
+      assert.deepStrictEqual((calledWithSession.body as { readonly value?: { readonly notes: ReadonlyArray<string> } }).value, { notes: ["signed in by real cookie"] })
+      assert.strictEqual(tsReplay.status, 403)
+      assert.deepStrictEqual([rate2.status, rate3.status, rate4.status], [200, 200, 429])
+      assert.strictEqual(tombstonedOrg.status, 400)
+      assert.strictEqual(freshOrg.status, 200)
+      const socialUrl = (socialInit.body as { readonly url?: string })?.url ?? ""
+      assert.ok(socialUrl.startsWith(`${endpoints.oauth}/github/login/oauth/authorize`), `expected oauth twin url, got ${socialUrl}`)
+      assert.strictEqual(discovery.status, 200)
+      assert.ok(typeof (discovery.body as { readonly issuer?: string })?.issuer === "string")
+    })
+  }
+})
+
+it.live(`Answer a support question & Comment and approve as a client: HMAC runTokens enforce scope and clock expiry, bound reviewer share links are restricted to Comment tools on their linked project, and staff get audited read-only support access without write access on tenant cells (spec/identity/index.md, "Story: Answer a support question"; spec/review/index.md, "Story: Comment and approve as a client"; spec/system/index.md, "Story: Work runs only while the organization may pay for it")`, () => effect {
+  provide startTwins(["clock"]) {
+    const { endpoints } = try Twins
+    const clock = twinClock(endpoints.clock)
+    const mem = memoryD1()
+    const cells = try inCells(stubAreas, { policy: policiesFor("20"), dir: scratchDir() })
+    const reviewLinks = d1ReviewLinks(mem.db)
+    const staffAudit = d1StaffAudit(mem.db)
+    const listsStore = d1ListsStore(mem.db)
+    const now = try clock.now
+    try promise(() => registerReviewLink(mem.db, { link: "share-ok-1", org, project, name: "Client Alice", expiresAt: now + 60_000, createdAt: now }))
+
+    const lease = ids.make("LeaseId")
+    const runTok = try promise(() => mintRunToken({ org, project, container, lease, trusted: true, exp: now + 30_000 }, authSecret))
+    const staffPerson = ids.make("PersonId")
+    const staffTok = try promise(() => mintStaffToken({ person: staffPerson, exp: now + 60_000 }, staffSecret))
+
+    const creds = productionCredentials({
+      auth: () => Promise.reject(new Error("no session needed")),
+      origin: () => base,
+      clock,
+      secret: authSecret,
+      staffSecret,
+      reviewLinks,
+    })
+    const handler = try serveLocal(stubAreas, {
+      at: cells.at,
+      settle: cells.settle(),
+      clock,
+      credentials: creds,
+      reviewLinks,
+      staffAudit,
+      lists: listsStore,
+    })
+
+    const runOwn = try promise(() => httpCall(handler, `${base}/api/v1/tools/notes_jot`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${runTok}`, "content-type": "application/json" },
+      body: JSON.stringify({ cell: cellName({ kind: "project", org, project }), text: "box output" }),
+    }))
+    const runOrgDenied = try promise(() => httpCall(handler, `${base}/api/v1/tools/notes_jot`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${runTok}`, "content-type": "application/json" },
+      body: JSON.stringify({ cell: cellName({ kind: "org", org }), text: "escape attempt" }),
+    }))
+    const runTampered = try promise(() => httpCall(handler, `${base}/api/v1/tools/notes_jot`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${runTok}x`, "content-type": "application/json" },
+      body: JSON.stringify({ cell: cellName({ kind: "project", org, project }), text: "tampered" }),
+    }))
+
+    const reviewCommentOk = try promise(() => httpCall(handler, `${base}/api/v1/tools/notes_remark`, {
+      method: "POST",
+      headers: { authorization: "Bearer vc_rev_share-ok-1", "content-type": "application/json" },
+      body: JSON.stringify({ org, project, text: "looks sharp" }),
+    }))
+    const reviewBuildDenied = try promise(() => httpCall(handler, `${base}/api/v1/tools/notes_add`, {
+      method: "POST",
+      headers: { authorization: "Bearer vc_rev_share-ok-1", "content-type": "application/json" },
+      body: JSON.stringify({ org, project, text: "no build" }),
+    }))
+    const reviewOtherProject = try promise(() => httpCall(handler, `${base}/api/v1/tools/notes_remark`, {
+      method: "POST",
+      headers: { authorization: "Bearer vc_rev_share-ok-1", "content-type": "application/json" },
+      body: JSON.stringify({ org, project: capped, text: "wrong project" }),
+    }))
+    const reviewOtherOrg = try promise(() => httpCall(handler, `${base}/api/v1/tools/notes_remark`, {
+      method: "POST",
+      headers: { authorization: "Bearer vc_rev_share-ok-1", "content-type": "application/json" },
+      body: JSON.stringify({ org: otherOrg, project, text: "wrong org" }),
+    }))
+    try promise(() => revokeReviewLink(mem.db, "share-ok-1"))
+    const reviewAfterRevoke = try promise(() => httpCall(handler, `${base}/api/v1/tools/notes_remark`, {
+      method: "POST",
+      headers: { authorization: "Bearer vc_rev_share-ok-1", "content-type": "application/json" },
+      body: JSON.stringify({ org, project, text: "revoked" }),
+    }))
+
+    const staffWriteTenantDenied = try promise(() => httpCall(handler, `${base}/api/v1/tools/notes_jot`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${staffTok}`, "content-type": "application/json" },
+      body: JSON.stringify({ cell: cellName({ kind: "org", org }), text: "mutate tenant" }),
+    }))
+    const staffPlatformOk = try promise(() => httpCall(handler, `${base}/api/v1/tools/notes_jot`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${staffTok}`, "content-type": "application/json" },
+      body: JSON.stringify({ cell: cellName({ kind: "platform" }), text: "platform op" }),
+    }))
+    const orgSub = encodeURIComponent(`${cellName({ kind: "org", org })}/billing/${project}`)
+    const staffWatch = try promise(() => openSse(handler, `${base}/api/v1/watch?sub=${orgSub}`, { authorization: `Bearer ${staffTok}` }))
+    const firstStaffEvent = try promise(() => staffWatch.next())
+    try promise(() => staffWatch.close())
+    const audits = try promise(() => listStaffAudit(mem.db, org))
+
+    try promise(() => twinJson(`${endpoints.clock.replace(/\/clock$/, "/__twin/clock")}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ advance: 40_000 }),
+    }))
+    const runExpired = try promise(() => httpCall(handler, `${base}/api/v1/tools/notes_jot`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${runTok}`, "content-type": "application/json" },
+      body: JSON.stringify({ cell: cellName({ kind: "project", org, project }), text: "expired" }),
+    }))
+
+    try Effect.try(() => mem.close())
+    try Effect.try(() => {
+      assert.deepStrictEqual([runOwn.status, runOrgDenied.status, runTampered.status, runExpired.status], [200, 403, 401, 401])
+      assert.deepStrictEqual([reviewCommentOk.status, reviewBuildDenied.status, reviewOtherProject.status, reviewOtherOrg.status, reviewAfterRevoke.status], [200, 403, 403, 403, 401])
+      assert.deepStrictEqual([staffWriteTenantDenied.status, staffPlatformOk.status, staffWatch.status], [403, 200, 200])
+      assert.strictEqual(firstStaffEvent?.[0], "frame")
+      assert.ok(audits.length >= 1)
+      assert.strictEqual(audits[0]?.summary, `VibeCloud support opened ${org}`)
+      assert.strictEqual(audits[0]?.person_id, staffPerson)
+    })
+  }
+})
+
+it.live(`Keep my work mine: production git edge enforces org roles, pkt-line rules, body limits, permit throttling, direct repo tokens, and delivers repo.pushed to ProjectCell (spec/projects/index.md, "Story: Keep my work mine"; spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else")`, () => effect {
+  provide startTwins(["clock", "artifacts"]) {
+    const { endpoints } = try Twins
+    const clock = twinClock(endpoints.clock)
+    const mem = memoryD1()
+    const cells = try inCells(stubAreas, { policy: policiesFor("20"), dir: scratchDir() })
+    const accountId = "00000000000000000000000000000001"
+    const namespace = "vibecloud"
+    const artifactsToken = "cf_twin_token"
+    const repoSlug = `${org}--${project}`
+    try promise(() => twinJson(
+      `${endpoints.artifacts}/client/v4/accounts/${accountId}/artifacts/namespaces`,
+      { method: "POST", headers: { authorization: `Bearer ${artifactsToken}`, "content-type": "application/json" }, body: JSON.stringify({ namespace }) },
+    ))
+    try promise(() => twinJson(
+      `${endpoints.artifacts}/client/v4/accounts/${accountId}/artifacts/namespaces/${namespace}/repos`,
+      { method: "POST", headers: { authorization: `Bearer ${artifactsToken}`, "content-type": "application/json" }, body: JSON.stringify({ name: repoSlug }) },
+    ))
+
+    const pushedEvents: Array<Command> = []
+    const wrappedAt = (ref: CellRef) => effect {
+      const rt = try cells.at(ref)
+      return {
+        ...rt,
+        command: (cmd: Command) => effect {
+          if (cmd.kind === "outside" && cmd.type === "repo.pushed") pushedEvents.push(cmd)
+          return try rt.command(cmd)
+        },
+      }
+    }
+
+    const handler = try serveLocal(stubAreas, {
+      at: wrappedAt,
+      settle: cells.settle(),
+      clock,
+      credentials: stubCredentials,
+      git: {
+        apiUrl: endpoints.artifacts,
+        accountId,
+        namespace,
+        token: artifactsToken,
+        pushBodyLimit: 16_384,
+        permits: d1PermitStore(mem.db),
+        clock,
+      },
+    })
+
+    const unauth = try promise(() => httpCall(handler, `${base}/git/${org}/${project}.git/info/refs?service=git-upload-pack`))
+    const billingPush = try promise(() => httpCall(handler, `${base}/git/${org}/${project}.git/info/refs?service=git-receive-pack`, {
+      headers: { authorization: `Bearer session:${payer}` },
+    }))
+    const pushCertBody = `${pktLine("push-cert\n")}0000`
+    const badCert = try promise(() => httpCall(handler, `${base}/git/${org}/${project}.git/git-receive-pack`, {
+      method: "POST",
+      headers: { authorization: `Bearer session:${owner}`, "content-type": "application/x-git-receive-pack-request" },
+      body: pushCertBody,
+    }))
+    const noReportBody = `${pktLine(`${"0".repeat(40)} ${"1".repeat(40)} refs/heads/main\0side-band-64k\n`)}0000`
+    const missingReport = try promise(() => httpCall(handler, `${base}/git/${org}/${project}.git/git-receive-pack`, {
+      method: "POST",
+      headers: { authorization: `Bearer session:${owner}`, "content-type": "application/x-git-receive-pack-request" },
+      body: noReportBody,
+    }))
+    const oversized = try promise(() => httpCall(handler, `${base}/git/${org}/${project}.git/git-receive-pack`, {
+      method: "POST",
+      headers: { authorization: `Bearer session:${owner}`, "content-length": "999999" },
+      body: "0000",
+    }))
+
+    const gitResult = try promise(() => withHttpBridge(handler, async (origin) =>
+      gitPushAndClone(`${origin}/git/${org}/${project}.git`, `session:${owner}`),
+    ))
+
+    const directTok = try promise(() => httpCall(handler, `${base}/api/v1/git/repo-token`, {
+      method: "POST",
+      headers: { authorization: `Bearer session:${owner}`, "content-type": "application/json" },
+      body: JSON.stringify({ org, project }),
+    }))
+    const directConfirm = try promise(() => httpCall(handler, `${base}/api/v1/git/pushed`, {
+      method: "POST",
+      headers: { authorization: `Bearer session:${owner}`, "content-type": "application/json" },
+      body: JSON.stringify({ org, project, thread: "main", sha: gitResult.sha }),
+    }))
+
+    const throttledHandler = try serveLocal(stubAreas, {
+      at: wrappedAt,
+      settle: cells.settle(),
+      clock,
+      credentials: stubCredentials,
+      git: {
+        apiUrl: endpoints.artifacts,
+        accountId,
+        namespace,
+        token: artifactsToken,
+        shareWindows: [{ limit: 1, windowMs: 60_000 }],
+        permits: d1PermitStore(mem.db),
+        clock,
+      },
+    })
+    const freshProject = ids.make("ProjectId")
+    try promise(() => twinJson(
+      `${endpoints.artifacts}/client/v4/accounts/${accountId}/artifacts/namespaces/${namespace}/repos`,
+      { method: "POST", headers: { authorization: `Bearer ${artifactsToken}`, "content-type": "application/json" }, body: JSON.stringify({ name: `${org}--${freshProject}` }) },
+    ))
+    const firstPermit = try promise(() => httpCall(throttledHandler, `${base}/api/v1/git/repo-token`, {
+      method: "POST",
+      headers: { authorization: `Bearer session:${developer}`, "content-type": "application/json" },
+      body: JSON.stringify({ org, project: freshProject }),
+    }))
+    const secondPermit = try promise(() => httpCall(throttledHandler, `${base}/api/v1/git/repo-token`, {
+      method: "POST",
+      headers: { authorization: `Bearer session:${developer}`, "content-type": "application/json" },
+      body: JSON.stringify({ org, project: freshProject }),
+    }))
+
+    try Effect.try(() => mem.close())
+    try Effect.try(() => {
+      assert.strictEqual(unauth.status, 401)
+      assert.ok(unauth.headers["www-authenticate"]?.includes("Basic"))
+      assert.strictEqual(billingPush.status, 403)
+      assert.strictEqual(badCert.status, 400)
+      assert.strictEqual(missingReport.status, 400)
+      assert.strictEqual(oversized.status, 413)
+      assert.strictEqual(gitResult.clonedContent, "from production git edge\n")
+      assert.ok(pushedEvents.length >= 1)
+      assert.strictEqual((pushedEvents[0] as { readonly type?: string }).type, "repo.pushed")
+      assert.strictEqual(directTok.status, 200)
+      assert.ok(typeof (directTok.body as { readonly token?: string })?.token === "string")
+      assert.strictEqual(directConfirm.status, 200)
+      assert.strictEqual((directConfirm.body as { readonly confirmed?: boolean })?.confirmed, true)
+      assert.strictEqual(firstPermit.status, 503)
+      assert.strictEqual(secondPermit.status, 503)
+      assert.ok(Number(secondPermit.headers["retry-after"]) >= 1)
+    })
+  }
+})
+
+it.live(`Start a project from a prompt & Know what everything costs: D1 Lists read models project all seven tables idempotently, enforce tenancy and roles on GET /api/v1/lists/:kind, and stream list invalidations on /api/v1/watch (spec/projects/index.md, "Story: Start a project from a prompt"; spec/billing/index.md, "Story: Know what everything costs"; spec/identity/index.md, "Story: Answer a support question")`, () => effect {
+  provide startTwins(["clock"]) {
+    const { endpoints } = try Twins
+    const clock = twinClock(endpoints.clock)
+    const mem = memoryD1()
+    const cells = try inCells(stubAreas, { policy: policiesFor("20"), dir: scratchDir() })
+    const lists = d1ListsStore(mem.db)
+    const staffAudit = d1StaffAudit(mem.db)
+    const now = try clock.now
+
+    try promise(() => lists.project({ kind: "projects", op: "upsert", orgId: org, projectId: project, name: "Alpha v2", slug: "alpha", status: "active", seq: 2, updatedAt: now }))
+    try promise(() => lists.project({ kind: "projects", op: "upsert", orgId: org, projectId: project, name: "Stale v1", slug: "alpha", status: "draft", seq: 1, updatedAt: now - 1000 }))
+    try promise(() => lists.project({ kind: "running", op: "upsert", orgId: org, projectId: project, containerId: container, status: "running", startedAt: now, seq: 1, updatedAt: now }))
+    try promise(() => lists.project({ kind: "waiting", op: "upsert", orgId: org, projectId: project, askId: ids.make("AskId"), askKind: "Passkey", requestedBy: owner, createdAt: now, expiresAt: now + 60_000, seq: 1, updatedAt: now }))
+    try promise(() => lists.project({ kind: "sections", op: "upsert", orgId: org, projectId: project, sectionId: "sec_1", title: "Auth", status: "done", seq: 1, updatedAt: now }))
+    try promise(() => lists.project({ kind: "activity", op: "upsert", orgId: org, projectId: project, eventId: "ev_1", actor: owner, eventKind: "push", summary: "pushed main", occurredAt: now }))
+    try promise(() => lists.project({ kind: "margins", op: "upsert", orgId: org, period: "2026-12", revenueCents: 10000, costCents: 3500, marginCents: 6500, seq: 1, updatedAt: now }))
+    try promise(() => lists.project({ kind: "orphans", op: "upsert", orphanId: "orp_1", resourceKind: "worker", resourceRef: "preview-stale-1", orgId: org, status: "detected", detectedAt: now, seq: 1, updatedAt: now }))
+
+    const handler = try serveLocal(stubAreas, {
+      at: cells.at,
+      settle: cells.settle(),
+      clock,
+      credentials: stubCredentials,
+      lists,
+      staffAudit,
+    })
+
+    const ownerProjects = try promise(() => httpCall(handler, `${base}/api/v1/lists/projects?org=${org}`, { headers: { authorization: `Bearer session:${owner}` } }))
+    const devMargins = try promise(() => httpCall(handler, `${base}/api/v1/lists/margins?org=${org}`, { headers: { authorization: `Bearer session:${developer}` } }))
+    const billingMargins = try promise(() => httpCall(handler, `${base}/api/v1/lists/margins?org=${org}`, { headers: { authorization: `Bearer session:${payer}` } }))
+    const billingProjects = try promise(() => httpCall(handler, `${base}/api/v1/lists/projects?org=${org}`, { headers: { authorization: `Bearer session:${payer}` } }))
+    const ownerOrphans = try promise(() => httpCall(handler, `${base}/api/v1/lists/orphans`, { headers: { authorization: `Bearer session:${owner}` } }))
+    const staffOrphans = try promise(() => httpCall(handler, `${base}/api/v1/lists/orphans`, { headers: { authorization: `Bearer staff:${owner}` } }))
+    const staffOrgProjects = try promise(() => httpCall(handler, `${base}/api/v1/lists/projects?org=${org}`, { headers: { authorization: `Bearer staff:${owner}` } }))
+    const outsiderProjects = try promise(() => httpCall(handler, `${base}/api/v1/lists/projects?org=${org}`, { headers: { authorization: `Bearer session:${outsider}` } }))
+    const badKind = try promise(() => httpCall(handler, `${base}/api/v1/lists/unknown?org=${org}`, { headers: { authorization: `Bearer session:${owner}` } }))
+
+    const sse = try promise(() => openSse(handler, `${base}/api/v1/watch?sub=${encodeURIComponent(`list:${org}:projects`)}`, { authorization: `Bearer session:${owner}` }))
+    try promise(() => lists.project({ kind: "projects", op: "upsert", orgId: org, projectId: project, name: "Alpha v3", slug: "alpha", status: "active", seq: 3, updatedAt: now + 500 }))
+    const invalidation = try promise(() => sse.next())
+    try promise(() => sse.close())
+    const audits = try promise(() => listStaffAudit(mem.db, org))
+
+    try Effect.try(() => mem.close())
+    try Effect.try(() => {
+      assert.strictEqual(ownerProjects.status, 200)
+      const projItems = (ownerProjects.body as { readonly items: ReadonlyArray<{ readonly name: string }> }).items
+      assert.strictEqual(projItems[0]?.name, "Alpha v2")
+      assert.deepStrictEqual([devMargins.status, billingMargins.status, billingProjects.status], [403, 200, 403])
+      assert.deepStrictEqual([ownerOrphans.status, staffOrphans.status, staffOrgProjects.status, outsiderProjects.status, badKind.status], [403, 200, 200, 403, 404])
+      assert.strictEqual(sse.status, 200)
+      assert.strictEqual(invalidation?.[0], "list_invalidated")
+      assert.strictEqual(invalidation?.[1]?.kind, "projects")
+      assert.ok(audits.length >= 1)
+    })
+  }
+})
+
+it.live(`Work runs only while the organization may pay for it & Preview every change: scheduled cron triggers and queue consumer dispatch all six platform sweeps and list projections idempotently (spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/hosting/index.md, "Story: Preview every change")`, () => effect {
+  const mem = memoryD1()
+  const lists = d1ListsStore(mem.db)
+  const sent: Array<{ readonly cell: string; readonly type: string; readonly id: string }> = []
+  const fakeCells: Cells.Shape = {
+    command: (ref, cmd) => effect {
+      if (cmd.kind === "outside") sent.push({ cell: cellName(ref), type: cmd.type, id: cmd.id })
+      return { kind: "done", value: undefined, before: undefined, after: undefined, seq: 1 }
+    },
+    read: () => succeed(undefined),
+    watch: () => Stream.empty,
+  }
+  const now = 1_765_000_000_000
+  const results: Array<DispatchedSweep | undefined> = []
+  provide Cells = fakeCells, ListsService = { store: lists } {
+    for (const spec of controlSchedules) {
+      results.push(try dispatchScheduled(spec.cron, now, { orgs: [org], projects: [{ org, project }] }))
+    }
+    const ackedIds: Array<string> = []
+    const retriedIds: Array<string> = []
+    const msg = (id: string, body: unknown): QueueMessageLike => ({
+      id,
+      body,
+      ack: () => ackedIds.push(id),
+      retry: () => retriedIds.push(id),
+    })
+    const summary = try dispatchQueue([
+      msg("m1", { kind: "cron", sweep: "daily_orphan_sweep", now }),
+      msg("m2", { kind: "list_projection", update: { kind: "projects", op: "upsert", orgId: org, projectId: project, name: "Queued Proj", slug: "queued", status: "active", seq: 1, updatedAt: now } }),
+      msg("m3", { kind: "cell_event", cell: { kind: "org", org } as CellRef, type: "billing.sync", body: { ok: true }, id: "ev-sync-1" }),
+    ])
+    const rows = try promise(() => lists.query({ kind: "projects", orgId: org, limit: 10, offset: 0 }))
+    try Effect.try(() => mem.close())
+    try Effect.try(() => {
+      assert.strictEqual(results.length, 6)
+      assert.ok(results.every((r) => r !== undefined && r.delivered.length >= 1))
+      const types = new Set(sent.map((e) => e.type))
+      for (const expected of ["cron.orphan_sweep", "cron.purge_30d", "cron.preview_expiry_7d", "cron.cache_sweep", "cron.billing_cycle", "cron.prod_stop_grace_72h", "billing.sync"]) {
+        assert.ok(types.has(expected), `missing dispatched event ${expected}`)
+      }
+      assert.deepStrictEqual(summary, { acked: 3, retried: 0 })
+      assert.deepStrictEqual(ackedIds, ["m1", "m2", "m3"])
+      assert.deepStrictEqual(retriedIds, [])
+      assert.strictEqual(rows[0]?.name, "Queued Proj")
+    })
+  }
+})

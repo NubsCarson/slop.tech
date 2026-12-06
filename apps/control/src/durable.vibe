@@ -1,19 +1,27 @@
-// spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/identity/index.md, "Story: Work as a team"
+// spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Story: Sign in and stay signed in"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import type { RawWebSocket } from "@alchemy.run/cloudflare"
+import type { FunctionContext } from "alchemy/Runtime/Function"
+import { RuntimeContext } from "alchemy/RuntimeContext"
 import type { AreaModule, CellDef, CellKind, CellRef, CellRuntime, ClockShape, Command, CourierShape, Endpoints, Frame, InstanceKey, Acting, Policies, ProviderInputsShape, Reply, Signal, SqlDriver } from "@vc/kit"
 import { CellStore, Clock, Courier, ProviderInputs, cellName, cellsOf, parseCellName, serveCell } from "@vc/kit"
 import { Cells, firstFrame, sure } from "./cells.vibe"
 import { followed, systemClock, twinClock, twinPollMs } from "./clock.vibe"
+import { d1FromBridge, isD1Like, type D1DatabaseLike, type SqlOp } from "./db.vibe"
 import type { Watching } from "./durable.platform.ts"
 import { hangUp, messages, remember, say, socketOf, sqlDriver, watchRequest, watching } from "./durable.platform.ts"
-import { Credentials, viewerFromJson, viewerJson } from "./edge.auth.vibe"
+import { Credentials, ReviewLinks, StaffAudit, viewerFromJson, viewerJson } from "./edge.auth.vibe"
+import { GitEdge, d1PermitStore, defaultPushBodyLimit, type GitEdgeConfig } from "./git.vibe"
+import { ListsService, d1ListsStore } from "./lists.vibe"
 import { boatPlans, policiesFor } from "./policies.vibe"
-import { edge } from "./worker.vibe"
+import { dispatchQueue, dispatchScheduled, type QueueMessageLike } from "./scheduled.vibe"
+import { AuthService, edge } from "./worker.vibe"
 
 export interface CellShape {
   readonly command: (name: string, command: Command) => Reply!!
   readonly read: (name: string, area: string, key: InstanceKey, viewer: Acting) => (Frame | undefined)!!
+  readonly sqlQuery: (op: SqlOp) => ReadonlyArray<Record<string, unknown>>!!
+  readonly sqlBatch: (ops: ReadonlyArray<SqlOp>) => ReadonlyArray<ReadonlyArray<Record<string, unknown>>>!!
 }
 
 export class OrgCell extends Cloudflare.DurableObject<OrgCell, CellShape>()("OrgCell") {}
@@ -23,6 +31,22 @@ export class ContainerCell extends Cloudflare.DurableObject<ContainerCell, CellS
 export class PersonCell extends Cloudflare.DurableObject<PersonCell, CellShape>()("PersonCell") {}
 export class CacheCell extends Cloudflare.DurableObject<CacheCell, CellShape>()("CacheCell") {}
 export class PlatformCell extends Cloudflare.DurableObject<PlatformCell, CellShape>()("PlatformCell") {}
+
+export interface AuthWorkerDeps {
+  readonly db: D1DatabaseLike
+  readonly clock: ClockShape
+  readonly endpoints: Endpoints
+  readonly secrets: Readonly<Record<string, string>>
+}
+
+export interface AuthWorkerBundle {
+  readonly auth: AuthService.Shape
+  readonly credentials: Credentials.Shape
+  readonly reviewLinks: ReviewLinks.Shape
+  readonly staffAudit: StaffAudit.Shape
+}
+
+export type AuthWorkerFactory = (deps: AuthWorkerDeps) => AuthWorkerBundle
 
 const refusedWatch = 4403
 
@@ -41,6 +65,27 @@ const unwired: Endpoints = {
   appstore: "", play: "", runners: "", devices: "", harness: "", oauth: "", clock: "",
   email: "", llm: "", turnstile: "", r2: "",
 }
+
+const controlSecretNames: ReadonlyArray<string> = [
+  "AUTH_SECRET",
+  "STAFF_SECRET",
+  "STAFF_ALLOWLIST",
+  "VC_ORIGIN",
+  "CF_ACCOUNT_ID",
+  "CF_API_TOKEN",
+  "CF_EMAIL_TOKEN",
+  "EMAIL_FROM",
+  "TURNSTILE_SECRET",
+  "ARTIFACTS_NAMESPACE",
+  "ARTIFACTS_TOKEN",
+  "PUSH_BODY_LIMIT",
+  "GITHUB_CLIENT_ID",
+  "GITHUB_CLIENT_SECRET",
+  "GOOGLE_CLIENT_ID",
+  "GOOGLE_CLIENT_SECRET",
+  "APPLE_CLIENT_ID",
+  "APPLE_CLIENT_SECRET",
+]
 
 interface Wiring {
   readonly clock: ClockShape
@@ -66,7 +111,7 @@ effect function wiring(areas: ReadonlyArray<AreaModule<string>>) {
     ? unwired
     : { ...unwired, ...(try Effect.orDie(Schema.decodeUnknownEffect(Schema.fromJsonString(Wired))(configured.value))) }
   const secrets: Record<string, string> = {}
-  for (const name of new Set(areas.flatMap((area) => area.secrets))) {
+  for (const name of new Set([...areas.flatMap((area) => area.secrets), ...controlSecretNames])) {
     const secret = try Effect.orDie(Config.option(Config.String(name)))
     if (Option.isSome(secret)) secrets[name] = secret.value
   }
@@ -157,6 +202,8 @@ export function lower(def: CellDef<CellKind>, wired: Wiring, reach: Reach) {
         read: (name: string, area: string, key: InstanceKey, viewer: Acting) => effect {
           return try firstFrame((try readable(name)).watch(area, key, viewer))
         },
+        sqlQuery: (op: SqlOp) => sure(() => store.rows<Record<string, unknown>>(op.sql, ...op.binds)),
+        sqlBatch: (ops: ReadonlyArray<SqlOp>) => sure(() => store.transaction(() => ops.map((op) => store.rows<Record<string, unknown>>(op.sql, ...op.binds)))),
         fetch: effect {
           const request = try HttpServerRequest.HttpServerRequest
           const url = Option.getOrUndefined(HttpServerRequest.toURL(request))
@@ -213,12 +260,54 @@ function cellLayers(areas: ReadonlyArray<AreaModule<string>>, reach: Reach) {
   })
 }
 
-export function controlWorker(areas: ReadonlyArray<AreaModule<string>>, credentials: Credentials.Shape) {
+function platformSqlDatabase(namespaces: Namespaces): D1DatabaseLike {
+  const stub = () => namespaces.platform.getByName("platform-db")
+  return d1FromBridge({
+    query: (op) => Effect.runPromise(stub().sqlQuery(op)),
+    batch: (ops) => Effect.runPromise(stub().sqlBatch(ops)),
+  })
+}
+
+function resolveDatabase(env: Record<string, unknown> | undefined, namespaces: Namespaces): D1DatabaseLike {
+  if (env !== undefined && isD1Like(env.DB)) return env.DB
+  return platformSqlDatabase(namespaces)
+}
+
+function buildGitConfig(wired: Wiring, db: D1DatabaseLike): GitEdgeConfig | undefined {
+  const apiUrl = wired.inputs.endpoints.artifacts
+  const token = wired.inputs.secrets.ARTIFACTS_TOKEN ?? wired.inputs.secrets.CF_API_TOKEN ?? ""
+  if (apiUrl === "" || token === "") return undefined
+  const limitRaw = Number(wired.inputs.secrets.PUSH_BODY_LIMIT ?? "")
+  return {
+    apiUrl,
+    accountId: wired.inputs.secrets.CF_ACCOUNT_ID ?? "00000000000000000000000000000001",
+    namespace: wired.inputs.secrets.ARTIFACTS_NAMESPACE ?? "vibecloud",
+    token,
+    pushBodyLimit: Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : defaultPushBodyLimit,
+    permits: d1PermitStore(db),
+    clock: wired.clock,
+  }
+}
+
+export function controlWorker(
+  areas: ReadonlyArray<AreaModule<string>>,
+  credentials: Credentials.Shape,
+  makeAuthBundle?: AuthWorkerFactory,
+) {
   const reach: Reach = { namespaces: undefined }
   return Effect.flatMap(Effect.orDie(Effect.mapError(edge(areas), (refused) => new Error(refused._tag === "MisnamedNeeds" ? refused.tools : refused.vendors))), (app) => Effect.provide(effect {
     const namespaces = try cellNamespaces()
     reach.namespaces = namespaces
     const wired = try wiring(areas)
+    const workerEnv = Option.getOrUndefined(try Effect.serviceOption(Cloudflare.Workers.WorkerEnvironment)) as Record<string, unknown> | undefined
+    const db = resolveDatabase(workerEnv, namespaces)
+    const listsStore = d1ListsStore(db)
+    const gitConfig = buildGitConfig(wired, db)
+    const authBundle = makeAuthBundle === undefined
+      ? undefined
+      : makeAuthBundle({ db, clock: wired.clock, endpoints: wired.inputs.endpoints, secrets: wired.inputs.secrets })
+    const resolvedCredentials = authBundle?.credentials ?? credentials
+
     const cells: Cells.Shape = {
       command: (ref: CellRef, command: Command) => effect {
         const { name, stub } = try stubOf(namespaces, ref)
@@ -240,6 +329,66 @@ export function controlWorker(areas: ReadonlyArray<AreaModule<string>>, credenti
         )
       }),
     }
-    return { fetch: Effect.provideService(Effect.provideService(Effect.provideService(app, Cells, cells), Credentials, credentials), Clock, wired.clock) }
+
+    const runtimeCtx = Option.getOrUndefined(try Effect.serviceOption(RuntimeContext)) as unknown as FunctionContext | undefined
+    if (runtimeCtx !== undefined && typeof runtimeCtx.listen === "function") {
+      try runtimeCtx.listen((event: unknown) => {
+        if (!Cloudflare.Workers.isWorkerEvent(event)) return
+        if (event.type === "scheduled") {
+          const controller = event.input as { readonly cron: string; readonly scheduledTime: number }
+          return Effect.provideService(
+            Effect.provideService(
+              Effect.asVoid(dispatchScheduled(controller.cron, controller.scheduledTime)),
+              Cells,
+              cells,
+            ),
+            ListsService,
+            { store: listsStore },
+          ).pipe(Effect.ignoreCause)
+        }
+        if (event.type === "queue") {
+          const batch = event.input as { readonly messages: ReadonlyArray<QueueMessageLike> }
+          return Effect.provideService(
+            Effect.provideService(
+              Effect.asVoid(dispatchQueue(batch.messages)),
+              Cells,
+              cells,
+            ),
+            ListsService,
+            { store: listsStore },
+          ).pipe(Effect.ignoreCause)
+        }
+        return undefined
+      })
+    }
+
+    let handler = Effect.provideService(
+      Effect.provideService(
+        Effect.provideService(
+          Effect.provideService(app, Cells, cells),
+          Credentials,
+          resolvedCredentials,
+        ),
+        Clock,
+        wired.clock,
+      ),
+      ListsService,
+      { store: listsStore },
+    )
+    if (authBundle !== undefined) {
+      handler = Effect.provideService(
+        Effect.provideService(
+          Effect.provideService(handler, AuthService, authBundle.auth),
+          ReviewLinks,
+          authBundle.reviewLinks,
+        ),
+        StaffAudit,
+        authBundle.staffAudit,
+      )
+    }
+    if (gitConfig !== undefined) {
+      handler = Effect.provideService(handler, GitEdge, { config: gitConfig })
+    }
+    return { fetch: handler }
   }, cellLayers(areas, reach)))
 }

@@ -1,0 +1,66 @@
+// spec/identity/index.md, "Story: Sign in and stay signed in"; spec/identity/index.md, "Story: Work as a team"
+import type { AreaModule } from "@vc/kit"
+import { ensureAuthSchema, makeAuth, type Auth } from "./auth.vibe"
+import { d1ReviewLinks, d1StaffAudit, productionCredentials } from "./credentials.auth.vibe"
+import { controlWorker, type AuthWorkerBundle, type AuthWorkerDeps } from "./durable.vibe"
+import { nobody } from "./edge.auth.vibe"
+import type { AuthService } from "./worker.vibe"
+
+function staffAllowlistFrom(raw: string | undefined): ReadonlySet<string> {
+  if (raw === undefined || raw.trim() === "") return new Set()
+  return new Set(raw.split(",").map((entry) => entry.trim().toLowerCase()).filter((entry) => entry !== ""))
+}
+
+export function productionAuthBundle(deps: AuthWorkerDeps): AuthWorkerBundle {
+  const reviewLinks = d1ReviewLinks(deps.db)
+  const staffAudit = d1StaffAudit(deps.db)
+  const authSecret = deps.secrets.AUTH_SECRET ?? "vibecloud-dev-auth-secret-change-in-prod-0000"
+  let origin = deps.secrets.VC_ORIGIN ?? "http://localhost:8787"
+  let authPromise: Promise<Auth> | undefined = undefined
+
+  const getAuth = (seenOrigin?: string) => {
+    if (seenOrigin !== undefined && seenOrigin !== "" && authPromise === undefined) origin = seenOrigin
+    if (authPromise !== undefined) return authPromise
+    authPromise = Effect.runPromise(
+      makeAuth({
+        database: deps.db as never,
+        origin,
+        secret: authSecret,
+        clock: deps.clock,
+        endpoints: deps.endpoints,
+        secrets: deps.secrets,
+      }),
+    ).then(async (instance) => {
+      await ensureAuthSchema(instance, deps.db)
+      return instance
+    }).catch((err: unknown) => {
+      authPromise = undefined
+      return Promise.reject(err)
+    })
+    return authPromise
+  }
+
+  const auth: AuthService.Shape = {
+    handle: async (request) => {
+      const reqUrl = new URL(request.url)
+      const instance = await getAuth(`${reqUrl.protocol}//${reqUrl.host}`)
+      return instance.handler(request)
+    },
+  }
+
+  const credentials = productionCredentials({
+    auth: () => getAuth(),
+    origin: () => origin,
+    clock: deps.clock,
+    secret: authSecret,
+    staffSecret: deps.secrets.STAFF_SECRET ?? authSecret,
+    staffAllowlist: staffAllowlistFrom(deps.secrets.STAFF_ALLOWLIST),
+    reviewLinks,
+  })
+
+  return { auth, credentials, reviewLinks, staffAudit }
+}
+
+export function productionControlWorker(areas: ReadonlyArray<AreaModule<string>>) {
+  return controlWorker(areas, nobody, productionAuthBundle)
+}

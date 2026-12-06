@@ -1,0 +1,364 @@
+// spec/projects/index.md, "Story: Start a project from a prompt"; spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Story: Answer a support question"; spec/billing/index.md, "Story: Know what everything costs"
+import type { Evidence, OrgId, ProjectId } from "@vc/kit"
+import { ids } from "@vc/kit"
+import type { Cells } from "./cells.vibe"
+import type { D1DatabaseLike } from "./db.vibe"
+import { acting, permits } from "./edge.auth.vibe"
+
+export const listKinds = ["projects", "running", "waiting", "sections", "activity", "margins", "orphans"] as const
+export type ListKind = (typeof listKinds)[number]
+
+export function isListKind(value: string): value is ListKind {
+  return (listKinds as ReadonlyArray<string>).includes(value)
+}
+
+export type ListProjectionUpdate =
+  | {
+      readonly kind: "projects"
+      readonly op: "upsert"
+      readonly orgId: OrgId
+      readonly projectId: ProjectId
+      readonly name: string
+      readonly slug: string
+      readonly status: string
+      readonly seq: number
+      readonly updatedAt: number
+      readonly data?: Record<string, unknown>
+    }
+  | { readonly kind: "projects"; readonly op: "delete"; readonly orgId: OrgId; readonly projectId: ProjectId; readonly updatedAt: number }
+  | {
+      readonly kind: "running"
+      readonly op: "upsert"
+      readonly orgId: OrgId
+      readonly projectId: ProjectId
+      readonly containerId: string
+      readonly status: string
+      readonly startedAt: number
+      readonly seq: number
+      readonly updatedAt: number
+      readonly data?: Record<string, unknown>
+    }
+  | { readonly kind: "running"; readonly op: "delete"; readonly orgId: OrgId; readonly projectId: ProjectId; readonly containerId: string; readonly updatedAt: number }
+  | {
+      readonly kind: "waiting"
+      readonly op: "upsert"
+      readonly orgId: OrgId
+      readonly projectId: ProjectId
+      readonly askId: string
+      readonly askKind: string
+      readonly requestedBy: string
+      readonly createdAt: number
+      readonly expiresAt: number
+      readonly seq: number
+      readonly updatedAt: number
+      readonly data?: Record<string, unknown>
+    }
+  | { readonly kind: "waiting"; readonly op: "delete"; readonly orgId: OrgId; readonly askId: string; readonly updatedAt: number }
+  | {
+      readonly kind: "sections"
+      readonly op: "upsert"
+      readonly orgId: OrgId
+      readonly projectId: ProjectId
+      readonly sectionId: string
+      readonly title: string
+      readonly status: string
+      readonly seq: number
+      readonly updatedAt: number
+      readonly data?: Record<string, unknown>
+    }
+  | { readonly kind: "sections"; readonly op: "delete"; readonly orgId: OrgId; readonly projectId: ProjectId; readonly sectionId: string; readonly updatedAt: number }
+  | {
+      readonly kind: "activity"
+      readonly op: "upsert"
+      readonly orgId: OrgId
+      readonly projectId: ProjectId
+      readonly eventId: string
+      readonly actor: string
+      readonly eventKind: string
+      readonly summary: string
+      readonly occurredAt: number
+      readonly data?: Record<string, unknown>
+    }
+  | {
+      readonly kind: "margins"
+      readonly op: "upsert"
+      readonly orgId: OrgId
+      readonly period: string
+      readonly revenueCents: number
+      readonly costCents: number
+      readonly marginCents: number
+      readonly seq: number
+      readonly updatedAt: number
+      readonly data?: Record<string, unknown>
+    }
+  | {
+      readonly kind: "orphans"
+      readonly op: "upsert"
+      readonly orphanId: string
+      readonly resourceKind: string
+      readonly resourceRef: string
+      readonly orgId?: OrgId
+      readonly status: string
+      readonly detectedAt: number
+      readonly seq: number
+      readonly updatedAt: number
+      readonly data?: Record<string, unknown>
+    }
+  | { readonly kind: "orphans"; readonly op: "delete"; readonly orphanId: string; readonly updatedAt: number }
+
+export interface ListInvalidation {
+  readonly kind: ListKind
+  readonly scope: string
+  readonly updatedAt: number
+}
+
+export interface ListsStore {
+  readonly ensureSchema: () => Promise<void>
+  readonly project: (update: ListProjectionUpdate) => Promise<void>
+  readonly query: (params: {
+    readonly kind: ListKind
+    readonly orgId?: OrgId
+    readonly projectId?: ProjectId
+    readonly limit: number
+    readonly offset: number
+  }) => Promise<ReadonlyArray<Record<string, unknown>>>
+  readonly subscribe: (scope: string, kind: ListKind) => Stream.Stream<ListInvalidation>
+}
+
+export service ListsService {
+  readonly store: ListsStore
+}
+
+const schemaStatements: ReadonlyArray<string> = [
+  "CREATE TABLE IF NOT EXISTS lists_projects (org_id TEXT NOT NULL, project_id TEXT NOT NULL, name TEXT NOT NULL, slug TEXT NOT NULL, status TEXT NOT NULL, seq INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, data_json TEXT NOT NULL, PRIMARY KEY (org_id, project_id))",
+  "CREATE TABLE IF NOT EXISTS lists_running (org_id TEXT NOT NULL, project_id TEXT NOT NULL, container_id TEXT NOT NULL, status TEXT NOT NULL, started_at INTEGER NOT NULL, seq INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, data_json TEXT NOT NULL, PRIMARY KEY (org_id, project_id, container_id))",
+  "CREATE TABLE IF NOT EXISTS lists_waiting (org_id TEXT NOT NULL, project_id TEXT NOT NULL, ask_id TEXT NOT NULL, ask_kind TEXT NOT NULL, requested_by TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, seq INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, data_json TEXT NOT NULL, PRIMARY KEY (org_id, ask_id))",
+  "CREATE TABLE IF NOT EXISTS lists_sections (org_id TEXT NOT NULL, project_id TEXT NOT NULL, section_id TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL, seq INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, data_json TEXT NOT NULL, PRIMARY KEY (org_id, project_id, section_id))",
+  "CREATE TABLE IF NOT EXISTS lists_activity (org_id TEXT NOT NULL, project_id TEXT NOT NULL, event_id TEXT NOT NULL, actor TEXT NOT NULL, event_kind TEXT NOT NULL, summary TEXT NOT NULL, occurred_at INTEGER NOT NULL, data_json TEXT NOT NULL, PRIMARY KEY (org_id, event_id))",
+  "CREATE TABLE IF NOT EXISTS lists_margins (org_id TEXT NOT NULL, period TEXT NOT NULL, revenue_cents INTEGER NOT NULL, cost_cents INTEGER NOT NULL, margin_cents INTEGER NOT NULL, seq INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, data_json TEXT NOT NULL, PRIMARY KEY (org_id, period))",
+  "CREATE TABLE IF NOT EXISTS lists_orphans (orphan_id TEXT PRIMARY KEY, resource_kind TEXT NOT NULL, resource_ref TEXT NOT NULL, org_id TEXT, status TEXT NOT NULL, detected_at INTEGER NOT NULL, seq INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, data_json TEXT NOT NULL)",
+]
+
+export async function ensureListsSchema(db: D1DatabaseLike) {
+  await db.batch(schemaStatements.map((sql) => db.prepare(sql)))
+}
+
+function scopeOfUpdate(update: ListProjectionUpdate): string {
+  return update.kind === "orphans" ? "platform" : update.orgId
+}
+
+function decodeRow(row: Record<string, unknown>): Record<string, unknown> {
+  const { data_json, ...rest } = row
+  let data: unknown = {}
+  if (typeof data_json === "string" && data_json !== "") {
+    try {
+      data = JSON.parse(data_json)
+    } catch {
+      data = {}
+    }
+  }
+  return { ...rest, data }
+}
+
+async function applyProjection(db: D1DatabaseLike, update: ListProjectionUpdate) {
+  const jsonOf = (data?: Record<string, unknown>) => JSON.stringify(data ?? {})
+  if (update.kind === "projects") {
+    if (update.op === "delete") {
+      await db.prepare("DELETE FROM lists_projects WHERE org_id = ? AND project_id = ?").bind(update.orgId, update.projectId).run()
+      return
+    }
+    await db.prepare(
+      "INSERT INTO lists_projects (org_id, project_id, name, slug, status, seq, updated_at, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (org_id, project_id) DO UPDATE SET name = excluded.name, slug = excluded.slug, status = excluded.status, seq = excluded.seq, updated_at = excluded.updated_at, data_json = excluded.data_json WHERE excluded.seq >= lists_projects.seq",
+    ).bind(update.orgId, update.projectId, update.name, update.slug, update.status, update.seq, update.updatedAt, jsonOf(update.data)).run()
+    return
+  }
+  if (update.kind === "running") {
+    if (update.op === "delete") {
+      await db.prepare("DELETE FROM lists_running WHERE org_id = ? AND project_id = ? AND container_id = ?").bind(update.orgId, update.projectId, update.containerId).run()
+      return
+    }
+    await db.prepare(
+      "INSERT INTO lists_running (org_id, project_id, container_id, status, started_at, seq, updated_at, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (org_id, project_id, container_id) DO UPDATE SET status = excluded.status, started_at = excluded.started_at, seq = excluded.seq, updated_at = excluded.updated_at, data_json = excluded.data_json WHERE excluded.seq >= lists_running.seq",
+    ).bind(update.orgId, update.projectId, update.containerId, update.status, update.startedAt, update.seq, update.updatedAt, jsonOf(update.data)).run()
+    return
+  }
+  if (update.kind === "waiting") {
+    if (update.op === "delete") {
+      await db.prepare("DELETE FROM lists_waiting WHERE org_id = ? AND ask_id = ?").bind(update.orgId, update.askId).run()
+      return
+    }
+    await db.prepare(
+      "INSERT INTO lists_waiting (org_id, project_id, ask_id, ask_kind, requested_by, created_at, expires_at, seq, updated_at, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (org_id, ask_id) DO UPDATE SET ask_kind = excluded.ask_kind, requested_by = excluded.requested_by, expires_at = excluded.expires_at, seq = excluded.seq, updated_at = excluded.updated_at, data_json = excluded.data_json WHERE excluded.seq >= lists_waiting.seq",
+    ).bind(update.orgId, update.projectId, update.askId, update.askKind, update.requestedBy, update.createdAt, update.expiresAt, update.seq, update.updatedAt, jsonOf(update.data)).run()
+    return
+  }
+  if (update.kind === "sections") {
+    if (update.op === "delete") {
+      await db.prepare("DELETE FROM lists_sections WHERE org_id = ? AND project_id = ? AND section_id = ?").bind(update.orgId, update.projectId, update.sectionId).run()
+      return
+    }
+    await db.prepare(
+      "INSERT INTO lists_sections (org_id, project_id, section_id, title, status, seq, updated_at, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (org_id, project_id, section_id) DO UPDATE SET title = excluded.title, status = excluded.status, seq = excluded.seq, updated_at = excluded.updated_at, data_json = excluded.data_json WHERE excluded.seq >= lists_sections.seq",
+    ).bind(update.orgId, update.projectId, update.sectionId, update.title, update.status, update.seq, update.updatedAt, jsonOf(update.data)).run()
+    return
+  }
+  if (update.kind === "activity") {
+    await db.prepare(
+      "INSERT INTO lists_activity (org_id, project_id, event_id, actor, event_kind, summary, occurred_at, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (org_id, event_id) DO NOTHING",
+    ).bind(update.orgId, update.projectId, update.eventId, update.actor, update.eventKind, update.summary, update.occurredAt, jsonOf(update.data)).run()
+    return
+  }
+  if (update.kind === "margins") {
+    await db.prepare(
+      "INSERT INTO lists_margins (org_id, period, revenue_cents, cost_cents, margin_cents, seq, updated_at, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (org_id, period) DO UPDATE SET revenue_cents = excluded.revenue_cents, cost_cents = excluded.cost_cents, margin_cents = excluded.margin_cents, seq = excluded.seq, updated_at = excluded.updated_at, data_json = excluded.data_json WHERE excluded.seq >= lists_margins.seq",
+    ).bind(update.orgId, update.period, update.revenueCents, update.costCents, update.marginCents, update.seq, update.updatedAt, jsonOf(update.data)).run()
+    return
+  }
+  if (update.op === "delete") {
+    await db.prepare("DELETE FROM lists_orphans WHERE orphan_id = ?").bind(update.orphanId).run()
+    return
+  }
+  await db.prepare(
+    "INSERT INTO lists_orphans (orphan_id, resource_kind, resource_ref, org_id, status, detected_at, seq, updated_at, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (orphan_id) DO UPDATE SET status = excluded.status, seq = excluded.seq, updated_at = excluded.updated_at, data_json = excluded.data_json WHERE excluded.seq >= lists_orphans.seq",
+  ).bind(update.orphanId, update.resourceKind, update.resourceRef, update.orgId ?? null, update.status, update.detectedAt, update.seq, update.updatedAt, jsonOf(update.data)).run()
+}
+
+async function queryListRows(
+  db: D1DatabaseLike,
+  kind: ListKind,
+  orgId: OrgId | undefined,
+  projectId: ProjectId | undefined,
+  limit: number,
+  offset: number,
+): Promise<ReadonlyArray<Record<string, unknown>>> {
+  if (kind === "orphans") {
+    const stmt = orgId !== undefined
+      ? db.prepare("SELECT * FROM lists_orphans WHERE org_id = ? ORDER BY detected_at DESC LIMIT ? OFFSET ?").bind(orgId, limit, offset)
+      : db.prepare("SELECT * FROM lists_orphans ORDER BY detected_at DESC LIMIT ? OFFSET ?").bind(limit, offset)
+    return (await stmt.all()).results.map(decodeRow)
+  }
+  if (orgId === undefined) return []
+  if (kind === "margins") {
+    const res = await db.prepare("SELECT * FROM lists_margins WHERE org_id = ? ORDER BY period DESC LIMIT ? OFFSET ?").bind(orgId, limit, offset).all()
+    return res.results.map(decodeRow)
+  }
+  if (kind === "projects") {
+    const res = await db.prepare("SELECT * FROM lists_projects WHERE org_id = ? ORDER BY updated_at DESC LIMIT ? OFFSET ?").bind(orgId, limit, offset).all()
+    return res.results.map(decodeRow)
+  }
+  const table = `lists_${kind}`
+  const orderCol = kind === "activity" ? "occurred_at" : "updated_at"
+  const stmt = projectId !== undefined
+    ? db.prepare(`SELECT * FROM ${table} WHERE org_id = ? AND project_id = ? ORDER BY ${orderCol} DESC LIMIT ? OFFSET ?`).bind(orgId, projectId, limit, offset)
+    : db.prepare(`SELECT * FROM ${table} WHERE org_id = ? ORDER BY ${orderCol} DESC LIMIT ? OFFSET ?`).bind(orgId, limit, offset)
+  return (await stmt.all()).results.map(decodeRow)
+}
+
+export function d1ListsStore(db: D1DatabaseLike): ListsStore {
+  let schemaReady: Promise<void> | undefined = undefined
+  const listeners = new Map<string, Set<(event: ListInvalidation) => void>>()
+
+  const ensureSchema = () => (schemaReady ??= ensureListsSchema(db))
+
+  const notify = (event: ListInvalidation) => {
+    const key = `${event.scope}:${event.kind}`
+    for (const listener of listeners.get(key) ?? []) listener(event)
+  }
+
+  return {
+    ensureSchema,
+    project: async (update) => {
+      await ensureSchema()
+      await applyProjection(db, update)
+      const updatedAt = update.kind === "activity" ? update.occurredAt : update.updatedAt
+      notify({ kind: update.kind, scope: scopeOfUpdate(update), updatedAt })
+    },
+    query: async ({ kind, orgId, projectId, limit, offset }) => {
+      await ensureSchema()
+      return queryListRows(db, kind, orgId, projectId, limit, offset)
+    },
+    subscribe: (scope, kind) => {
+      const key = `${scope}:${kind}`
+      const set = listeners.get(key) ?? new Set<(event: ListInvalidation) => void>()
+      listeners.set(key, set)
+      const pending: Array<ListInvalidation> = []
+      let sink: ((event: ListInvalidation) => void) | undefined = undefined
+      const push = (event: ListInvalidation) => {
+        if (sink !== undefined) sink(event)
+        else pending.push(event)
+      }
+      set.add(push)
+      return Stream.callback<ListInvalidation>((queue) => effect {
+        sink = (event: ListInvalidation) => {
+          Queue.offerUnsafe(queue, event)
+        }
+        while (pending.length > 0) {
+          const next = pending.shift()
+          if (next !== undefined) Queue.offerUnsafe(queue, next)
+        }
+        try Effect.addFinalizer(() => sync(() => {
+          sink = undefined
+          set.delete(push)
+          if (set.size === 0) listeners.delete(key)
+        }))
+      })
+    },
+  }
+}
+
+export interface ListSubscription {
+  readonly sub: string
+  readonly scope: "platform" | OrgId
+  readonly kind: ListKind
+}
+
+export function parseListSubscription(sub: string): ListSubscription | undefined {
+  if (!sub.startsWith("list:")) return undefined
+  const parts = sub.slice("list:".length).split(":")
+  if (parts.length !== 2) return undefined
+  const [rawScope = "", rawKind = ""] = parts
+  if (!isListKind(rawKind)) return undefined
+  if (rawScope === "platform") return rawKind === "orphans" ? { sub, scope: "platform", kind: rawKind } : undefined
+  const org = ids.parse("OrgId", rawScope)
+  return org !== undefined ? { sub, scope: org, kind: rawKind } : undefined
+}
+
+export effect function authorizeListRead(evidence: Evidence, kind: ListKind, org?: OrgId): boolean!!(Cells) {
+  if (kind === "orphans") {
+    const who = try Effect.option(acting(evidence, { kind: "platform" }, "read", "lists"))
+    return Option.isSome(who) && who.value.role === "Staff"
+  }
+  if (org === undefined) return false
+  const who = try Effect.option(acting(evidence, { kind: "org", org }, "read", `lists:${kind}`))
+  if (Option.isNone(who)) return false
+  const needed = kind === "margins" ? "SeeUsage" : "Build"
+  return permits(who.value, needed, "read")
+}
+
+export effect function handleGetList(
+  url: URL,
+  evidence: Evidence,
+  rawKind: string,
+): HttpServerResponse.HttpServerResponse!!(Cells) {
+  if (!isListKind(rawKind)) return HttpServerResponse.jsonUnsafe({ error: `unknown list kind ${rawKind}` }, { status: 404 })
+  const svc = try Effect.serviceOption(ListsService)
+  if (Option.isNone(svc)) return HttpServerResponse.jsonUnsafe({ error: "lists read model is not configured" }, { status: 503 })
+  const rawOrg = url.searchParams.get("org")
+  const rawProject = url.searchParams.get("project")
+  const org = rawOrg !== null && rawOrg !== "" ? ids.parse("OrgId", rawOrg) : undefined
+  const project = rawProject !== null && rawProject !== "" ? ids.parse("ProjectId", rawProject) : undefined
+  if (rawKind !== "orphans" && org === undefined) {
+    return HttpServerResponse.jsonUnsafe({ error: "org query parameter is required" }, { status: 400 })
+  }
+  if (rawProject !== null && rawProject !== "" && project === undefined) {
+    return HttpServerResponse.jsonUnsafe({ error: "invalid project query parameter" }, { status: 400 })
+  }
+  const allowed = try authorizeListRead(evidence, rawKind, org)
+  if (!allowed) return HttpServerResponse.jsonUnsafe({ error: "forbidden" }, { status: 403 })
+  const rawLimit = Number(url.searchParams.get("limit") ?? "50")
+  const rawOffset = Number(url.searchParams.get("offset") ?? "0")
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(200, Math.floor(rawLimit)) : 50
+  const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0
+  const items = try promise(() => svc.value.store.query({ kind: rawKind, orgId: org, projectId: project, limit, offset }))
+  return HttpServerResponse.jsonUnsafe({ kind: rawKind, ...(org !== undefined ? { org } : {}), items, limit, offset })
+}
