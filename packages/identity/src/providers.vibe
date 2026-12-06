@@ -1,5 +1,5 @@
 // spec/identity/index.md, "Story: Sign in and stay signed in"; spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Story: Answer a support question"
-import type { Endpoints } from "@vc/kit"
+import { CloudflareEmailReply, cloudflareEmailAddress, cloudflareEmailOutcome, cloudflareEmailUrl, type Endpoints } from "@vc/kit"
 
 export interface MailPayload {
   readonly to: string
@@ -77,8 +77,8 @@ export function identityProvidersLayer(secrets: Readonly<Record<string, string>>
       const headers: Record<string, string> = { authorization: `Bearer ${emailToken}` }
       if (mail.idempotencyKey !== undefined) headers["idempotency-key"] = mail.idempotencyKey
       const reply = try (
-        postJson(`${emailBase}/client/v4/accounts/${encodeURIComponent(accountId)}/email/send`, {
-          from: emailFrom,
+        postJson(cloudflareEmailUrl(emailBase, accountId), {
+          from: cloudflareEmailAddress(emailFrom),
           to: [mail.to],
           subject: mail.subject,
           text: mail.text,
@@ -87,11 +87,13 @@ export function identityProvidersLayer(secrets: Readonly<Record<string, string>>
           |> Effect.provide(%, FetchHttpClient.layer)
           |> Effect.mapError(%, () => new IdentityProviderError({ provider: "email", message: "email request failed", retryable: true }))
       )
-      const parsed = reply.body as { readonly success?: boolean; readonly result?: EmailSendResult } | undefined
-      if (reply.status < 200 || reply.status >= 300 || parsed?.success !== true || parsed.result === undefined) {
+      if (reply.status < 200 || reply.status >= 300) {
         throw new IdentityProviderError({ provider: "email", message: `email delivery failed (${reply.status})`, retryable: reply.status >= 500 || reply.status === 429 })
       }
-      return parsed.result
+      const parsed = try Schema.decodeUnknownEffect(CloudflareEmailReply)(reply.body).pipe(
+        Effect.mapError(() => new IdentityProviderError({ provider: "email", message: "email delivery returned an invalid receipt", retryable: false })),
+      )
+      return cloudflareEmailOutcome(parsed.result)
     },
 
     verifyTurnstile: (token, remoteip) => effect {

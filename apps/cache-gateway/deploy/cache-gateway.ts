@@ -11,6 +11,7 @@ export const cacheGatewayCrons: ReadonlyArray<string> = ["30 * * * *"];
 
 export interface CacheGatewayDeployOptions {
   readonly name?: string;
+  readonly domain?: string;
   readonly entry?: string;
   readonly bucket?: R2.Bucket;
   readonly db?: D1.Database;
@@ -46,6 +47,7 @@ export const cacheGateway = (options: CacheGatewayDeployOptions = {}) =>
     return Cloudflare.Worker(options.name ?? "CacheGateway", {
       main,
       workersDev: true,
+      ...(options.domain ? { domain: options.domain } : {}),
       crons: [...(options.crons ?? cacheGatewayCrons)],
       ...(hasEnv ? { env: env as never } : {}),
     });

@@ -38,15 +38,15 @@ const rolldown = async () => {
 
 /** @throws {Error} */
 export async function prebuild(entry: string): Promise<string> {
-  const out = path.resolve(import.meta.dirname, "../.cache/worker", `${path.basename(entry, ".ts")}.js`);
+  const out = path.resolve(import.meta.dirname, "../.cache/worker", entry.replace(/\.ts$/, ".js"));
   const { build } = await rolldown();
   await build({
     input: path.resolve(import.meta.dirname, entry),
     plugins: [vibeModules],
     external,
     platform: "neutral",
-    resolve: { conditionNames: ["workerd", "worker", "import", "default"] },
-    output: { file: out, format: "esm" },
+    resolve: { conditionNames: ["workerd", "worker", "import", "default"], mainFields: ["module", "main"] },
+    output: { file: out, format: "esm", codeSplitting: false },
     write: true,
   });
   return out;

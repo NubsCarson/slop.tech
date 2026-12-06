@@ -8,6 +8,7 @@ import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import { expect } from "vitest";
@@ -36,7 +37,10 @@ const ControlStack = Alchemy.Stack(
   "ControlWorkerdTest",
   { providers, state: Alchemy.localState() },
   Effect.gen(function* () {
-    const worker = yield* control(undefined, { port: 14100 });
+    const worker = yield* control(undefined, {
+      port: 14100,
+      env: { AUTH_SECRET: Redacted.make("vibecloud-control-workerd-test-secret-0123456789") },
+    });
     const stubbed = yield* stub;
     return { url: worker.url, stub: stubbed.url };
   }),
@@ -96,6 +100,8 @@ test("Connect the agent I already use: in local workerd the control Worker answe
   expect(url).toMatch(/^http:\/\/(?:localhost|127\.0\.0\.1):/);
   const health = yield* Effect.promise(() => fetch(`${url}/api/v1/health`));
   expect({ status: health.status, body: yield* Effect.promise(() => health.json()) }).toEqual({ status: 200, body: { ok: true } });
+  const session = yield* Effect.promise(() => fetch(`${url}/auth/get-session`));
+  expect({ status: session.status, body: yield* Effect.promise(() => session.json()) }).toEqual({ status: 200, body: null });
   const unknown = yield* Effect.promise(() => fetch(`${url}/api/v1/nothing`));
   const streamed = yield* Effect.promise(() => fetch(`${url}/mcp`));
   const anonymous = yield* Effect.promise(() => fetch(`${url}/mcp`, { method: "POST", body: "{}" }));

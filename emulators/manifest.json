@@ -90,12 +90,12 @@
       "kind": "http",
       "provider": "vibestack-custom",
       "baseUrlEnv": "EMAIL_API_BASE_URL",
-      "docsUrl": "https://developers.cloudflare.com/email-routing/",
+      "docsUrl": "https://developers.cloudflare.com/email-service/api/send-emails/rest-api/",
       "files": [
         "packages/twins/src/email.vibe"
       ],
       "status": "unverified",
-      "contractHash": "ff14e3c25eaae03f6868e07db961dc5f753c0a5d30429f15146972560d3acbd0",
+      "contractHash": "b78ef235d2ee8efa453b9bdc617768288a09d1f4e51e5032c94152edfacd7be1",
       "notes": "Cloudflare Email Service outbound + Email Routing inbound (DMARC/SPF/DKIM, suppressions, rate limits, link/code extraction; mounted at /email)."
     },
     {
