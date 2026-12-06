@@ -95,3 +95,46 @@ export default vibestackConfig({
     },
   ],
 });
+
+if (import.meta.main) {
+  const { spawnSync } = await import("node:child_process");
+  const { existsSync, mkdirSync, readdirSync, rmSync, statSync } = await import("node:fs");
+  const { constants } = await import("node:os");
+  const { default: process } = await import("node:process");
+  const eslintBin = path.join(root, "node_modules", ".bin", process.platform === "win32" ? "eslint.cmd" : "eslint");
+  const cacheDir = path.join(root, ".cache", "eslint");
+  if (existsSync(cacheDir) && !statSync(cacheDir).isDirectory()) rmSync(cacheDir, { force: true });
+  mkdirSync(cacheDir, { recursive: true });
+  const cacheFlags = (name) => ["--cache", "--cache-strategy", "content", "--cache-location", path.join(cacheDir, `${name}.json`)];
+  const extraArgs = process.argv.slice(2);
+  let passes;
+  if (extraArgs.length > 0) {
+    passes = [["--max-warnings", "0", ...extraArgs]];
+  } else {
+    const vibeGlob = "**/*.{vibe,vibex}";
+    const workspaces = ["apps", "packages"].flatMap((base) =>
+      readdirSync(path.join(root, base), { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => `${base}/${entry.name}`)
+        .sort(),
+    );
+    const groups = [];
+    for (let i = 0; i < workspaces.length; i += 6) groups.push(workspaces.slice(i, i + 6));
+    passes = [
+      [vibeGlob, "--no-error-on-unmatched-pattern", "--max-warnings", "0", ...cacheFlags("vibe")],
+      ...groups.map((group, index) => [...group, "--ignore-pattern", vibeGlob, "--no-error-on-unmatched-pattern", "--max-warnings", "0", ...cacheFlags(`group-${index}`)]),
+      [".", "--ignore-pattern", vibeGlob, "--ignore-pattern", "apps/**", "--ignore-pattern", "packages/**", "--max-warnings", "0", ...cacheFlags("root")],
+    ];
+  }
+  let status = 0;
+  for (const args of passes) {
+    const result = spawnSync(eslintBin, args, { stdio: "inherit", cwd: root });
+    if (result.error) throw result.error;
+    if (result.signal) {
+      status = 128 + (constants.signals[result.signal] ?? 1);
+      break;
+    }
+    status = Math.max(status, result.status ?? 2);
+  }
+  process.exitCode = status;
+}

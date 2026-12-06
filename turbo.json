@@ -275,7 +275,7 @@
         "*.config.ts"
       ],
       "outputs": [
-        ".cache/eslint"
+        ".cache/eslint/**"
       ]
     },
     "//#lint:css": {

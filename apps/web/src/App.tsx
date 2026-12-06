@@ -48,15 +48,15 @@ function SignInPage({ runtime, viewer, route, kept }: { readonly runtime: AppRun
 }
 
 function PublicPage({ runtime, viewer, route, here }: { readonly runtime: AppRuntime; readonly viewer: Viewer | undefined; readonly route: Route; readonly here: Here }) {
-  switch (route.place) {
-    case "home": return <Home viewer={viewer} kept={here.kept.prompt} />
-    case "pricing": return <Pricing viewer={viewer} />
-    case "connect": return <Connect agent={route.query.get("agent")} />
-    case "start": return viewer
+  if (route.place === "home") return <Home viewer={viewer} kept={here.kept.prompt} />
+  if (route.place === "pricing") return <Pricing viewer={viewer} />
+  if (route.place === "connect") return <Connect agent={route.query.get("agent")} />
+  if (route.place === "start") {
+    return viewer
       ? <Start agent={route.query.get("agent")} kept={here.kept} />
       : <SignIn runtime={runtime} mode="join" kept={here.kept} onEntered={() => undefined} />
-    default: return <SignInPage runtime={runtime} viewer={viewer} route={route} kept={here.kept} />
   }
+  return <SignInPage runtime={runtime} viewer={viewer} route={route} kept={here.kept} />
 }
 
 function Bare({ children }: { readonly children: ReactNode }) {

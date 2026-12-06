@@ -2,8 +2,12 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -11,6 +15,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -27,15 +32,7 @@ jobs:
           key: vibestack-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: vibestack-tools-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec vibestack doctor --install-dafny
-      - run: pnpm exec spec ci chromium
+      - run: pnpm exec vibestack doctor --install
       - run: pnpm check --frozen
-      - run: |
-          set +e
-          git status --ignored --porcelain --untracked-files=all | grep -v node_modules | cut -c4- | while read f; do [ -f "$f" ] && echo "$(stat -c %s "$f") $f"; done | sort -rn | head -60
-          git status --ignored --porcelain --untracked-files=all | grep -v node_modules | wc -l
-          git status --ignored --porcelain --untracked-files=all | grep -v node_modules | cut -c4- | grep -E "^packages/twins" | head -80
       - run: pnpm lint
-        env:
-          NODE_OPTIONS: --max-old-space-size=6144
       - run: pnpm test:deploy

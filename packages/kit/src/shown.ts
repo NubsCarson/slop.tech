@@ -20,7 +20,21 @@ const publicKey = (ast: SchemaAST.AST, marked: boolean): boolean => {
       return ast.types.every((type) => publicKey(type, shownHere))
     case "Suspend":
       return publicKey(ast.thunk(), shownHere)
-    default:
+    case "Any":
+    case "Arrays":
+    case "BigInt":
+    case "Boolean":
+    case "Declaration":
+    case "Never":
+    case "Null":
+    case "Number":
+    case "ObjectKeyword":
+    case "Objects":
+    case "Symbol":
+    case "Undefined":
+    case "UniqueSymbol":
+    case "Unknown":
+    case "Void":
       return false
   }
 }
@@ -87,7 +101,12 @@ const walk = (ast: SchemaAST.AST, value: unknown, marked: boolean): unknown => {
       const isRecord = typeof value === "object" && value !== null && !Array.isArray(value)
       return fieldsOf?._tag === "Objects" && rest.length === 0 && isRecord ? fields(fieldsOf, value, shownHere) : hidden
     }
-    default:
+    case "Any":
+    case "Never":
+    case "ObjectKeyword":
+    case "Symbol":
+    case "UniqueSymbol":
+    case "Unknown":
       return hidden
   }
 }
@@ -123,7 +142,8 @@ const tagged = (value: unknown): unknown => {
       if (value instanceof Map) return ["m", ...[...value].map(([k, v]) => [tagged(k), tagged(v)])]
       if (value instanceof Set) return ["e", ...[...value].map(tagged)]
       return ["o", ...Object.keys(value).sort().map((key) => [key, tagged((value as Record<string, unknown>)[key])])]
-    default:
+    case "function":
+    case "symbol":
       return ["?", typeof value]
   }
 }

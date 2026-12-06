@@ -28,7 +28,7 @@
     "test:deploy": "spec tasks test:deploy",
     "typecheck": "vibelang --noEmit -p tsconfig.json",
     "lint": "spec tasks //#lint:js //#lint:css",
-    "lint:js": "eslint . --concurrency auto --max-warnings 0 --cache --cache-strategy content --cache-location .cache/eslint",
+    "lint:js": "node eslint.config.js",
     "lint:css": "stylelint \"**/*.css\" --allow-empty-input --cache --cache-location .cache/stylelint",
     "quick": "spec tasks typecheck test //#lint:js //#lint:css",
     "verify": "spec tasks build typecheck test test:browser check //#lint:js //#lint:css",
@@ -61,7 +61,7 @@
     "vibelang": "catalog:",
     "vibelang-runtime": "catalog:",
     "vibelang-vite": "catalog:",
-    "vibestack": "catalog:",
+    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.3.5/vibestack-0.3.5.tgz",
     "vibestack-studio": "catalog:",
     "vite": "catalog:",
     "vitest": "catalog:"

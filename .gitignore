@@ -1,6 +1,7 @@
 node_modules/
 .DS_Store
 # vibestack:start
+node_modules/
 gen/
 .spec-cache/
 .studio/
@@ -12,6 +13,9 @@ dist/
 .wrangler/
 .worktrees/
 test/__traces__/
+.env
+.env.*
+!.env.example
 /.claude/
 /CLAUDE.md
 /.codex/skills
@@ -23,6 +27,7 @@ test/__traces__/
 /.grokbot/skills
 /.muse/skills
 /.t3/skills
+/.muse/worktrees/
 /.worktrees.json*
 # vibestack:end
 
