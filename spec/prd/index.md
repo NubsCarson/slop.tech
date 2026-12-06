@@ -412,3 +412,65 @@ pure def lawCountLeadsWithTheFailing(rules: List[Shown]): bool =
 pure def lawStartingACheckMakesTheCountReadChecking(rules: List[Shown], at: int): bool =
   (0 <= at and at < rules.length()) implies countOf(rules.removeAt(at).append(startCheck(rules.nth(at)))).checking
 ```
+
+## Story: Wire and tool bindings for PRD and specs
+
+> As the control plane, I want PRD's cross-area wires and external tools
+> declared beside its section machine, so that PRD edits, story updates and
+> agent reconciliation threads stay in sync.
+
+### PRD declares its cross-area wires and external tools
+
+```quint
+import wire as W from "../kinds/wire"
+import tool as T from "../kinds/tool"
+
+pure val emitPrdSendChat: W::Wire = {
+  name: "prdSendChat", side: W::Emit, from: "prd",
+  after: Set("sendToAgent"), to: "chat",
+  does: "startThread", as: "Person", onRefused: W::Drop, machine: reflected
+}
+
+pure val acceptChatMergePrd: W::Wire = {
+  name: "chatMergePrd", side: W::Accept, from: "chat",
+  after: Set("mergeThread", "autoMergeThread", "mergeReady"), to: "prd",
+  does: "catchUpStory", as: "", onRefused: W::Drop, machine: reflected
+}
+
+pure val toolReadPrd: T::Tool = {
+  name: "readPrd", fullName: "prd_readPrd", does: T::Reads, as: Set(),
+  needs: "Nothing", surfaces: Set(T::Web, T::Agent, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolEditPrd: T::Tool = {
+  name: "editPrd", fullName: "prd_editPrd", does: T::Sends("editPrd"), as: Set(),
+  needs: "Build", surfaces: Set(T::Web, T::Agent), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolEditSpec: T::Tool = {
+  name: "editSpec", fullName: "prd_editSpec", does: T::Sends("editSpec"), as: Set(),
+  needs: "Build", surfaces: Set(T::Web, T::Agent), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSendToAgentPrd: T::Tool = {
+  name: "sendToAgent", fullName: "prd_sendToAgent", does: T::Sends("sendToAgent"), as: Set(),
+  needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolCatchUpPrd: T::Tool = {
+  name: "catchUpPrd", fullName: "prd_catchUpPrd", does: T::Sends("catchUpPrd"), as: Set(),
+  needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolWriteStory: T::Tool = {
+  name: "writeStory", fullName: "prd_writeStory", does: T::Sends("writeStory"), as: Set(),
+  needs: "Build", surfaces: Set(T::Web, T::Agent), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRemoveStory: T::Tool = {
+  name: "removeStory", fullName: "prd_removeStory", does: T::Sends("removeStory"), as: Set(),
+  needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRemoveSection: T::Tool = {
+  name: "removeSection", fullName: "prd_removeSection", does: T::Sends("removeSection"), as: Set(),
+  needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolWriteSection: T::Tool = {
+  name: "writeSection", fullName: "prd_writeSection", does: T::Sends("writeSection"), as: Set(),
+  needs: "Build", surfaces: Set(T::Web, T::Agent), stepUp: T::NoStepUp, machine: reflected
+}
+```

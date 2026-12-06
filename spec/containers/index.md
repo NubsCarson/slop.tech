@@ -39,14 +39,21 @@ an Owner, an Admin or a Developer, and not a Billing member or a Reviewer.
 ```quint
 type Role = Owner | Admin | Developer | Billing | Reviewer
 type Phase = Cold | Provisioning | Ready | Busy | Hibernated | Destroyed
+type Destination = PackageRegistry | GitHub | AgentVendor | OtherHost
 type Container = {
   phase: Phase, restored: bool, idle: int, asleep: int, billed: int, charged: int, runs: int,
-  sleptBySweeper: bool, swept: bool, saved: int, stopped: bool, halted: bool, spare: bool
+  sleptBySweeper: bool, swept: bool, saved: int, stopped: bool, halted: bool, spare: bool,
+  pausedBusy: int, pauseCutOffs: int,
+  snapshotLive: bool, snapshotUnused: int, snapshotsSwept: int,
+  onTrial: bool, outboundAllowed: int, outboundRefused: int, refusalLogged: bool
 }
 
 pure val initial: Container = {
   phase: Cold, restored: false, idle: 0, asleep: 0, billed: 0, charged: 0, runs: 0,
-  sleptBySweeper: false, swept: false, saved: 0, stopped: false, halted: false, spare: false
+  sleptBySweeper: false, swept: false, saved: 0, stopped: false, halted: false, spare: false,
+  pausedBusy: 0, pauseCutOffs: 0,
+  snapshotLive: false, snapshotUnused: 0, snapshotsSwept: 0,
+  onTrial: false, outboundAllowed: 0, outboundRefused: 0, refusalLogged: false
 }
 
 pure def mayBuild(who: Role): bool = who == Owner or who == Admin or who == Developer
@@ -56,10 +63,10 @@ pure def mayBuild(who: Role): bool = who == Owner or who == Admin or who == Deve
 
 ```quint
 pure def canProvision(c: Container): bool = c.phase == Cold and not(c.stopped)
-pure def provision(c: Container): Container = { ...c, phase: Provisioning }
+pure def provision(c: Container): Container = { ...c, phase: Provisioning, snapshotUnused: 0 }
 
 pure def canRestore(c: Container): bool = c.phase == Provisioning
-pure def restore(c: Container): Container = { ...c, phase: Ready, restored: true }
+pure def restore(c: Container): Container = { ...c, phase: Ready, restored: true, snapshotUnused: 0 }
 ```
 
 ### Only a ready container of a project that is not stopped takes a run, and gives it back when the run ends
@@ -72,7 +79,7 @@ pure def canStartRun(c: Container): bool = c.phase == Ready and not(c.stopped)
 pure def startRun(c: Container): Container = { ...c, phase: Busy, idle: 0, runs: c.runs + 1, spare: false }
 
 pure def canEndRun(c: Container): bool = c.phase == Busy
-pure def endRun(c: Container): Container = { ...c, phase: Ready, idle: 0 }
+pure def endRun(c: Container): Container = { ...c, phase: Ready, idle: 0, pausedBusy: 0 }
 ```
 
 ### A container that can work has its cache restored
@@ -134,10 +141,10 @@ pure def canSetStopped(c: Container, stopped: bool, halted: bool): bool =
 pure def setStopped(c: Container, stopped: bool, halted: bool): Container =
   val spare = if (stopped) false else c.spare
   if (halted and (c.phase == Busy or c.phase == Ready))
-    { ...c, stopped: stopped, halted: halted, phase: Hibernated, asleep: 0, sleptBySweeper: false, spare: spare }
+    { ...c, stopped: stopped, halted: halted, phase: Hibernated, asleep: 0, sleptBySweeper: false, spare: spare, pausedBusy: 0 }
   else if (halted and c.phase == Provisioning)
-    { ...c, stopped: stopped, halted: halted, phase: Cold, spare: spare }
-  else { ...c, stopped: stopped, halted: halted, spare: spare }
+    { ...c, stopped: stopped, halted: halted, phase: Cold, spare: spare, pausedBusy: 0 }
+  else { ...c, stopped: stopped, halted: halted, spare: spare, pausedBusy: if (stopped) c.pausedBusy else 0 }
 ```
 
 ### Suspending the organization or deleting the project stops its containers at once
@@ -222,21 +229,26 @@ Machines shows each awake machine's state and hourly rate; what its seconds
 were charged shows on its thread and in Billing, so the thread's cost and the
 month's spend agree.
 
-### An idle container is billed for at most ten minutes, and a sleeping one is kept for seven days
+### An idle container is billed for at most ten minutes, a paused run finishes within ten minutes, a sleeping container is kept for seven days, and an unused snapshot for fourteen days
 
 ```quint
 pure val idleLimit = 600
+pure val pauseGrace = 600
 pure val retention = 604800
-pure val secondsValues = Set(1, 240, 600, 604800)
+pure val snapshotRetention = 1209600
+pure val secondsValues = Set(1, 240, 600, 604800, 1209600)
 ```
 
-### Time passing bills a busy container in full and an idle one up to the idle limit
+### Time passing bills a busy container in full, a paused busy container up to ten minutes of finishing grace, and an idle one up to the idle limit
 
 The seconds billed are also charged while the container's project is not
-stopped, and are charged nothing while it is. A sleeping container counts how
-long it has slept, up to the retention, and is billed nothing; one the
-sweeper put to sleep also adds every second to what the sweeper has saved.
-Time does not pass for a container that is cold, provisioning or destroyed.
+stopped, and are charged nothing while it is. When a project pauses while a
+container is busy, the running stage has up to ten minutes to finish; its
+seconds in that grace period are counted on the container and charged nothing.
+A sleeping container counts how long it has slept, up to the retention, and is
+billed nothing; one the sweeper put to sleep also adds every second to what the
+sweeper has saved. Time does not pass for a container that is cold,
+provisioning or destroyed.
 
 ```quint
 pure def atMost(a: int, b: int): int = if (a < b) a else b
@@ -248,7 +260,10 @@ pure def canElapse(c: Container, seconds: int): bool =
 
 pure def elapse(c: Container, seconds: int): Container =
   val counted = atMost(seconds, idleLimit - c.idle)
-  if (c.phase == Busy) { ...c, billed: c.billed + seconds, charged: c.charged + chargedFor(c, seconds) }
+  val grace = atMost(seconds, pauseGrace - c.pausedBusy)
+  if (c.phase == Busy and c.stopped)
+    { ...c, pausedBusy: c.pausedBusy + grace, billed: c.billed + grace }
+  else if (c.phase == Busy) { ...c, billed: c.billed + seconds, charged: c.charged + seconds }
   else if (c.phase == Ready)
     { ...c, idle: c.idle + counted, billed: c.billed + counted, charged: c.charged + chargedFor(c, counted) }
   else {
@@ -570,4 +585,194 @@ pure def sometimesSweptAway(c: Container): bool = c.phase == Destroyed and c.swe
 
 ```quint
 pure def sometimesCleanupSaved(c: Container): bool = c.phase == Hibernated and c.sleptBySweeper and c.saved > 0
+```
+
+### A stage still running when its project pauses finishes within 10 minutes or is ended, charged nothing
+
+While a project is paused, a busy container accrues at most ten minutes of
+finishing grace (`pauseGrace`), billed on the container and charged nothing.
+Once ten minutes pass without the run finishing on its own, the platform ends
+the run so the container becomes ready and is then put to sleep.
+
+```quint
+pure def canCutOffPausedRun(c: Container): bool =
+  c.phase == Busy and c.stopped and c.pausedBusy >= pauseGrace
+pure def cutOffPausedRun(c: Container): Container =
+  { ...c, phase: Ready, idle: 0, pausedBusy: 0, pauseCutOffs: c.pauseCutOffs + 1 }
+
+pure def alwaysPauseGraceWithinTenMinutes(c: Container): bool =
+  0 <= c.pausedBusy and c.pausedBusy <= pauseGrace and c.pauseCutOffs >= 0 and
+  ((c.phase != Busy or not(c.stopped)) implies c.pausedBusy == 0)
+
+pure def stepPausedBusyBilledWithinGrace(before: Container, after: Container): bool =
+  (before.phase == Busy and before.stopped) implies
+    (after.billed - before.billed <= pauseGrace - before.pausedBusy and after.charged == before.charged)
+
+pure def leadsToPausedRunEnds(c: Container, later: Container): bool =
+  (c.phase == Busy and c.stopped and c.pausedBusy >= pauseGrace) implies
+    (later.phase != Busy or not(later.stopped))
+
+pure val fair_cutOffPausedRun = "weak"
+
+pure def sometimesPausedRunCutOffAtTenMinutes(c: Container): bool = c.pauseCutOffs > 0
+
+pure val eval_witness_sometimesPausedRunCutOffAtTenMinutes = (
+  ("provision", Developer), ("restore", Developer), ("startRun", Developer),
+  ("setStopped", true, false, Developer), ("elapse", 600, Developer), ("cutOffPausedRun", Developer)
+)
+```
+
+### A project snapshot goes away after 14 days unused, and never sooner
+
+The platform saves a project snapshot from a restored container so future
+containers start in seconds. Provisioning or restoring resets the snapshot's
+unused timer; once a snapshot sits unused for 14 days (`snapshotRetention`),
+the sweeper deletes it.
+
+```quint
+pure def canSaveSnapshot(c: Container): bool =
+  c.restored and not(c.snapshotLive) and (c.phase == Ready or c.phase == Hibernated)
+pure def saveSnapshot(c: Container): Container = { ...c, snapshotLive: true, snapshotUnused: 0 }
+
+pure def canAgeSnapshot(c: Container, seconds: int): bool = c.snapshotLive and seconds > 0
+pure def ageSnapshot(c: Container, seconds: int): Container =
+  { ...c, snapshotUnused: atMost(c.snapshotUnused + seconds, snapshotRetention) }
+
+pure def canSweepSnapshot(c: Container): bool = c.snapshotLive and c.snapshotUnused >= snapshotRetention
+pure def sweepSnapshot(c: Container): Container =
+  { ...c, snapshotLive: false, snapshotUnused: 0, snapshotsSwept: c.snapshotsSwept + 1 }
+
+pure def alwaysSnapshotWithinRetention(c: Container): bool =
+  0 <= c.snapshotUnused and c.snapshotUnused <= snapshotRetention and c.snapshotsSwept >= 0 and
+  (not(c.snapshotLive) implies c.snapshotUnused == 0)
+
+pure def stepSnapshotDeletedOnlyAfterFourteenDays(before: Container, via: str, after: Container): bool =
+  (before.snapshotLive and not(after.snapshotLive)) implies
+    (via == "sweepSnapshot" and before.snapshotUnused >= snapshotRetention)
+
+pure def leadsToSnapshotSwept(c: Container, later: Container): bool =
+  (c.snapshotLive and c.snapshotUnused >= snapshotRetention) implies
+    (not(later.snapshotLive) or later.snapshotUnused < snapshotRetention)
+
+pure val fair_sweepSnapshot = "weak"
+
+pure def sometimesSnapshotSwept(c: Container): bool = not(c.snapshotLive) and c.snapshotsSwept > 0
+
+pure val eval_witness_sometimesSnapshotSwept = (
+  ("provision", Developer), ("restore", Developer), ("saveSnapshot", Developer),
+  ("ageSnapshot", 1209600, Developer), ("sweepSnapshot", Developer)
+)
+```
+
+### On a trial, a container's outbound traffic reaches only package registries, GitHub and the agent vendors' APIs, and a refused request logs its reason
+
+While an organization is on a trial, its containers reach only package
+registries, GitHub and the agent vendors' APIs; any other outbound host is
+refused and its reason is written to the command's log. Once off trial,
+outbound requests are allowed.
+
+```quint
+pure def trialAllowed(dest: Destination): bool =
+  dest == PackageRegistry or dest == GitHub or dest == AgentVendor
+
+pure def outboundPermitted(onTrial: bool, dest: Destination): bool =
+  not(onTrial) or trialAllowed(dest)
+
+pure def canSetTrial(c: Container, onTrial: bool): bool = onTrial != c.onTrial
+pure def setTrial(c: Container, onTrial: bool): Container = { ...c, onTrial: onTrial }
+
+pure def canRequestOutbound(c: Container, dest: Destination): bool = awake(c)
+pure def requestOutbound(c: Container, dest: Destination): Container =
+  if (outboundPermitted(c.onTrial, dest)) { ...c, outboundAllowed: c.outboundAllowed + 1 }
+  else { ...c, outboundRefused: c.outboundRefused + 1, refusalLogged: true }
+
+pure def lawTrialOutboundAllowlist(dest: Destination): bool =
+  outboundPermitted(true, dest) iff (dest == PackageRegistry or dest == GitHub or dest == AgentVendor)
+
+pure def alwaysOutboundCountsSound(c: Container): bool =
+  c.outboundAllowed >= 0 and c.outboundRefused >= 0 and (c.outboundRefused > 0 implies c.refusalLogged)
+
+pure def stepRefusedOutboundAlwaysLogsReason(before: Container, after: Container): bool =
+  (after.outboundRefused > before.outboundRefused implies (before.onTrial and after.refusalLogged)) and
+  (before.refusalLogged implies after.refusalLogged)
+
+pure def sometimesTrialOutboundRefused(c: Container): bool =
+  c.onTrial and c.outboundRefused > 0 and c.refusalLogged
+
+pure def sometimesTrialOutboundAllowed(c: Container): bool =
+  c.onTrial and c.outboundAllowed > 0
+
+pure val eval_witness_sometimesTrialOutboundRefused = (
+  ("setTrial", true, Developer), ("provision", Developer), ("restore", Developer),
+  ("requestOutbound", OtherHost, Developer)
+)
+pure val eval_witness_sometimesTrialOutboundAllowed = (
+  ("setTrial", true, Developer), ("provision", Developer), ("restore", Developer),
+  ("requestOutbound", PackageRegistry, Developer)
+)
+```
+
+## Story: Wire and tool bindings for containers
+
+> As the control plane, I want containers' cross-area wires and external tools
+> declared beside its machine, so that billing stops, usage charges and machine
+> controls are checked against the spec.
+
+### Containers declares its cross-area wires and external tools
+
+```quint
+import wire as W from "../kinds/wire"
+import tool as T from "../kinds/tool"
+
+pure val emitContainersChargeBilling: W::Wire = {
+  name: "containersChargeBilling", side: W::Emit, from: "containers",
+  after: Set("elapse"), to: "billing",
+  does: "charge", as: "Staff", onRefused: W::Absorb, machine: reflected
+}
+
+pure val acceptIdentityStopContainers: W::Wire = {
+  name: "identityStopContainers", side: W::Accept, from: "identity",
+  after: Set("suspend", "reinstate", "closeOrganization", "closeDormant", "restore"),
+  to: "containers", does: "setStopped", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val acceptBillingStopContainers: W::Wire = {
+  name: "billingStopContainers", side: W::Accept, from: "billing",
+  after: Set("charge", "chargeFee", "declinePlan", "topUp", "topUpAutomatically", "payPlan", "changeCap", "changeProjectCap", "newMonth", "passDays", "refund", "closeDormantAndRefund"),
+  to: "containers", does: "setStopped", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val acceptBillingTrialContainers: W::Wire = {
+  name: "billingTrialContainers", side: W::Accept, from: "billing",
+  after: Set("makeOrganization", "passDays", "charge", "topUp", "payPlan"),
+  to: "containers", does: "setTrial", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val acceptProjectsStopContainers: W::Wire = {
+  name: "projectsStopContainers", side: W::Accept, from: "projects",
+  after: Set("remove", "removeWithOrganization", "deleteStoppedProduction", "restore", "restoreWithOrganization"),
+  to: "containers", does: "setStopped", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+
+pure val toolReadContainer: T::Tool = {
+  name: "readContainer", fullName: "containers_readContainer", does: T::Reads, as: Set(),
+  needs: "Nothing", surfaces: Set(T::Web, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolHibernateContainer: T::Tool = {
+  name: "hibernate", fullName: "containers_hibernate", does: T::Sends("hibernate"),
+  as: Set("Owner", "Admin", "Developer"), needs: "Build",
+  surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolWakeContainer: T::Tool = {
+  name: "wake", fullName: "containers_wake", does: T::Sends("wake"),
+  as: Set("Owner", "Admin", "Developer"), needs: "Build",
+  surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolDestroyContainer: T::Tool = {
+  name: "destroy", fullName: "containers_destroy", does: T::Sends("destroy"),
+  as: Set("Owner", "Admin", "Developer"), needs: "Build",
+  surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSaveSnapshot: T::Tool = {
+  name: "saveSnapshot", fullName: "containers_saveSnapshot", does: T::Sends("saveSnapshot"),
+  as: Set("Owner", "Admin", "Developer"), needs: "Build",
+  surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
 ```

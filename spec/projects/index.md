@@ -307,7 +307,9 @@ leave, lose that role or delete their account. A push from the CLI goes
 through the same credential, and only a builder's is taken.
 
 ```quint
-pure def canCloneRepository(p: Project, by: Actor): bool = I::may(roleOf(by), I::Clone) and hasRepository(p)
+pure def mayClone(by: Actor): bool = by == Owner or by == Admin or by == Developer or by == Billing
+pure def lawMayCloneMatchesIdentity(by: Actor): bool = mayClone(by) iff I::may(roleOf(by), I::Clone)
+pure def canCloneRepository(p: Project, by: Actor): bool = mayClone(by) and hasRepository(p)
 pure def cloneRepository(p: Project, by: Actor): Project = p
 
 pure def alwaysCloneWindow(p: Project): bool =
@@ -558,4 +560,139 @@ pure val eval_witness_sometimesRestoredAwaitingATopUp =
   (("create", Named, Developer), ("provision", Developer), ("provision", Developer), ("provision", Developer),
    ("provision", Developer), ("deploy", Developer), ("emptyWallet", Sweeper), ("stopProduction", Sweeper),
    ("deleteStoppedProduction", Sweeper), ("elapse", 10, Sweeper), ("restore", Owner))
+```
+
+## Story: Wire and tool bindings for projects
+
+> As the control plane, I want projects' cross-area wires and external tools
+> declared beside its machine, so that creation, mirroring, export, deletion
+> and restoration coordinate cleanly across every area.
+
+### Projects declares its cross-area wires and external tools
+
+```quint
+import wire as W from "../kinds/wire"
+import tool as T from "../kinds/tool"
+
+pure val emitProjectsStopContainers: W::Wire = {
+  name: "projectsStopContainers", side: W::Emit, from: "projects",
+  after: Set("remove", "removeWithOrganization", "deleteStoppedProduction", "restore", "restoreWithOrganization"),
+  to: "containers", does: "setStopped", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val emitProjectsStopPool: W::Wire = {
+  name: "projectsStopPool", side: W::Emit, from: "projects",
+  after: Set("remove", "removeWithOrganization", "deleteStoppedProduction", "restore", "restoreWithOrganization"),
+  to: "containers__pool", does: "setStopped", as: "", onRefused: W::Drop, machine: reflected
+}
+pure val emitProjectsStopChecks: W::Wire = {
+  name: "projectsStopChecks", side: W::Emit, from: "projects",
+  after: Set("remove", "removeWithOrganization", "deleteStoppedProduction"),
+  to: "checks", does: "stopWithItsWork", as: "", onRefused: W::Drop, machine: reflected
+}
+pure val emitProjectsHaltChat: W::Wire = {
+  name: "projectsHaltChat", side: W::Emit, from: "projects",
+  after: Set("remove", "removeWithOrganization", "deleteStoppedProduction"),
+  to: "chat", does: "halt", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+pure val emitProjectsMirrorChat: W::Wire = {
+  name: "projectsMirrorChat", side: W::Emit, from: "projects",
+  after: Set("startMirror", "stopMirror"), to: "chat",
+  does: "setMirrored", as: "Person", onRefused: W::Drop, machine: reflected
+}
+pure val emitProjectsMirrorSwarm: W::Wire = {
+  name: "projectsMirrorSwarm", side: W::Emit, from: "projects",
+  after: Set("startMirror", "stopMirror"), to: "swarm",
+  does: "setMirrored", as: "Person", onRefused: W::Drop, machine: reflected
+}
+pure val emitProjectsMirrorHosting: W::Wire = {
+  name: "projectsMirrorHosting", side: W::Emit, from: "projects",
+  after: Set("startMirror", "stopMirror"), to: "hosting",
+  does: "setMirrored", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val emitProjectsRestoreBilling: W::Wire = {
+  name: "projectsRestoreBilling", side: W::Emit, from: "projects",
+  after: Set("restore", "restoreWithOrganization"), to: "billing",
+  does: "restoreProject", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+
+pure val acceptIdentityOrgClosedProjects: W::Wire = {
+  name: "identityOrgClosedProjects", side: W::Accept, from: "identity",
+  after: Set("closeOrganization", "closeDormant"), to: "projects",
+  does: "removeWithOrganization", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val acceptIdentityOrgRestoredProjects: W::Wire = {
+  name: "identityOrgRestoredProjects", side: W::Accept, from: "identity",
+  after: Set("restore"), to: "projects",
+  does: "restoreWithOrganization", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val acceptBillingEmptyWalletProjects: W::Wire = {
+  name: "billingEmptyWalletProjects", side: W::Accept, from: "billing",
+  after: Set("charge", "chargeFee", "passDays", "refund", "closeDormantAndRefund"),
+  to: "projects", does: "emptyWallet", as: "Sweeper", onRefused: W::Drop, machine: reflected
+}
+pure val acceptBillingFillWalletProjects: W::Wire = {
+  name: "billingFillWalletProjects", side: W::Accept, from: "billing",
+  after: Set("topUp", "topUpAutomatically", "payPlan", "makeOrganization"),
+  to: "projects", does: "fillWallet", as: "Sweeper", onRefused: W::Drop, machine: reflected
+}
+pure val acceptBillingStopProdProjects: W::Wire = {
+  name: "billingStopProdProjects", side: W::Accept, from: "billing",
+  after: Set("passHours"), to: "projects",
+  does: "stopProduction", as: "Sweeper", onRefused: W::Drop, machine: reflected
+}
+pure val acceptBillingDeleteStoppedProjects: W::Wire = {
+  name: "billingDeleteStoppedProjects", side: W::Accept, from: "billing",
+  after: Set("passHours"), to: "projects",
+  does: "deleteStoppedProduction", as: "Sweeper", onRefused: W::Drop, machine: reflected
+}
+pure val acceptHostingPromoteProjects: W::Wire = {
+  name: "hostingPromoteProjects", side: W::Accept, from: "hosting",
+  after: Set("promote"), to: "projects",
+  does: "deploy", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+
+pure val toolReadProject: T::Tool = {
+  name: "readProject", fullName: "projects_readProject", does: T::Reads, as: Set(),
+  needs: "Nothing", surfaces: Set(T::Web, T::Agent, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolCreateProject: T::Tool = {
+  name: "create", fullName: "projects_create", does: T::Sends("create"),
+  as: Set("Owner", "Admin", "Developer"), needs: "Build",
+  surfaces: Set(T::Web, T::Agent, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRenameProject: T::Tool = {
+  name: "rename", fullName: "projects_rename", does: T::Sends("rename"),
+  as: Set("Owner", "Admin", "Developer"), needs: "Build",
+  surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolCloneRepository: T::Tool = {
+  name: "cloneRepository", fullName: "projects_cloneRepository", does: T::Sends("cloneRepository"),
+  as: Set("Owner", "Admin", "Developer", "Billing"), needs: "Clone",
+  surfaces: Set(T::Web, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolStartMirror: T::Tool = {
+  name: "startMirror", fullName: "projects_startMirror", does: T::Sends("startMirror"),
+  as: Set("Owner", "Admin", "Developer"), needs: "Build",
+  surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolStopMirror: T::Tool = {
+  name: "stopMirror", fullName: "projects_stopMirror", does: T::Sends("stopMirror"),
+  as: Set("Owner", "Admin", "Developer"), needs: "Build",
+  surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolExportProject: T::Tool = {
+  name: "exportProject", fullName: "projects_exportProject", does: T::Sends("exportProject"),
+  as: Set("Owner", "Admin", "Developer"), needs: "Build",
+  surfaces: Set(T::Web, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRemoveProject: T::Tool = {
+  name: "remove", fullName: "projects_remove", does: T::Sends("remove"),
+  as: Set("Owner", "Admin"), needs: "DeleteProject",
+  surfaces: Set(T::Web), stepUp: T::Passkey, machine: reflected
+}
+pure val toolRestoreProject: T::Tool = {
+  name: "restore", fullName: "projects_restore", does: T::Sends("restore"),
+  as: Set("Owner", "Admin"), needs: "DeleteProject",
+  surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
 ```

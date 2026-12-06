@@ -31,12 +31,19 @@ many of its money changes were recorded in Team › Activity.
 ```quint
 import prices.* from "./prices"
 import identity as I from "../identity"
+type Role = Owner | Admin | Developer | Billing | Reviewer | Outsider | Staff
 type Fee = Unquoted | Quoted | Accepted | Paid
+type OrgMargin = { revenue: int, providerCost: int }
+pure def roleOf(by: Role): I::Role =
+  if (by == Owner) I::Owner else if (by == Admin) I::Admin else if (by == Developer) I::Developer
+  else if (by == Billing) I::Billing else if (by == Reviewer) I::Reviewer else if (by == Outsider) I::Outsider
+  else I::Staff
 type Wallet = {
   balance: int, made: bool, trialGranted: bool, trialCredit: int, trialDays: int, included: int, builders: int, billers: int,
-  paidFor: int, planCharged: int, planDue: bool, planDeclined: bool, spent: int, markupSpent: int, cap: int, projectSpent: int, projectCap: int,
+  paidFor: int, planCharged: int, planDue: bool, planDeclined: bool, spent: int, cashSpent: int, markupSpent: int, cap: int, projectSpent: int, projectCap: int,
   buildsPaused: bool, projectPaused: bool, productionUp: bool, emptyHours: int, productionDeleted: bool,
-  autoTopUp: bool, declinedTopUps: int, fee: Fee, feeCost: int, card: int, chargedCard: int, recorded: int
+  autoTopUp: bool, declinedTopUps: int, fee: Fee, feeCost: int, card: int, chargedCard: int, recorded: int,
+  dormantNoticeSent: bool, dormantClosed: bool
 }
 ```
 
@@ -65,11 +72,17 @@ pure def charge(w: Wallet, cost: int, meter: Meter, inProject: bool): Wallet =
   val taken = shown.provider + shown.markup
   val fromTrial = if (meter == MeteredInference) 0 else atMost(taken, w.trialCredit)
   val fromPlan = atMost(taken - fromTrial, w.included)
+  val fromBalance = taken - fromTrial - fromPlan
   val creditLeft = w.trialCredit - fromTrial
   reckoned(w.emptyHours, { ...w, trialCredit: creditLeft, trialDays: if (creditLeft == 0) 0 else w.trialDays,
-    included: w.included - fromPlan, balance: w.balance - (taken - fromTrial - fromPlan),
-    spent: w.spent + taken, markupSpent: w.markupSpent + shown.markup,
+    included: w.included - fromPlan, balance: w.balance - fromBalance,
+    spent: w.spent + taken, cashSpent: w.cashSpent + fromBalance, markupSpent: w.markupSpent + shown.markup,
     projectSpent: w.projectSpent + (if (inProject) taken else 0) })
+
+pure val pauseGraceSeconds = 600
+
+pure def lawPausedGraceCostsNothing(w: Wallet, cost: int, inProject: bool): bool =
+  ((if (inProject) w.projectPaused else w.buildsPaused) implies not(canCharge(w, cost, Building, inProject)))
 
 pure def lawAChargeIsNeverMoreThanItsPrice(w: Wallet, cost: int, meter: Meter, inProject: bool): bool =
   funds(w) - funds(charge(w, cost, meter, inProject)) <= price(cost, meter)
@@ -227,12 +240,18 @@ says, and an Admin or a Developer neither. Automatic top-ups themselves, and
 the refund when an organization is purged, need no one.
 
 ```quint
-pure def movesMoney(by: I::Role): bool = I::may(by, I::ManageCards)
-pure def setsCaps(by: I::Role): bool = I::may(by, I::SetCaps)
+pure def movesMoney(by: Role): bool = by == Owner or by == Billing
+pure def setsCaps(by: Role): bool = by == Owner or by == Billing
+pure def restoresProject(by: Role): bool = by == Owner or by == Admin
 
-pure def lawOnlyOwnersAndBillingMembersTopUpRefundOrChangeACap(w: Wallet, amount: int, wanted: bool, cap: int, by: I::Role): bool =
+pure def lawRoleHelpersMatchIdentity(by: Role): bool =
+  (movesMoney(by) iff I::may(roleOf(by), I::ManageCards)) and
+  (setsCaps(by) iff I::may(roleOf(by), I::SetCaps)) and
+  (restoresProject(by) iff I::may(roleOf(by), I::DeleteProject))
+
+pure def lawOnlyOwnersAndBillingMembersTopUpRefundOrChangeACap(w: Wallet, amount: int, wanted: bool, cap: int, by: Role): bool =
   (canTopUp(w, amount, by) or canChooseAutoTopUp(w, wanted, by) or canRefund(w, by) or
-   canChangeCap(w, cap, by) or canChangeProjectCap(w, cap, by)) implies (by == I::Owner or by == I::Billing)
+   canChangeCap(w, cap, by) or canChangeProjectCap(w, cap, by)) implies (by == Owner or by == Billing)
 ```
 
 ### A top-up is at least $10
@@ -244,8 +263,9 @@ pure val minimumTopUp = 1000
 pure val amountValues = Set(500, 1000, 2500)
 pure def paidIn(amount: int, w: Wallet): Wallet =
   reckoned(0, { ...w, balance: w.balance + amount, chargedCard: w.card, recorded: w.recorded + 1 })
-pure def canTopUp(w: Wallet, amount: int, by: I::Role): bool = movesMoney(by) and amount >= minimumTopUp and w.card > 0
-pure def topUp(w: Wallet, amount: int, by: I::Role): Wallet = paidIn(amount, w)
+pure def canTopUp(w: Wallet, amount: int, by: Role): bool =
+  movesMoney(by) and not(w.dormantClosed) and amount >= minimumTopUp and w.card > 0
+pure def topUp(w: Wallet, amount: int, by: Role): Wallet = paidIn(amount, w)
 ```
 
 ### Automatic top-up adds $25 when the wallet holds under $5, and only if it is turned on
@@ -257,10 +277,10 @@ on file, so it is turned on only while there is one.
 ```quint
 pure val autoTopUpAmount = 2500
 pure val autoTopUpBelow = 500
-pure def canChooseAutoTopUp(w: Wallet, wanted: bool, by: I::Role): bool =
-  movesMoney(by) and w.autoTopUp != wanted and (wanted implies w.card > 0)
-pure def chooseAutoTopUp(w: Wallet, wanted: bool, by: I::Role): Wallet = { ...w, autoTopUp: wanted }
-pure def canTopUpAutomatically(w: Wallet): bool = w.autoTopUp and funds(w) < autoTopUpBelow
+pure def canChooseAutoTopUp(w: Wallet, wanted: bool, by: Role): bool =
+  movesMoney(by) and not(w.dormantClosed) and w.autoTopUp != wanted and (wanted implies w.card > 0)
+pure def chooseAutoTopUp(w: Wallet, wanted: bool, by: Role): Wallet = { ...w, autoTopUp: wanted }
+pure def canTopUpAutomatically(w: Wallet): bool = w.autoTopUp and not(w.dormantClosed) and funds(w) < autoTopUpBelow
 pure def topUpAutomatically(w: Wallet): Wallet = paidIn(autoTopUpAmount, w)
 pure def leadsToRefilled(w: Wallet, later: Wallet): bool =
   (w.autoTopUp and funds(w) < autoTopUpBelow) implies (funds(later) >= autoTopUpBelow or not(later.autoTopUp))
@@ -279,14 +299,14 @@ the plan due, as the plan's rule above says.
 
 ```quint
 pure val cardValues = Set(4242, 1881)
-pure def canReplaceCard(w: Wallet, card: int, by: I::Role): bool =
+pure def canReplaceCard(w: Wallet, card: int, by: Role): bool =
   w.made and movesMoney(by) and card > 0 and card != w.card
-pure def replaceCard(w: Wallet, card: int, by: I::Role): Wallet =
+pure def replaceCard(w: Wallet, card: int, by: Role): Wallet =
   { ...w, card: card, recorded: w.recorded + 1, planDue: w.planDue or w.card == 0 or w.planDeclined }
 pure def chargesTheCard(via: str): bool = via == "payPlan" or via == "topUp" or via == "topUpAutomatically"
 
-pure def lawOnlyOwnersAndBillingMembersReplaceTheCard(w: Wallet, card: int, by: I::Role): bool =
-  canReplaceCard(w, card, by) implies (by == I::Owner or by == I::Billing)
+pure def lawOnlyOwnersAndBillingMembersReplaceTheCard(w: Wallet, card: int, by: Role): bool =
+  canReplaceCard(w, card, by) implies (by == Owner or by == Billing)
 pure def alwaysACardIsOnFileForWhatUsesIt(w: Wallet): bool =
   w.card >= 0 and w.chargedCard >= 0 and ((w.autoTopUp or w.chargedCard > 0) implies w.card > 0)
 pure def stepTheNextChargeUsesTheCardOnFile(before: Wallet, via: str, after: Wallet): bool =
@@ -309,8 +329,8 @@ may replace the card, on their channels; turning it back on is a person's
 choice.
 
 ```quint
-pure def canDeclineTopUp(w: Wallet, amount: int, by: I::Role): bool = canTopUp(w, amount, by)
-pure def declineTopUp(w: Wallet, amount: int, by: I::Role): Wallet = w
+pure def canDeclineTopUp(w: Wallet, amount: int, by: Role): bool = canTopUp(w, amount, by)
+pure def declineTopUp(w: Wallet, amount: int, by: Role): Wallet = w
 pure def canDeclineAutomaticTopUp(w: Wallet): bool = canTopUpAutomatically(w)
 pure def declineAutomaticTopUp(w: Wallet): Wallet =
   { ...w, autoTopUp: false, declinedTopUps: w.declinedTopUps + 1 }
@@ -370,12 +390,12 @@ cash value and stay as they were. A refund turns automatic top-up off, so the
 wallet does not refill straight away.
 
 ```quint
-pure def canRefund(w: Wallet, by: I::Role): bool = movesMoney(by) and w.balance > 0
-pure def refund(w: Wallet, by: I::Role): Wallet =
+pure def canRefund(w: Wallet, by: Role): bool = movesMoney(by) and w.balance > 0
+pure def refund(w: Wallet, by: Role): Wallet =
   reckoned(w.emptyHours, { ...w, balance: 0, autoTopUp: false, recorded: w.recorded + 1 })
 pure def canRefundAtPurge(w: Wallet): bool = w.balance > 0
 pure def refundAtPurge(w: Wallet): Wallet = reckoned(w.emptyHours, { ...w, balance: 0, autoTopUp: false })
-pure def refunds(via: str): bool = via == "refund" or via == "refundAtPurge"
+pure def refunds(via: str): bool = via == "refund" or via == "refundAtPurge" or via == "closeDormantAndRefund"
 pure def stepRefundKeepsCredit(before: Wallet, via: str, after: Wallet): bool =
   refunds(via) implies
     (after.balance == 0 and not(after.autoTopUp) and after.trialCredit == before.trialCredit and
@@ -423,8 +443,8 @@ production up.
 
 ```quint
 pure val startingCap = 5000
-pure def canChangeCap(w: Wallet, cap: int, by: I::Role): bool = w.made and setsCaps(by) and cap > 0 and cap != w.cap
-pure def changeCap(w: Wallet, cap: int, by: I::Role): Wallet =
+pure def canChangeCap(w: Wallet, cap: int, by: Role): bool = w.made and setsCaps(by) and cap > 0 and cap != w.cap
+pure def changeCap(w: Wallet, cap: int, by: Role): Wallet =
   reckoned(w.emptyHours, { ...w, cap: cap, recorded: w.recorded + 1 })
 pure def alwaysPausedAtTheCap(w: Wallet): bool =
   w.buildsPaused iff (w.spent >= w.cap or funds(w) == 0 or w.planDeclined)
@@ -438,8 +458,8 @@ A project's cap is monthly too and starts at $50. Its spend is part of the
 organization's. Its production stays up as the organization's does.
 
 ```quint
-pure def canChangeProjectCap(w: Wallet, cap: int, by: I::Role): bool = w.made and setsCaps(by) and cap > 0 and cap != w.projectCap
-pure def changeProjectCap(w: Wallet, cap: int, by: I::Role): Wallet =
+pure def canChangeProjectCap(w: Wallet, cap: int, by: Role): bool = w.made and setsCaps(by) and cap > 0 and cap != w.projectCap
+pure def changeProjectCap(w: Wallet, cap: int, by: Role): Wallet =
   reckoned(w.emptyHours, { ...w, projectCap: cap, recorded: w.recorded + 1 })
 pure def alwaysProjectPausedAtItsCap(w: Wallet): bool =
   0 <= w.projectSpent and w.projectSpent <= w.spent and
@@ -485,15 +505,15 @@ stopped project is kept 30 days again. Restoring it is no money change.
 
 ```quint
 pure val keptHours = 720
-pure def canRestoreProject(w: Wallet, by: I::Role): bool = w.productionDeleted and I::may(by, I::DeleteProject)
-pure def restoreProject(w: Wallet, by: I::Role): Wallet =
+pure def canRestoreProject(w: Wallet, by: Role): bool = w.productionDeleted and restoresProject(by)
+pure def restoreProject(w: Wallet, by: Role): Wallet =
   reckoned(graceHours, { ...w, productionDeleted: false })
 
 pure def alwaysDeletedProductionStaysDown(w: Wallet): bool =
   (w.emptyHours == graceHours + keptHours implies w.productionDeleted) and
   (w.productionDeleted implies not(w.productionUp))
-pure def lawOnlyOwnersAndAdminsRestoreAProject(w: Wallet, by: I::Role): bool =
-  canRestoreProject(w, by) implies (by == I::Owner or by == I::Admin)
+pure def lawOnlyOwnersAndAdminsRestoreAProject(w: Wallet, by: Role): bool =
+  canRestoreProject(w, by) implies (by == Owner or by == Admin)
 pure def stepDeletedStaysDeletedUntilRestored(before: Wallet, via: str, after: Wallet): bool =
   (before.productionDeleted and not(after.productionDeleted)) implies
     (via == "restoreProject" and after.productionUp == (funds(after) > 0))
@@ -526,7 +546,7 @@ no plan charge is declined.
 ```quint
 pure def canNewMonth(w: Wallet): bool = w.made
 pure def newMonth(w: Wallet): Wallet =
-  reckoned(w.emptyHours, { ...w, spent: 0, markupSpent: 0, projectSpent: 0, included: 0, paidFor: 0, planCharged: 0,
+  reckoned(w.emptyHours, { ...w, spent: 0, cashSpent: 0, markupSpent: 0, projectSpent: 0, included: 0, paidFor: 0, planCharged: 0,
     planDue: true, fee: if (w.fee == Paid) Accepted else w.fee })
 pure def lawANewMonthResumesBuildsPausedAtACap(w: Wallet): bool =
   val fresh = newMonth(w)
@@ -599,9 +619,10 @@ pure val trialGrant = 500
 pure val trialLength = 30
 pure val initial: Wallet = {
   balance: 0, made: false, trialGranted: false, trialCredit: 0, trialDays: 0, included: 0, builders: 1, billers: 0, paidFor: 0,
-  planCharged: 0, planDue: false, planDeclined: false, spent: 0, markupSpent: 0, cap: startingCap, projectSpent: 0, projectCap: startingCap,
+  planCharged: 0, planDue: false, planDeclined: false, spent: 0, cashSpent: 0, markupSpent: 0, cap: startingCap, projectSpent: 0, projectCap: startingCap,
   buildsPaused: true, projectPaused: true, productionUp: true, emptyHours: 0, productionDeleted: false,
-  autoTopUp: false, declinedTopUps: 0, fee: Unquoted, feeCost: 0, card: 0, chargedCard: 0, recorded: 0
+  autoTopUp: false, declinedTopUps: 0, fee: Unquoted, feeCost: 0, card: 0, chargedCard: 0, recorded: 0,
+  dormantNoticeSent: false, dormantClosed: false
 }
 pure val hadTrialValues = Set(false, true)
 pure def canMakeOrganization(w: Wallet, hadTrial: bool): bool = not(w.made)
@@ -667,4 +688,296 @@ pure def sometimesLaterOrganizationBuildsOnPaidMoney(w: Wallet): bool =
 ```quint
 pure def sometimesBuiltOnTrialAlone(w: Wallet): bool =
   w.spent > 0 and w.trialCredit > 0 and w.balance == 0 and not(w.autoTopUp)
+```
+
+## Story: Watch each organization's margin
+
+> As staff, I want to see each organization's revenue for the month against its
+> provider cost, lowest margin first, so that I catch an organization whose cost
+> outruns its revenue before it grows.
+
+### Staff compare each organization's cash revenue against its provider cost, sorted lowest margin first
+
+Cash revenue for the month is the plan fee charged plus usage paid out of the
+prepaid balance (`cashSpent`), excluding free trial credit and included usage.
+Provider cost is the month's usage spend minus the markup column. Staff console
+lists organizations in non-decreasing order of `revenue - providerCost`, so an
+organization spending trial credit with no cash paid appears first with a
+negative margin. Only staff read the margin table.
+
+```quint
+pure def cashRevenueOf(w: Wallet): int = w.planCharged + w.cashSpent
+pure def providerCostOf(w: Wallet): int = w.spent - w.markupSpent
+pure def marginOf(w: Wallet): int = cashRevenueOf(w) - providerCostOf(w)
+pure def orgMargin(w: Wallet): OrgMargin = { revenue: cashRevenueOf(w), providerCost: providerCostOf(w) }
+pure def lowestMarginFirst(a: OrgMargin, b: OrgMargin): bool =
+  (a.revenue - a.providerCost) <= (b.revenue - b.providerCost)
+
+pure def canReadStaffMargin(w: Wallet, by: Role): bool = by == Staff and w.made
+pure def readStaffMargin(w: Wallet, by: Role): Wallet = w
+
+pure def alwaysCashSpentWithinSpent(w: Wallet): bool =
+  0 <= w.cashSpent and w.cashSpent <= w.spent and w.planCharged >= 0
+
+pure val aValues = Set({ revenue: 0, providerCost: 100 }, { revenue: 1500, providerCost: 400 }, { revenue: 2000, providerCost: 2000 })
+pure val bValues = aValues
+pure val cValues = aValues
+
+pure def lawLowestMarginFirstOrdersByMargin(a: OrgMargin, b: OrgMargin, c: OrgMargin): bool =
+  lowestMarginFirst(a, a) and
+  (lowestMarginFirst(a, b) or lowestMarginFirst(b, a)) and
+  ((lowestMarginFirst(a, b) and lowestMarginFirst(b, c)) implies lowestMarginFirst(a, c))
+
+pure def sometimesNegativeMarginOnTrial(w: Wallet): bool = w.made and marginOf(w) < 0
+pure def sometimesPositiveMarginOnPaidPlan(w: Wallet): bool = w.made and marginOf(w) > 0
+
+pure val eval_witness_sometimesNegativeMarginOnTrial = (
+  ("makeOrganization", false, Owner), ("charge", 100, Building, true, Owner)
+)
+pure val eval_witness_sometimesPositiveMarginOnPaidPlan = (
+  ("makeOrganization", true, Owner), ("replaceCard", 4242, Owner), ("payPlan", Owner)
+)
+```
+
+### Closing a dormant account happens only after prior notice and refunds the full paid balance
+
+When [Identity](../identity/index.md) sends dormancy notice and later closes a
+dormant organization after the notice period, Billing refunds any remaining
+paid balance to the card on file and turns automatic top-up off, leaving trial
+credit and included usage untouched, never before notice was sent.
+
+```quint
+pure def canNoticeDormant(w: Wallet): bool = w.made and not(w.dormantNoticeSent) and not(w.dormantClosed)
+pure def noticeDormant(w: Wallet): Wallet = { ...w, dormantNoticeSent: true }
+
+pure def canCloseDormantAndRefund(w: Wallet): bool = w.made and w.dormantNoticeSent and not(w.dormantClosed)
+pure def closeDormantAndRefund(w: Wallet): Wallet =
+  reckoned(w.emptyHours, { ...w, balance: 0, autoTopUp: false, dormantClosed: true })
+
+pure def alwaysDormantCloseNeedsNotice(w: Wallet): bool =
+  w.dormantClosed implies (w.dormantNoticeSent and w.balance == 0 and not(w.autoTopUp))
+
+pure def stepDormantCloseRefundsOnlyAfterNotice(before: Wallet, via: str, after: Wallet): bool =
+  (via == "closeDormantAndRefund" implies (before.dormantNoticeSent and after.balance == 0 and not(after.autoTopUp))) and
+  (before.dormantClosed implies after.dormantClosed)
+
+pure def sometimesDormantClosedAndRefunded(w: Wallet): bool = w.dormantClosed and w.balance == 0
+
+pure val eval_witness_sometimesDormantClosedAndRefunded = (
+  ("makeOrganization", false, Owner), ("replaceCard", 4242, Owner), ("topUp", 1000, Owner),
+  ("noticeDormant", Owner), ("closeDormantAndRefund", Owner)
+)
+```
+
+## Story: Wire and tool bindings for billing
+
+> As the control plane, I want billing's cross-area wires and external tools
+> declared beside its wallet machine, so that usage charges, pause signals,
+> top-ups, caps and staff margins are checked against the spec.
+
+### Billing declares its cross-area wires and external tools
+
+```quint
+import wire as W from "../kinds/wire"
+import tool as T from "../kinds/tool"
+
+pure val emitBillingStopContainers: W::Wire = {
+  name: "billingStopContainers", side: W::Emit, from: "billing",
+  after: Set("charge", "chargeFee", "declinePlan", "topUp", "topUpAutomatically", "payPlan", "changeCap", "changeProjectCap", "newMonth", "passDays", "refund", "closeDormantAndRefund"),
+  to: "containers", does: "setStopped", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val emitBillingTrialContainers: W::Wire = {
+  name: "billingTrialContainers", side: W::Emit, from: "billing",
+  after: Set("makeOrganization", "passDays", "charge", "topUp", "payPlan"),
+  to: "containers", does: "setTrial", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val emitBillingStopPool: W::Wire = {
+  name: "billingStopPool", side: W::Emit, from: "billing",
+  after: Set("charge", "chargeFee", "declinePlan", "topUp", "topUpAutomatically", "payPlan", "changeCap", "changeProjectCap", "newMonth", "passDays", "refund", "closeDormantAndRefund"),
+  to: "containers__pool", does: "setStopped", as: "", onRefused: W::Drop, machine: reflected
+}
+pure val emitBillingPauseChecks: W::Wire = {
+  name: "billingPauseChecks", side: W::Emit, from: "billing",
+  after: Set("charge", "chargeFee", "declinePlan", "passDays", "refund", "closeDormantAndRefund"),
+  to: "checks", does: "pauseRun", as: "", onRefused: W::Drop, machine: reflected
+}
+pure val emitBillingPauseHostingBuilds: W::Wire = {
+  name: "billingPauseHostingBuilds", side: W::Emit, from: "billing",
+  after: Set("charge", "chargeFee", "declinePlan", "passDays", "refund", "closeDormantAndRefund"),
+  to: "hosting", does: "pauseBuilds", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val emitBillingResumeHostingBuilds: W::Wire = {
+  name: "billingResumeHostingBuilds", side: W::Emit, from: "billing",
+  after: Set("topUp", "topUpAutomatically", "payPlan", "changeCap", "changeProjectCap", "newMonth", "makeOrganization"),
+  to: "hosting", does: "resumeBuilds", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val emitBillingStopHostingProd: W::Wire = {
+  name: "billingStopHostingProd", side: W::Emit, from: "billing",
+  after: Set("passHours"), to: "hosting",
+  does: "stopProduction", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val emitBillingRestartHostingProd: W::Wire = {
+  name: "billingRestartHostingProd", side: W::Emit, from: "billing",
+  after: Set("topUp", "topUpAutomatically", "payPlan", "restoreProject"), to: "hosting",
+  does: "restartProduction", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val emitBillingEmptyWalletProjects: W::Wire = {
+  name: "billingEmptyWalletProjects", side: W::Emit, from: "billing",
+  after: Set("charge", "chargeFee", "passDays", "refund", "closeDormantAndRefund"),
+  to: "projects", does: "emptyWallet", as: "Sweeper", onRefused: W::Drop, machine: reflected
+}
+pure val emitBillingFillWalletProjects: W::Wire = {
+  name: "billingFillWalletProjects", side: W::Emit, from: "billing",
+  after: Set("topUp", "topUpAutomatically", "payPlan", "makeOrganization"),
+  to: "projects", does: "fillWallet", as: "Sweeper", onRefused: W::Drop, machine: reflected
+}
+pure val emitBillingStopProdProjects: W::Wire = {
+  name: "billingStopProdProjects", side: W::Emit, from: "billing",
+  after: Set("passHours"), to: "projects",
+  does: "stopProduction", as: "Sweeper", onRefused: W::Drop, machine: reflected
+}
+pure val emitBillingDeleteStoppedProjects: W::Wire = {
+  name: "billingDeleteStoppedProjects", side: W::Emit, from: "billing",
+  after: Set("passHours"), to: "projects",
+  does: "deleteStoppedProduction", as: "Sweeper", onRefused: W::Drop, machine: reflected
+}
+pure val emitBillingPauseChat: W::Wire = {
+  name: "billingPauseChat", side: W::Emit, from: "billing",
+  after: Set("charge", "chargeFee", "declinePlan", "topUp", "topUpAutomatically", "payPlan", "changeCap", "changeProjectCap", "newMonth", "passDays", "refund", "closeDormantAndRefund"),
+  to: "chat", does: "setPaused", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+pure val emitBillingPauseSwarm: W::Wire = {
+  name: "billingPauseSwarm", side: W::Emit, from: "billing",
+  after: Set("charge", "chargeFee", "declinePlan", "topUp", "topUpAutomatically", "payPlan", "changeCap", "changeProjectCap", "newMonth", "passDays", "refund", "closeDormantAndRefund"),
+  to: "swarm", does: "pauseProject", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+pure val emitBillingPauseHandoff: W::Wire = {
+  name: "billingPauseHandoff", side: W::Emit, from: "billing",
+  after: Set("charge", "chargeFee", "declinePlan", "topUp", "topUpAutomatically", "payPlan", "changeCap", "changeProjectCap", "newMonth", "passDays", "refund", "closeDormantAndRefund"),
+  to: "handoff", does: "setPaused", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+pure val emitBillingPauseBuilds: W::Wire = {
+  name: "billingPauseBuilds", side: W::Emit, from: "billing",
+  after: Set("charge", "chargeFee", "declinePlan", "topUp", "topUpAutomatically", "payPlan", "changeCap", "changeProjectCap", "newMonth", "passDays", "refund", "closeDormantAndRefund"),
+  to: "builds", does: "setPaused", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+pure val emitBillingChargeKeys: W::Wire = {
+  name: "billingChargeKeys", side: W::Emit, from: "billing",
+  after: Set("charge"), to: "keys",
+  does: "charge", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+pure val emitBillingNewMonthKeys: W::Wire = {
+  name: "billingNewMonthKeys", side: W::Emit, from: "billing",
+  after: Set("newMonth"), to: "keys",
+  does: "newMonth", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+
+pure val acceptIdentityPurgeRefundsBilling: W::Wire = {
+  name: "identityPurgeRefundsBilling", side: W::Accept, from: "identity",
+  after: Set("purge"), to: "billing",
+  does: "refundAtPurge", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+pure val acceptIdentitySeatsToBilling: W::Wire = {
+  name: "identitySeatsToBilling", side: W::Accept, from: "identity",
+  after: Set("admit", "adminAdmit", "acceptInvite", "changeRole", "adminChangeRole", "remove", "adminRemove", "leave", "dismiss", "adminDismiss", "deleteAccount"),
+  to: "billing", does: "changeSeats", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+pure val acceptIdentityDormancyNoticeBilling: W::Wire = {
+  name: "identityDormancyNoticeBilling", side: W::Accept, from: "identity",
+  after: Set("sendDormancyNotice"), to: "billing",
+  does: "noticeDormant", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+pure val acceptIdentityDormantCloseBilling: W::Wire = {
+  name: "identityDormantCloseBilling", side: W::Accept, from: "identity",
+  after: Set("closeDormant"), to: "billing",
+  does: "closeDormantAndRefund", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+pure val acceptContainersChargeBilling: W::Wire = {
+  name: "containersChargeBilling", side: W::Accept, from: "containers",
+  after: Set("elapse"), to: "billing",
+  does: "charge", as: "Staff", onRefused: W::Absorb, machine: reflected
+}
+pure val acceptBuildsChargeBilling: W::Wire = {
+  name: "buildsChargeBilling", side: W::Accept, from: "builds",
+  after: Set("elapse"), to: "billing",
+  does: "charge", as: "Staff", onRefused: W::Absorb, machine: reflected
+}
+pure val acceptCacheChargeBilling: W::Wire = {
+  name: "cacheChargeBilling", side: W::Accept, from: "cache",
+  after: Set("elapse"), to: "billing",
+  does: "charge", as: "Staff", onRefused: W::Absorb, machine: reflected
+}
+pure val acceptHostingChargeBilling: W::Wire = {
+  name: "hostingChargeBilling", side: W::Accept, from: "hosting",
+  after: Set("recordTraffic"), to: "billing",
+  does: "charge", as: "Staff", onRefused: W::Absorb, machine: reflected
+}
+pure val acceptHostingAcceptFeeBilling: W::Wire = {
+  name: "hostingAcceptFeeBilling", side: W::Accept, from: "hosting",
+  after: Set("acceptDomainFee", "acceptBuilderFee"), to: "billing",
+  does: "acceptFee", as: "Staff", onRefused: W::Alert, machine: reflected
+}
+pure val acceptHostingDropFeeBilling: W::Wire = {
+  name: "hostingDropFeeBilling", side: W::Accept, from: "hosting",
+  after: Set("removeDomain"), to: "billing",
+  does: "dropFee", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+pure val acceptProjectsRestoreBilling: W::Wire = {
+  name: "projectsRestoreBilling", side: W::Accept, from: "projects",
+  after: Set("restore", "restoreWithOrganization"), to: "billing",
+  does: "restoreProject", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+
+pure val toolReadWallet: T::Tool = {
+  name: "readWallet", fullName: "billing_readWallet", does: T::Reads, as: Set(),
+  needs: "Nothing", surfaces: Set(T::Web, T::Agent, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolReadInvoices: T::Tool = {
+  name: "readInvoices", fullName: "billing_readInvoices", does: T::Reads, as: Set(),
+  needs: "SeeInvoices", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolReadStaffMargin: T::Tool = {
+  name: "readStaffMargin", fullName: "billing_readStaffMargin", does: T::Sends("readStaffMargin"),
+  as: Set("Staff"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolTopUp: T::Tool = {
+  name: "topUp", fullName: "billing_topUp", does: T::Sends("topUp"),
+  as: Set("Owner", "Billing"), needs: "ManageCards", surfaces: Set(T::Web), stepUp: T::Passkey, machine: reflected
+}
+pure val toolChooseAutoTopUp: T::Tool = {
+  name: "chooseAutoTopUp", fullName: "billing_chooseAutoTopUp", does: T::Sends("chooseAutoTopUp"),
+  as: Set("Owner", "Billing"), needs: "ManageCards", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolReplaceCard: T::Tool = {
+  name: "replaceCard", fullName: "billing_replaceCard", does: T::Sends("replaceCard"),
+  as: Set("Owner", "Billing"), needs: "ManageCards", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRefund: T::Tool = {
+  name: "refund", fullName: "billing_refund", does: T::Sends("refund"),
+  as: Set("Owner", "Billing"), needs: "ManageCards", surfaces: Set(T::Web), stepUp: T::Passkey, machine: reflected
+}
+pure val toolChangeCap: T::Tool = {
+  name: "changeCap", fullName: "billing_changeCap", does: T::Sends("changeCap"),
+  as: Set("Owner", "Billing"), needs: "SetCaps", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolChangeProjectCap: T::Tool = {
+  name: "changeProjectCap", fullName: "billing_changeProjectCap", does: T::Sends("changeProjectCap"),
+  as: Set("Owner", "Billing"), needs: "SetCaps", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolQuoteFee: T::Tool = {
+  name: "quoteFee", fullName: "billing_quoteFee", does: T::Sends("quoteFee"),
+  as: Set("Owner", "Admin", "Developer"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolAcceptFee: T::Tool = {
+  name: "acceptFee", fullName: "billing_acceptFee", does: T::Sends("acceptFee"),
+  as: Set("Owner", "Admin", "Developer"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolDropFee: T::Tool = {
+  name: "dropFee", fullName: "billing_dropFee", does: T::Sends("dropFee"),
+  as: Set("Owner", "Admin"), needs: "ManageDomains", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRestoreProjectBilling: T::Tool = {
+  name: "restoreProject", fullName: "billing_restoreProject", does: T::Sends("restoreProject"),
+  as: Set("Owner", "Admin"), needs: "DeleteProject", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
 ```

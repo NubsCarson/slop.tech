@@ -42,6 +42,7 @@ type RestorePoint = { taken: int, changes: int }
 type FixedFee = PostgresFee | DomainFee | ServiceFee
 type Service = NoService | Running | Asleep
 type Domain = NoDomain | AwaitingRecord | Serving | RenewalDue
+type Observability = { liveLogs: int, requests: int, errors: int, costCents: int }
 type App = {
   pushed: int, started: List[int], newest: int -> int, checked: int -> int, passed: List[int],
   production: int, shipped: List[int],
@@ -51,7 +52,8 @@ type App = {
   engine: Engine, database: int, points: List[RestorePoint], copy: int, rollbacks: int,
   fees: Set[FixedFee], service: Service,
   previewSecrets: Set[str], productionSecrets: Set[str], domain: Domain, hostname: str,
-  paused: bool, stopped: bool, recorded: int
+  paused: bool, stopped: bool, recorded: int,
+  logs: List[int], requestsLogged: int, errorsLogged: int, resourceCostCents: int, logsExpired: int
 }
 
 pure val initial: App = {
@@ -63,7 +65,8 @@ pure val initial: App = {
   engine: Sqlite, database: 0, points: List(), copy: -1, rollbacks: 0,
   fees: Set(), service: NoService,
   previewSecrets: Set(), productionSecrets: Set(), domain: NoDomain, hostname: "",
-  paused: false, stopped: false, recorded: 0
+  paused: false, stopped: false, recorded: 0,
+  logs: List(), requestsLogged: 0, errorsLogged: 0, resourceCostCents: 0, logsExpired: 0
 }
 
 pure val noPreview: ThreadPreview = { state: NoPreview, deployed: 0 }
@@ -987,9 +990,13 @@ fee.
 ```quint
 pure def mayStart(fee: FixedFee, by: Role): bool = if (fee == DomainFee) mayApprove(by) else mayBuild(by)
 
-pure def canAcceptFee(a: App, fee: FixedFee, by: Role): bool =
-  mayStart(fee, by) and not(a.fees.contains(fee)) and not(a.paused)
-pure def acceptFee(a: App, fee: FixedFee, by: Role): App = { ...a, fees: a.fees.union(Set(fee)) }
+pure def canAcceptDomainFee(a: App, by: Role): bool =
+  mayApprove(by) and not(a.fees.contains(DomainFee)) and not(a.paused)
+pure def acceptDomainFee(a: App, by: Role): App = { ...a, fees: a.fees.union(Set(DomainFee)) }
+
+pure def canAcceptBuilderFee(a: App, fee: FixedFee, by: Role): bool =
+  mayBuild(by) and fee != DomainFee and not(a.fees.contains(fee)) and not(a.paused)
+pure def acceptBuilderFee(a: App, fee: FixedFee, by: Role): App = { ...a, fees: a.fees.union(Set(fee)) }
 ```
 
 ### Nothing with a fixed fee starts before its fee was accepted
@@ -1207,4 +1214,268 @@ pure def stepDomainServesAfterItsRecord(before: App, via: str, after: App): bool
   (after.hostname != before.hostname implies (via == "addDomain" or via == "removeDomain"))
 
 pure def sometimesDomainServesProduction(a: App): bool = a.domain == Serving and a.production > 0
+```
+
+## Story: Watch logs, requests, errors and cost
+
+> As an owner or builder, I want logs, requests, errors and cost per resource on
+> one page, with old logs cleaned up after 7 days, so that I can diagnose an app
+> without paying to store logs forever.
+
+### Logs are kept for 7 days and then deleted, while requests, errors and cost per resource appear on one page
+
+Each batch of logs records the day it was written (`a.day`). The sweeper deletes
+logs once 7 days have passed (`logRetentionDays`), and never sooner. The
+observability view returns live log count, requests, errors, and cost per
+resource; cost is shown only to roles holding `SeeUsage` in
+[Identity](../identity/index.md).
+
+```quint
+pure val logRetentionDays = 7
+pure val costCentsValues = Set(0, 5, 50)
+
+pure def canRecordTraffic(a: App, isError: bool, costCents: int): bool =
+  a.production > 0 and not(a.stopped) and costCents >= 0
+pure def recordTraffic(a: App, isError: bool, costCents: int): App = {
+  ...a,
+  logs: a.logs.append(a.day),
+  requestsLogged: a.requestsLogged + 1,
+  errorsLogged: if (isError) a.errorsLogged + 1 else a.errorsLogged,
+  resourceCostCents: a.resourceCostCents + costCents
+}
+
+pure def canPurgeExpiredLogs(a: App): bool =
+  a.logs.some(d => a.day - d >= logRetentionDays)
+pure def purgeExpiredLogs(a: App): App = {
+  ...a,
+  logs: a.logs.select(d => a.day - d < logRetentionDays),
+  logsExpired: a.logsExpired + 1
+}
+
+pure def observabilityFor(a: App, viewer: I::Role): Observability = {
+  liveLogs: a.logs.length(),
+  requests: a.requestsLogged,
+  errors: a.errorsLogged,
+  costCents: if (I::may(viewer, I::SeeUsage)) a.resourceCostCents else 0
+}
+
+pure def alwaysLogsAndObservabilityAreSound(a: App): bool =
+  a.logs.every(d => 0 <= d and d <= a.day) and
+  0 <= a.errorsLogged and a.errorsLogged <= a.requestsLogged and
+  a.resourceCostCents >= 0 and a.logsExpired >= 0
+
+pure def stepLogsKeptSevenDays(before: App, after: App): bool =
+  before.logs.every(d => (before.day - d < logRetentionDays) implies after.logs.includes(d))
+
+pure def leadsToExpiredLogsPurged(a: App, later: App): bool =
+  a.logs.some(d => a.day - d >= logRetentionDays) implies
+    later.logs.every(d => later.day - d < logRetentionDays)
+
+pure val fair_purgeExpiredLogs = "weak"
+
+pure def lawObservabilityCostNeedsSeeUsage(a: App, viewer: I::Role): bool =
+  observabilityFor(a, viewer).costCents == (if (I::may(viewer, I::SeeUsage)) a.resourceCostCents else 0)
+
+pure def sometimesLogsExpired(a: App): bool = a.logsExpired > 0 and a.requestsLogged > 0
+pure def sometimesTrafficWithErrorsLogged(a: App): bool = a.errorsLogged > 0 and a.resourceCostCents > 0
+
+pure val eval_witness_sometimesLogsExpired = (
+  ("push", 1, Developer), ("passChecks", 1, Developer), ("setReady", 1, true, Developer),
+  ("requestApproval", 1, Developer), ("approve", 1, Owner), ("promote", 1, Owner),
+  ("recordTraffic", true, 5, Developer), ("elapse", 7, Developer), ("purgeExpiredLogs", Developer)
+)
+pure val eval_witness_sometimesTrafficWithErrorsLogged = (
+  ("push", 1, Developer), ("passChecks", 1, Developer), ("setReady", 1, true, Developer),
+  ("requestApproval", 1, Developer), ("approve", 1, Owner), ("promote", 1, Owner),
+  ("recordTraffic", true, 50, Developer)
+)
+```
+
+## Story: Wire and tool bindings for hosting
+
+> As the control plane, I want hosting's cross-area wires and external tools
+> declared beside its machine, so that previews, production deploys, rollbacks,
+> databases, secrets, domains and observability are checked against the spec.
+
+### Hosting declares its cross-area wires and external tools
+
+```quint
+import wire as W from "../kinds/wire"
+import tool as T from "../kinds/tool"
+
+pure val emitHostingChargeBilling: W::Wire = {
+  name: "hostingChargeBilling", side: W::Emit, from: "hosting",
+  after: Set("recordTraffic"), to: "billing",
+  does: "charge", as: "Staff", onRefused: W::Absorb, machine: reflected
+}
+pure val emitHostingAcceptFeeBilling: W::Wire = {
+  name: "hostingAcceptFeeBilling", side: W::Emit, from: "hosting",
+  after: Set("acceptDomainFee", "acceptBuilderFee"), to: "billing",
+  does: "acceptFee", as: "Staff", onRefused: W::Alert, machine: reflected
+}
+pure val emitHostingDropFeeBilling: W::Wire = {
+  name: "hostingDropFeeBilling", side: W::Emit, from: "hosting",
+  after: Set("removeDomain"), to: "billing",
+  does: "dropFee", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+pure val emitHostingPromoteProjects: W::Wire = {
+  name: "hostingPromoteProjects", side: W::Emit, from: "hosting",
+  after: Set("promote"), to: "projects",
+  does: "deploy", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val emitHostingRequestApprovals: W::Wire = {
+  name: "hostingRequestApprovals", side: W::Emit, from: "hosting",
+  after: Set("requestApproval"), to: "approvals",
+  does: "requestApproval", as: "Person", onRefused: W::Alert, machine: reflected
+}
+
+pure val acceptBillingPauseHostingBuilds: W::Wire = {
+  name: "billingPauseHostingBuilds", side: W::Accept, from: "billing",
+  after: Set("charge", "chargeFee", "declinePlan", "passDays", "refund", "closeDormantAndRefund"),
+  to: "hosting", does: "pauseBuilds", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val acceptBillingResumeHostingBuilds: W::Wire = {
+  name: "billingResumeHostingBuilds", side: W::Accept, from: "billing",
+  after: Set("topUp", "topUpAutomatically", "payPlan", "changeCap", "changeProjectCap", "newMonth", "makeOrganization"),
+  to: "hosting", does: "resumeBuilds", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val acceptBillingStopHostingProd: W::Wire = {
+  name: "billingStopHostingProd", side: W::Accept, from: "billing",
+  after: Set("passHours"), to: "hosting",
+  does: "stopProduction", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val acceptBillingRestartHostingProd: W::Wire = {
+  name: "billingRestartHostingProd", side: W::Accept, from: "billing",
+  after: Set("topUp", "topUpAutomatically", "payPlan", "restoreProject"), to: "hosting",
+  does: "restartProduction", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val acceptProjectsMirrorHosting: W::Wire = {
+  name: "projectsMirrorHosting", side: W::Accept, from: "projects",
+  after: Set("startMirror", "stopMirror"), to: "hosting",
+  does: "setMirrored", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val acceptChatReadyHosting: W::Wire = {
+  name: "chatReadyHosting", side: W::Accept, from: "chat",
+  after: Set("handIn", "steer", "discard", "rebase"), to: "hosting",
+  does: "setReady", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val acceptChatMergeHosting: W::Wire = {
+  name: "chatMergeHosting", side: W::Accept, from: "chat",
+  after: Set("mergeThread", "autoMergeThread", "mergeReady"), to: "hosting",
+  does: "merge", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val acceptChecksPassHosting: W::Wire = {
+  name: "checksPassHosting", side: W::Accept, from: "checks",
+  after: Set("runStage", "reuseStage", "pauseRun"), to: "hosting",
+  does: "passChecks", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val acceptChecksPassMainHosting: W::Wire = {
+  name: "checksPassMainHosting", side: W::Accept, from: "checks",
+  after: Set("runStage", "reuseStage", "pauseRun"), to: "hosting",
+  does: "passMainChecks", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val acceptApprovalsApproveHosting: W::Wire = {
+  name: "approvalsApproveHosting", side: W::Accept, from: "approvals",
+  after: Set("approve"), to: "hosting",
+  does: "approve", as: "Owner", onRefused: W::Alert, machine: reflected
+}
+pure val acceptApprovalsRefuseHosting: W::Wire = {
+  name: "approvalsRefuseHosting", side: W::Accept, from: "approvals",
+  after: Set("refuse"), to: "hosting",
+  does: "refuseApproval", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+
+pure val toolReadHosting: T::Tool = {
+  name: "readHosting", fullName: "hosting_readHosting", does: T::Reads, as: Set(),
+  needs: "Nothing", surfaces: Set(T::Web, T::Agent, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolReadObservability: T::Tool = {
+  name: "readObservability", fullName: "hosting_readObservability", does: T::Reads, as: Set(),
+  needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolOpenPreview: T::Tool = {
+  name: "openPreview", fullName: "hosting_openPreview", does: T::Sends("openPreview"),
+  as: Set("Owner", "Admin", "Developer"), needs: "Preview",
+  surfaces: Set(T::Web, T::Agent, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRequestApproval: T::Tool = {
+  name: "requestApproval", fullName: "hosting_requestApproval", does: T::Sends("requestApproval"),
+  as: Set("Owner", "Admin", "Developer"), needs: "RequestProduction",
+  surfaces: Set(T::Web, T::Agent), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolApproveDeploy: T::Tool = {
+  name: "approve", fullName: "hosting_approve", does: T::Sends("approve"),
+  as: Set("Owner", "Admin"), needs: "ApproveProduction",
+  surfaces: Set(T::Web), stepUp: T::Passkey, machine: reflected
+}
+pure val toolRefuseDeploy: T::Tool = {
+  name: "refuseApproval", fullName: "hosting_refuseApproval", does: T::Sends("refuseApproval"),
+  as: Set("Owner", "Admin"), needs: "ApproveProduction",
+  surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolPromote: T::Tool = {
+  name: "promote", fullName: "hosting_promote", does: T::Sends("promote"),
+  as: Set("Owner", "Admin"), needs: "ApproveProduction",
+  surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRollBack: T::Tool = {
+  name: "rollBack", fullName: "hosting_rollBack", does: T::Sends("rollBack"),
+  as: Set("Owner", "Admin"), needs: "ApproveProduction",
+  surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRestoreToCopy: T::Tool = {
+  name: "restoreToCopy", fullName: "hosting_restoreToCopy", does: T::Sends("restoreToCopy"),
+  as: Set("Owner", "Admin"), needs: "ApproveProduction",
+  surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSwapIn: T::Tool = {
+  name: "swapIn", fullName: "hosting_swapIn", does: T::Sends("swapIn"),
+  as: Set("Owner", "Admin"), needs: "ApproveProduction",
+  surfaces: Set(T::Web), stepUp: T::Passkey, machine: reflected
+}
+pure val toolAcceptDomainFee: T::Tool = {
+  name: "acceptDomainFee", fullName: "hosting_acceptDomainFee", does: T::Sends("acceptDomainFee"),
+  as: Set("Owner", "Admin"), needs: "ManageDomains",
+  surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolAcceptBuilderFee: T::Tool = {
+  name: "acceptBuilderFee", fullName: "hosting_acceptBuilderFee", does: T::Sends("acceptBuilderFee"),
+  as: Set("Owner", "Admin", "Developer"), needs: "Build",
+  surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolAskForPostgres: T::Tool = {
+  name: "askForPostgres", fullName: "hosting_askForPostgres", does: T::Sends("askForPostgres"),
+  as: Set("Owner", "Admin", "Developer"), needs: "Build",
+  surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolStartService: T::Tool = {
+  name: "startService", fullName: "hosting_startService", does: T::Sends("startService"),
+  as: Set("Owner", "Admin", "Developer"), needs: "Build",
+  surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSetPreviewSecret: T::Tool = {
+  name: "setPreviewSecret", fullName: "hosting_setPreviewSecret", does: T::Sends("setPreviewSecret"),
+  as: Set("Owner", "Admin"), needs: "ManageSecrets",
+  surfaces: Set(T::Web), stepUp: T::Passkey, machine: reflected
+}
+pure val toolSetProductionSecret: T::Tool = {
+  name: "setProductionSecret", fullName: "hosting_setProductionSecret", does: T::Sends("setProductionSecret"),
+  as: Set("Owner", "Admin"), needs: "ManageSecrets",
+  surfaces: Set(T::Web), stepUp: T::Passkey, machine: reflected
+}
+pure val toolRemoveSecret: T::Tool = {
+  name: "removeSecret", fullName: "hosting_removeSecret", does: T::Sends("removeSecret"),
+  as: Set("Owner", "Admin"), needs: "ManageSecrets",
+  surfaces: Set(T::Web), stepUp: T::Passkey, machine: reflected
+}
+pure val toolAddDomain: T::Tool = {
+  name: "addDomain", fullName: "hosting_addDomain", does: T::Sends("addDomain"),
+  as: Set("Owner", "Admin"), needs: "ManageDomains",
+  surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRemoveDomain: T::Tool = {
+  name: "removeDomain", fullName: "hosting_removeDomain", does: T::Sends("removeDomain"),
+  as: Set("Owner", "Admin"), needs: "ManageDomains",
+  surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
 ```

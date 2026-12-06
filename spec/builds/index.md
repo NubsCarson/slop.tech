@@ -97,6 +97,8 @@ type StoreTarget = {
   submission: Submission, submissions: int, sent: int, released: int,
   rejections: int, download: int, releases: int, listed: bool, approvals: int, recorded: int,
   device: Device, idle: int, billed: int, opened: int, recordings: int,
+  keptRecordings: int, recordingAgeDays: int, unreleasedKept: bool, unreleasedAgeDays: int, expiredArtifacts: int,
+  testers: int, invitedTesters: int,
   paused: bool, waiting: bool, charged: int
 }
 
@@ -106,6 +108,8 @@ pure val initial: StoreTarget = {
   submission: NotSubmitted, submissions: 0, sent: 0, released: 0,
   rejections: 0, download: 0, releases: 0, listed: false, approvals: 0, recorded: 0,
   device: NoDevice, idle: 0, billed: 0, opened: 0, recordings: 0,
+  keptRecordings: 0, recordingAgeDays: 0, unreleasedKept: false, unreleasedAgeDays: 0, expiredArtifacts: 0,
+  testers: 0, invitedTesters: 0,
   paused: false, waiting: false, charged: 0
 }
 
@@ -324,7 +328,8 @@ on the track. A build already sent stays with the store.
 
 ```quint
 pure def canFinishBuild(t: StoreTarget): bool = t.build == Signing or (t.build == Building and t.unsigned)
-pure def finishBuild(t: StoreTarget): StoreTarget = { ...t, build: Built, keyOut: false, tracked: t.started }
+pure def finishBuild(t: StoreTarget): StoreTarget =
+  { ...t, build: Built, keyOut: false, tracked: t.started, unreleasedKept: true, unreleasedAgeDays: 0 }
 
 pure def alwaysTheTrackHoldsTheLastBuildThatFinished(t: StoreTarget): bool =
   0 <= t.tracked and t.tracked <= t.started and ((t.build == NotBuilt) iff (t.started == 0)) and
@@ -427,7 +432,9 @@ sent.
 ```quint
 pure def canReleaseInStore(t: StoreTarget): bool = t.submission == InReview
 pure def releaseInStore(t: StoreTarget): StoreTarget =
-  { ...t, submission: Released, released: t.sent, recorded: t.recorded + 1 }
+  val stillUnreleased = t.tracked > t.sent and t.unreleasedKept
+  { ...t, submission: Released, released: t.sent, recorded: t.recorded + 1,
+    unreleasedKept: stillUnreleased, unreleasedAgeDays: if (stillUnreleased) t.unreleasedAgeDays else 0 }
 
 pure def alwaysTheReleaseWasSent(t: StoreTarget): bool =
   0 <= t.released and t.released <= t.sent and t.sent <= t.tracked and
@@ -488,7 +495,8 @@ pure def canPublishDownload(t: StoreTarget, listed: bool, by: Actor): bool =
   by == Person and isDesktop(t.platform) and t.tracked > t.download
 pure def publishDownload(t: StoreTarget, listed: bool, by: Actor): StoreTarget =
   { ...t, download: t.tracked, releases: t.releases + 1, listed: listed,
-    approvals: if (listed) t.approvals + 1 else t.approvals, recorded: t.recorded + 1 }
+    approvals: if (listed) t.approvals + 1 else t.approvals, recorded: t.recorded + 1,
+    unreleasedKept: false, unreleasedAgeDays: 0 }
 
 pure def alwaysTheDownloadWasOnTheTrack(t: StoreTarget): bool = 0 <= t.download and t.download <= t.tracked
 
@@ -614,7 +622,8 @@ pure def canUseDevice(t: StoreTarget): bool = t.device == Live
 pure def useDevice(t: StoreTarget): StoreTarget = { ...t, idle: 0 }
 
 pure def canEndRun(t: StoreTarget): bool = t.device == Live
-pure def endRun(t: StoreTarget): StoreTarget = { ...t, device: Ended, recordings: t.recordings + 1 }
+pure def endRun(t: StoreTarget): StoreTarget =
+  { ...t, device: Ended, recordings: t.recordings + 1, keptRecordings: t.keptRecordings + 1 }
 ```
 
 ### Time passing bills a live session by the second, and closes it after 10 idle minutes
@@ -634,7 +643,8 @@ pure def elapse(t: StoreTarget, seconds: int): StoreTarget =
   val total = t.idle + billable
   val owed = if (t.paused) t.charged else t.charged + billable
   if (total >= idleLimit)
-    { ...t, device: Ended, idle: total, billed: t.billed + billable, charged: owed, recordings: t.recordings + 1 }
+    { ...t, device: Ended, idle: total, billed: t.billed + billable, charged: owed,
+      recordings: t.recordings + 1, keptRecordings: t.keptRecordings + 1 }
   else { ...t, idle: total, billed: t.billed + billable, charged: owed }
 ```
 
@@ -696,4 +706,204 @@ pure def stepARecordingIsNeverLost(before: StoreTarget, after: StoreTarget): boo
 
 pure def sometimesBothEndingsWereRecorded(t: StoreTarget): bool =
   t.device == Ended and t.idle >= idleLimit and t.recordings >= 2
+```
+
+### Session recordings and unreleased builds are deleted after 30 days, and released builds stay kept
+
+Session recordings and builds on the test track that have not been released
+expire 30 days after they were produced (`artifactRetentionDays`). A build
+that has been released or is currently with a store for review is never expired.
+
+```quint
+pure val artifactRetentionDays = 30
+pure val daysValues = Set(1, 15, 30)
+
+pure def canAgeArtifacts(t: StoreTarget, days: int): bool =
+  days > 0 and (t.keptRecordings > 0 or t.unreleasedKept)
+pure def ageArtifacts(t: StoreTarget, days: int): StoreTarget = {
+  ...t,
+  recordingAgeDays: if (t.keptRecordings > 0) atMost(t.recordingAgeDays + days, artifactRetentionDays) else 0,
+  unreleasedAgeDays: if (t.unreleasedKept) atMost(t.unreleasedAgeDays + days, artifactRetentionDays) else 0
+}
+
+pure def canExpireRecording(t: StoreTarget): bool =
+  t.keptRecordings > 0 and t.recordingAgeDays >= artifactRetentionDays
+pure def expireRecording(t: StoreTarget): StoreTarget =
+  val left = t.keptRecordings - 1
+  { ...t, keptRecordings: left, recordingAgeDays: if (left == 0) 0 else t.recordingAgeDays,
+    expiredArtifacts: t.expiredArtifacts + 1 }
+
+pure def canExpireUnreleasedBuild(t: StoreTarget): bool =
+  t.unreleasedKept and t.unreleasedAgeDays >= artifactRetentionDays and
+  t.tracked > t.released and t.tracked > t.download and not(withTheStore(t.submission))
+pure def expireUnreleasedBuild(t: StoreTarget): StoreTarget =
+  { ...t, unreleasedKept: false, unreleasedAgeDays: 0, expiredArtifacts: t.expiredArtifacts + 1 }
+
+pure def alwaysArtifactRetentionWithinBounds(t: StoreTarget): bool =
+  0 <= t.keptRecordings and t.keptRecordings <= t.recordings and
+  0 <= t.recordingAgeDays and t.recordingAgeDays <= artifactRetentionDays and
+  (t.keptRecordings == 0 implies t.recordingAgeDays == 0) and
+  0 <= t.unreleasedAgeDays and t.unreleasedAgeDays <= artifactRetentionDays and
+  (not(t.unreleasedKept) implies t.unreleasedAgeDays == 0) and
+  (t.unreleasedKept implies t.tracked > 0) and
+  t.expiredArtifacts >= 0
+
+pure def stepArtifactsExpireOnlyAfterThirtyDays(before: StoreTarget, via: str, after: StoreTarget): bool =
+  (via == "expireRecording" implies (before.keptRecordings > 0 and before.recordingAgeDays >= artifactRetentionDays)) and
+  (via == "expireUnreleasedBuild" implies
+    (before.unreleasedKept and before.unreleasedAgeDays >= artifactRetentionDays and
+      before.tracked > before.released and before.tracked > before.download and not(withTheStore(before.submission))))
+
+pure def sometimesRecordingExpiredAfterThirtyDays(t: StoreTarget): bool =
+  t.recordings > 0 and t.keptRecordings == 0 and t.expiredArtifacts > 0
+
+pure def sometimesUnreleasedBuildExpiredAfterThirtyDays(t: StoreTarget): bool =
+  t.tracked > 0 and not(t.unreleasedKept) and t.released == 0 and t.download == 0 and t.expiredArtifacts > 0
+
+pure val eval_witness_sometimesRecordingExpiredAfterThirtyDays = (
+  ("openDevice", Person), ("endRun", Person), ("ageArtifacts", 30, Person), ("expireRecording", Person)
+)
+pure val eval_witness_sometimesUnreleasedBuildExpiredAfterThirtyDays = (
+  ("addTarget", Ios, true, Person), ("completeItem", Person), ("completeItem", Person),
+  ("startBuild", Person), ("beginSigning", Person), ("finishBuild", Person),
+  ("ageArtifacts", 30, Person), ("expireUnreleasedBuild", Person)
+)
+```
+
+## Story: Manage store testers
+
+> As a builder, I want to invite and remove TestFlight and Play testing testers
+> from Ship, so that clients and teammates can install test builds without my
+> opening App Store Connect or Play Console.
+
+### Only a builder invites, cancels or removes testers, and only on a store target whose checklist is complete
+
+TestFlight (iOS) and Play testing (Android) hold invited and active testers;
+desktop targets have no store testers. No agent invites or removes testers.
+
+```quint
+pure def canInviteTester(t: StoreTarget, by: Actor): bool =
+  by == Person and t.added and isStore(t.platform) and t.todo == 0
+pure def inviteTester(t: StoreTarget, by: Actor): StoreTarget =
+  { ...t, invitedTesters: t.invitedTesters + 1 }
+
+pure def canAcceptTesterInvite(t: StoreTarget): bool = t.invitedTesters > 0
+pure def acceptTesterInvite(t: StoreTarget): StoreTarget =
+  { ...t, invitedTesters: t.invitedTesters - 1, testers: t.testers + 1 }
+
+pure def canCancelTesterInvite(t: StoreTarget, by: Actor): bool =
+  by == Person and isStore(t.platform) and t.invitedTesters > 0
+pure def cancelTesterInvite(t: StoreTarget, by: Actor): StoreTarget =
+  { ...t, invitedTesters: t.invitedTesters - 1 }
+
+pure def canRemoveTester(t: StoreTarget, by: Actor): bool =
+  by == Person and isStore(t.platform) and t.testers > 0
+pure def removeTester(t: StoreTarget, by: Actor): StoreTarget =
+  { ...t, testers: t.testers - 1 }
+
+pure def alwaysOnlyStoreTargetsHaveTesters(t: StoreTarget): bool =
+  t.testers >= 0 and t.invitedTesters >= 0 and
+  (not(t.added and isStore(t.platform)) implies (t.testers == 0 and t.invitedTesters == 0))
+
+pure def stepTestersJoinOnlyFromAnInvite(before: StoreTarget, via: str, after: StoreTarget): bool =
+  after.testers > before.testers implies (via == "acceptTesterInvite" and before.invitedTesters > 0)
+
+pure def sometimesTesterActive(t: StoreTarget): bool = isStore(t.platform) and t.testers > 0
+
+pure val eval_witness_sometimesTesterActive = (
+  ("addTarget", Ios, true, Person), ("completeItem", Person), ("completeItem", Person),
+  ("inviteTester", Person), ("acceptTesterInvite", Person)
+)
+```
+
+## Story: Wire and tool bindings for app builds and stores
+
+> As the control plane, I want builds' cross-area wires and external tools
+> declared beside its store-target machine, so that runner builds, signing,
+> submissions, desktop releases, device sessions and tester management are
+> checked against the spec.
+
+### Builds declares its cross-area wires and external tools
+
+```quint
+import wire as W from "../kinds/wire"
+import tool as T from "../kinds/tool"
+
+pure val emitBuildsChargeBilling: W::Wire = {
+  name: "buildsChargeBilling", side: W::Emit, from: "builds",
+  after: Set("elapse"), to: "billing",
+  does: "charge", as: "Staff", onRefused: W::Absorb, machine: reflected
+}
+
+pure val acceptIdentityStopBuilds: W::Wire = {
+  name: "identityStopBuilds", side: W::Accept, from: "identity",
+  after: Set("suspend", "closeOrganization", "closeDormant"),
+  to: "builds", does: "stopBuild", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+pure val acceptBillingPauseBuilds: W::Wire = {
+  name: "billingPauseBuilds", side: W::Accept, from: "billing",
+  after: Set("charge", "chargeFee", "declinePlan", "topUp", "topUpAutomatically", "payPlan", "changeCap", "changeProjectCap", "newMonth", "passDays", "refund", "closeDormantAndRefund"),
+  to: "builds", does: "setPaused", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+
+pure val toolReadTarget: T::Tool = {
+  name: "readTarget", fullName: "builds_readTarget", does: T::Reads, as: Set(),
+  needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolAddTarget: T::Tool = {
+  name: "addTarget", fullName: "builds_addTarget", does: T::Sends("addTarget"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolCompleteItem: T::Tool = {
+  name: "completeItem", fullName: "builds_completeItem", does: T::Sends("completeItem"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolAddKey: T::Tool = {
+  name: "addKey", fullName: "builds_addKey", does: T::Sends("addKey"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolShipUnsigned: T::Tool = {
+  name: "shipUnsigned", fullName: "builds_shipUnsigned", does: T::Sends("shipUnsigned"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolStartBuild: T::Tool = {
+  name: "startBuild", fullName: "builds_startBuild", does: T::Sends("startBuild"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolAskToBuild: T::Tool = {
+  name: "askToBuild", fullName: "builds_askToBuild", does: T::Sends("askToBuild"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolStopBuild: T::Tool = {
+  name: "stopBuild", fullName: "builds_stopBuild", does: T::Sends("stopBuild"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSubmitForReview: T::Tool = {
+  name: "submitForReview", fullName: "builds_submitForReview", does: T::Sends("submitForReview"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::Passkey, machine: reflected
+}
+pure val toolPublishDownload: T::Tool = {
+  name: "publishDownload", fullName: "builds_publishDownload", does: T::Sends("publishDownload"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::Passkey, machine: reflected
+}
+pure val toolOpenDevice: T::Tool = {
+  name: "openDevice", fullName: "builds_openDevice", does: T::Sends("openDevice"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolEndDeviceRun: T::Tool = {
+  name: "endRun", fullName: "builds_endRun", does: T::Sends("endRun"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolInviteTester: T::Tool = {
+  name: "inviteTester", fullName: "builds_inviteTester", does: T::Sends("inviteTester"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolCancelTesterInvite: T::Tool = {
+  name: "cancelTesterInvite", fullName: "builds_cancelTesterInvite", does: T::Sends("cancelTesterInvite"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRemoveTester: T::Tool = {
+  name: "removeTester", fullName: "builds_removeTester", does: T::Sends("removeTester"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
 ```

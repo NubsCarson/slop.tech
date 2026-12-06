@@ -167,3 +167,42 @@ pure def alwaysStoppedKeepsNoSpare(p: Pool): bool = p.stopped implies p.spares =
 ```quint
 pure def sometimesStoppedWhileActive(p: Pool): bool = p.stopped and active(p) and p.startedWarm
 ```
+
+## Story: Wire and tool bindings for the container pool
+
+> As the control plane, I want the container pool's cross-area wires and read
+> tool declared beside its machine, so that thread starts and project stops
+> keep the warm spare in step.
+
+### Container pool declares its cross-area wires and read tool
+
+```quint
+import wire as W from "../kinds/wire"
+import tool as T from "../kinds/tool"
+
+pure val acceptIdentityStopPool: W::Wire = {
+  name: "identityStopPool", side: W::Accept, from: "identity",
+  after: Set("suspend", "reinstate", "closeOrganization", "closeDormant", "restore"),
+  to: "containers__pool", does: "setStopped", as: "", onRefused: W::Drop, machine: reflected
+}
+pure val acceptBillingStopPool: W::Wire = {
+  name: "billingStopPool", side: W::Accept, from: "billing",
+  after: Set("charge", "chargeFee", "declinePlan", "topUp", "topUpAutomatically", "payPlan", "changeCap", "changeProjectCap", "newMonth", "passDays", "refund", "closeDormantAndRefund"),
+  to: "containers__pool", does: "setStopped", as: "", onRefused: W::Drop, machine: reflected
+}
+pure val acceptProjectsStopPool: W::Wire = {
+  name: "projectsStopPool", side: W::Accept, from: "projects",
+  after: Set("remove", "removeWithOrganization", "deleteStoppedProduction", "restore", "restoreWithOrganization"),
+  to: "containers__pool", does: "setStopped", as: "", onRefused: W::Drop, machine: reflected
+}
+pure val acceptChatStartThreadPool: W::Wire = {
+  name: "chatStartThreadPool", side: W::Accept, from: "chat",
+  after: Set("startThread", "chatStartThread"),
+  to: "containers__pool", does: "startThread", as: "", onRefused: W::Drop, machine: reflected
+}
+
+pure val toolReadPool: T::Tool = {
+  name: "readPool", fullName: "containers_readPool", does: T::Reads, as: Set(),
+  needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+```

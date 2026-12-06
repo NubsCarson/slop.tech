@@ -31,8 +31,8 @@ lemma addCard_ensures(s: System, card: int)
   ensures (inv(s) ==> canAddCard(s, card) ==> alwaysEachPartKeepsItsRules(addCard(s, card)))
 {
   if inv(s) && canAddCard(s, card) {
-    OwedFollowsTheParts(billing_replaceCard(s.wallet, card, identity_Role.Owner), s.org, s);
-    StopFollowsTheParts(billing_replaceCard(s.wallet, card, identity_Role.Owner), s.org, s);
+    OwedFollowsTheParts(billing_replaceCard(s.wallet, card, billing_Role.Owner), s.org, s);
+    StopFollowsTheParts(billing_replaceCard(s.wallet, card, billing_Role.Owner), s.org, s);
   }
 }
 
@@ -50,8 +50,8 @@ lemma topUp_ensures(s: System, amount: int)
   ensures (inv(s) ==> canTopUp(s, amount) ==> alwaysEachPartKeepsItsRules(topUp(s, amount)))
 {
   if inv(s) && canTopUp(s, amount) {
-    OwedFollowsTheParts(billing_topUp(s.wallet, amount, identity_Role.Owner), s.org, s);
-    StopFollowsTheParts(billing_topUp(s.wallet, amount, identity_Role.Owner), s.org, s);
+    OwedFollowsTheParts(billing_topUp(s.wallet, amount, billing_Role.Owner), s.org, s);
+    StopFollowsTheParts(billing_topUp(s.wallet, amount, billing_Role.Owner), s.org, s);
   }
 }
 
@@ -69,8 +69,8 @@ lemma changeCap_ensures(s: System, cap: int)
   ensures (inv(s) ==> canChangeCap(s, cap) ==> alwaysEachPartKeepsItsRules(changeCap(s, cap)))
 {
   if inv(s) && canChangeCap(s, cap) {
-    OwedFollowsTheParts(billing_changeCap(s.wallet, cap, identity_Role.Owner), s.org, s);
-    StopFollowsTheParts(billing_changeCap(s.wallet, cap, identity_Role.Owner), s.org, s);
+    OwedFollowsTheParts(billing_changeCap(s.wallet, cap, billing_Role.Owner), s.org, s);
+    StopFollowsTheParts(billing_changeCap(s.wallet, cap, billing_Role.Owner), s.org, s);
   }
 }
 

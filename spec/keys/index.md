@@ -32,7 +32,12 @@ allows. The model names a free-usage key's kind `Unlimited`.
 
 ```quint
 import identity as I from "../identity"
+type Role = Owner | Admin | Developer | Billing | Reviewer | Outsider | Staff
 type Kind = Percent | Unlimited
+pure def roleOf(by: Role): I::Role =
+  if (by == Owner) I::Owner else if (by == Admin) I::Admin else if (by == Developer) I::Developer
+  else if (by == Billing) I::Billing else if (by == Reviewer) I::Reviewer else if (by == Outsider) I::Outsider
+  else I::Staff
 type Status = Unissued | Active | Exhausted | Expired | Revoked
 type Terms = ListPrice | PercentOff | Waived
 type Typed = AsIssued | OtherCaseOrSpaces | NotThisCode
@@ -82,9 +87,16 @@ pure def lawListPriceIsCostPlusTwentyPercent(cost: int, percent: int, room: int)
   val paid = usagePrice(cost, ListPrice, percent, room)
   (cost > 0 implies (paid == cost + markupOn(cost) and paid * 100 <= cost * 120 and paid * 100 > cost * 120 - 100)) and
   usagePrice(100, ListPrice, percent, room) == 120 and planFee(ListPrice, percent) == 1500
-pure def canChangeBuilders(d: Deal, builders: int, by: I::Role): bool =
-  I::may(by, I::ManageMembers) and builders >= 0 and builders != d.builders
-pure def changeBuilders(d: Deal, builders: int, by: I::Role): Deal = { ...d, builders: builders }
+pure def managesMembers(by: Role): bool = by == Owner or by == Admin
+pure def managesCards(by: Role): bool = by == Owner or by == Billing
+
+pure def lawRoleHelpersMatchIdentity(by: Role): bool =
+  (managesMembers(by) iff I::may(roleOf(by), I::ManageMembers)) and
+  (managesCards(by) iff I::may(roleOf(by), I::ManageCards))
+
+pure def canChangeBuilders(d: Deal, builders: int, by: Role): bool =
+  managesMembers(by) and builders >= 0 and builders != d.builders
+pure def changeBuilders(d: Deal, builders: int, by: Role): Deal = { ...d, builders: builders }
 pure def alwaysBuildersAreNeverNegative(d: Deal): bool = d.builders >= 0
 ```
 
@@ -148,18 +160,18 @@ another key and giving one up are each done by a member who may move money,
 as a later rule says, and never while the organization is suspended.
 
 ```quint
-pure def canRedeem(d: Deal, typed: Typed, by: I::Role): bool =
-  I::may(by, I::ManageCards) and not(d.suspended) and matches(typed) and d.status == Active and d.usesLeft > 0 and
+pure def canRedeem(d: Deal, typed: Typed, by: Role): bool =
+  managesCards(by) and not(d.suspended) and matches(typed) and d.status == Active and d.usesLeft > 0 and
   not(d.held) and not(d.holdsOther)
-pure def redeem(d: Deal, typed: Typed, by: I::Role): Deal =
+pure def redeem(d: Deal, typed: Typed, by: Role): Deal =
   { ...d, held: true, usesLeft: d.usesLeft - 1, status: if (d.usesLeft == 1) Exhausted else Active,
     recorded: d.recorded + 1 }
-pure def canTakeOther(d: Deal, by: I::Role): bool =
-  I::may(by, I::ManageCards) and not(d.suspended) and not(d.held) and not(d.holdsOther)
-pure def takeOther(d: Deal, by: I::Role): Deal = { ...d, holdsOther: true }
-pure def canGiveUp(d: Deal, by: I::Role): bool =
-  I::may(by, I::ManageCards) and not(d.suspended) and (d.held or d.holdsOther)
-pure def giveUp(d: Deal, by: I::Role): Deal = { ...d, held: false, holdsOther: false }
+pure def canTakeOther(d: Deal, by: Role): bool =
+  managesCards(by) and not(d.suspended) and not(d.held) and not(d.holdsOther)
+pure def takeOther(d: Deal, by: Role): Deal = { ...d, holdsOther: true }
+pure def canGiveUp(d: Deal, by: Role): bool =
+  managesCards(by) and not(d.suspended) and (d.held or d.holdsOther)
+pure def giveUp(d: Deal, by: Role): Deal = { ...d, held: false, holdsOther: false }
 
 pure def alwaysOneKeyAtATime(d: Deal): bool = not(d.held and d.holdsOther)
 ```
@@ -182,9 +194,9 @@ pure def answer(d: Deal, typed: Typed): Answer =
   else if (d.status == Expired) EndedOn
   else if (d.status != Active or d.usesLeft <= 0) NoUsesLeft
   else Applies
-pure def canRefuseApply(d: Deal, typed: Typed, by: I::Role): bool =
-  I::may(by, I::ManageCards) and not(d.suspended) and answer(d, typed) != Applies and not(d.held and matches(typed))
-pure def refuseApply(d: Deal, typed: Typed, by: I::Role): Deal = d
+pure def canRefuseApply(d: Deal, typed: Typed, by: Role): bool =
+  managesCards(by) and not(d.suspended) and answer(d, typed) != Applies and not(d.held and matches(typed))
+pure def refuseApply(d: Deal, typed: Typed, by: Role): Deal = d
 
 pure def lawApplyAnswersFromTheKeysState(d: Deal, typed: Typed): bool =
   val a = answer(d, typed)
@@ -192,7 +204,7 @@ pure def lawApplyAnswersFromTheKeysState(d: Deal, typed: Typed): bool =
   (a == WasRevoked implies d.status == Revoked) and (a == EndedOn implies d.status == Expired) and
   (a == NoUsesLeft implies (d.status == Active or d.status == Exhausted)) and
   answer(d, OtherCaseOrSpaces) == answer(d, AsIssued)
-pure def lawOnlyAnAnswerableKeyIsRedeemed(d: Deal, typed: Typed, by: I::Role): bool =
+pure def lawOnlyAnAnswerableKeyIsRedeemed(d: Deal, typed: Typed, by: Role): bool =
   canRedeem(d, typed, by) implies answer(d, typed) == Applies
 pure def stepARefusedApplyChangesNothing(before: Deal, via: str, after: Deal): bool =
   via == "refuseApply" implies after == before
@@ -205,9 +217,9 @@ step that moves money does: an Admin, a Developer, a Reviewer and staff do
 none of them, and are not answered by Apply.
 
 ```quint
-pure def lawOnlyOwnersAndBillingMembersApplyKeys(d: Deal, typed: Typed, by: I::Role): bool =
+pure def lawOnlyOwnersAndBillingMembersApplyKeys(d: Deal, typed: Typed, by: Role): bool =
   (canRedeem(d, typed, by) or canTakeOther(d, by) or canGiveUp(d, by) or canRefuseApply(d, typed, by)) implies
-    (by == I::Owner or by == I::Billing)
+    (by == Owner or by == Billing)
 ```
 
 ### While the organization is suspended, nobody applies, takes or gives up a key
@@ -222,12 +234,12 @@ the month's plan fee go on at the price of the key it holds, and staff may
 still revoke the key, or it may reach its end date.
 
 ```quint
-pure def canSuspend(d: Deal, by: I::Role): bool = by == I::Staff and not(d.suspended)
-pure def suspend(d: Deal, by: I::Role): Deal = { ...d, suspended: true }
-pure def canReinstate(d: Deal, by: I::Role): bool = by == I::Staff and d.suspended
-pure def reinstate(d: Deal, by: I::Role): Deal = { ...d, suspended: false }
+pure def canSuspend(d: Deal, by: Role): bool = by == Staff and not(d.suspended)
+pure def suspend(d: Deal, by: Role): Deal = { ...d, suspended: true }
+pure def canReinstate(d: Deal, by: Role): bool = by == Staff and d.suspended
+pure def reinstate(d: Deal, by: Role): Deal = { ...d, suspended: false }
 
-pure def lawNoKeyMovesWhileSuspended(d: Deal, typed: Typed, by: I::Role): bool =
+pure def lawNoKeyMovesWhileSuspended(d: Deal, typed: Typed, by: Role): bool =
   d.suspended implies
     not(canRedeem(d, typed, by) or canTakeOther(d, by) or canGiveUp(d, by) or canRefuseApply(d, typed, by))
 pure def stepSuspensionKeepsTheKeyHeld(before: Deal, via: str, after: Deal): bool =
@@ -235,8 +247,8 @@ pure def stepSuspensionKeepsTheKeyHeld(before: Deal, via: str, after: Deal): boo
     (after.held or via == "revoke" or via == "elapse")
 pure def sometimesSuspendedHoldingAKey(d: Deal): bool = d.suspended and d.held and d.saved > 0
 pure val eval_witness_sometimesSuspendedHoldingAKey =
-  (("issuePercent", 50, 1, 30, "", I::Staff), ("redeem", AsIssued, I::Owner), ("suspend", I::Staff),
-   ("charge", 500, I::Owner))
+  (("issuePercent", 50, 1, 30, "", Staff), ("redeem", AsIssued, Owner), ("suspend", Staff),
+   ("charge", 500, Owner))
 ```
 
 ### Applying a key is recorded once
@@ -309,7 +321,7 @@ pure def stepAMonthChargesThePlanFee(before: Deal, via: str, after: Deal): bool 
 pure def sometimesPastTheAllowance(d: Deal): bool =
   d.held and d.kind == Unlimited and d.used == d.allowance and d.pastAllowance > 0
 pure val eval_witness_sometimesPastTheAllowance =
-  (("issueUnlimited", 500, 1, 30, "", I::Staff), ("redeem", AsIssued, I::Owner), ("charge", 2400, I::Owner))
+  (("issueUnlimited", 500, 1, 30, "", Staff), ("redeem", AsIssued, Owner), ("charge", 2400, Owner))
 ```
 
 ### An organization can redeem a percent key and be charged less under it
@@ -317,7 +329,7 @@ pure val eval_witness_sometimesPastTheAllowance =
 ```quint
 pure def sometimesPercentKeyInUse(d: Deal): bool = d.held and d.kind == Percent and d.saved > 0
 pure val eval_witness_sometimesPercentKeyInUse =
-  (("issuePercent", 50, 1, 30, "", I::Staff), ("redeem", AsIssued, I::Owner), ("charge", 500, I::Owner))
+  (("issuePercent", 50, 1, 30, "", Staff), ("redeem", AsIssued, Owner), ("charge", 500, Owner))
 ```
 
 ## Story: Issue and revoke keys
@@ -336,13 +348,13 @@ pure val usesValues = Set(0, 1, 2, 3)
 pure val daysValues = Set(0, 1, 7, 30)
 pure val labelValues = Set("", "Launch week")
 
-pure def canIssuePercent(d: Deal, percent: int, uses: int, days: int, label: str, by: I::Role): bool =
-  by == I::Staff and d.status == Unissued and 1 <= percent and percent <= 100 and uses > 0 and days > 0
-pure def issuePercent(d: Deal, percent: int, uses: int, days: int, label: str, by: I::Role): Deal =
+pure def canIssuePercent(d: Deal, percent: int, uses: int, days: int, label: str, by: Role): bool =
+  by == Staff and d.status == Unissued and 1 <= percent and percent <= 100 and uses > 0 and days > 0
+pure def issuePercent(d: Deal, percent: int, uses: int, days: int, label: str, by: Role): Deal =
   { ...d, kind: Percent, percent: percent, allowance: 0, status: Active, usesLeft: uses, daysLeft: days, label: label }
-pure def canIssueUnlimited(d: Deal, allowance: int, uses: int, days: int, label: str, by: I::Role): bool =
-  by == I::Staff and d.status == Unissued and allowance > 0 and uses > 0 and days > 0
-pure def issueUnlimited(d: Deal, allowance: int, uses: int, days: int, label: str, by: I::Role): Deal =
+pure def canIssueUnlimited(d: Deal, allowance: int, uses: int, days: int, label: str, by: Role): bool =
+  by == Staff and d.status == Unissued and allowance > 0 and uses > 0 and days > 0
+pure def issueUnlimited(d: Deal, allowance: int, uses: int, days: int, label: str, by: Role): Deal =
   { ...d, kind: Unlimited, percent: 0, allowance: allowance, status: Active, usesLeft: uses, daysLeft: days,
     label: label }
 pure def alwaysIssuedKeyIsWellFormed(d: Deal): bool =
@@ -388,8 +400,8 @@ pure def sometimesExhaustedElsewhere(d: Deal): bool = d.status == Exhausted and 
 
 ```quint
 pure def live(d: Deal): bool = d.status == Active or d.status == Exhausted
-pure def canRevoke(d: Deal, by: I::Role): bool = by == I::Staff and live(d)
-pure def revoke(d: Deal, by: I::Role): Deal = { ...d, status: Revoked, held: false, shownRevoked: d.held }
+pure def canRevoke(d: Deal, by: Role): bool = by == Staff and live(d)
+pure def revoke(d: Deal, by: Role): Deal = { ...d, status: Revoked, held: false, shownRevoked: d.held }
 pure def alwaysOnlyALiveKeyIsHeld(d: Deal): bool = d.held implies live(d)
 ```
 
@@ -418,7 +430,7 @@ pure def lawDaysPassingExpireAKeyOnItsEndDate(d: Deal, days: int): bool =
      else (after.status == Expired and after.daysLeft == 0))
 pure def sometimesExpiredAfterUse(d: Deal): bool = d.status == Expired and d.saved > 0
 pure val eval_witness_sometimesExpiredAfterUse =
-  (("issuePercent", 50, 1, 7, "", I::Staff), ("redeem", AsIssued, I::Owner), ("charge", 500, I::Owner), ("elapse", 7, I::Owner))
+  (("issuePercent", 50, 1, 7, "", Staff), ("redeem", AsIssued, Owner), ("charge", 500, Owner), ("elapse", 7, Owner))
 ```
 
 ### Revoking takes effect on the next charge, which is at list price
@@ -460,5 +472,64 @@ pure def stepDeadKeysStayDead(before: Deal, after: Deal): bool =
 ```quint
 pure def sometimesRevokedAfterUse(d: Deal): bool = d.status == Revoked and d.used > 0 and not(d.held)
 pure val eval_witness_sometimesRevokedAfterUse =
-  (("issueUnlimited", 500, 1, 30, "", I::Staff), ("redeem", AsIssued, I::Owner), ("charge", 100, I::Owner), ("revoke", I::Staff))
+  (("issueUnlimited", 500, 1, 30, "", Staff), ("redeem", AsIssued, Owner), ("charge", 100, Owner), ("revoke", Staff))
+```
+
+## Story: Wire and tool bindings for deal keys
+
+> As the control plane, I want deal keys' cross-area wires and external tools
+> declared beside its machine, so that staff issuance, revocation and
+> organization redemption are checked against the spec.
+
+### Deal keys declares its cross-area wires and external tools
+
+```quint
+import wire as W from "../kinds/wire"
+import tool as T from "../kinds/tool"
+
+pure val acceptIdentitySuspendKeys: W::Wire = {
+  name: "identitySuspendKeys", side: W::Accept, from: "identity",
+  after: Set("suspend"), to: "keys",
+  does: "suspend", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+pure val acceptIdentityReinstateKeys: W::Wire = {
+  name: "identityReinstateKeys", side: W::Accept, from: "identity",
+  after: Set("reinstate"), to: "keys",
+  does: "reinstate", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+pure val acceptBillingChargeKeys: W::Wire = {
+  name: "billingChargeKeys", side: W::Accept, from: "billing",
+  after: Set("charge"), to: "keys",
+  does: "charge", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+pure val acceptBillingNewMonthKeys: W::Wire = {
+  name: "billingNewMonthKeys", side: W::Accept, from: "billing",
+  after: Set("newMonth"), to: "keys",
+  does: "newMonth", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+
+pure val toolReadKey: T::Tool = {
+  name: "readKey", fullName: "keys_readKey", does: T::Reads, as: Set(),
+  needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRedeemKey: T::Tool = {
+  name: "redeem", fullName: "keys_redeem", does: T::Sends("redeem"),
+  as: Set("Owner", "Billing"), needs: "ManageCards", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolGiveUpKey: T::Tool = {
+  name: "giveUp", fullName: "keys_giveUp", does: T::Sends("giveUp"),
+  as: Set("Owner", "Billing"), needs: "ManageCards", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolIssuePercent: T::Tool = {
+  name: "issuePercent", fullName: "keys_issuePercent", does: T::Sends("issuePercent"),
+  as: Set("Staff"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolIssueUnlimited: T::Tool = {
+  name: "issueUnlimited", fullName: "keys_issueUnlimited", does: T::Sends("issueUnlimited"),
+  as: Set("Staff"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRevokeKey: T::Tool = {
+  name: "revoke", fullName: "keys_revoke", does: T::Sends("revoke"),
+  as: Set("Staff"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
 ```

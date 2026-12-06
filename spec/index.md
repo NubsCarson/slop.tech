@@ -27,3 +27,8 @@ Who drives it and who pays:
 - [Identity](./identity/): organizations and roles
 - [Billing](./billing/): the wallet, the cap and the trial
 - [Keys](./keys/): deal keys
+
+Kinds shared across areas:
+
+- [Wire](./kinds/wire.md): durable cross-area messages between cells
+- [Tool](./kinds/tool.md): external actions and reads across web, agent, CLI and reply surfaces

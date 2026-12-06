@@ -114,12 +114,19 @@ unused days again.
 
 ```quint
 pure def canStore(e: Entry, kind: Kind, recorded: int, digest: int, gb: int, by: Actor): bool =
-  e.phase != Cached and intact(recorded, digest) and mayWrite(kind, by) and
-  0 < gb and (by == Platform or gb <= quotaGb)
+  (by == Run or by == TrustedRun) and e.phase != Cached and intact(recorded, digest) and
+  0 < gb and gb <= quotaGb
 pure def store(e: Entry, kind: Kind, recorded: int, digest: int, gb: int, by: Actor): Entry = {
   phase: Cached, kind: kind, writer: by,
   recorded: recorded, digest: digest, gb: gb, unused: 0, writes: e.writes + 1, hits: 0, relied: 0, lent: 0,
-  others: if (by == Platform) e.others else e.others - evicted(e.others, gb)
+  others: e.others - evicted(e.others, gb)
+}
+pure def canStoreShared(e: Entry, kind: Kind, recorded: int, digest: int, gb: int, by: Actor): bool =
+  by == Platform and shareable(kind) and e.phase != Cached and intact(recorded, digest) and 0 < gb
+pure def storeShared(e: Entry, kind: Kind, recorded: int, digest: int, gb: int, by: Actor): Entry = {
+  phase: Cached, kind: kind, writer: by,
+  recorded: recorded, digest: digest, gb: gb, unused: 0, writes: e.writes + 1, hits: 0, relied: 0, lent: 0,
+  others: e.others
 }
 ```
 
@@ -135,10 +142,17 @@ Model and Proofs stages again
 pure def mayRead(e: Entry, who: Actor): bool =
   who == Run or who == TrustedRun or (who == Outsider and shared(e))
 pure def canHit(e: Entry, by: Actor): bool =
-  e.phase == Cached and mayRead(e, by) and (by == TrustedRun implies trusted(e.kind, e.writer))
+  by == Run and e.phase == Cached
 pure def hit(e: Entry, by: Actor): Entry =
-  if (by == Outsider) { ...e, unused: 0, lent: e.lent + 1 }
-  else { ...e, unused: 0, hits: e.hits + 1, relied: if (by == TrustedRun) e.relied + 1 else e.relied }
+  { ...e, unused: 0, hits: e.hits + 1 }
+pure def canHitTrusted(e: Entry, by: Actor): bool =
+  by == TrustedRun and e.phase == Cached and trusted(e.kind, e.writer)
+pure def hitTrusted(e: Entry, by: Actor): Entry =
+  { ...e, unused: 0, hits: e.hits + 1, relied: e.relied + 1 }
+pure def canHitShared(e: Entry, by: Actor): bool =
+  by == Outsider and e.phase == Cached and shared(e)
+pure def hitShared(e: Entry, by: Actor): Entry =
+  { ...e, unused: 0, lent: e.lent + 1 }
 pure def alwaysReliedOnIsTrusted(e: Entry): bool = e.relied > 0 implies trusted(e.kind, e.writer)
 ```
 
@@ -325,4 +339,49 @@ pure def sometimesAtQuota(e: Entry): bool = e.phase == Cached and e.others > 0 a
 pure def sometimesCachedAgain(e: Entry): bool = e.phase == Cached and e.writes >= 2
 pure val eval_witness_sometimesCachedAgain =
   (("store", BuildOutput, 1, 1, 1, Run), ("elapse", 14, Sweeper), ("expire", Sweeper), ("store", BuildOutput, 2, 2, 1, Run))
+```
+
+## Story: Wire and tool bindings for cache
+
+> As the control plane, I want cache's cross-area wires and external tools
+> declared beside its machine, so that check results, cache restores and
+> storage charges are checked against the spec.
+
+### Cache declares its cross-area wires and external tools
+
+```quint
+import wire as W from "../kinds/wire"
+import tool as T from "../kinds/tool"
+
+pure val emitCacheChargeBilling: W::Wire = {
+  name: "cacheChargeBilling", side: W::Emit, from: "cache",
+  after: Set("elapse"), to: "billing",
+  does: "charge", as: "Staff", onRefused: W::Absorb, machine: reflected
+}
+
+pure val acceptChecksStoreCache: W::Wire = {
+  name: "checksStoreCache", side: W::Accept, from: "checks",
+  after: Set("runStage"), to: "cache",
+  does: "store", as: "TrustedRun", onRefused: W::Drop, machine: reflected
+}
+
+pure val toolReadCache: T::Tool = {
+  name: "readCache", fullName: "cache_readCache", does: T::Reads, as: Set(),
+  needs: "Nothing", surfaces: Set(T::Web, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolStoreCache: T::Tool = {
+  name: "store", fullName: "cache_store", does: T::Sends("store"),
+  as: Set("Run", "TrustedRun"), needs: "Build",
+  surfaces: Set(T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolHitCache: T::Tool = {
+  name: "hit", fullName: "cache_hit", does: T::Sends("hit"),
+  as: Set("Run"), needs: "Build",
+  surfaces: Set(T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolHitTrustedCache: T::Tool = {
+  name: "hitTrusted", fullName: "cache_hitTrusted", does: T::Sends("hitTrusted"),
+  as: Set("TrustedRun"), needs: "Build",
+  surfaces: Set(T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
 ```
