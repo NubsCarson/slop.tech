@@ -7,6 +7,7 @@ import { Twins, startTwins } from "@vc/twins"
 import {
   box,
   checks,
+  commandForStage,
   lookupStageCache,
   orderedStages,
   storeStageCache,
@@ -292,6 +293,12 @@ it.live(`${storyWires} — box.run executes full pipeline and conformance driver
     try same(checks.emits.length, 7)
     try same(checks.accepts.length, 5)
     try same(checks.tools.length, 1)
+
+    for (const stage of orderedStages) {
+      const cmd = commandForStage(stage)
+      try check(!cmd.startsWith("echo "), `stage ${stage} must not use placeholder echo command: ${cmd}`)
+      try check(cmd.includes("pnpm "), `stage ${stage} must invoke real pnpm/vibestack command: ${cmd}`)
+    }
 
     try Effect.tryPromise(async () => {
       await driver.reset()

@@ -1,9 +1,10 @@
 // spec/identity/index.md, "Story: Sign in and stay signed in"; spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Story: Remove someone completely"; spec/identity/index.md, "Story: Close the organization"; spec/identity/index.md, "Story: Delete my account"; spec/identity/index.md, "Story: Suspend an organization"; spec/identity/index.md, "Story: Answer a support question"
 import { assert, it } from "@effect/vitest"
-import { ids, type Acting, type CellRef, type IdemKey, type Instant, type OrgId, type PersonId } from "@vc/kit"
+import { Clock, ProviderInputs, ids, type Acting, type CellRef, type IdemKey, type Instant, type OrgId, type PersonId } from "@vc/kit"
 import { inCells, scratchDir } from "@vc/harness"
 import { Twins, startTwins } from "@vc/twins"
 import { makeHeaders } from "../src/codec.ts"
+import { fetchTwinAppleS2sJwt } from "./helpers.ts"
 import {
   IdentityProviders,
   identity,
@@ -143,9 +144,30 @@ it.live(`Sign in, work as a team, remove/close/suspend/support: magic link email
       TURNSTILE_SECRET: "1x0000000000000000000000000000000AA",
     }, twins.endpoints)))
 
-    const s2sHeaders = makeHeaders({ "x-apple-s2s-signature": "sig-valid", "content-type": "application/json" })
-    const s2sOk = try env.receiveWebhook("apple-s2s", s2sHeaders, JSON.stringify({ org, type: "sign-out" }))
-    const s2sUnsigned = try env.receiveWebhook("apple-s2s", makeHeaders(), JSON.stringify({ org, type: "sign-out" }))
+    const signedJwt = try promise(() => fetchTwinAppleS2sJwt(twins.endpoints.oauth, "consent-revoked"))
+    const tamperedJwt = `${signedJwt.slice(0, -1)}${signedJwt.endsWith("A") ? "B" : "A"}`
+    const s2sOk = try (
+      env.receiveWebhook("apple-s2s", makeHeaders({ "content-type": "application/json" }), JSON.stringify({ org, payload: signedJwt }))
+        |> Effect.provideService(%, ProviderInputs, { secrets: {}, endpoints: twins.endpoints })
+        |> Effect.provideService(%, Clock, env.clock)
+    )
+    const s2sFakeHeader = try (
+      env.receiveWebhook("apple-s2s", makeHeaders({ "x-apple-s2s-signature": "sig-valid", "content-type": "application/json" }), JSON.stringify({ org, type: "sign-out" }))
+        |> Effect.provideService(%, ProviderInputs, { secrets: {}, endpoints: twins.endpoints })
+        |> Effect.provideService(%, Clock, env.clock)
+    )
+    const s2sTampered = try (
+      env.receiveWebhook("apple-s2s", makeHeaders({ "content-type": "application/json" }), JSON.stringify({ org, payload: tamperedJwt }))
+        |> Effect.provideService(%, ProviderInputs, { secrets: {}, endpoints: twins.endpoints })
+        |> Effect.provideService(%, Clock, env.clock)
+    )
+    const s2sFailClosed = try env.receiveWebhook("apple-s2s", makeHeaders({ "content-type": "application/json" }), JSON.stringify({ org, payload: signedJwt }))
+    try env.advance(360_000)
+    const s2sStale = try (
+      env.receiveWebhook("apple-s2s", makeHeaders({ "content-type": "application/json" }), JSON.stringify({ org, payload: signedJwt }))
+        |> Effect.provideService(%, ProviderInputs, { secrets: {}, endpoints: twins.endpoints })
+        |> Effect.provideService(%, Clock, env.clock)
+    )
 
     try promise(() => Promise.resolve(driver.reset()))
     const d1 = try promise(() => Promise.resolve(driver.dispatch("org-a", { type: "signIn", door: "GitHub" }, "Owner")))
@@ -171,7 +193,10 @@ it.live(`Sign in, work as a team, remove/close/suspend/support: magic link email
       assert.strictEqual(providerOut.tsPass.success, true)
       assert.ok(providerOut.authUrl.includes("/github/login/oauth/authorize"))
       assert.strictEqual(s2sOk.status, 200)
-      assert.strictEqual(s2sUnsigned.status, 401)
+      assert.strictEqual(s2sFakeHeader.status, 401)
+      assert.strictEqual(s2sTampered.status, 401)
+      assert.strictEqual(s2sFailClosed.status, 401)
+      assert.strictEqual(s2sStale.status, 401)
       assert.deepStrictEqual([d1, d2, d3], ["accepted", "accepted", "accepted"])
       assert.strictEqual(obs.billers, 1)
     })

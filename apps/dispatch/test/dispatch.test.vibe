@@ -674,3 +674,54 @@ it.live(`Ship to production safely: dispatch meters usage and 7-day logs via wai
     },
   )
 })
+
+it.live(`Keep secrets in their environment: strips Better Auth cookies and VibeCloud Authorization tokens before forwarding to tenant Workers (spec/hosting/index.md, "Story: Keep secrets in their environment")`, () => effect {
+  const store = memoryRouteStore()
+  const sink = memoryMeteringSink()
+  const waits = makeWaitCollector()
+  store.setProduction("acme", "app", {
+    orgId: "org_acme",
+    projectId: "proj_app",
+    scriptName: "vc-prod-acme--app",
+    env: "production",
+    status: "active",
+  })
+  const dispatcher = makeEchoDispatcher()
+  const env: DispatchEnv = {
+    DISPATCHER: dispatcher.binding,
+    ROUTE_STORE: store,
+    METERING_SINK: sink,
+    CLOCK_NOW: () => Date.UTC(2026, 11, 6, 0, 0, 0),
+  }
+
+  const reqWithVcAuth = makeReq("https://acme--app.vibecloud.app/secret", {
+    cookie: "better-auth.session_token=ba1; __secure-better-auth.session_token=ba2; __host-better-auth.csrf_token=ba3; app_theme=dark",
+    authorization: "Bearer vc_run_sensitive_token",
+  })
+  const reqWithStaffAuth = makeReq("https://acme--app.vibecloud.app/staff", {
+    authorization: "Bearer vc_staff_sensitive_token",
+  })
+  const reqWithAppAuth = makeReq("https://acme--app.vibecloud.app/app", {
+    authorization: "Bearer customer_app_jwt_123",
+  })
+
+  try promise(() => dispatchWorker.fetch(reqWithVcAuth, env, waits.ctx))
+  try promise(() => dispatchWorker.fetch(reqWithStaffAuth, env, waits.ctx))
+  try promise(() => dispatchWorker.fetch(reqWithAppAuth, env, waits.ctx))
+  try promise(() => waits.flush())
+
+  try same(
+    {
+      cookieForwarded: dispatcher.calls[0]?.request.headers.get("cookie"),
+      vcRunAuth: dispatcher.calls[0]?.request.headers.get("authorization"),
+      vcStaffAuth: dispatcher.calls[1]?.request.headers.get("authorization"),
+      customerAppAuth: dispatcher.calls[2]?.request.headers.get("authorization"),
+    },
+    {
+      cookieForwarded: "app_theme=dark",
+      vcRunAuth: null,
+      vcStaffAuth: null,
+      customerAppAuth: "Bearer customer_app_jwt_123",
+    },
+  )
+})

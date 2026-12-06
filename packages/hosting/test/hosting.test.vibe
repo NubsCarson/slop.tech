@@ -6,6 +6,7 @@ import { inCells, openDatabase, scratchDir, sendHttp } from "@vc/harness"
 import { Twins, startTwins } from "@vc/twins"
 import {
   box,
+  buildPreviewHtml,
   checkCustomHostname,
   hosting,
   previewScriptName,
@@ -458,6 +459,24 @@ it.live(`${storyWires} — box.buildPreview, billing wires, and conformance driv
     try same(hosting.emits.length, 5)
     try same(hosting.accepts.length, 11)
     try same(hosting.tools.length, 19)
+
+    const safeHtml = buildPreviewHtml(3, `<script>alert("xss")</script>`)
+    try check(!safeHtml.includes("<script>"), "buildPreviewHtml must HTML-escape appKey")
+    try check(safeHtml.includes("&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;"), "escaped appKey must appear in preview HTML")
+
+    provide twinsLayer {
+      const cells = try inCells([hosting], { webhooks: false, schedule: "manual" })
+      const orgA = ids.make("OrgId")
+      const projA = ids.make("ProjectId")
+      const orgB = ids.make("OrgId")
+      const projB = ids.make("ProjectId")
+      try callTool(cells, memberOf(orgA, "Owner"), "hosting_acceptDomainFee", { org: orgA, project: projA })
+      const appA = try readApp(cells, orgA, projA, "" as InstanceKey)
+      const appB = try readApp(cells, orgB, projB, "" as InstanceKey)
+      try check(appA.fees.includes("DomainFee"), "tenant A should see its DomainFee")
+      try check(!appB.fees.includes("DomainFee"), "tenant B must not see tenant A state on shared empty key")
+      try cells.close()
+    }
 
     try Effect.tryPromise(async () => {
       await driver.reset()

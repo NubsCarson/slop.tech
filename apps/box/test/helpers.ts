@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
@@ -25,7 +25,11 @@ export interface HttpNdjsonResponse {
 
 export interface LoopbackControlSink {
   readonly url: string;
-  readonly received: ReadonlyArray<HeartbeatPayload>;
+  readonly received: ReadonlyArray<{
+    readonly path: string;
+    readonly authorization: string;
+    readonly body: Record<string, unknown>;
+  }>;
   readonly close: () => Effect.Effect<void>;
 }
 
@@ -93,6 +97,11 @@ export function utf8ToBase64(text: string): string {
   return Buffer.from(text, "utf8").toString("base64");
 }
 
+/** @throws {never} */
+export function makeSymlink(target: string, linkPath: string): void {
+  symlinkSync(target, linkPath);
+}
+
 export function startDaemonEffect(config: BoxDaemonConfig): Effect.Effect<BoxDaemonHandle, Error> {
   return Effect.tryPromise({
     try: () => startBoxDaemon(config),
@@ -121,12 +130,17 @@ export function mintTokenEffect(claims: RunTokenClaims, secret: string): Effect.
 export function startControlSinkEffect(): Effect.Effect<LoopbackControlSink, Error> {
   return Effect.tryPromise({
     try: async () => {
-      const received: Array<HeartbeatPayload> = [];
+      const received: Array<{
+        readonly path: string;
+        readonly authorization: string;
+        readonly body: Record<string, unknown>;
+      }> = [];
       const srv = await listenLoopback((req, res) => {
         void readAllBytes(req).then((buf) => {
-          if (req.method === "POST" && req.url === "/api/v1/box/heartbeat") {
-            const parsed = JSON.parse(buf.toString("utf8")) as HeartbeatPayload;
-            received.push(parsed);
+          if (req.method === "POST" && req.url === "/api/v1/tools/containers_readContainer") {
+            const parsed = JSON.parse(buf.toString("utf8")) as Record<string, unknown>;
+            const authorization = typeof req.headers.authorization === "string" ? req.headers.authorization : "";
+            received.push({ path: req.url, authorization, body: parsed });
             res.writeHead(200, { "content-type": "application/json" });
             res.end(JSON.stringify({ ok: true }));
             return;

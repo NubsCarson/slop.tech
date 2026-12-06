@@ -1,6 +1,6 @@
 // spec/checks/index.md, "Story: Check every change"; spec/checks/index.md, "Story: Stop paying for stale runs"; spec/checks/index.md, "Story: Wire and tool bindings for checks"
-import { accept, bindTools, defineArea, emit, host, wholeState } from "@vc/kit"
-import type { AreaModule, CellRef, Endpoints, GenMachine, InstanceKey, OrgId, ProjectId } from "@vc/kit"
+import { CellStore, accept, bindTools, defineArea, emit, host, wholeState } from "@vc/kit"
+import type { AreaModule, CellRef, Endpoints, GenMachine, InstanceKey, OrgId, ProjectId, ThreadId } from "@vc/kit"
 import {
   acceptBillingPauseChecks,
   acceptChatDiscardChecks,
@@ -94,21 +94,20 @@ export function summarizeRun(run: Run): ChecksSummary {
   return { run, nextStage: upNext(run), stages }
 }
 
-const baseChecksLens = wholeState<Run, Run>(decodeState, initial)
-const latestRuns = new Map<string, Run>()
+const checksLens = wholeState<Run, Run>(decodeState, initial)
 
-const checksLens = {
-  load: (key: InstanceKey) =>
-    effect {
-      const loaded = try baseChecksLens.load(key)
-      latestRuns.set(key, loaded)
-      return loaded
-    },
-  write: (key: InstanceKey, accepted: Run, detail: void) =>
-    effect {
-      try baseChecksLens.write(key, accepted, detail)
-      latestRuns.set(key, accepted)
-    },
+effect function readChecksState(key: InstanceKey): Run!! {
+  const store = try Effect.serviceOption(CellStore)
+  if (Option.isNone(store)) return initial
+  const [row] = store.value.rows<{ readonly state: string }>(
+    "select state from machine where area = ? and key = ?",
+    "checks",
+    key,
+  )
+  if (row === undefined) return initial
+  const decoded = Effect.try(() => JSON.parse(row.state) as unknown) catch () => undefined
+  if (decoded === undefined) return initial
+  return decodeState(decoded) catch () => initial
 }
 
 const checksMachine: GenMachine<Run, ChecksEvent, unknown, Run> = {
@@ -229,7 +228,7 @@ const readTool = bindTools(
       run: (_acting, input) =>
         effect {
           const key = (input.key ?? "") as InstanceKey
-          const run = latestRuns.get(key) ?? initial
+          const run = try readChecksState(key)
           return summarizeRun(run)
         },
     },
@@ -268,7 +267,11 @@ const checksEmits = [
           reused: after.reused,
         }
         : undefined,
-    (_msg, from) => ({ cell: from, key: "" as InstanceKey }),
+    (msg, from) => {
+      if (from.kind !== "project") return { cell: { kind: "platform" } as CellRef, key: "" as InstanceKey }
+      const thread = (msg.runKey.startsWith("thr_") ? msg.runKey : `thr_${(from.project as string).replace(/^prj_/, "")}`) as ThreadId
+      return { cell: { kind: "thread", org: from.org, project: from.project, thread } as CellRef, key: thread as unknown as InstanceKey }
+    },
   ),
   emit<Run, void, { readonly runKey: string; readonly thread: number }>(
     emitChecksPassSwarm,
@@ -276,7 +279,7 @@ const checksEmits = [
       after.result === "Passed" && after.trigger === "Push"
         ? { runKey: key, thread: parseThreadNumber(key) }
         : undefined,
-    (_msg, from) => ({ cell: from, key: "" as InstanceKey }),
+    (msg, from) => ({ cell: from, key: (msg.runKey !== "" ? msg.runKey : "") as InstanceKey }),
   ),
   emit<Run, void, { readonly runKey: string; readonly trigger: Trigger; readonly stage: Stage; readonly shows: Run["shows"]; readonly openedIn: Run["openedIn"] }>(
     emitChecksFailSwarm,
@@ -284,7 +287,7 @@ const checksEmits = [
       after.result === "Failed" && after.opened
         ? { runKey: key, trigger: after.trigger, stage: upNext(after), shows: after.shows, openedIn: after.openedIn }
         : undefined,
-    (_msg, from) => ({ cell: from, key: "" as InstanceKey }),
+    (msg, from) => ({ cell: from, key: (msg.runKey !== "" ? msg.runKey : "") as InstanceKey }),
   ),
   emit<Run, void, { readonly runKey: string; readonly passed: boolean; readonly stage: Stage }>(
     emitChecksFinalSwarm,
@@ -292,20 +295,25 @@ const checksEmits = [
       after.trigger === "Merge" && (after.result === "Passed" || after.result === "Failed")
         ? { runKey: key, passed: after.result === "Passed", stage: upNext(after) }
         : undefined,
-    (_msg, from) => ({ cell: from, key: "" as InstanceKey }),
+    (msg, from) => ({ cell: from, key: (msg.runKey !== "" ? msg.runKey : "") as InstanceKey }),
   ),
-  emit<Run, void, { readonly runKey: string; readonly stage: Stage; readonly trusted: boolean; readonly seconds: number }>(
+  emit<Run, void, { readonly runKey: string; readonly stage: Stage; readonly trusted: boolean; readonly seconds: number; readonly kind: "BuildOutput" | "PackageStore" | "ProofResults"; readonly recorded: boolean; readonly digest: "Good"; readonly gb: number }>(
     emitChecksStoreCache,
     (after, before, _detail, key) => {
       const prev = before as Run
-      return after.position > prev.position && after.reused === prev.reused
-        ? {
-          runKey: key,
-          stage: stageAt(after.position),
-          trusted: after.trigger === "Merge",
-          seconds: Math.max(1, after.billed - prev.billed),
-        }
-        : undefined
+      if (after.position <= prev.position || after.reused !== prev.reused) return undefined
+      const stage = stageAt(after.position)
+      const kind = stage === "Proofs" ? ("ProofResults" as const) : stage === "Restore" ? ("PackageStore" as const) : ("BuildOutput" as const)
+      return {
+        runKey: key,
+        stage,
+        trusted: after.trigger === "Merge",
+        seconds: Math.max(1, after.billed - prev.billed),
+        kind,
+        recorded: true,
+        digest: "Good" as const,
+        gb: 1,
+      }
     },
     (_msg, from) => ({ cell: { kind: "cache", scope: projectOrgOf(from) }, key: "" as InstanceKey }),
   ),

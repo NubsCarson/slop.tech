@@ -1,4 +1,5 @@
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Option } from "effect";
+import { Clock, ProviderInputs } from "@vc/kit";
 import type { CellRef, Endpoints, OrgId, ProjectId } from "@vc/kit";
 import type { Target } from "../gen/projects.ts";
 
@@ -85,12 +86,6 @@ export async function hmacSha256Hex(secret: string, message: string): Promise<st
   return bytesToHex(new Uint8Array(sig));
 }
 
-function readEnv(name: string, fallback: string): string {
-  const proc = (globalThis as { readonly process?: { readonly env?: Readonly<Record<string, string | undefined>> } }).process;
-  const val = proc?.env?.[name];
-  return val !== undefined && val !== "" ? val : fallback;
-}
-
 /** @throws {never} */
 export function mirrorRefusalMessage(repoFullName: string, target: Target): string | undefined {
   if (target === "Unreachable") return `The GitHub App can't reach ${repoFullName}. Add it on GitHub.`;
@@ -163,7 +158,16 @@ export function buildProjectExportFiles(
   };
 }
 
-export async function verifyArtifactsSignature(headers: Headers, rawBody: Uint8Array, secret: string): Promise<boolean> {
+export const WEBHOOK_REPLAY_TOLERANCE_SEC = 300;
+
+export async function verifyArtifactsSignature(
+  headers: Headers,
+  rawBody: Uint8Array,
+  secret: string,
+  nowMs: number = Date.now(),
+  toleranceSec: number = WEBHOOK_REPLAY_TOLERANCE_SEC,
+): Promise<boolean> {
+  if (secret === "") return false;
   const headerVal = headers.get("x-artifacts-signature") ?? "";
   const parts = Object.fromEntries(
     headerVal
@@ -174,12 +178,16 @@ export async function verifyArtifactsSignature(headers: Headers, rawBody: Uint8A
   const ts = parts.t ?? "";
   const v1 = parts.v1 ?? "";
   if (ts === "" || v1 === "") return false;
+  const tsSec = Number(ts);
+  if (!Number.isSafeInteger(tsSec) || tsSec <= 0) return false;
+  if (Math.abs(Math.floor(nowMs / 1000) - tsSec) > toleranceSec) return false;
   const bodyText = new TextDecoder().decode(rawBody);
   const expected = await hmacSha256Hex(secret, `${ts}.${bodyText}`);
   return timingSafeEqualHex(v1, expected);
 }
 
 export async function verifyGitHubSignature(headers: Headers, rawBody: Uint8Array, secret: string): Promise<boolean> {
+  if (secret === "") return false;
   const headerVal = headers.get("x-hub-signature-256") ?? "";
   if (!headerVal.startsWith("sha256=")) return false;
   const presented = headerVal.slice("sha256=".length).trim();
@@ -202,25 +210,33 @@ export function verifyArtifactsWebhook(
   headers: Headers,
   body: Uint8Array,
 ): Effect.Effect<ReadonlyArray<{ readonly cell: CellRef; readonly type: string; readonly body: unknown }>, { readonly kind: "Unsigned" }> {
-  return Effect.tryPromise({
-    try: async () => {
-      const secret = readEnv("ARTIFACTS_WEBHOOK_SECRET", "whsec_artifacts_twin");
-      const ok = await verifyArtifactsSignature(headers, body, secret);
-      if (!ok) throw new Error("unsigned");
-      const parsed = JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>;
-      const repo = (typeof parsed.repository === "object" && parsed.repository !== null ? parsed.repository : {}) as Record<string, unknown>;
-      const data = (typeof parsed.data === "object" && parsed.data !== null ? parsed.data : {}) as Record<string, unknown>;
-      return [{
-        cell: cellFromWebhookBody(parsed),
-        type: "projects.repo.pushed",
-        body: {
-          repo: str(repo.name, str(parsed.repo)),
-          ref: str(data.ref, str(parsed.ref, "refs/heads/main")),
-          after: str(data.after, str(parsed.after)),
-        },
-      }];
-    },
-    catch: () => ({ kind: "Unsigned" as const }),
+  return Effect.gen(function* () {
+    const inputs = yield* Effect.serviceOption(ProviderInputs);
+    const secret = Option.isSome(inputs) ? inputs.value.secrets.ARTIFACTS_WEBHOOK_SECRET : undefined;
+    if (secret === undefined || secret === "") {
+      return yield* Effect.fail({ kind: "Unsigned" as const });
+    }
+    const clockOpt = yield* Effect.serviceOption(Clock);
+    const nowMs = Option.isSome(clockOpt) ? yield* clockOpt.value.now : Date.now();
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const ok = await verifyArtifactsSignature(headers, body, secret, nowMs);
+        if (!ok) throw new Error("unsigned");
+        const parsed = JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>;
+        const repo = (typeof parsed.repository === "object" && parsed.repository !== null ? parsed.repository : {}) as Record<string, unknown>;
+        const data = (typeof parsed.data === "object" && parsed.data !== null ? parsed.data : {}) as Record<string, unknown>;
+        return [{
+          cell: cellFromWebhookBody(parsed),
+          type: "projects.repo.pushed",
+          body: {
+            repo: str(repo.name, str(parsed.repo)),
+            ref: str(data.ref, str(parsed.ref, "refs/heads/main")),
+            after: str(data.after, str(parsed.after)),
+          },
+        }];
+      },
+      catch: () => ({ kind: "Unsigned" as const }),
+    });
   });
 }
 
@@ -229,26 +245,32 @@ export function verifyGitHubWebhook(
   headers: Headers,
   body: Uint8Array,
 ): Effect.Effect<ReadonlyArray<{ readonly cell: CellRef; readonly type: string; readonly body: unknown }>, { readonly kind: "Unsigned" }> {
-  return Effect.tryPromise({
-    try: async () => {
-      const secret = readEnv("GITHUB_WEBHOOK_SECRET", "whsec_github_twin");
-      const ok = await verifyGitHubSignature(headers, body, secret);
-      if (!ok) throw new Error("unsigned");
-      const ghEvent = headers.get("x-github-event") ?? "push";
-      const parsed = JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>;
-      const repo = (typeof parsed.repository === "object" && parsed.repository !== null ? parsed.repository : {}) as Record<string, unknown>;
-      const mappedType = ghEvent === "pull_request" ? "projects.github.pull_request" : "projects.github.push";
-      return [{
-        cell: cellFromWebhookBody(parsed),
-        type: mappedType,
-        body: {
-          repo: str(repo.full_name, str(repo.name)),
-          action: typeof parsed.action === "string" ? parsed.action : undefined,
-          ref: typeof parsed.ref === "string" ? parsed.ref : undefined,
-        },
-      }];
-    },
-    catch: () => ({ kind: "Unsigned" as const }),
+  return Effect.gen(function* () {
+    const inputs = yield* Effect.serviceOption(ProviderInputs);
+    const secret = Option.isSome(inputs) ? inputs.value.secrets.GITHUB_WEBHOOK_SECRET : undefined;
+    if (secret === undefined || secret === "") {
+      return yield* Effect.fail({ kind: "Unsigned" as const });
+    }
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const ok = await verifyGitHubSignature(headers, body, secret);
+        if (!ok) throw new Error("unsigned");
+        const ghEvent = headers.get("x-github-event") ?? "push";
+        const parsed = JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>;
+        const repo = (typeof parsed.repository === "object" && parsed.repository !== null ? parsed.repository : {}) as Record<string, unknown>;
+        const mappedType = ghEvent === "pull_request" ? "projects.github.pull_request" : "projects.github.push";
+        return [{
+          cell: cellFromWebhookBody(parsed),
+          type: mappedType,
+          body: {
+            repo: str(repo.full_name, str(repo.name)),
+            action: typeof parsed.action === "string" ? parsed.action : undefined,
+            ref: typeof parsed.ref === "string" ? parsed.ref : undefined,
+          },
+        }];
+      },
+      catch: () => ({ kind: "Unsigned" as const }),
+    });
   });
 }
 
