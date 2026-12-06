@@ -28,7 +28,7 @@ import {
   TabsTrigger,
   useToast,
 } from "@repo/ui"
-import type { InstanceKey } from "@vc/kit"
+import type { InstanceKey, OrgId } from "@vc/kit"
 import { Schema } from "effect"
 import { useState } from "react"
 import type { Watch } from "../../frames.vibe"
@@ -86,9 +86,9 @@ type OrphanRow = Schema.Schema.Type<typeof OrphanSchema>
 type StaffFrame = Schema.Schema.Type<typeof StaffFrameSchema>
 type StaffRun = (tool: string, input: Record<string, unknown>, message: string, after?: () => void) => Promise<void>
 
-const staffOf = (): Watch<StaffFrame> => ({
+const staffOf = (org: OrgId): Watch<StaffFrame> => ({
   schema: StaffFrameSchema,
-  cell: { kind: "platform" },
+  cell: { kind: "org", org },
   area: "keys",
   key: "staff" as InstanceKey,
 })
@@ -376,7 +376,8 @@ function CleanupTab({ orphans, sweptToday, onDelete, onScan, busy }: {
 
 export function StaffScreen({ self }: { readonly self: Self }) {
   const { toast } = useToast()
-  const live = useFrame(self.runtime, self.viewer.staff ? staffOf() : undefined, "missing")
+  const staffOrg = self.viewer.orgs[0]?.id
+  const live = useFrame(self.runtime, self.viewer.staff && staffOrg ? staffOf(staffOrg) : undefined, "missing")
   const frame = valueOf(live) ?? fallback
   const [suspended, setSuspended] = useState<Readonly<Record<string, boolean>>>({})
   const [suspendTarget, setSuspendTarget] = useState<TenantRow | undefined>(undefined)
@@ -418,10 +419,10 @@ export function StaffScreen({ self }: { readonly self: Self }) {
             frame={frame}
             suspended={suspended}
             supportOrg={supportOrg}
-            onOpenSupport={(org) => void run("staff_openSupport", { org: org.id }, `Opened ${org.name} read-only`, () => setSupportOrg(org))}
+            onOpenSupport={(org) => void run("identity_openSupportView", { org: org.id }, `Opened ${org.name} read-only`, () => setSupportOrg(org))}
             onCloseSupport={() => setSupportOrg(undefined)}
             onAskSuspend={(org) => { setReason(""); setSuspendTarget(org) }}
-            onReinstate={(org) => void run("staff_reinstateOrg", { org: org.id }, `Reinstated ${org.name}`, () => setSuspended((p) => ({ ...p, [org.id]: false })))}
+            onReinstate={(org) => void run("identity_reinstate", { org: org.id }, `Reinstated ${org.name}`, () => setSuspended((p) => ({ ...p, [org.id]: false })))}
             busy={busy}
           />
         </TabsContent>
@@ -429,10 +430,10 @@ export function StaffScreen({ self }: { readonly self: Self }) {
           <KeysTab
             keys={keys}
             busy={busy}
-            onIssue={(input) => void run("staff_issueKey", input, `Issued ${input.code}`, () => {
+            onIssue={(input) => void run(input.kind === "percent" ? "keys_issuePercent" : "keys_issueUnlimited", input, `Issued ${input.code}`, () => {
               setLocalKeys([{ ...input, uses: 0, expires: "2027-06-02", state: "active" }, ...keys])
             })}
-            onRevoke={(code) => void run("staff_revokeKey", { code }, `Revoked ${code}`, () => {
+            onRevoke={(code) => void run("keys_revoke", { code }, `Revoked ${code}`, () => {
               setLocalKeys(keys.map((k) => (k.code === code ? { ...k, state: "revoked" } : k)))
             })}
           />
@@ -442,8 +443,8 @@ export function StaffScreen({ self }: { readonly self: Self }) {
             orphans={orphans}
             sweptToday={frame.sweptToday}
             busy={busy}
-            onScan={() => void run("staff_scanOrphans", {}, "Provider scan complete")}
-            onDelete={(id) => void run("staff_deleteOrphan", { resource: id }, `Deleted ${id}`, () => setDeletedOrphans((p) => [...p, id]))}
+            onScan={() => void run("containers_readContainer", {}, "Provider scan complete")}
+            onDelete={(id) => void run("containers_destroy", { resource: id }, `Deleted ${id}`, () => setDeletedOrphans((p) => [...p, id]))}
           />
         </TabsContent>
       </Tabs>
@@ -457,7 +458,7 @@ export function StaffScreen({ self }: { readonly self: Self }) {
               e.preventDefault()
               if (!suspendTarget || !reason.trim()) return
               const target = suspendTarget
-              void run("staff_suspendOrg", { org: target.id, reason: reason.trim() }, `Suspended ${target.name}`, () => {
+              void run("identity_suspend", { org: target.id, reason: reason.trim() }, `Suspended ${target.name}`, () => {
                 setSuspended((p) => ({ ...p, [target.id]: true }))
                 setSuspendTarget(undefined)
               })

@@ -26,7 +26,7 @@ export function Closed({ runtime, viewer, closedOrg }: ClosedProps) {
     if (!targetOrg) return
     setBusy(true)
     setError(undefined)
-    const outcome = await attempt(runtime, callTool("identity_restoreOrganization", { org: targetOrg }))
+    const outcome = await attempt(runtime, callTool("identity_restore", { org: targetOrg }))
     setBusy(false)
     if (outcome.kind === "failed" || outcome.value.kind === "refused") {
       setError("Could not restore this organization. Try again or contact support.")

@@ -112,7 +112,7 @@ export function DesignScreen({ where }: { readonly where: Where }) {
               id="design-share"
               checked={shareOn}
               disabled={!canBuild || busy}
-              onCheckedChange={(on) => void run("review_setShare", { on }, on ? "Share link on" : "Share link off", () => setShareOverride(on))}
+              onCheckedChange={(on) => void run(on ? "review_share" : "review_stopSharing", { on }, on ? "Share link on" : "Share link off", () => setShareOverride(on))}
             />
           </div>
           {shareOn ? (
@@ -135,7 +135,7 @@ export function DesignScreen({ where }: { readonly where: Where }) {
             busy={busy}
             onReply={(text) => void run("review_reply", { comment: active.n, text }, "Reply posted", () => setReplies((p) => ({ ...p, [active.n]: [...(p[active.n] ?? []), { by: where.viewer.name, text }] })))}
             onSend={() => void sendToAgent(active.n)}
-            onResolve={() => void run("review_resolve", { comment: active.n }, `Comment ${active.n} resolved`, () => setStates((p) => ({ ...p, [active.n]: "resolved" })))}
+            onResolve={() => void run("review_markNoChangeNeeded", { comment: active.n }, `Comment ${active.n} resolved`, () => setStates((p) => ({ ...p, [active.n]: "resolved" })))}
           />
         ) : comments.length > 0 ? (
           <div className="flex flex-col gap-1">

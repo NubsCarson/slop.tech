@@ -155,7 +155,7 @@ function SectionCard({ where, section, current, openStory, canBuild }: SectionPr
 
   const save = async () => {
     setBusy(true)
-    const outcome = await attempt(where.runtime, callTool("prd_editSection", { org: where.org, project: projectId, section: section.id, body: draft }))
+    const outcome = await attempt(where.runtime, callTool("prd_editPrd", { org: where.org, project: projectId, section: section.id, body: draft }))
     setBusy(false)
     if (outcome.kind === "failed" || outcome.value.kind === "refused") {
       toast({ title: "Could not save the section", variant: "danger" })

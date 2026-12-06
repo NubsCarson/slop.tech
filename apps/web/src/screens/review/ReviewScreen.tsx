@@ -27,7 +27,7 @@ const ended: Loaded = { kind: "ended" }
 
 const loadReview = (link: string) =>
   Stream.fromEffect(
-    callTool("review_open", { link }).pipe(
+    callTool("review_openLink", { link }).pipe(
       Effect.flatMap((reply) =>
         reply.kind === "done"
           ? Effect.map(Schema.decodeUnknownEffect(ReviewOpenSchema)(reply.value), (review): Loaded => ({ kind: "open", review }))
@@ -112,7 +112,8 @@ function ReviewBody({ runtime, link, review }: { readonly runtime: AppRuntime; r
 
   const verdict = async (value: VerdictKind) => {
     if (!me) return
-    if (await send("review_verdict", { verdict: value, version: version.n }, value === "approved" ? `You approved v${version.n}` : "You asked for changes")) {
+    const tool = me.verdict ? "review_changeVerdict" : value === "approved" ? "review_approve" : "review_wantChanges"
+    if (await send(tool, { verdict: value, version: version.n }, value === "approved" ? `You approved v${version.n}` : "You asked for changes")) {
       setMe({ ...me, verdict: value })
     }
   }
@@ -155,7 +156,7 @@ function ReviewBody({ runtime, link, review }: { readonly runtime: AppRuntime; r
           {!me ? (
             <Identify
               busy={busy}
-              onIdentify={(name, email) => void send("review_identify", { name, email: email || undefined }, `Thanks, ${name}`).then((ok) => { if (ok) setMe({ name }) })}
+              onIdentify={(name, email) => void send("review_joinReview", { name, email: email || undefined }, `Thanks, ${name}`).then((ok) => { if (ok) setMe({ name }) })}
             />
           ) : (
             <form

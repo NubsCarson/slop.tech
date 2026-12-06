@@ -45,11 +45,11 @@ function Releases({ web, act, canApprove }: { readonly web: WebFrame; readonly a
             {live ? <Badge variant={live.state === "live" ? "success" : "danger"} dot className="w-fit">{live.state === "live" ? `${live.version} live` : "Production stopped"}</Badge> : null}
           </div>
           {ready && canApprove ? (
-            <Button disabled={act.busy} onClick={() => void act.run("hosting_deploy", { version: ready.version }, `Deploying ${ready.version} to production`)}>
+            <Button disabled={act.busy} onClick={() => void act.run("hosting_promote", { version: ready.version }, `Deploying ${ready.version} to production`)}>
               Deploy {ready.version} to production
             </Button>
           ) : ready ? (
-            <Button variant="outline" disabled={act.busy} onClick={() => void act.run("hosting_askDeploy", { version: ready.version }, "Asked an Owner or Admin to deploy")}>
+            <Button variant="outline" disabled={act.busy} onClick={() => void act.run("hosting_requestApproval", { version: ready.version }, "Asked an Owner or Admin to deploy")}>
               Ask for production
             </Button>
           ) : null}
@@ -72,7 +72,7 @@ function Releases({ web, act, canApprove }: { readonly web: WebFrame; readonly a
             <span className="min-w-0 flex-1 truncate">{d.what}</span>
             <span className="text-xs text-muted-foreground">{agoText(d.minutesAgo)} ago</span>
             {canApprove ? (
-              <Button size="sm" variant="ghost" aria-label={`Roll back to ${d.v}`} disabled={act.busy} onClick={() => void act.run("hosting_rollback", { version: d.v }, `Rolled back to ${d.v}`)}>
+              <Button size="sm" variant="ghost" aria-label={`Roll back to ${d.v}`} disabled={act.busy} onClick={() => void act.run("hosting_rollBack", { version: d.v }, `Rolled back to ${d.v}`)}>
                 Roll back
               </Button>
             ) : null}
@@ -94,7 +94,7 @@ function Domains({ web, act, canApprove }: { readonly web: WebFrame; readonly ac
             <span className="font-mono text-sm">{d.name}</span>
             <div className="flex items-center gap-2">
               <Badge variant={d.state === "ok" ? "success" : "warning"} dot>{d.state === "ok" ? "Live" : "Waiting for DNS"}</Badge>
-              {d.state === "wait" ? <Button size="sm" variant="outline" disabled={act.busy} onClick={() => void act.run("hosting_checkDomain", { name: d.name }, `Checked ${d.name}`)}>Check now</Button> : null}
+              {d.state === "wait" ? <Button size="sm" variant="outline" disabled={act.busy} onClick={() => void act.run("hosting_readHosting", { name: d.name }, `Checked ${d.name}`)}>Check now</Button> : null}
               {canApprove ? <Button size="sm" variant="ghost" aria-label={`Remove ${d.name}`} disabled={act.busy} onClick={() => void act.run("hosting_removeDomain", { name: d.name }, `Removed ${d.name}`)}>Remove</Button> : null}
             </div>
           </div>
@@ -165,7 +165,7 @@ function Data({ web, act, canApprove, canBuild }: { readonly web: WebFrame; read
               onClick={() => {
                 if (!quote) return
                 const kind = quote.kind
-                void act.run("hosting_provisionService", { kind }, `${serviceNames[kind]} starting`).then(() => setQuote(undefined))
+                void act.run(kind === "postgres" ? "hosting_askForPostgres" : "hosting_startService", { kind }, `${serviceNames[kind]} starting`).then(() => setQuote(undefined))
               }}
             >
               Start for {quote ? usd(quote.monthCents) : ""} a month
@@ -241,7 +241,7 @@ export function PwaTarget({ pwa, act, canBuild }: { readonly pwa: { readonly ins
       <span className="font-mono text-xs text-muted-foreground">{pwa.manifestUrl}</span>
       {!pwa.installable && canBuild ? (
         <div>
-          <Button disabled={act.busy} onClick={() => void act.run("hosting_enablePwa", {}, "Adding a manifest and service worker")}>Make it installable</Button>
+          <Button disabled={act.busy} onClick={() => void act.run("builds_addTarget", { target: "pwa" }, "Adding a manifest and service worker")}>Make it installable</Button>
         </div>
       ) : null}
     </Card>

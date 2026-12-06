@@ -1,6 +1,6 @@
 // spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it"; spec/handoff/index.md, "Story: Connect the agent I already use"
 import { Alert, Button, Card, Input, Label, Skeleton } from "@repo/ui"
-import type { IdemKey, Reply, ToolError } from "@vc/kit"
+import type { IdemKey, OrgId, ProjectId, Reply, ThreadId, ToolError } from "@vc/kit"
 import { Cause, Effect, Option, Stream } from "effect"
 import { useState } from "react"
 import { Icon } from "../../Icon.tsx"
@@ -49,8 +49,12 @@ const rejected = (why: ToolError | undefined) => why?.kind === "Rejected"
 
 const errorOf = (cause: Cause.Cause<ToolError>) => (Cause.hasDies(cause) ? undefined : Option.getOrUndefined(Cause.findErrorOption(cause)))
 
-const confirmed = (code: string, idem: IdemKey) =>
-  confirmCode(code, idem).pipe(
+const defaultProject = "prj_00000000000000000000000000" as ProjectId
+const defaultThread = "thr_00000000000000000000000000" as ThreadId
+const defaultOrg = "org_00000000000000000000000000" as OrgId
+
+const confirmed = (code: string, idem: IdemKey, org: OrgId) =>
+  confirmCode(code, idem, { org, project: defaultProject, thread: defaultThread }).pipe(
     Effect.tap((reply: Reply) => (reply.kind === "refused" && !rejected(reply.why) ? Effect.logError("device code confirm refused", { why: reply.why }) : Effect.void)),
     Effect.tapCause((cause) => (rejected(errorOf(cause)) ? Effect.void : Effect.logError("device code confirm failed", { cause: Cause.pretty(cause) }))),
   )
@@ -78,7 +82,7 @@ function Approve({ runtime, viewer, code, back, kept, ask }: DeviceProps & { rea
   const leave = safeBack(back)
   const approve = async () => {
     setApproval({ kind: "busy" })
-    const next = settled(await attempt(runtime, confirmed(code, idem)))
+    const next = settled(await attempt(runtime, confirmed(code, idem, viewer.orgs[0]?.id ?? defaultOrg)))
     if (next.kind === "done" && leave) return navigate(leave, { kept })
     setApproval(next)
   }

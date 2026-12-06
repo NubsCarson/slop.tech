@@ -165,7 +165,7 @@ function makeServer(options: ServerOptions = {}) {
       computers: [{ id: "c1", name: "MacBook Air", online: true, lastSeenMin: 0 }],
       projects: [{ id: "harbor", name: "Harbor Booking", account: "a1" }],
     },
-    "person:mara/approvals/prefs": {
+    "org:tidewater/approvals/mara": {
       passkeys: [
         { id: "pk1", name: "MacBook Touch ID", addedMinutesAgo: 4000 },
         { id: "pk2", name: "YubiKey 5", addedMinutesAgo: 1000 },
@@ -182,7 +182,7 @@ function makeServer(options: ServerOptions = {}) {
       approvals: { passkeyFor: ["Production deploys", "Desktop releases", "Deletions", "Secret changes"], spendThresholdCents: 500, everythingElse: "any" },
       theme: "system",
     },
-    "platform/keys/staff": {
+    "org:tidewater/keys/staff": {
       month: "December",
       tenants: [
         { id: "profitable", name: "Anchor Labs", plan: "Builder", builders: 4, revenueCents: 18000, costCents: 6000, containers: 2, suspended: false },
@@ -218,7 +218,7 @@ function makeServer(options: ServerOptions = {}) {
       const body: Record<string, unknown> = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {}
       toolCalls.push({ tool, input: body })
 
-      if (tool === "review_open") {
+      if (tool === "review_openLink") {
         if (body.link === "ended") return jsonResponse({ kind: "refused", why: { kind: "Rejected", event: tool } }, 409)
         return jsonResponse({
           kind: "done",
@@ -231,7 +231,7 @@ function makeServer(options: ServerOptions = {}) {
           },
         })
       }
-      if (tool === "approvals_show") {
+      if (tool === "approvals_readPending") {
         if (body.ask === "expired-ask") {
           return jsonResponse({
             kind: "done",
@@ -347,7 +347,7 @@ it(`PRD screen edits sections, shows bidirectional links, drift badges, rule sta
   const area = document.querySelector<HTMLTextAreaElement>("#prd-edit-deposits") ?? assert.fail("no prd textarea")
   setInput(area, "Guests pay a 30% deposit on booking.")
   clickByText("Save")
-  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "prd_editSection")))
+  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "prd_editPrd")))
   await page.shows("Saved Deposits and refunds")
 
   clickByText("Write the story")
@@ -365,7 +365,7 @@ it(`Design screen and bare Client Review surface handle versions, share links, c
   act(() => pin.click())
   await design.shows("Send to agent")
   clickByText("No change needed")
-  await vi.waitFor(() => assert.isTrue(design.server.toolCalls.some((c) => c.tool === "review_resolve")))
+  await vi.waitFor(() => assert.isTrue(design.server.toolCalls.some((c) => c.tool === "review_markNoChangeNeeded")))
   await design.close()
 
   const review = mountApp("/r/harbor-abc", { signedIn: false })
@@ -373,11 +373,11 @@ it(`Design screen and bare Client Review surface handle versions, share links, c
   const nameField = document.querySelector<HTMLInputElement>("#review-name") ?? assert.fail("no review name")
   setInput(nameField, "Nadia")
   clickByText("Continue")
-  await vi.waitFor(() => assert.isTrue(review.server.toolCalls.some((c) => c.tool === "review_identify")))
+  await vi.waitFor(() => assert.isTrue(review.server.toolCalls.some((c) => c.tool === "review_joinReview")))
   await review.shows("Looks good")
 
   clickByText("Looks good")
-  await vi.waitFor(() => assert.isTrue(review.server.toolCalls.some((c) => c.tool === "review_verdict")))
+  await vi.waitFor(() => assert.isTrue(review.server.toolCalls.some((c) => c.tool === "review_approve")))
   await review.shows("You approved v2")
   await review.close()
 
@@ -393,17 +393,17 @@ it(`Ship screen covers all 6 targets (Web, PWA, iOS, Android, macOS, Windows), d
   await web.shows("Before v12 migration")
   await web.shows("14,200")
   clickByText("Deploy v13 to production")
-  await vi.waitFor(() => assert.isTrue(web.server.toolCalls.some((c) => c.tool === "hosting_deploy")))
+  await vi.waitFor(() => assert.isTrue(web.server.toolCalls.some((c) => c.tool === "hosting_promote")))
   await web.shows("Deploying v13 to production")
 
   clickByText("Roll back")
-  await vi.waitFor(() => assert.isTrue(web.server.toolCalls.some((c) => c.tool === "hosting_rollback")))
+  await vi.waitFor(() => assert.isTrue(web.server.toolCalls.some((c) => c.tool === "hosting_rollBack")))
   await web.shows("Rolled back to v11")
 
   clickByText("PWA")
   await web.shows("Not installable yet")
   clickByText("Make it installable")
-  await vi.waitFor(() => assert.isTrue(web.server.toolCalls.some((c) => c.tool === "hosting_enablePwa")))
+  await vi.waitFor(() => assert.isTrue(web.server.toolCalls.some((c) => c.tool === "builds_addTarget")))
   await web.shows("Adding a manifest")
 
   clickByText("iOS")
@@ -419,7 +419,7 @@ it(`Ship screen covers all 6 targets (Web, PWA, iOS, Android, macOS, Windows), d
   clickByText("macOS")
   await web.shows("https://releases.vibecloud.example/harbor/macos/latest.json")
   clickByText("Release download")
-  await vi.waitFor(() => assert.isTrue(web.server.toolCalls.some((c) => c.tool === "builds_release")))
+  await vi.waitFor(() => assert.isTrue(web.server.toolCalls.some((c) => c.tool === "builds_publishDownload")))
 
   clickByText("Windows")
   await web.shows("https://releases.vibecloud.example/harbor/windows/latest.json")
@@ -441,7 +441,7 @@ it(`Agents screen enforces Vendor Terms matrix, failover order, paired computers
   assert.deepStrictEqual(grokWays, ["key", "metered"])
 
   clickByText("Unpair")
-  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "agents_unpair")))
+  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "agents_forgetComputer")))
   await page.close()
 
   const billing = mountApp("/tidewater/agents", { role: "Billing" })
@@ -491,7 +491,7 @@ it(`Account and Approve screens handle passkey freshness, notifications, approva
     await approve.shows("$15.00")
     await approve.shows("Hard to undo")
     clickByText("Approve with passkey")
-    await vi.waitFor(() => assert.isTrue(approve.server.toolCalls.some((c) => c.tool === "approvals_answer")))
+    await vi.waitFor(() => assert.isTrue(approve.server.toolCalls.some((c) => c.tool === "approvals_approve")))
     await approve.shows("Approved. You can close this page.")
     await approve.close()
 
@@ -527,13 +527,13 @@ it(`Staff console sorts organizations lowest margin first, opens read-only suppo
   clickByText("New deal key")
   await page.shows("Issue deal key")
   clickByText("Issue key")
-  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "staff_issueKey")))
+  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "keys_issuePercent")))
   await page.shows("VC-PARTNER-2026")
 
   clickByText("Cleanup")
   await page.shows("boat-7f3a91")
   clickByText("Delete")
-  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "staff_deleteOrphan")))
+  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "containers_destroy")))
   await page.shows("Nothing unowned at providers")
   await page.close()
 })

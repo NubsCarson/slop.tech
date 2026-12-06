@@ -123,7 +123,7 @@ async function startLoopbackServer(options: LoopbackOptions = {}) {
   const scenes: Record<string, unknown> = {
     "org:tidewater/identity/mara": { name: "Tidewater Studio", role },
     "org:tidewater/billing/": { spentCents: 4200, capCents: 20000, month: "December" },
-    "org:tidewater/projects/deleted": { deleted: deletedProjects },
+    "project:tidewater/deleted/projects/deleted": { deleted: deletedProjects },
     "org:tidewater/billing/detail": {
       walletBalanceCents: 4200,
       planName: "Builder",
@@ -156,7 +156,7 @@ async function startLoopbackServer(options: LoopbackOptions = {}) {
         { id: "a1", what: "Deployed v12 of Harbor Booking", by: "Mara Okafor", channel: "Browser", kind: "shipping", minutesAgo: 15 },
       ],
     },
-    "project:tidewater/harbor/chat/": {
+    "thread:tidewater/harbor/t1/chat/": {
       autoMerge: false,
       goal: { id: "g1", title: "Ship berth deposits", done: 1, total: 2, running: true },
       threads: [
@@ -291,7 +291,7 @@ async function startLoopbackServer(options: LoopbackOptions = {}) {
       computers: [{ id: "c1", name: "MacBook Air", online: true, lastSeenMin: 0 }],
       projects: [{ id: "harbor", name: "Harbor Booking", account: "a1" }],
     },
-    "person:mara/approvals/prefs": {
+    "org:tidewater/approvals/mara": {
       passkeys: [
         { id: "pk1", name: "MacBook Touch ID", addedMinutesAgo: 4000 },
         { id: "pk2", name: "YubiKey 5", addedMinutesAgo: 1000 },
@@ -308,7 +308,7 @@ async function startLoopbackServer(options: LoopbackOptions = {}) {
       approvals: { passkeyFor: ["Production deploys", "Desktop releases", "Deletions", "Secret changes"], spendThresholdCents: 500, everythingElse: "any" },
       theme: "system",
     },
-    "platform/keys/staff": {
+    "org:tidewater/keys/staff": {
       month: "December",
       tenants: [
         { id: "profitable", name: "Anchor Labs", plan: "Builder", builders: 4, revenueCents: 18000, costCents: 6000, containers: 2, suspended: false },
@@ -384,17 +384,31 @@ async function startLoopbackServer(options: LoopbackOptions = {}) {
 
       if (path === "/api/v1/lists/projects") {
         if (!signedIn) return writeJson(req, res, 403, { error: "forbidden" })
-        return writeJson(req, res, 200, { seq, state: { projects } })
+        const orgParam = url.searchParams.get("org")
+        if (!orgParam) return writeJson(req, res, 400, { error: "org query parameter is required" })
+        return writeJson(req, res, 200, { kind: "projects", org: orgParam, items: projects, limit: 50, offset: 0 })
       }
       if (path === "/api/v1/lists/waiting") {
         if (!signedIn) return writeJson(req, res, 403, { error: "forbidden" })
-        return writeJson(req, res, 200, { seq, state: { waiting: waitingRows } })
+        const orgParam = url.searchParams.get("org")
+        if (!orgParam) return writeJson(req, res, 400, { error: "org query parameter is required" })
+        return writeJson(req, res, 200, { kind: "waiting", org: orgParam, items: waitingRows, limit: 50, offset: 0 })
       }
       if (path === "/api/v1/lists/running") {
-        return writeJson(req, res, 200, { seq, state: { running: runningRows } })
+        const orgParam = url.searchParams.get("org")
+        if (!orgParam) return writeJson(req, res, 400, { error: "org query parameter is required" })
+        return writeJson(req, res, 200, { kind: "running", org: orgParam, items: runningRows, limit: 50, offset: 0 })
       }
       if (path === "/api/v1/lists/sections") {
-        return writeJson(req, res, 200, { seq, state: { sections: [{ id: "deposits", title: "Deposits and refunds", links: [{ spec: "payments", story: "s4" }] }] } })
+        const orgParam = url.searchParams.get("org")
+        if (!orgParam) return writeJson(req, res, 400, { error: "org query parameter is required" })
+        return writeJson(req, res, 200, {
+          kind: "sections",
+          org: orgParam,
+          items: [{ section_id: "deposits", title: "Deposits and refunds", data: { links: [{ spec: "payments", story: "s4" }] } }],
+          limit: 50,
+          offset: 0,
+        })
       }
 
       if (path === "/api/v1/watch") {
@@ -435,7 +449,7 @@ async function startLoopbackServer(options: LoopbackOptions = {}) {
           const id = typeof body.id === "string" ? body.id : "kayak"
           const name = typeof body.name === "string" ? body.name : "Kayak Rental"
           projects = [{ id, name, running: 1, waiting: 0 }, ...projects]
-          scenes[`project:tidewater/${id}/chat/`] = {
+          scenes[`thread:tidewater/${id}/main/chat/`] = {
             autoMerge: false,
             goal: { id: "g-new", title: typeof body.prompt === "string" ? body.prompt : name, done: 0, total: 2, running: true },
             threads: [
@@ -444,13 +458,13 @@ async function startLoopbackServer(options: LoopbackOptions = {}) {
             ],
           }
         }
-        if (tool === "projects_delete") {
+        if (tool === "projects_remove") {
           const id = typeof body.project === "string" ? body.project : "harbor"
           const target = projects.find((p) => p.id === id)
           if (target) {
             projects = projects.filter((p) => p.id !== id)
             deletedProjects.unshift({ id: target.id, name: target.name, daysLeft: 30 })
-            publish("org:tidewater/projects/deleted", { deleted: [...deletedProjects] })
+            publish("project:tidewater/deleted/projects/deleted", { deleted: [...deletedProjects] })
           }
         }
         if (tool === "projects_restore") {
@@ -459,10 +473,10 @@ async function startLoopbackServer(options: LoopbackOptions = {}) {
           if (idx >= 0) {
             const [restored] = deletedProjects.splice(idx, 1)
             if (restored) projects = [{ id: restored.id, name: restored.name, running: 0, waiting: 0 }, ...projects]
-            publish("org:tidewater/projects/deleted", { deleted: [...deletedProjects] })
+            publish("project:tidewater/deleted/projects/deleted", { deleted: [...deletedProjects] })
           }
         }
-        if (tool === "review_open") {
+        if (tool === "review_openLink") {
           if (body.link === "ended") return writeJson(req, res, 409, { kind: "refused", why: { kind: "Rejected", event: tool } })
           return writeJson(req, res, 200, { kind: "done", seq: ++seq, value: reviewState })
         }
@@ -490,7 +504,7 @@ async function startLoopbackServer(options: LoopbackOptions = {}) {
         if (tool === "prd_writeStory") {
           return writeJson(req, res, 200, { kind: "done", seq: ++seq, value: { thread: "t-rev" } })
         }
-        if (tool === "approvals_show") {
+        if (tool === "approvals_readPending") {
           if (body.ask === "expired-ask") {
             return writeJson(req, res, 200, {
               kind: "done",
@@ -663,6 +677,10 @@ it(`Journey 1 — First app from my agent: connect Claude, confirm device code o
   await page.shows("Approve")
   clickButton("Approve")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "handoff_confirmCode")))
+  const confirmCall = page.srv.toolCalls.find((c) => c.tool === "handoff_confirmCode")
+  assert.isString(confirmCall?.input.org)
+  assert.isString(confirmCall?.input.project)
+  assert.isString(confirmCall?.input.thread)
   await page.lands("/connect")
 
   act(() => navigate("/tidewater/harbor/chat/t1"))
@@ -702,7 +720,7 @@ it(`Journey 2 — First app in the browser: home prompt preserved through sign-u
   act(() => navigate("/tidewater/kayak-rental/chat"))
   await authed.shows("Booking deposits")
   clickButton("Merge all ready (2)")
-  await vi.waitFor(() => assert.isTrue(authed.srv.toolCalls.some((c) => c.tool === "chat_mergeAllReady")))
+  await vi.waitFor(() => assert.isTrue(authed.srv.toolCalls.some((c) => c.tool === "chat_mergeReady")))
 
   act(() => navigate("/staff/organizations"))
   await authed.shows("Not found")
@@ -713,13 +731,13 @@ it(`Journey 3 — Start local, continue in the cloud: live SSE sleep update, Run
   const page = await mountLoopback("/tidewater/harbor/chat/t1")
   await page.shows("Deposit refund flow")
 
-  const currentChat = page.srv.scenes["project:tidewater/harbor/chat/"] as {
+  const currentChat = page.srv.scenes["thread:tidewater/harbor/t1/chat/"] as {
     readonly autoMerge: boolean
     readonly goal: unknown
     readonly threads: ReadonlyArray<Record<string, unknown>>
   }
   act(() => {
-    page.srv.publish("project:tidewater/harbor/chat/", {
+    page.srv.publish("thread:tidewater/harbor/t1/chat/", {
       ...currentChat,
       threads: currentChat.threads.map((t) => (t.id === "t1" ? { ...t, asleepDevice: "MacBook Air" } : t)),
     })
@@ -733,11 +751,11 @@ it(`Journey 3 — Start local, continue in the cloud: live SSE sleep update, Run
   if (closeDialog) act(() => closeDialog.click())
 
   clickButton("Continue in the cloud")
-  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "handoff_continueInCloud")))
+  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "handoff_handOff")))
   await page.shows("Continuing in the cloud")
 
   act(() => {
-    page.srv.publish("project:tidewater/harbor/chat/", {
+    page.srv.publish("thread:tidewater/harbor/t1/chat/", {
       ...currentChat,
       threads: currentChat.threads.map((t) => (t.id === "t1" ? { ...t, where: "Cloud box", asleepDevice: undefined } : t)),
     })
@@ -747,7 +765,7 @@ it(`Journey 3 — Start local, continue in the cloud: live SSE sleep update, Run
   const composer = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message coordinator"]') ?? assert.fail("no composer")
   setInput(composer, "Show the berth length too")
   clickButton("Send")
-  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "chat_send")))
+  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "chat_steer")))
   await page.close()
 }, journeyTimeout)
 
@@ -759,7 +777,7 @@ it(`Journey 4 — Client review: share link, client opens bare /r/:link, posts p
   const emailField = document.querySelector<HTMLInputElement>("#review-email") ?? assert.fail("no review email")
   setInput(emailField, "ines@portofastoria.example")
   clickButton("Continue")
-  await vi.waitFor(() => assert.isTrue(client.srv.toolCalls.some((c) => c.tool === "review_identify")))
+  await vi.waitFor(() => assert.isTrue(client.srv.toolCalls.some((c) => c.tool === "review_joinReview")))
 
   const commentBox = await vi.waitFor(() => document.querySelector<HTMLTextAreaElement>("#review-comment") ?? assert.fail("no comment box"))
   setInput(commentBox, "Show tide times beside arrivals")
@@ -785,7 +803,7 @@ it(`Journey 4 — Client review: share link, client opens bare /r/:link, posts p
   clickButton("Continue")
   await builder.shows("Looks good")
   clickButton("Looks good")
-  await vi.waitFor(() => assert.isTrue(builder.srv.toolCalls.some((c) => c.tool === "review_verdict")))
+  await vi.waitFor(() => assert.isTrue(builder.srv.toolCalls.some((c) => c.tool === "review_approve")))
   await builder.shows("You approved v3")
   await builder.close()
 }, journeyTimeout)
@@ -829,24 +847,24 @@ it(`Journey 6 — Ship to the stores: iOS/Android/macOS/Windows/PWA targets, che
   await page.shows("Idle 8m of 10m")
   await page.shows("Recording rec-1")
   clickButton("Stop")
-  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "builds_stopSession")))
+  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "builds_endRun")))
 
   clickButton("Android")
   await page.shows("Submit to Google Play")
   clickButton("Submit to Google Play")
-  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "builds_submit")))
+  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "builds_submitForReview")))
 
   clickButton("macOS")
   await page.shows("https://releases.vibecloud.example/harbor/macos/latest.json")
   clickButton("Release download")
-  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "builds_release")))
+  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "builds_publishDownload")))
 
   clickButton("Windows")
   await page.shows("https://releases.vibecloud.example/harbor/windows/latest.json")
 
   clickButton("PWA")
   clickButton("Make it installable")
-  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "hosting_enablePwa")))
+  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "builds_addTarget")))
   await page.close()
 }, journeyTimeout)
 
@@ -873,7 +891,7 @@ it(`Journey 7 — Out and about: notification channels, approval policy, HTTP 40
     await page.shows("Hard to undo")
 
     clickButton("Approve with passkey")
-    await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "approvals_answer")))
+    await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "approvals_approve")))
     await page.shows("Approved. You can close this page.")
 
     act(() => navigate("/approve/expired-ask"))
@@ -928,7 +946,7 @@ it(`Journey 10 — Leaving: GitHub sync, Export archive, Delete & Restore projec
   const page = await mountLoopback("/tidewater/harbor/settings/code")
   await page.shows("git clone https://vibecloud.example/tidewater/harbor.git")
   clickButton("Export")
-  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "projects_export")))
+  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "projects_exportProject")))
   await page.shows("harbor-export.tar.gz")
 
   act(() => navigate("/tidewater/harbor/settings/delete"))
@@ -937,7 +955,7 @@ it(`Journey 10 — Leaving: GitHub sync, Export archive, Delete & Restore projec
   await page.shows("Delete Harbor Booking?")
   const dialogButtons = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].filter((b) => b.textContent?.trim() === "Delete project")
   act(() => dialogButtons[0]?.click())
-  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "projects_delete")))
+  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "projects_remove")))
 
   act(() => navigate("/tidewater"))
   await page.shows("Deleted (2)")
@@ -945,7 +963,7 @@ it(`Journey 10 — Leaving: GitHub sync, Export archive, Delete & Restore projec
   act(() => navigate("/#closed"))
   await page.shows("Your organizations are closed")
   clickButton("Restore organization")
-  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "identity_restoreOrganization")))
+  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "identity_restore")))
   await page.lands("/tidewater")
 
   act(() => navigate("/signin?invite=inv-99"))
@@ -964,7 +982,7 @@ it(`Journey 11 — Change the requirements: edit PRD section in place, live SSE 
   const area = document.querySelector<HTMLTextAreaElement>("#prd-edit-deposits") ?? assert.fail("no prd textarea")
   setInput(area, "Guests pay a 30% deposit and may extend by one night when free.")
   clickButton("Save")
-  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "prd_editSection")))
+  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "prd_editPrd")))
 
   act(() => {
     page.srv.publish("project:tidewater/harbor/prd/", {
@@ -1004,11 +1022,11 @@ it(`Journey 12 — Ship and take it back: deploy v13, 1-click rollback to v11, c
   await page.shows("harbor.vibecloud.example")
   await page.shows("book.tidewater.example")
   clickButton("Deploy v13 to production")
-  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "hosting_deploy")))
+  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "hosting_promote")))
   await page.shows("Deploying v13 to production")
 
   clickButton("Roll back")
-  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "hosting_rollback")))
+  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "hosting_rollBack")))
   await page.shows("Rolled back to v11")
 
   act(() => navigate("/tidewater/harbor/settings/secrets"))
@@ -1018,7 +1036,7 @@ it(`Journey 12 — Ship and take it back: deploy v13, 1-click rollback to v11, c
   setInput(nameInput, "STRIPE_WEBHOOK_SECRET")
   setInput(valInput, "whsec_never_shown_in_dom")
   clickButton("Save secret")
-  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "hosting_setSecret")))
+  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "hosting_setProductionSecret")))
   await page.shows("STRIPE_WEBHOOK_SECRET")
   assert.notInclude(page.text(), "whsec_never_shown_in_dom")
   await page.close()
@@ -1042,18 +1060,18 @@ it(`Journey 13 — Staff and Team: lowest-margin-first sorting, read-only suppor
   clickButton("New deal key")
   await page.shows("Issue deal key")
   clickButton("Issue key")
-  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "staff_issueKey")))
+  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "keys_issuePercent")))
 
   clickButton("Cleanup")
   await page.shows("boat-7f3a91")
   clickButton("Delete")
-  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "staff_deleteOrphan")))
+  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "containers_destroy")))
 
   act(() => navigate("/tidewater/team"))
   await page.shows("Mara Okafor")
   clickButton("Activity")
   await page.shows("Deployed v12 of Harbor Booking")
   clickButton("Export activity")
-  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "identity_exportActivity")))
+  await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "identity_exportRecord")))
   await page.close()
 }, journeyTimeout)
