@@ -1,5 +1,5 @@
 import type { Controls, Twin } from "./twin.vibe"
-import { type Json, bodyJson, bodyText, header, origin, query, randomFrom, randomToken, reply, sameText, segments, sha256Base64url, signingKey, escapeHtml, fromBase64, utf8 } from "./boat.vibe"
+import { type Json, bodyJson, bodyText, deliver, header, origin, query, randomFrom, randomToken, reply, sameText, segments, sha256Base64url, signingKey, escapeHtml, fromBase64, utf8 } from "./boat.vibe"
 
 module node {
   import { createECDH, createHash, createPrivateKey, createPublicKey, verify } from "node:crypto"
@@ -60,6 +60,8 @@ export interface Person {
   readonly email: string
   readonly name: string
   readonly emailVerified: boolean
+  readonly createdAt?: string
+  readonly publicRepos?: number
 }
 
 export const oauthPeople: Readonly<Record<Provider, Person>> = {
@@ -139,7 +141,21 @@ interface Scripted {
 
 schema Registration { provider: "github" | "google" | "apple"; client_id: string; client_secret?: string; redirect_uris?: Array<string>; type?: "web" | "limited_input"; team_id?: string; key_id?: string; public_key?: string }
 
-schema Script { provider?: "github" | "google" | "apple"; user?: { id?: string; login?: string; email?: string; name?: string; emailVerified?: boolean }; deny?: boolean }
+schema Script {
+  provider?: "github" | "google" | "apple"
+  user?: {
+    id?: string
+    login?: string
+    email?: string
+    name?: string
+    emailVerified?: boolean
+    created_at?: string
+    createdAt?: string
+    public_repos?: number
+    publicRepos?: number
+  }
+  deny?: boolean
+}
 
 const appleAudience = "https://appleid.apple.com"
 const appleSecretLifetime = 15_777_000
@@ -274,7 +290,7 @@ function githubUser(person: Person, scope: string) {
     login: person.login, id: Number(person.id), node_id: `U_${person.id}`, avatar_url: `https://avatars.githubusercontent.com/u/${person.id}?v=4`, gravatar_id: "",
     url: `https://api.github.com/users/${person.login}`, html_url: `https://github.com/${person.login}`, type: "User", site_admin: false, name: person.name,
     company: null, blog: "", location: null, email: /\buser:email\b|\buser\b/.test(scope) ? person.email : null, hireable: null, bio: null,
-    public_repos: 0, followers: 0, following: 0, created_at: "2020-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
+    public_repos: person.publicRepos ?? 0, followers: 0, following: 0, created_at: person.createdAt ?? "2020-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
   }
 }
 
@@ -283,6 +299,128 @@ function idClaims(provider: "google" | "apple", base: string, holder: Holder, ac
   const common = { iss: issuer(base, provider), aud: holder.clientId, sub: person.id, email: person.email, email_verified: person.emailVerified, at_hash: sha256Base64url(accessToken).slice(0, 22), iat: seconds, ...(nonce === undefined ? {} : { nonce }) }
   if (provider === "apple") return { ...common, exp: seconds + 600, is_private_email: person.email.endsWith("privaterelay.appleid.com"), auth_time: seconds, nonce_supported: true }
   return { ...common, azp: holder.clientId, exp: seconds + 3600, name: person.name, given_name: person.name.split(" ")[0], family_name: person.name.split(" ").slice(1).join(" "), picture: `https://lh3.googleusercontent.com/a/${person.id}` }
+}
+
+interface AppleNotification {
+  readonly jti: string
+  readonly type: string
+  readonly sub: string
+  readonly aud: string
+  readonly payload: string
+  readonly delivered: boolean
+  readonly status: number
+}
+
+interface OAuthControlWorld {
+  readonly controls: Controls
+  readonly key: ReturnType<typeof signingKey>
+  readonly tokens: Map<string, Access>
+  readonly refreshes: Map<string, Holder>
+  readonly script: Array<Scripted>
+  readonly clients: Map<string, Registered>
+  readonly hook: { url: string | undefined }
+  readonly notifications: Array<AppleNotification>
+}
+
+effect function registerOAuthClient(world: OAuthControlWorld, request: HttpServerRequest.HttpServerRequest) {
+  const input = try Schema.decodeUnknownEffect(Registration)(try bodyJson(request))
+  const refuse = (description: string) => reply({ error: "invalid_registration", error_description: description }, 400)
+  const redirectUris = input.redirect_uris ?? []
+  const problem = redirectUris.map((uri) => redirectProblem(input.provider, uri)).find((p) => p !== undefined)
+  if (problem !== undefined) return try refuse(problem)
+  if (input.provider !== "google" && redirectUris.length === 0) return try refuse(`a ${input.provider} client needs at least one redirect URI`)
+  if (input.provider === "apple") {
+    const publicKey = input.public_key === undefined ? undefined : p256PublicKey(input.public_key)
+    if (input.team_id === undefined || input.key_id === undefined || publicKey === undefined) return try refuse("an Apple client needs team_id, key_id and public_key, the PEM of the P-256 key that signs its client secrets")
+    world.clients.set(`apple ${input.client_id}`, { kind: "apple", teamId: input.team_id, keyId: input.key_id, publicKey, redirectUris })
+  } else {
+    if (input.client_secret === undefined) return try refuse(`a ${input.provider} client needs a client_secret`)
+    world.clients.set(`${input.provider} ${input.client_id}`, { kind: "secret", secret: input.client_secret, redirectUris, limitedInput: input.provider === "google" && input.type === "limited_input" })
+  }
+  return try reply({ provider: input.provider, client_id: input.client_id, redirect_uris: redirectUris })
+}
+
+effect function enqueueOAuthScript(world: OAuthControlWorld, request: HttpServerRequest.HttpServerRequest) {
+  const input = try Schema.decodeUnknownEffect(Script)(try bodyJson(request))
+  const provider = input.provider
+  const basePerson = oauthPeople[provider ?? "github"]
+  const u = input.user
+  const person: Person | undefined =
+    u === undefined
+      ? undefined
+      : {
+          id: u.id ?? basePerson.id,
+          login: u.login ?? basePerson.login,
+          email: u.email ?? basePerson.email,
+          name: u.name ?? basePerson.name,
+          emailVerified: u.emailVerified ?? basePerson.emailVerified,
+          createdAt: u.created_at ?? u.createdAt ?? basePerson.createdAt,
+          publicRepos: u.public_repos ?? u.publicRepos ?? basePerson.publicRepos,
+        }
+  world.script.push({ provider, person, deny: input.deny === true })
+  return try reply({ queued: world.script.length })
+}
+
+function revokeAppleSubject(world: OAuthControlWorld, sub: string): number {
+  let removed = 0
+  for (const [token, held] of world.tokens) {
+    if (held.provider === "apple" && held.person.id === sub) {
+      world.tokens.delete(token)
+      removed += 1
+    }
+  }
+  for (const [token, held] of world.refreshes) {
+    if (held.provider === "apple" && held.person.id === sub) {
+      world.refreshes.delete(token)
+      removed += 1
+    }
+  }
+  return removed
+}
+
+effect function handleOAuthWebhook(world: OAuthControlWorld, request: HttpServerRequest.HttpServerRequest) {
+  if (request.method === "GET") {
+    return try reply({ ok: true, url: world.hook.url ?? (try world.controls.webhookUrl("oauth")) ?? null, notifications: world.notifications })
+  }
+  const input = try bodyJson(request)
+  const url = given(input.url)
+  if (url !== undefined) world.hook.url = url
+  const eventType = given(input.type)
+  if (eventType === undefined) {
+    return try reply({ ok: true, url: world.hook.url ?? (try world.controls.webhookUrl("oauth")) ?? null, notifications: world.notifications })
+  }
+  const allowed = ["consent-revoked", "account-delete", "email-disabled", "email-enabled"]
+  if (!allowed.includes(eventType)) {
+    return try reply({ ok: false, error: `Unsupported Apple notification type: ${eventType}` }, 400)
+  }
+  const sub = given(input.sub) ?? oauthPeople.apple.id
+  const aud = given(input.aud) ?? given(input.client_id) ?? oauthTwinClients.apple.id
+  const email = given(input.email)
+  const seconds = Math.floor((try world.controls.now) / 1000)
+  const jti = `apple_evt_${randomToken(10)}`
+  const eventsPayload = JSON.stringify({
+    type: eventType,
+    sub,
+    event_time: seconds,
+    ...(email !== undefined ? { email, is_private_email: email.endsWith("privaterelay.appleid.com") } : {}),
+  })
+  const signed = try Effect.orDie(Effect.try(() => world.key.sign({ iss: appleAudience, aud, iat: seconds, jti, events: eventsPayload })))
+  const revokedTokens = eventType === "consent-revoked" || eventType === "account-delete" ? revokeAppleSubject(world, sub) : 0
+  const target = world.hook.url ?? (try world.controls.webhookUrl("oauth"))
+  const delivery = try deliver(target, JSON.stringify({ payload: signed }), {
+    "x-apple-notification-type": eventType,
+    "x-vibestack-namespace": world.controls.namespace,
+  })
+  const record: AppleNotification = { jti, type: eventType, sub, aud, payload: signed, delivered: delivery.delivered, status: delivery.status }
+  world.notifications.push(record)
+  return try reply({ ok: true, ...record, revokedTokens })
+}
+
+effect function handleOAuthControl(world: OAuthControlWorld, request: HttpServerRequest.HttpServerRequest, action: string) {
+  if (action === "clients" && request.method === "POST") return try registerOAuthClient(world, request)
+  if (action === "script" && request.method === "POST") return try enqueueOAuthScript(world, request)
+  if (action === "webhook" && (request.method === "GET" || request.method === "POST")) return try handleOAuthWebhook(world, request)
+  return try reply({ ok: false, error: `Unknown oauth control action: ${action}` }, 404)
 }
 
 export const oauth: Twin = {
@@ -294,11 +432,14 @@ export const oauth: Twin = {
     const refreshes = new Map<string, Holder>()
     const devices = new Map<string, DeviceCode>()
     const script: Array<Scripted> = []
+    const hook = { url: undefined as string | undefined }
+    const notifications: Array<AppleNotification> = []
     const clients = new Map<string, Registered>([
       ["github Iv1.vc", { kind: "secret", secret: oauthTwinClients.github.secret, redirectUris: oauthTwinClients.github.redirectUris, limitedInput: false }],
       ["google vc-web", { kind: "secret", secret: oauthTwinClients.google.secret, redirectUris: oauthTwinClients.google.redirectUris, limitedInput: false }],
       ["apple app.vibecloud", { kind: "apple", teamId: oauthTwinClients.apple.teamId, keyId: oauthTwinClients.apple.keyId, publicKey: oauthTwinClients.apple.publicKey, redirectUris: oauthTwinClients.apple.redirectUris }],
     ])
+    const controlWorld: OAuthControlWorld = { controls, key, tokens, refreshes, script, clients, hook, notifications }
 
     function clientOf(provider: Provider, clientId: string): Registered | undefined {
       return clients.get(`${provider} ${clientId}`)
@@ -308,24 +449,6 @@ export const oauth: Twin = {
       const index = script.findIndex((s) => s.provider === undefined || s.provider === provider)
       if (index < 0) return { provider, person: undefined, deny: false }
       return script.splice(index, 1)[0]
-    }
-
-    effect function register(request: HttpServerRequest.HttpServerRequest) {
-      const input = try Schema.decodeUnknownEffect(Registration)(try bodyJson(request))
-      const refuse = (description: string) => reply({ error: "invalid_registration", error_description: description }, 400)
-      const redirectUris = input.redirect_uris ?? []
-      const problem = redirectUris.map((uri) => redirectProblem(input.provider, uri)).find((p) => p !== undefined)
-      if (problem !== undefined) return try refuse(problem)
-      if (input.provider !== "google" && redirectUris.length === 0) return try refuse(`a ${input.provider} client needs at least one redirect URI`)
-      if (input.provider === "apple") {
-        const publicKey = input.public_key === undefined ? undefined : p256PublicKey(input.public_key)
-        if (input.team_id === undefined || input.key_id === undefined || publicKey === undefined) return try refuse("an Apple client needs team_id, key_id and public_key, the PEM of the P-256 key that signs its client secrets")
-        clients.set(`apple ${input.client_id}`, { kind: "apple", teamId: input.team_id, keyId: input.key_id, publicKey, redirectUris })
-      } else {
-        if (input.client_secret === undefined) return try refuse(`a ${input.provider} client needs a client_secret`)
-        clients.set(`${input.provider} ${input.client_id}`, { kind: "secret", secret: input.client_secret, redirectUris, limitedInput: input.provider === "google" && input.type === "limited_input" })
-      }
-      return try reply({ provider: input.provider, client_id: input.client_id, redirect_uris: redirectUris })
     }
 
     effect function authorize(request: HttpServerRequest.HttpServerRequest, provider: Provider, base: string) {
@@ -526,14 +649,7 @@ export const oauth: Twin = {
     effect function answer(request: HttpServerRequest.HttpServerRequest, path: string) {
       const base = origin(request)
       const parts = segments(path)
-      if (parts[0] === "__twin" && parts[1] === "clients" && request.method === "POST") return try register(request)
-      if (parts[0] === "__twin" && parts[1] === "script") {
-        const input = try Schema.decodeUnknownEffect(Script)(try bodyJson(request))
-        const provider = input.provider
-        const person = input.user === undefined ? undefined : { ...oauthPeople[provider ?? "github"], ...input.user }
-        script.push({ provider, person, deny: input.deny === true })
-        return try reply({ queued: script.length })
-      }
+      if (parts[0] === "__twin") return try handleOAuthControl(controlWorld, request, parts.slice(1).join("/"))
       const [first = "", ...rest] = parts
       if (!isProvider(first)) return try reply({ error: "not_found", error_description: `No provider ${first}; the oauth twin serves github, google and apple` }, 404)
       const route = rest.join("/")
@@ -551,6 +667,18 @@ export const oauth: Twin = {
       return try reply({ error: "not_found", error_description: `No route ${method} ${path}` }, 404)
     }
 
-    return { answer }
+    return {
+      answer,
+      control: (request, action) => handleOAuthControl(controlWorld, request, action),
+      snapshot: () => effect {
+        return {
+          namespace: controls.namespace,
+          clients: clients.size,
+          activeTokens: tokens.size,
+          scripted: script.length,
+          notifications: notifications.length,
+        }
+      },
+    }
   },
 }
