@@ -9,7 +9,7 @@ import { mcp } from "@better-auth/mcp"
 import { oauthDeviceAuthorization } from "@better-auth/oauth-provider"
 import { passkey } from "@better-auth/passkey"
 import { isReservedSlug } from "@vc/kit"
-import type { ClockShape, Endpoints } from "@vc/kit"
+import type { AskId, ClockShape, Endpoints, PersonId } from "@vc/kit"
 
 export interface EmailDeliveryConfig {
   readonly endpoint: string
@@ -77,6 +77,10 @@ export interface SlugTombstones {
   readonly add: (slug: string, orgId: string, at: number) => Promise<void>
 }
 
+export interface AuthPasskeyStepUps {
+  readonly record: (entry: { readonly sessionId: string; readonly ask: AskId; readonly person: PersonId; readonly at: number }) => Promise<void>
+}
+
 export interface AuthSetup {
   readonly database: BetterAuthOptions["database"]
   readonly origin: string
@@ -89,6 +93,7 @@ export interface AuthSetup {
   readonly emailRateLimit?: EmailRateLimitConfig
   readonly turnstile?: TurnstileConfig
   readonly social?: SocialOAuthSecrets
+  readonly passkeyStepUps?: AuthPasskeyStepUps
 }
 
 export error AuthMisconfigured { cause: unknown }
@@ -329,7 +334,27 @@ function presentedAt(session: object) {
   return "passkeyAt" in session && typeof session.passkeyAt === "number" ? session.passkeyAt : undefined
 }
 
-function passkeysNeedAPasskey(clock: ClockShape) {
+const askIdPattern = /^ask_[0-9A-HJKMNP-TV-Z]{26}$/
+
+function parseAskId(raw: string | null | undefined): AskId | undefined {
+  return typeof raw === "string" && askIdPattern.test(raw) ? raw as AskId : undefined
+}
+
+function askIdFromAuthContext(context: { readonly headers?: Headers; readonly request?: Request }): AskId | undefined {
+  const fromHeader = context.headers?.get("x-vibecloud-ask") ?? undefined
+  if (fromHeader !== undefined) return parseAskId(fromHeader)
+  if (context.request !== undefined) {
+    try {
+      const fromQuery = new URL(context.request.url).searchParams.get("ask")
+      if (fromQuery !== null) return parseAskId(fromQuery)
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
+}
+
+function passkeysNeedAPasskey(clock: ClockShape, stepUps?: AuthPasskeyStepUps) {
   const now = () => Effect.runPromise(clock.now)
   return {
     id: "passkeys-need-a-passkey",
@@ -351,6 +376,20 @@ function passkeysNeedAPasskey(clock: ClockShape) {
           const at = presentedAt(signedIn.session)
           if (held === 0 || (at !== undefined && (await now()) - at <= passkeyFreshMs)) return
           throw new APIError("FORBIDDEN", { message: "adding or removing a passkey needs a passkey you already have, presented in the last five minutes" })
+        }),
+      }],
+      after: [{
+        matcher: (context) => context.path === passkeySignIn,
+        handler: createAuthMiddleware(async (context) => {
+          if (stepUps === undefined) return
+          const ask = askIdFromAuthContext(context)
+          if (ask === undefined) return
+          const verified = context.context.newSession ?? (await getSessionFromCtx(context))
+          if (verified === null || verified === undefined) return
+          const sessionId = typeof verified.session.id === "string" ? verified.session.id : ""
+          const person = verified.user.id as PersonId
+          if (sessionId === "" || person === "") return
+          await stepUps.record({ sessionId, ask, person, at: await now() })
         }),
       }],
     },
@@ -506,7 +545,7 @@ function options(setup: AuthSetup, storedSlug: StoredSlug, tombstones: SlugTombs
     ...(nativeSocial !== undefined ? { socialProviders: nativeSocial } : {}),
     plugins: [
       passkey({ rpID: new URL(setup.origin).hostname, rpName: "VibeCloud", origin: setup.origin }),
-      passkeysNeedAPasskey(setup.clock),
+      passkeysNeedAPasskey(setup.clock, setup.passkeyStepUps),
       magicLink({ storeToken: "hashed", sendMagicLink: ({ email, url }) => sendMagicLink({ email, url }) }),
       organization({
         roles: orgRoles,

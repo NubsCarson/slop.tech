@@ -434,7 +434,7 @@ effect function raise(r: Run, c: ToolCommand, key: string, asked: Asked) {
 
 function steppedUpFor(acting: Acting, ask: Ask, now: number) {
   const passkey = acting.principal.kind === "person" ? acting.principal.passkey : undefined
-  return passkey !== undefined && passkey.ask === ask.id && passkey.at >= ask.at && now - passkey.at <= passkeyMs
+  return passkey !== undefined && passkey.ask === ask.id && passkey.at >= ask.at && passkey.at <= now && now - passkey.at <= passkeyMs
 }
 
 effect function askedFor(def: AnyDef, c: Command, key: string) {
@@ -481,7 +481,13 @@ effect function onTool(r: Run, c: ToolCommand, asked: Asked | undefined): Reply!
   const value = try bound.handler.run(c.acting, input, send)
   const reply: Reply = { kind: "done", value, before: first.stepped?.before, after: first.stepped?.after, seq: first.stepped?.seq ?? 0 }
   try run("insert into commands (key, result, at) values (?, ?, ?)", key, toJson(reply), r.now)
-  if (approval !== undefined) try dropAsks(r, "id = ?", approval.ask.id)
+  if (approval !== undefined) {
+    try dropAsks(r, "id = ?", approval.ask.id)
+    const passkey = c.acting.principal.kind === "person" ? c.acting.principal.passkey : undefined
+    if (passkey !== undefined) {
+      try note("usedPasskey", `${principalKey(c.acting.principal)}:${approval.ask.id}`, { at: passkey.at, usedAt: r.now })
+    }
+  }
   return { ...reply, value: revealed(value) }
 }
 
@@ -490,7 +496,8 @@ effect function stepUp(r: Run, c: ToolCommand, key: string, asked: Asked | undef
   if (c.acting.principal.kind !== "person") return { kind: "refused", why: { kind: "NotPermitted", needs: "Passkey" } } satisfies Reply
   const ask = try liveAsk(r, key)
   if (ask !== undefined && ask.digest !== asked.digest) return try fail({ kind: "NotAnInput", issues: `the step-up for this request was asked for another input of ${c.tool}` })
-  if (ask !== undefined && steppedUpFor(c.acting, ask, r.now)) return { kind: "approved" as const, ask }
+  const used = ask === undefined ? undefined : try kept<{ readonly at: number; readonly usedAt: number }>("usedPasskey", `${principalKey(c.acting.principal)}:${ask.id}`)
+  if (ask !== undefined && used === undefined && steppedUpFor(c.acting, ask, r.now)) return { kind: "approved" as const, ask }
   const id = ask?.id ?? (try raise(r, c, key, asked))
   return { kind: "refused", why: { kind: "NeedsBrowser", url: stepUpUrl(r.cell.ref, id) } } satisfies Reply
 }
@@ -644,6 +651,7 @@ effect function onAlarm(r: Run) {
   try run("delete from inbox where at < ?", r.now - inboxMs)
   try run("delete from commands where at < ?", r.now - commandsMs)
   try dropAsks(r, "json_extract(body, '$.at') <= ?", r.now - askMs)
+  try run("delete from row where area = ? and kind = 'usedPasskey' and json_extract(body, '$.usedAt') < ?", kitArea, r.now - passkeyMs)
   return ack
 }
 

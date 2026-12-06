@@ -75,6 +75,7 @@ const spikeWorker = (db: D1.Database, targets: SpikeTargets, secrets: SpikeSecre
   Workers.Worker("Spike", {
     main: compileForWorkerd(path.resolve(import.meta.dirname, "worker.ts")),
     workersDev: true,
+    dev: { port: 14200 },
     env: {
       DB: db,
       PUSHES: Workers.DurableObject<Spike.PushLedger>("PushLedger", { className: "PushLedger" }),

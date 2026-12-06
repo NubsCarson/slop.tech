@@ -215,7 +215,24 @@ const refusalOf = (read: Commands | undefined) =>
 
 const badPush = (why: string) => new Response(`${why}\n`, { status: 400, headers: { "content-type": "text/plain" } });
 
-const tooLarge = (limit: number) => new Response(`${new PushTooLarge(limit).message}\n`, { status: 413, headers: { "content-type": "text/plain" } });
+const tooLarge = (limit: number) => new Response(`${new PushTooLarge(limit).message}\n`, { status: 413, headers: { "content-type": "text/plain", connection: "close" } });
+
+async function drainBounded(body: ReadableStream<Uint8Array> | null, maxBytes: number) {
+  if (body === null) return;
+  const reader = body.getReader();
+  let seen = 0;
+  try {
+    while (seen < maxBytes) {
+      const next = await reader.read();
+      if (next.done) break;
+      seen += next.value.byteLength;
+    }
+  } catch {
+    return;
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+}
 
 export type GitProxy = {
   readonly request: Request;
@@ -249,7 +266,10 @@ const upstreamPathOf = (route: GitRoute) => (route.advertise ? `/info/refs?servi
 export async function proxyGit({ request, host, repo, route, limit, deliver, waitUntil }: GitProxy) {
   const pushing = isPush(route);
   const declared = Number(request.headers.get("content-length") ?? "0");
-  if (pushing && declared > limit) return tooLarge(limit);
+  if (pushing && declared > limit) {
+    await drainBounded(request.body, Math.min(declared, 4 * 1024 * 1024));
+    return tooLarge(limit);
+  }
   const head = pushing && !route.advertise ? await headOf(request.body ?? new Blob().stream()) : undefined;
   const refused = head === undefined ? undefined : refusalOf(head.commands);
   if (head && refused !== undefined) {

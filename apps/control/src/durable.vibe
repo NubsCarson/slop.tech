@@ -20,6 +20,9 @@ import { AuthService, edge } from "./worker.vibe"
 export interface CellShape {
   readonly command: (name: string, command: Command) => Reply!!
   readonly read: (name: string, area: string, key: InstanceKey, viewer: Acting) => (Frame | undefined)!!
+}
+
+export interface PlatformCellShape extends CellShape {
   readonly sqlQuery: (op: SqlOp) => ReadonlyArray<Record<string, unknown>>!!
   readonly sqlBatch: (ops: ReadonlyArray<SqlOp>) => ReadonlyArray<ReadonlyArray<Record<string, unknown>>>!!
 }
@@ -30,7 +33,7 @@ export class ThreadCell extends Cloudflare.DurableObject<ThreadCell, CellShape>(
 export class ContainerCell extends Cloudflare.DurableObject<ContainerCell, CellShape>()("ContainerCell") {}
 export class PersonCell extends Cloudflare.DurableObject<PersonCell, CellShape>()("PersonCell") {}
 export class CacheCell extends Cloudflare.DurableObject<CacheCell, CellShape>()("CacheCell") {}
-export class PlatformCell extends Cloudflare.DurableObject<PlatformCell, CellShape>()("PlatformCell") {}
+export class PlatformCell extends Cloudflare.DurableObject<PlatformCell, PlatformCellShape>()("PlatformCell") {}
 
 export interface AuthWorkerDeps {
   readonly db: D1DatabaseLike
@@ -85,6 +88,8 @@ const controlSecretNames: ReadonlyArray<string> = [
   "GOOGLE_CLIENT_SECRET",
   "APPLE_CLIENT_ID",
   "APPLE_CLIENT_SECRET",
+  "EMAIL_WEBHOOK_SECRET",
+  "TELEGRAM_WEBHOOK_SECRET",
 ]
 
 interface Wiring {
@@ -194,7 +199,7 @@ export function lower(def: CellDef<CellKind>, wired: Wiring, reach: Reach) {
       effect function readable(name: string) {
         return (try made(name)) ? try runtimeFor(name) : try served(try cellRef(name), unwritten)
       }
-      return {
+      const base = {
         command: (name: string, command: Command) => effect {
           const runtime = try runtimeFor(name)
           return try runtime.command(command)
@@ -202,8 +207,6 @@ export function lower(def: CellDef<CellKind>, wired: Wiring, reach: Reach) {
         read: (name: string, area: string, key: InstanceKey, viewer: Acting) => effect {
           return try firstFrame((try readable(name)).watch(area, key, viewer))
         },
-        sqlQuery: (op: SqlOp) => sure(() => store.rows<Record<string, unknown>>(op.sql, ...op.binds)),
-        sqlBatch: (ops: ReadonlyArray<SqlOp>) => sure(() => store.transaction(() => ops.map((op) => store.rows<Record<string, unknown>>(op.sql, ...op.binds)))),
         fetch: effect {
           const request = try HttpServerRequest.HttpServerRequest
           const url = Option.getOrUndefined(HttpServerRequest.toURL(request))
@@ -240,6 +243,14 @@ export function lower(def: CellDef<CellKind>, wired: Wiring, reach: Reach) {
           try socket.close(1000, "closed")
         },
       }
+      if (def.kind === "platform") {
+        return {
+          ...base,
+          sqlQuery: (op: SqlOp) => sure(() => store.rows<Record<string, unknown>>(op.sql, ...op.binds)),
+          sqlBatch: (ops: ReadonlyArray<SqlOp>) => sure(() => store.transaction(() => ops.map((op) => store.rows<Record<string, unknown>>(op.sql, ...op.binds)))),
+        }
+      }
+      return base
     }
   }
 }
@@ -255,7 +266,7 @@ function cellLayers(areas: ReadonlyArray<AreaModule<string>>, reach: Reach) {
       ContainerCell.make(lower(defs.container, wired, reach)),
       PersonCell.make(lower(defs.person, wired, reach)),
       CacheCell.make(lower(defs.cache, wired, reach)),
-      PlatformCell.make(lower(defs.platform, wired, reach)),
+      PlatformCell.make(lower(defs.platform, wired, reach) as never),
     )
   })
 }
@@ -365,15 +376,19 @@ export function controlWorker(
     let handler = Effect.provideService(
       Effect.provideService(
         Effect.provideService(
-          Effect.provideService(app, Cells, cells),
-          Credentials,
-          resolvedCredentials,
+          Effect.provideService(
+            Effect.provideService(app, Cells, cells),
+            Credentials,
+            resolvedCredentials,
+          ),
+          Clock,
+          wired.clock,
         ),
-        Clock,
-        wired.clock,
+        ListsService,
+        { store: listsStore },
       ),
-      ListsService,
-      { store: listsStore },
+      ProviderInputs,
+      wired.inputs,
     )
     if (authBundle !== undefined) {
       handler = Effect.provideService(

@@ -18,6 +18,7 @@ export {
   turnstileConfigFrom,
   verifyTurnstile,
   type Auth,
+  type AuthPasskeyStepUps,
   type AuthSetup,
   type EmailDeliveryConfig,
   type EmailRateLimitConfig,
@@ -31,25 +32,32 @@ export {
 export { Cells } from "./cells.vibe";
 export { systemClock, twinClock } from "./clock.vibe";
 export {
+  d1PasskeyStepUps,
   d1ReviewLinks,
   d1StaffAudit,
+  ensurePasskeyStepUpsTable,
   ensureReviewLinksTable,
   ensureStaffAuditTable,
   listStaffAudit,
+  mintPasskeyReceipt,
   mintRunToken,
   mintStaffToken,
   productionCredentials,
+  recordPasskeyStepUp,
   registerReviewLink,
   revokeReviewLink,
+  verifyPasskeyReceipt,
   verifyRunToken,
   verifyStaffToken,
+  type PasskeyStepUpRecord,
+  type PasskeyStepUpsShape,
   type ProductionCredentialsConfig,
   type RunTokenClaims,
   type StaffTokenClaims,
   type StoredStaffAuditRow,
 } from "./credentials.auth.vibe";
 export { d1FromBridge, isD1Like, type D1DatabaseLike, type D1Meta, type D1Result, type D1StatementLike, type SqlBridge, type SqlOp } from "./db.vibe";
-export { CacheCell, ContainerCell, OrgCell, PersonCell, PlatformCell, ProjectCell, ThreadCell, controlWorker, type AuthWorkerBundle, type AuthWorkerDeps, type AuthWorkerFactory } from "./durable.vibe";
+export { CacheCell, ContainerCell, OrgCell, PersonCell, PlatformCell, ProjectCell, ThreadCell, controlWorker, type AuthWorkerBundle, type AuthWorkerDeps, type AuthWorkerFactory, type CellShape, type PlatformCellShape } from "./durable.vibe";
 export { productionAuthBundle, productionControlWorker } from "./production.vibe";
 export {
   Credentials,

@@ -41,12 +41,17 @@ const VerifyVibeCloud = Alchemy.Action(
           { path: "/v8/artifacts/status", expectedStatus: 200 },
         ]),
       ]);
-      return {
-        ok: controlReceipt.ok && dispatchReceipt.ok && cacheReceipt.ok,
+      const ok = controlReceipt.ok && dispatchReceipt.ok && cacheReceipt.ok;
+      const summary = {
+        ok,
         control: controlReceipt,
         dispatch: dispatchReceipt,
         cacheGateway: cacheReceipt,
       };
+      if (!ok) {
+        throw new Error(`VibeCloud post-deploy verification failed: ${JSON.stringify(summary)}`);
+      }
+      return summary;
     }),
 );
 
@@ -75,6 +80,11 @@ export default Alchemy.Stack(
         STORAGE: controlStorage,
         CONTROL_QUEUE: controlQueue,
       },
+    }).pipe(Alchemy.AdoptPolicy.adopt(true));
+    yield* Cloudflare.Queues.Consumer("ControlQueueConsumer", {
+      queueId: controlQueue.queueId,
+      scriptName: controlWorker.workerName,
+      settings: { batchSize: 10, maxRetries: 3, maxWaitTimeMs: 5000 },
     }).pipe(Alchemy.AdoptPolicy.adopt(true));
 
     const dispatchRoutes = yield* retainStateful(Cloudflare.KV.Namespace("DispatchRoutes", {}));

@@ -15,6 +15,7 @@ export interface ControlDeployOptions {
   readonly db?: D1.Database;
   readonly env?: Record<string, unknown>;
   readonly crons?: ReadonlyArray<string>;
+  readonly port?: number;
 }
 
 interface RolldownPlugin {
@@ -70,6 +71,7 @@ export const control = (assets?: HashedAssetDirectory, options?: ControlDeployOp
         main,
         workersDev: true,
         crons: [...(options?.crons ?? controlCrons)],
+        ...(options?.port !== undefined ? { dev: { port: options.port } } : {}),
         ...(hasEnv ? { env: env as never } : {}),
         ...(assets
           ? {
