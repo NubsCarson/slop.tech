@@ -425,7 +425,7 @@ effect function makeWorld(state: State, namespace: string, eager: boolean) {
     const controls = controlsFor(state, world)
     const started = new Map<string, Running>()
     for (const twin of state.twins) {
-      started.set(twin.name, try Scope.provide(twin.start(controls), state.rootScope))
+      started.set(twin.name, try Scope.provide(twin.start(controls), world.scope))
     }
     try Ref.set(world.running, started)
   }
@@ -447,7 +447,7 @@ effect function runningIn(state: State, world: NamespaceWorld, name: string) {
   if (existing !== undefined) return existing
   const twin = state.twinByName.get(name)
   if (twin === undefined) return undefined
-  const started = try Scope.provide(twin.start(controlsFor(state, world)), state.rootScope)
+  const started = try Scope.provide(twin.start(controlsFor(state, world)), world.scope)
   try Ref.update(world.running, (all) => new Map([...all, [name, started]]))
   return started
 }

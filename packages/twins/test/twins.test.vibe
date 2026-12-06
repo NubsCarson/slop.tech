@@ -1346,3 +1346,29 @@ it.live(`Start a project from a prompt: per-twin /__control/* hooks and snapshot
     )
   }
 })
+
+it.live(`Namespace reset closes the namespace world scope and runs twin finalizers immediately (spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice")`, () => effect {
+  const finalized: Array<string> = []
+  const scopedTwin: Twin = {
+    name: "email",
+    start: (controls) => effect {
+      const ambient = try Effect.serviceOption(Scope.Scope)
+      if (Option.isSome(ambient)) {
+        try Scope.addFinalizer(ambient.value, sync(() => { finalized.push(controls.namespace) }))
+      }
+      return {
+        answer: () => HttpServerResponse.json({ ok: true, namespace: controls.namespace }),
+      }
+    },
+  }
+  provide serveTwins([scopedTwin]) {
+    const { endpoints } = try Twins
+    const origin = endpoints.email.replace(/\/email$/, "")
+    try promise(() => http("GET", `${endpoints.email}/ping`, { headers: { [NAMESPACE_HEADER]: "ns-alpha" } }))
+    try promise(() => http("GET", `${endpoints.email}/ping`, { headers: { [NAMESPACE_HEADER]: "ns-beta" } }))
+    try same(finalized, [])
+
+    const resetAlpha = try promise(() => http("POST", `${origin}/__control/reset`, { body: { namespace: "ns-alpha" } }))
+    try same([resetAlpha.status, finalized], [200, ["ns-alpha"]])
+  }
+})

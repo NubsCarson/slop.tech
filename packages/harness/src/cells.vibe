@@ -45,6 +45,7 @@ export interface CellsOptions {
   readonly namespace?: string
   readonly secrets?: Readonly<Record<string, string>>
   readonly webhooks?: boolean
+  readonly maxSettleRounds?: number
 }
 
 const minute = 60_000
@@ -86,11 +87,29 @@ function headersRecord(headers: Headers): Record<string, string> {
   return out
 }
 
+const twinDefaultSecrets: Readonly<Record<string, string>> = {
+  STRIPE_WEBHOOK_SECRET: "whsec_stripe_twin",
+  BOAT_WEBHOOK_SECRET: "whsec_boat_twin",
+  ARTIFACTS_WEBHOOK_SECRET: "whsec_artifacts_twin",
+  GITHUB_WEBHOOK_SECRET: "whsec_github_twin",
+  EMAIL_WEBHOOK_SECRET: "whsec_email_twin",
+  APPSTORE_WEBHOOK_SECRET: "whsec_appstore_twin",
+  PLAY_WEBHOOK_SECRET: "whsec_play_twin",
+  RUNNERS_WEBHOOK_SECRET: "whsec_runners_twin",
+  DEVICES_WEBHOOK_SECRET: "whsec_devices_twin",
+}
+
+function resolveSecrets(areas: ReadonlyArray<AreaModule<string>>, overrides?: Readonly<Record<string, string>>) {
+  const defaults = Object.fromEntries(
+    areas.flatMap((area) => area.secrets.map((name) => [name, twinDefaultSecrets[name] ?? `twin-${name}`] as const)),
+  )
+  return { ...defaults, ...(overrides ?? {}) }
+}
+
 export effect function inCells(areas: ReadonlyArray<AreaModule<string>>, options: CellsOptions = {}) {
   const { endpoints, webhookTo } = try Twins
   const namespace = options.namespace ?? DEFAULT_NAMESPACE
-  const defaultSecrets = Object.fromEntries(areas.flatMap((area) => area.secrets.map((name) => [name, `twin-${name}`] as const)))
-  const secrets = { ...defaultSecrets, ...(options.secrets ?? {}) }
+  const secrets = resolveSecrets(areas, options.secrets)
   const manual = options.schedule === "manual"
   const dir = options.dir ?? scratchDir()
   const policy = options.policy ?? defaultPolicy
@@ -170,11 +189,20 @@ export effect function inCells(areas: ReadonlyArray<AreaModule<string>>, options
       for (const served of [...live.values()]) try pumpOnce(served)
       return
     }
-    for (let round = 0; round < 50; round++) {
+    const maxRounds = Math.max(1, options.maxSettleRounds ?? 200)
+    for (let round = 0; round < maxRounds; round++) {
       const busy: Live[] = []
       for (const served of live.values()) if ((try dueIn(served)).length > 0) busy.push(served)
       if (busy.length === 0) return
       for (const served of busy) try served.runtime.pump
+    }
+    const remaining: string[] = []
+    for (const served of live.values()) {
+      const due = try dueIn(served)
+      if (due.length > 0) remaining.push(`${cellName(served.ref)}(${due.length})`)
+    }
+    if (remaining.length > 0) {
+      try die(new Error(`inCells settle() did not converge after ${maxRounds} rounds; pending outbox work remains in: ${remaining.join(", ")}`))
     }
   }
 
@@ -248,7 +276,9 @@ export effect function inCells(areas: ReadonlyArray<AreaModule<string>>, options
       deliveries.push({ vendor, status: 404, accepted: 0, namespace: ns, at, error: result.error, headers: headersRecord(headers), body: text })
       return result
     }
-    const events = owner.verify(headers, bytes) catch () => undefined
+    const events = (owner.verify(headers, bytes)
+      |> Effect.provideService(%, Clock, clock)
+      |> Effect.provideService(%, ProviderInputs, { secrets, endpoints })) catch () => undefined
     if (events === undefined) {
       const result: WebhookResult = { status: 401, accepted: 0, error: "unsigned" }
       deliveries.push({ vendor, status: 401, accepted: 0, namespace: ns, at, error: result.error, headers: headersRecord(headers), body: text })

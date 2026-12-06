@@ -32,7 +32,7 @@ interface ParsedFlags {
 
 const VALUE_FLAGS = new Set([
   "--dir", "--url", "--org", "--project", "--name", "--branch", "--remote",
-  "--thread", "--note", "--target", "--computer", "--cwd", "--run", "--tail",
+  "--thread", "--container", "--note", "--target", "--computer", "--cwd", "--run", "--tail",
   "--interval", "--quiet", "--max-beats", "--poll-interval",
 ]);
 
@@ -195,6 +195,9 @@ async function handleAuthCommands(cmd: string, rest: readonly string[], options:
     const paired = await pairComputer({
       controlUrl: strFlag(flags, "url"),
       computerName: strFlag(flags, "name") ?? strFlag(flags, "computer"),
+      org: strFlag(flags, "org"),
+      project: strFlag(flags, "project"),
+      thread: strFlag(flags, "thread"),
       pollIntervalMs: numFlag(flags, "poll-interval"),
       configDir: options.configDir,
       env: options.env,
@@ -211,7 +214,14 @@ async function handleAuthCommands(cmd: string, rest: readonly string[], options:
     return 0;
   }
 
-  const unpaired = await unpairComputer({ configDir: options.configDir, env: options.env, fetchImpl: options.fetchImpl });
+  const unpaired = await unpairComputer({
+    org: strFlag(flags, "org"),
+    project: strFlag(flags, "project"),
+    thread: strFlag(flags, "thread"),
+    configDir: options.configDir,
+    env: options.env,
+    fetchImpl: options.fetchImpl,
+  });
   printResult(options.io, jsonMode, unpaired, [unpaired.unpaired ? `Unpaired computer ${unpaired.computerId ?? ""}`.trim() : "No paired computer."]);
   return 0;
 }
@@ -288,6 +298,7 @@ async function handleContainerCommands(cmd: string, rest: readonly string[], opt
     const status = await getContainerStatus({
       org: strFlag(flags, "org"),
       project: strFlag(flags, "project"),
+      container: strFlag(flags, "container"),
       configDir: options.configDir,
       env: options.env,
       fetchImpl: options.fetchImpl,
@@ -299,6 +310,7 @@ async function handleContainerCommands(cmd: string, rest: readonly string[], opt
   const logs = await getContainerLogs({
     org: strFlag(flags, "org"),
     project: strFlag(flags, "project"),
+    container: strFlag(flags, "container"),
     runId: strFlag(flags, "run"),
     tail: numFlag(flags, "tail"),
     configDir: options.configDir,
@@ -342,6 +354,8 @@ async function handleHandoffCommands(cmd: string, rest: readonly string[], optio
 
   const summary = await runHandoffDaemon({
     dir: strFlag(flags, "dir") ?? options.cwd,
+    org: strFlag(flags, "org"),
+    project: strFlag(flags, "project"),
     threadId: strFlag(flags, "thread"),
     intervalMs: numFlag(flags, "interval") ?? DEFAULT_HEARTBEAT_INTERVAL_MS,
     quietThresholdMs: numFlag(flags, "quiet") ?? DEFAULT_QUIET_THRESHOLD_MS,

@@ -135,7 +135,7 @@ async function toggleOrg(baseUrl: string, token: string | undefined, action: "su
   if (org === undefined || org.trim() === "") {
     return { ok: false, message: `Usage: pnpm cli staff ${action} <org> [--reason <text>]`, exitCode: 2 };
   }
-  const tool = action === "suspend" ? "staff_suspend_org" : "staff_reinstate_org";
+  const tool = action === "suspend" ? "identity_suspend" : "identity_reinstate";
   const response = await requestControl(baseUrl, token, `/api/v1/tools/${tool}`, {
     method: "POST",
     idempotencyKey: `cli-staff-${action}-${randomUUID()}`,
@@ -150,13 +150,14 @@ async function toggleOrg(baseUrl: string, token: string | undefined, action: "su
   };
 }
 
-async function listKeys(baseUrl: string, token: string | undefined): Promise<CommandResult> {
-  let response = await requestControl(baseUrl, token, "/api/v1/lists/keys");
-  if (response.ok && response.res.status === 404) {
-    response = await requestControl(baseUrl, token, "/api/v1/tools/staff_list_keys", {
+async function listKeys(baseUrl: string, token: string | undefined, org: string | undefined): Promise<CommandResult> {
+  const query = org !== undefined && org.trim() !== "" ? `?org=${encodeURIComponent(org.trim())}` : "";
+  let response = await requestControl(baseUrl, token, `/api/v1/lists/keys${query}`);
+  if (response.ok && response.res.status === 404 && org !== undefined && org.trim() !== "") {
+    response = await requestControl(baseUrl, token, "/api/v1/tools/keys_readKey", {
       method: "POST",
       idempotencyKey: `cli-staff-keys-list-${randomUUID()}`,
-      body: {},
+      body: { org: org.trim() },
     });
   }
   if (!response.ok) return { ok: false, message: response.message, exitCode: 1 };
@@ -184,6 +185,7 @@ async function issueKey(
   baseUrl: string,
   token: string | undefined,
   opts: {
+    readonly org: string | undefined;
     readonly kind: string | undefined;
     readonly percent: string | undefined;
     readonly allowance: string | undefined;
@@ -223,15 +225,12 @@ async function issueKey(
     allowance = parsed;
   }
 
-  const payload = {
-    kind: kindRaw === "percent" ? "Percent" : "Unlimited",
-    percent,
-    allowance,
-    uses: uses.value,
-    days: days.value,
-    label: opts.label ?? "",
-  };
-  const response = await requestControl(baseUrl, token, "/api/v1/tools/staff_issue_key", {
+  const org = opts.org?.trim() || "platform";
+  const tool = kindRaw === "percent" ? "keys_issuePercent" : "keys_issueUnlimited";
+  const payload = kindRaw === "percent"
+    ? { org, percent, uses: uses.value, days: days.value, label: opts.label ?? "" }
+    : { org, allowance, uses: uses.value, days: days.value, label: opts.label ?? "" };
+  const response = await requestControl(baseUrl, token, `/api/v1/tools/${tool}`, {
     method: "POST",
     idempotencyKey: `cli-staff-issue-key-${randomUUID()}`,
     body: payload,
@@ -248,14 +247,25 @@ async function issueKey(
   };
 }
 
-async function revokeKey(baseUrl: string, token: string | undefined, code: string | undefined, reason: string | undefined): Promise<CommandResult> {
+async function revokeKey(
+  baseUrl: string,
+  token: string | undefined,
+  code: string | undefined,
+  org: string | undefined,
+  reason: string | undefined,
+): Promise<CommandResult> {
   if (code === undefined || code.trim() === "") {
-    return { ok: false, message: "Usage: pnpm cli staff keys revoke <code> [--reason <text>]", exitCode: 2 };
+    return { ok: false, message: "Usage: pnpm cli staff keys revoke <code> [--org <org>] [--reason <text>]", exitCode: 2 };
   }
-  const response = await requestControl(baseUrl, token, "/api/v1/tools/staff_revoke_key", {
+  const response = await requestControl(baseUrl, token, "/api/v1/tools/keys_revoke", {
     method: "POST",
     idempotencyKey: `cli-staff-revoke-key-${randomUUID()}`,
-    body: { code: code.trim(), ...(reason !== undefined ? { reason } : {}) },
+    body: {
+      org: org?.trim() || "platform",
+      key: code.trim(),
+      code: code.trim(),
+      ...(reason !== undefined ? { reason } : {}),
+    },
   });
   if (!response.ok) return { ok: false, message: response.message, exitCode: 1 };
   if (!response.res.ok) return { ok: false, message: formatHttpFailure(response.res.status, response.res.json, `Revoke key ${code}`), exitCode: 1, data: response.res.json };
@@ -266,8 +276,9 @@ async function revokeKey(baseUrl: string, token: string | undefined, code: strin
   };
 }
 
-async function showMargins(baseUrl: string, token: string | undefined): Promise<CommandResult> {
-  const response = await requestControl(baseUrl, token, "/api/v1/lists/margins");
+async function showMargins(baseUrl: string, token: string | undefined, org: string | undefined): Promise<CommandResult> {
+  const query = org !== undefined && org.trim() !== "" ? `?org=${encodeURIComponent(org.trim())}` : "";
+  const response = await requestControl(baseUrl, token, `/api/v1/lists/margins${query}`);
   if (!response.ok) return { ok: false, message: response.message, exitCode: 1 };
   if (!response.res.ok) return { ok: false, message: formatHttpFailure(response.res.status, response.res.json, "Fetch margins"), exitCode: 1, data: response.res.json };
   const body = asRecord(response.res.json);
@@ -289,23 +300,36 @@ async function showMargins(baseUrl: string, token: string | undefined): Promise<
     `margins (${String(sorted.length)}, lowest first)`,
     ...sorted.map((entry) => {
       const m = asRecord(entry);
-      const org = textOf(m?.org ?? m?.orgId ?? m?.name, "?");
+      const rowOrg = textOf(m?.org ?? m?.orgId ?? m?.name, "?");
       const revenue = Number(m?.revenueCents ?? 0);
       const cost = Number(m?.costCents ?? 0);
       const margin = typeof m?.marginCents === "number" ? m.marginCents : revenue - cost;
       const pct = revenue > 0 ? `${((margin / revenue) * 100).toFixed(1)}%` : "n/a";
-      return `  ${org}  revenue:${formatCents(revenue)}  cost:${formatCents(cost)}  margin:${formatCents(margin)} (${pct})`;
+      return `  ${rowOrg}  revenue:${formatCents(revenue)}  cost:${formatCents(cost)}  margin:${formatCents(margin)} (${pct})`;
     }),
   ];
   return { ok: true, data: { margins: sorted }, lines };
 }
 
-async function cleanupOrphans(baseUrl: string, token: string | undefined, deleteId: string | undefined, reason: string | undefined): Promise<CommandResult> {
+async function cleanupOrphans(
+  baseUrl: string,
+  token: string | undefined,
+  deleteId: string | undefined,
+  org: string | undefined,
+  project: string | undefined,
+  reason: string | undefined,
+): Promise<CommandResult> {
   if (deleteId !== undefined && deleteId.trim() !== "") {
-    const response = await requestControl(baseUrl, token, "/api/v1/tools/staff_cleanup_orphan", {
+    const response = await requestControl(baseUrl, token, "/api/v1/tools/containers_destroy", {
       method: "POST",
       idempotencyKey: `cli-staff-cleanup-${randomUUID()}`,
-      body: { id: deleteId.trim(), ...(reason !== undefined ? { reason } : {}) },
+      body: {
+        org: org?.trim() || "platform",
+        project: project?.trim() || "default",
+        container: deleteId.trim(),
+        id: deleteId.trim(),
+        ...(reason !== undefined ? { reason } : {}),
+      },
     });
     if (!response.ok) return { ok: false, message: response.message, exitCode: 1 };
     if (!response.res.ok) return { ok: false, message: formatHttpFailure(response.res.status, response.res.json, `Delete orphan ${deleteId}`), exitCode: 1, data: response.res.json };
@@ -338,10 +362,12 @@ async function cleanupOrphans(baseUrl: string, token: string | undefined, delete
 export const staffCommand = defineCommand({
   name: "staff",
   summary: "Staff operator console: orgs, suspend/reinstate, deal keys, margins, and orphan cleanup",
-  usage: "pnpm cli staff <orgs|suspend <org>|reinstate <org>|keys list|keys issue|keys revoke <code>|margins|cleanup orphans> [--url <url>] [--token <token>] [--json]",
+  usage: "pnpm cli staff <orgs|suspend <org>|reinstate <org>|keys list|keys issue|keys revoke <code>|margins [--org <org>]|cleanup orphans> [--url <url>] [--token <token>] [--org <org>] [--project <project>] [--json]",
   flags: {
     url: { kind: "string", short: "u", description: "Control API base URL (defaults to VC_CONTROL_URL or http://127.0.0.1:8787)" },
     token: { kind: "string", short: "t", description: "Staff Bearer token (defaults to VC_STAFF_TOKEN or VC_API_TOKEN)" },
+    org: { kind: "string", short: "o", description: "Target organization ID for margins, deal keys, or orphan cleanup" },
+    project: { kind: "string", short: "p", description: "Target project ID for orphan container cleanup" },
     reason: { kind: "string", short: "r", description: "Optional audit reason for suspend, reinstate, revoke, or cleanup" },
     kind: { kind: "string", short: "k", description: "Deal key kind for `keys issue`: percent or unlimited" },
     percent: { kind: "string", description: "Percent discount (1..100) for `keys issue --kind percent`" },
@@ -362,11 +388,12 @@ export const staffCommand = defineCommand({
     if (action === "orgs") return listOrgs(baseUrl, token);
     if (action === "suspend") return toggleOrg(baseUrl, token, "suspend", sub, flags.reason);
     if (action === "reinstate") return toggleOrg(baseUrl, token, "reinstate", sub, flags.reason);
-    if (action === "margins") return showMargins(baseUrl, token);
+    if (action === "margins") return showMargins(baseUrl, token, flags.org ?? sub);
     if (action === "keys") {
-      if (sub === "list" || sub === undefined) return listKeys(baseUrl, token);
+      if (sub === "list" || sub === undefined) return listKeys(baseUrl, token, flags.org);
       if (sub === "issue") {
         return issueKey(baseUrl, token, {
+          org: flags.org,
           kind: flags.kind,
           percent: flags.percent,
           allowance: flags.allowance,
@@ -375,11 +402,13 @@ export const staffCommand = defineCommand({
           label: flags.label,
         });
       }
-      if (sub === "revoke") return revokeKey(baseUrl, token, third, flags.reason);
+      if (sub === "revoke") return revokeKey(baseUrl, token, third, flags.org, flags.reason);
       return { ok: false, message: `Unknown keys subcommand "${sub}". Use list, issue, or revoke.`, exitCode: 2 };
     }
     if (action === "cleanup") {
-      if (sub === "orphans" || sub === undefined) return cleanupOrphans(baseUrl, token, flags.delete, flags.reason);
+      if (sub === "orphans" || sub === undefined) {
+        return cleanupOrphans(baseUrl, token, flags.delete, flags.org, flags.project, flags.reason);
+      }
       return { ok: false, message: `Unknown cleanup target "${sub}". Use "cleanup orphans".`, exitCode: 2 };
     }
 

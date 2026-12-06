@@ -463,13 +463,20 @@ async function runReplay(
   if (cell === undefined || cell.trim() === "") {
     return { ok: false, message: "Replay requires a cell name via positional argument or --cell <name>.", exitCode: 2 };
   }
-  const response = await requestJson(`${baseUrl}/api/v1/tools/cells_replay`, {
+  const cellTrimmed = cell.trim();
+  const cellOrg = cellTrimmed.startsWith("org:")
+    ? cellTrimmed.slice("org:".length)
+    : cellTrimmed.includes(":")
+      ? (cellTrimmed.slice(cellTrimmed.indexOf(":") + 1).split("/")[0] ?? cellTrimmed)
+      : cellTrimmed;
+  const response = await requestJson(`${baseUrl}/api/v1/tools/identity_exportRecord`, {
     method: "POST",
     token,
     idempotencyKey: `cli-cells-replay-${randomUUID()}`,
     body: {
-      cell,
-      ...(area !== undefined ? { area } : {}),
+      org: cellOrg,
+      ...(area !== undefined ? { key: area } : {}),
+      cell: cellTrimmed,
       ...(fromSeqRaw !== undefined ? { fromSeq } : {}),
     },
   });

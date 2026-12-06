@@ -264,8 +264,8 @@ async function seedControl(
   const orgRes = await callControlTool(
     controlUrl,
     token,
-    "identity_create_org",
-    { slug: orgSlug, name: orgName, ownerEmail: `ada@${orgSlug}.demo`, ownerName: "Ada Lovelace" },
+    "identity_signIn",
+    { org: orgSlug, door: "GitHub" },
     steps,
   );
   if (!orgRes.ok) return orgRes;
@@ -283,7 +283,13 @@ async function seedControl(
   ] as const;
   const members: unknown[] = [];
   for (const member of memberSpecs) {
-    const mRes = await callControlTool(controlUrl, token, "identity_invite_member", { org: orgId, ...member }, steps);
+    const mRes = await callControlTool(
+      controlUrl,
+      token,
+      "identity_invite",
+      { org: orgId, key: member.email, role: member.role, forMe: true },
+      steps,
+    );
     if (!mRes.ok) return mRes;
     members.push(mRes.body ?? member);
   }
@@ -294,7 +300,13 @@ async function seedControl(
   ] as const;
   const projects: unknown[] = [];
   for (const project of projectSpecs) {
-    const pRes = await callControlTool(controlUrl, token, "projects_create", { org: orgId, ...project }, steps);
+    const pRes = await callControlTool(
+      controlUrl,
+      token,
+      "projects_create",
+      { org: orgId, project: project.slug, origin: "Named", name: project.name },
+      steps,
+    );
     if (!pRes.ok) return pRes;
     projects.push(pRes.body ?? project);
   }
@@ -302,8 +314,8 @@ async function seedControl(
   const keyRes = await callControlTool(
     controlUrl,
     token,
-    "staff_issue_key",
-    { kind: "Percent", percent: 50, allowance: 0, uses: 10, days: 30, label: "Demo Launch 50%" },
+    "keys_issuePercent",
+    { org: orgId, percent: 50, uses: 10, days: 30, label: "Demo Launch 50%" },
     steps,
   );
   if (!keyRes.ok) return keyRes;
@@ -311,10 +323,10 @@ async function seedControl(
   const walletRes = await callControlTool(
     controlUrl,
     token,
-    "billing_top_up",
+    "billing_topUp",
     {
       org: orgId,
-      cents: DEFAULT_WALLET_CENTS,
+      amount: DEFAULT_WALLET_CENTS,
       ...(stripeCustomerId !== undefined ? { stripeCustomerId } : {}),
     },
     steps,

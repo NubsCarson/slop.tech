@@ -52,6 +52,8 @@ export interface HeartbeatEvent {
 
 export interface DaemonOptions {
   readonly dir: string;
+  readonly org?: string;
+  readonly project?: string;
   readonly threadId?: string;
   readonly intervalMs?: number;
   readonly quietThresholdMs?: number;
@@ -133,18 +135,21 @@ export async function handoffWork(options: HandoffOptions): Promise<HandoffResul
   const work = await captureLocalWork(options.dir);
   const target = options.target ?? "cloud";
   const note = options.note?.trim() ?? "";
-  const toolName = target === "local" ? "handoff_toLocal" : "handoff_toCloud";
+  const org = options.org?.trim() || session.user?.org || "default";
+  const project = options.project?.trim() || path.basename(work.repoRoot);
+  const thread = options.threadId?.trim() || "thread_current";
+  const wireTarget = target === "local" ? "Local" : "Cloud";
 
   const outcome = await callControlTool<Record<string, unknown>>(
     session.controlUrl,
     session.accessToken,
-    toolName,
+    "handoff_handOff",
     {
-      ...(options.threadId === undefined ? {} : { threadId: options.threadId }),
-      ...(options.org === undefined ? {} : { org: options.org }),
-      ...(options.project === undefined ? {} : { project: options.project }),
-      ...(session.computer === undefined ? {} : { computerId: session.computer.id }),
-      target,
+      org,
+      project,
+      thread,
+      ...(session.computer === undefined ? {} : { key: session.computer.id, computerId: session.computer.id }),
+      target: wireTarget,
       branch: work.branch,
       commitSha: work.commitSha,
       patch: work.patch,
@@ -157,7 +162,7 @@ export async function handoffWork(options: HandoffOptions): Promise<HandoffResul
   if (!outcome.ok) throw new Error(`Handoff failed: ${outcome.error}`);
   const val = asRecord(outcome.value) ?? {};
   return {
-    threadId: asString(val.threadId) ?? options.threadId ?? "thread_current",
+    threadId: asString(val.threadId) ?? asString(val.thread) ?? thread,
     target,
     branch: work.branch,
     commitSha: work.commitSha,
@@ -198,14 +203,19 @@ export async function runHandoffDaemon(options: DaemonOptions): Promise<DaemonSu
     const quietMs = Math.max(0, currentNow - lastActivityAt);
     const quiet = quietMs >= quietThresholdMs;
     const timestamp = new Date(currentNow).toISOString();
+    const org = options.org?.trim() || session.user?.org || "default";
+    const project = options.project?.trim() || path.basename(work.repoRoot);
+    const thread = options.threadId?.trim() || "thread_current";
 
     const beatOutcome = await callControlTool<Record<string, unknown>>(
       session.controlUrl,
       session.accessToken,
-      "handoff_heartbeat",
+      "handoff_readHandoff",
       {
-        ...(options.threadId === undefined ? {} : { threadId: options.threadId }),
-        ...(session.computer === undefined ? {} : { computerId: session.computer.id }),
+        org,
+        project,
+        thread,
+        ...(session.computer === undefined ? {} : { key: session.computer.id, computerId: session.computer.id }),
         branch: work.branch,
         commitSha: work.commitSha,
         uncommittedCount: work.uncommittedFiles.length,
@@ -224,10 +234,13 @@ export async function runHandoffDaemon(options: DaemonOptions): Promise<DaemonSu
       await callControlTool<Record<string, unknown>>(
         session.controlUrl,
         session.accessToken,
-        "handoff_machineQuiet",
+        "handoff_handOff",
         {
-          ...(options.threadId === undefined ? {} : { threadId: options.threadId }),
-          ...(session.computer === undefined ? {} : { computerId: session.computer.id }),
+          org,
+          project,
+          thread,
+          target: "Cloud",
+          ...(session.computer === undefined ? {} : { key: session.computer.id, computerId: session.computer.id }),
           branch: work.branch,
           commitSha: work.commitSha,
           quietMs,

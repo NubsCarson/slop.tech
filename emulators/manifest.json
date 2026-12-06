@@ -37,7 +37,7 @@
         "packages/twins/src/boat.vibe"
       ],
       "status": "unverified",
-      "contractHash": "54fbf710eadeeeebab3b535b1369103f0ec041a84e87324c1b2ed0295429d69d",
+      "contractHash": "1ee4ad4f6f2c1ca247df88993e214e6be06df6dacebe4b68930bbedb839ea428",
       "notes": "Boat.dev sandbox provisioning, exec, preview proxy, metering, and concurrency cap emulator (mounted at /boat)."
     },
     {
@@ -51,7 +51,7 @@
         "packages/twins/src/twin.vibe"
       ],
       "status": "unverified",
-      "contractHash": "ae25671b6c6f83e52cc2fa8e83d39cb49e76fe771b0dfac2cc86d1306b705099",
+      "contractHash": "c072c44613dc937107f32af345bce1ce261f2d20a1c95072ccd2c2b1a07c9290",
       "notes": "Per-namespace deterministic virtual clock and shared /__control/* emulator runtime (mounted at /clock; health /clock/now)."
     },
     {
