@@ -100,8 +100,8 @@
     render: (s) => `<div class="page home">
         <section class="home-hero">
           <h1 class="display">What do you want to build?</h1>
-          ${agentDeeplinks()}
           ${ui.composer({ id: "home-prompt", model: "ui.prompt", label: "What do you want to build?", placeholder: "A booking page for my yoga studio with class passes", verb: "Start", submit: "home-start" })}
+          ${agentDeeplinks()}
         </section>
         ${recentProjects(s)}
       </div>`,

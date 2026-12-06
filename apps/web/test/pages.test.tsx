@@ -55,7 +55,7 @@ const typeCode = (code: string) => {
 
 const journey = 60_000
 
-it(`Connect the agent I already use: home shows slop.tech branding, Open in your agent deeplinks before the chat with no diagram, price cards, or header agent link, and device codes keep a way back only to this site (spec/handoff/index.md, "Story: Connect the agent I already use"; spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it"; spec/projects/index.md, "Story: Start a project from a prompt")`, async () => {
+it(`Connect the agent I already use: home shows slop.tech branding, Open in your agent deeplinks below the chat with no diagram, price cards, header Pricing/agent link, or Open app button, and device codes keep a way back only to this site (spec/handoff/index.md, "Story: Connect the agent I already use"; spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it"; spec/projects/index.md, "Story: Start a project from a prompt")`, async () => {
   const home = open("/")
   await home.shows("Open in your agent")
   await vi.waitFor(() => assert.strictEqual(document.title, "slop.tech"))
@@ -67,12 +67,20 @@ it(`Connect the agent I already use: home shows slop.tech branding, Open in your
   const header = document.querySelector("header") ?? assert.fail("no header")
   assert.include(header.textContent ?? "", "slop.tech")
   assert.isNull(header.querySelector('a[href="/connect"]'))
+  assert.isNull(header.querySelector('a[href="/pricing"]'))
   assert.notInclude(header.textContent ?? "", "Use your agent")
   assert.notInclude(header.textContent ?? "", "Connect your agent")
+  assert.notInclude(header.textContent ?? "", "Pricing")
+  assert.notInclude(header.textContent ?? "", "Open app")
+  assert.notInclude(header.textContent ?? "", "Start free")
+  assert.deepStrictEqual(
+    [...header.querySelectorAll<HTMLAnchorElement>("nav a")].map((a) => [a.textContent?.trim(), a.getAttribute("href")]),
+    [["Sign in", "/signin?mode=in"]],
+  )
 
   const agentSection = document.querySelector('section[aria-labelledby="open-in-agent-heading"]') ?? assert.fail("no agent deeplink section")
   const promptForm = document.querySelector("main form") ?? assert.fail("no prompt form")
-  assert.isTrue(Boolean(agentSection.compareDocumentPosition(promptForm) & Node.DOCUMENT_POSITION_FOLLOWING))
+  assert.isTrue(Boolean(promptForm.compareDocumentPosition(agentSection) & Node.DOCUMENT_POSITION_FOLLOWING))
 
   const expectedPrompt = "Connect to https://slop.tech and help me build an app."
   const encoded = encodeURIComponent(expectedPrompt)
