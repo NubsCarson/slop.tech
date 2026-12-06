@@ -5,7 +5,7 @@ import { Icon } from "../../Icon.tsx"
 import type { Kept } from "../../location.ts"
 import { dollars } from "../../money.ts"
 import { attempt } from "../../run.ts"
-import { type Door, type Provider, signIn, type Viewer } from "../../session.vibe"
+import { acceptInvite, type Door, type Provider, signIn, type Viewer } from "../../session.vibe"
 import type { AppRuntime } from "../../shell/watches.ts"
 import { trial } from "./catalog.ts"
 import { Said } from "./Said.tsx"
@@ -102,21 +102,81 @@ export function TrialFacts() {
   )
 }
 
+interface InviteBannerProps {
+  readonly runtime: AppRuntime
+  readonly inviteId: string
+  readonly viewer?: Viewer
+  readonly onAccepted: (orgId: string) => void
+}
+
+export function InviteBanner({ runtime, inviteId, viewer, onAccepted }: InviteBannerProps) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | undefined>(undefined)
+
+  const accept = async () => {
+    setBusy(true)
+    setError(undefined)
+    const outcome = await attempt(runtime, acceptInvite(inviteId))
+    setBusy(false)
+    if (outcome.kind === "failed") {
+      setError(outcome.error?.reason ?? "Could not accept invitation.")
+      return
+    }
+    onAccepted(outcome.value.orgId)
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Alert variant="info">
+        <div className="flex flex-col gap-2">
+          <span>You have been invited to join an organization on VibeCloud.</span>
+          {viewer ? (
+            <div>
+              <Button size="sm" disabled={busy} loading={busy} onClick={() => void accept()}>
+                Accept invite
+              </Button>
+            </div>
+          ) : (
+            <span className="text-xs text-muted-foreground">Sign in below to accept your invitation.</span>
+          )}
+        </div>
+      </Alert>
+      {error ? <Alert variant="destructive">{error}</Alert> : null}
+    </div>
+  )
+}
+
 interface SignInProps {
   readonly runtime: AppRuntime
   readonly mode: Mode
   readonly kept: Kept
+  readonly invite?: string | null
   readonly onEntered: (viewer: Viewer) => void
 }
 
-export function SignIn({ runtime, mode, kept, onEntered }: SignInProps) {
+export function SignIn({ runtime, mode, kept, invite, onEntered }: SignInProps) {
   const join = mode === "join"
+  const [inviteError, setInviteError] = useState<string | undefined>(undefined)
+
+  const handleEntered = async (who: Viewer) => {
+    if (invite) {
+      const outcome = await attempt(runtime, acceptInvite(invite))
+      if (outcome.kind === "failed") {
+        setInviteError(outcome.error?.reason ?? "Could not accept invitation.")
+        return
+      }
+    }
+    onEntered(who)
+  }
+
   return (
     <div className="mx-auto flex max-w-sm flex-col gap-8 pt-2 sm:pt-12">
-      <h1 className="text-2xl font-semibold tracking-tight">{join ? "Start free" : "Sign in"}</h1>
+      <h1 className="text-2xl font-semibold tracking-tight">{invite ? "Accept invitation" : join ? "Start free" : "Sign in"}</h1>
+      {invite ? <InviteBanner runtime={runtime} inviteId={invite} onAccepted={() => undefined} /> : null}
+      {inviteError ? <Alert variant="destructive">{inviteError}</Alert> : null}
       <Said text={kept.prompt} />
-      {join ? <TrialFacts /> : null}
-      <Doors key={mode} runtime={runtime} mode={mode} passkey={!join} onEntered={onEntered} />
+      {join && !invite ? <TrialFacts /> : null}
+      <Doors key={mode} runtime={runtime} mode={mode} passkey={!join || Boolean(invite)} onEntered={(who) => void handleEntered(who)} />
     </div>
   )
 }

@@ -1,4 +1,4 @@
-// spec/identity/index.md, "Story: Work as a team"; spec/handoff/index.md, "Story: Connect the agent I already use"
+// spec/identity/index.md, "Story: Work as a team"; spec/handoff/index.md, "Story: Connect the agent I already use"; spec/projects/index.md, "Story: Start a project from a prompt"
 import { EmptyState } from "@repo/ui"
 import type { OrgId, ProjectId } from "@vc/kit"
 import { Stream } from "effect"
@@ -8,20 +8,26 @@ import { Link } from "./Link.tsx"
 import { useLive } from "./live.ts"
 import { type Here, type Kept, navigate, useHere } from "./location.ts"
 import { awaited, type Route } from "./routes.ts"
+import { BillingScreen } from "./screens/billing/BillingScreen.tsx"
+import { ChatScreen } from "./screens/chat/ChatScreen.tsx"
+import { ProjectsScreen } from "./screens/projects/ProjectsScreen.tsx"
+import { Closed } from "./screens/public/Closed.tsx"
 import { isCode } from "./screens/public/code.ts"
-import { BadCode, Device, EnterCode } from "./screens/public/Device.tsx"
 import { Connect } from "./screens/public/Connect.tsx"
+import { BadCode, Device, EnterCode } from "./screens/public/Device.tsx"
 import { Home } from "./screens/public/Home.tsx"
 import { Pricing } from "./screens/public/Pricing.tsx"
 import { PublicLayout } from "./screens/public/PublicLayout.tsx"
-import { type Mode, SignIn } from "./screens/public/SignIn.tsx"
+import { InviteBanner, type Mode, SignIn } from "./screens/public/SignIn.tsx"
 import { Start } from "./screens/public/Start.tsx"
+import { SettingsScreen } from "./screens/settings/SettingsScreen.tsx"
+import { TeamScreen } from "./screens/team/TeamScreen.tsx"
 import { type Viewer, viewer as viewerStream } from "./session.vibe"
 import { Settle } from "./Settle.tsx"
 import { Outline } from "./shell/Outline.tsx"
 import { PersonShell, Shell } from "./shell/Shell.tsx"
 import { type AppRuntime, runningFacts, sectionFacts } from "./shell/watches.ts"
-import { to } from "./shell/where.ts"
+import { to, type Where } from "./shell/where.ts"
 
 const modeOf = (route: Route): Mode => (route.query.get("mode") === "join" ? "join" : "in")
 
@@ -36,15 +42,29 @@ function NotFound({ viewer }: { readonly viewer: Viewer | undefined }) {
 function SignInPage({ runtime, viewer, route, kept }: { readonly runtime: AppRuntime; readonly viewer: Viewer | undefined; readonly route: Route; readonly kept: Kept }) {
   const code = route.query.get("code")
   const back = route.query.get("back")
+  const invite = route.query.get("invite")
   if (code !== null) return isCode(code) ? <Device runtime={runtime} viewer={viewer} code={code} back={back} kept={kept} /> : <BadCode />
   if (route.query.get("device") !== null) return <EnterCode back={back} kept={kept} />
+  if (viewer && invite) {
+    return (
+      <div className="mx-auto flex max-w-sm flex-col gap-6 pt-2 sm:pt-12">
+        <h1 className="text-2xl font-semibold tracking-tight">Accept invitation</h1>
+        <InviteBanner
+          runtime={runtime}
+          inviteId={invite}
+          viewer={viewer}
+          onAccepted={(orgId) => navigate(to.org(orgId as OrgId), { replace: true })}
+        />
+      </div>
+    )
+  }
   if (viewer) {
     const home = to.home(viewer)
     return <Settle runtime={runtime} id={`home${home}`} facts={() => Stream.make({ home })} />
   }
   const mode = modeOf(route)
-  const entered = (who: Viewer) => navigate(mode === "join" ? "/start" : to.home(who), { replace: true, kept })
-  return <SignIn runtime={runtime} mode={mode} kept={kept} onEntered={entered} />
+  const entered = (who: Viewer) => navigate(mode === "join" && !invite ? "/start" : to.home(who), { replace: true, kept })
+  return <SignIn runtime={runtime} mode={mode} kept={kept} invite={invite} onEntered={entered} />
 }
 
 function PublicPage({ runtime, viewer, route, here }: { readonly runtime: AppRuntime; readonly viewer: Viewer | undefined; readonly route: Route; readonly here: Here }) {
@@ -75,6 +95,16 @@ function Bare({ children }: { readonly children: ReactNode }) {
 const orgFor = (route: Route, viewer: Viewer): OrgId | undefined =>
   route.params.org !== undefined ? (route.params.org as OrgId) : viewer.orgs[0]?.id
 
+function ScreenOf({ where }: { readonly where: Where }) {
+  const place = where.route.place
+  if (place === "projects") return <ProjectsScreen where={where} />
+  if (place === "chat") return <ChatScreen where={where} />
+  if (place === "settings") return <SettingsScreen where={where} />
+  if (place === "billing") return <BillingScreen where={where} />
+  if (place === "team") return <TeamScreen where={where} />
+  return <Outline route={where.route} />
+}
+
 function AppPage({ runtime, viewer, route, here }: { readonly runtime: AppRuntime; readonly viewer: Viewer; readonly route: Route; readonly here: Here }) {
   if (route.place === "staff" && !viewer.staff) {
     return <PublicLayout place={route.place} signinMode={null} viewer={viewer}><NotFound viewer={viewer} /></PublicLayout>
@@ -84,14 +114,18 @@ function AppPage({ runtime, viewer, route, here }: { readonly runtime: AppRuntim
   const waits = awaited(route, here.hash)
   return (
     <Shell key={org} runtime={runtime} viewer={viewer} route={route} org={org} href={here.href}>
-      {waits !== undefined && waits.fact !== "home" ? (
-        <Settle
-          runtime={runtime}
-          id={`${waits.fact}/${waits.org}/${waits.project}`}
-          facts={() => (waits.fact === "running" ? runningFacts : sectionFacts)(waits.org as OrgId, waits.project as ProjectId)}
-        />
-      ) : null}
-      <Outline route={route} />
+      {(where) => (
+        <>
+          {waits !== undefined && waits.fact !== "home" ? (
+            <Settle
+              runtime={runtime}
+              id={`${waits.fact}/${waits.org}/${waits.project}`}
+              facts={() => (waits.fact === "running" ? runningFacts : sectionFacts)(waits.org as OrgId, waits.project as ProjectId)}
+            />
+          ) : null}
+          <ScreenOf where={where} />
+        </>
+      )}
     </Shell>
   )
 }
@@ -99,7 +133,10 @@ function AppPage({ runtime, viewer, route, here }: { readonly runtime: AppRuntim
 function Page({ runtime, viewer, here }: { readonly runtime: AppRuntime; readonly viewer: Viewer | undefined; readonly here: Here }) {
   const route = here.route
   if (route === undefined) return <PublicLayout place="home" signinMode={null} viewer={viewer}><NotFound viewer={viewer} /></PublicLayout>
-  const signIn = <SignIn runtime={runtime} mode="in" kept={here.kept} onEntered={() => undefined} />
+  const signIn = <SignIn runtime={runtime} mode="in" kept={here.kept} invite={route.query.get("invite")} onEntered={() => undefined} />
+  if (route.place === "closed") {
+    return <Bare>{viewer ? <Closed runtime={runtime} viewer={viewer} closedOrg={(route.query.get("org") as OrgId | null) ?? undefined} /> : signIn}</Bare>
+  }
   if (route.shell === "bare") return <Bare>{route.who === "person" && !viewer ? signIn : <Outline route={route} />}</Bare>
   if (route.shell !== "public" && viewer) return <AppPage runtime={runtime} viewer={viewer} route={route} here={here} />
   const layout = (page: ReactNode) => <PublicLayout place={route.place} signinMode={route.query.get("mode")} viewer={viewer}>{page}</PublicLayout>

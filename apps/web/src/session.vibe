@@ -1,5 +1,6 @@
-// spec/identity/index.md, "Story: Work as a team"; spec/handoff/index.md, "Story: Connect the agent I already use"; spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it"
+// spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Story: Sign in and stay signed in"; spec/handoff/index.md, "Story: Connect the agent I already use"; spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it"
 import type { OrgId, PersonId } from "@vc/kit"
+import { browserRedirect, defaultFetch, requestPasskeyAssertion } from "./shell/browser.ts"
 
 export interface OrgLink {
   readonly id: OrgId
@@ -30,11 +31,17 @@ export type CodeAsk =
   | { readonly kind: "pair"; readonly computer: string; readonly harness: string }
   | { readonly kind: "unknown" }
 
+export interface InviteAccepted {
+  readonly orgId: OrgId
+  readonly orgName: string
+}
+
 export service Session {
   readonly viewer: Stream.Stream<Viewer | undefined>
   signIn(door: Door, mode: "in" | "join"): Entry!SignInRefused
   signOut(): void!!
   askOf(code: string): CodeAsk!!
+  readonly acceptInvite?: (inviteId: string) => InviteAccepted!SignInRefused
 }
 
 export effect function signIn(door: Door, mode: "in" | "join") {
@@ -52,4 +59,240 @@ export effect function askOf(code: string) {
   return try session.askOf(code)
 }
 
+export effect function acceptInvite(inviteId: string) {
+  const session = try Session
+  if (session.acceptInvite === undefined) {
+    throw new SignInRefused({ reason: "Invite acceptance requires an active session." })
+  }
+  return try session.acceptInvite(inviteId)
+}
+
 export const viewer = Stream.unwrap(Session.use((session) => succeed(session.viewer)))
+
+export interface HttpSessionOptions {
+  readonly baseUrl?: string
+  readonly fetch?: typeof globalThis.fetch
+  readonly redirect?: (url: string) => void
+  readonly getAssertion?: (options: CredentialRequestOptions) => Promise<Credential | null>
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null
+
+const fromBase64Url = (encoded: string): ArrayBuffer => {
+  const padded = encoded.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (encoded.length % 4)) % 4)
+  const binary = atob(padded)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+  return bytes.buffer
+}
+
+const toBase64Url = (buffer: ArrayBuffer): string => {
+  const bytes = new Uint8Array(buffer)
+  let binary = ""
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+}
+
+const decodeOrgs = (raw: unknown): ReadonlyArray<OrgLink> => {
+  const list = Array.isArray(raw) ? raw : isRecord(raw) && Array.isArray(raw.organizations) ? raw.organizations : []
+  const orgs: Array<OrgLink> = []
+  for (const item of list) {
+    if (!isRecord(item)) continue
+    const id = typeof item.slug === "string" ? item.slug : typeof item.id === "string" ? item.id : undefined
+    const name = typeof item.name === "string" ? item.name : id
+    if (id !== undefined && name !== undefined) orgs.push({ id: id as OrgId, name })
+  }
+  return orgs
+}
+
+const decodeViewer = (sessionPayload: unknown, orgsPayload: unknown): Viewer | undefined => {
+  if (!isRecord(sessionPayload)) return undefined
+  const user = isRecord(sessionPayload.user) ? sessionPayload.user : undefined
+  if (user === undefined || typeof user.id !== "string" || typeof user.email !== "string") return undefined
+  const name = typeof user.name === "string" && user.name.length > 0 ? user.name : user.email
+  const staff = user.staff === true || user.role === "staff" || user.role === "admin"
+  return {
+    id: user.id as PersonId,
+    name,
+    email: user.email,
+    staff,
+    orgs: decodeOrgs(orgsPayload),
+  }
+}
+
+const errorReason = (raw: unknown, fallback: string): string => {
+  if (isRecord(raw) && typeof raw.message === "string" && raw.message.length > 0) return raw.message
+  if (isRecord(raw) && typeof raw.error === "string" && raw.error.length > 0) return raw.error
+  return fallback
+}
+
+const serializeAssertion = (credential: PublicKeyCredential) => {
+  const response = credential.response as AuthenticatorAssertionResponse
+  return {
+    id: credential.id,
+    rawId: toBase64Url(credential.rawId),
+    type: credential.type,
+    response: {
+      authenticatorData: toBase64Url(response.authenticatorData),
+      clientDataJSON: toBase64Url(response.clientDataJSON),
+      signature: toBase64Url(response.signature),
+      userHandle: response.userHandle ? toBase64Url(response.userHandle) : null,
+    },
+  }
+}
+
+export function makeHttpSession(options: HttpSessionOptions = {}) {
+  const baseUrl = (options.baseUrl ?? "").replace(/\/+$/, "")
+  const fetcher = options.fetch ?? defaultFetch
+  const redirect = options.redirect ?? browserRedirect
+  const getAssertion = options.getAssertion ?? requestPasskeyAssertion
+
+  const jsonReq = (path: string, init: RequestInit = {}) =>
+    Effect.tryPromise({
+      try: async () => {
+        const res = await fetcher(`${baseUrl}${path}`, {
+          credentials: "include",
+          headers: { accept: "application/json", ...(init.body ? { "content-type": "application/json" } : {}), ...(init.headers as Record<string, string> | undefined) },
+          ...init,
+        })
+        let body: unknown
+        try {
+          body = await res.json()
+        } catch {
+          body = undefined
+        }
+        return { ok: res.ok, status: res.status, body }
+      },
+      catch: () => new SignInRefused({ reason: "Could not reach authentication server." }),
+    })
+
+  const fetchViewer = effect {
+    const sess = jsonReq("/auth/get-session") catch () => ({ ok: false, status: 0, body: undefined })
+    if (!sess.ok) return undefined
+    const orgs = jsonReq("/auth/organization/list") catch () => ({ ok: false, status: 0, body: [] })
+    return decodeViewer(sess.body, orgs.ok ? orgs.body : [])
+  }
+
+  return Layer.effect(Session, effect {
+    const ref = try SubscriptionRef.make<Viewer | undefined>(undefined)
+    let loaded = false
+
+    const ensureLoaded = effect {
+      if (loaded) return
+      loaded = true
+      const current = try fetchViewer
+      try SubscriptionRef.set(ref, current)
+    }
+
+    const viewerStream = Stream.unwrap(effect {
+      try ensureLoaded
+      return SubscriptionRef.changes(ref)
+    })
+
+    return {
+      viewer: viewerStream,
+      effect signIn(door: Door, mode: "in" | "join") {
+        const callbackURL = mode === "join" ? "/start" : "/"
+        if (door.kind === "email") {
+          const res = try jsonReq("/auth/sign-in/magic-link", {
+            method: "POST",
+            body: JSON.stringify({ email: door.email, callbackURL }),
+          })
+          if (!res.ok) throw new SignInRefused({ reason: errorReason(res.body, "Could not send sign-in link.") })
+          return { kind: "linkSent", email: door.email } satisfies Entry
+        }
+
+        if (door.kind === "provider") {
+          const res = try jsonReq("/auth/sign-in/social", {
+            method: "POST",
+            body: JSON.stringify({ provider: door.provider.toLowerCase(), callbackURL }),
+          })
+          if (!res.ok) throw new SignInRefused({ reason: errorReason(res.body, `Could not start ${door.provider} sign-in.`) })
+          if (isRecord(res.body) && typeof res.body.url === "string") {
+            const target = res.body.url
+            Effect.try(() => redirect(target)) catch () => undefined
+          }
+          const who = try fetchViewer
+          if (who === undefined) {
+            throw new SignInRefused({ reason: `Continue in ${door.provider} to finish signing in.` })
+          }
+          loaded = true
+          try SubscriptionRef.set(ref, who)
+          return { kind: "signedIn", viewer: who } satisfies Entry
+        }
+
+        const challengeRes = try jsonReq("/auth/passkey/generate-authenticate-options", { method: "GET" })
+        if (!challengeRes.ok || !isRecord(challengeRes.body) || typeof challengeRes.body.challenge !== "string") {
+          throw new SignInRefused({ reason: errorReason(challengeRes.body, "Passkey sign-in is unavailable.") })
+        }
+        const allowRaw = Array.isArray(challengeRes.body.allowCredentials) ? challengeRes.body.allowCredentials : []
+        const allowCredentials: Array<PublicKeyCredentialDescriptor> = []
+        for (const entry of allowRaw) {
+          if (isRecord(entry) && typeof entry.id === "string") {
+            allowCredentials.push({ id: fromBase64Url(entry.id), type: "public-key" })
+          }
+        }
+        const publicKey: PublicKeyCredentialRequestOptions = {
+          challenge: fromBase64Url(challengeRes.body.challenge),
+          rpId: typeof challengeRes.body.rpId === "string" ? challengeRes.body.rpId : undefined,
+          allowCredentials: allowCredentials.length > 0 ? allowCredentials : undefined,
+          userVerification: "preferred",
+        }
+        const credential = try Effect.tryPromise({
+          try: () => getAssertion({ publicKey }),
+          catch: () => new SignInRefused({ reason: "Passkey verification was cancelled." }),
+        })
+        if (credential === null || !("rawId" in credential)) {
+          throw new SignInRefused({ reason: "No passkey was presented." })
+        }
+        const verifyRes = try jsonReq("/auth/passkey/verify-authentication", {
+          method: "POST",
+          body: JSON.stringify({ response: serializeAssertion(credential as PublicKeyCredential) }),
+        })
+        if (!verifyRes.ok) {
+          throw new SignInRefused({ reason: errorReason(verifyRes.body, "Passkey verification failed.") })
+        }
+        const who = try fetchViewer
+        if (who === undefined) throw new SignInRefused({ reason: "Session could not be established." })
+        loaded = true
+        try SubscriptionRef.set(ref, who)
+        return { kind: "signedIn", viewer: who } satisfies Entry
+      },
+      effect signOut() {
+        jsonReq("/auth/sign-out", { method: "POST", body: "{}" }) catch () => undefined
+        loaded = true
+        try SubscriptionRef.set(ref, undefined)
+      },
+      effect askOf(code: string) {
+        const res = jsonReq(`/auth/device?user_code=${encodeURIComponent(code)}`) catch () => ({ ok: false, status: 0, body: undefined })
+        if (!res.ok || !isRecord(res.body)) return { kind: "unknown" } satisfies CodeAsk
+        const kind = res.body.kind
+        const harness = typeof res.body.harness === "string" ? res.body.harness : "CLI"
+        const computer = typeof res.body.computer === "string" ? res.body.computer : "your computer"
+        if (kind === "signIn") return { kind: "signIn", harness, computer } satisfies CodeAsk
+        if (kind === "pair") return { kind: "pair", harness, computer } satisfies CodeAsk
+        return { kind: "unknown" } satisfies CodeAsk
+      },
+      effect acceptInvite(inviteId: string) {
+        const res = try jsonReq("/auth/organization/accept-invitation", {
+          method: "POST",
+          body: JSON.stringify({ invitationId: inviteId }),
+        })
+        if (!res.ok) throw new SignInRefused({ reason: errorReason(res.body, "This invite is invalid or has expired.") })
+        const who = try fetchViewer
+        if (who !== undefined) {
+          loaded = true
+          try SubscriptionRef.set(ref, who)
+        }
+        const body = isRecord(res.body) ? res.body : {}
+        const org = isRecord(body.organization) ? body.organization : {}
+        const orgId = (typeof org.slug === "string" ? org.slug : typeof org.id === "string" ? org.id : who?.orgs[0]?.id ?? "") as OrgId
+        const orgName = typeof org.name === "string" ? org.name : who?.orgs.find((o) => o.id === orgId)?.name ?? "Organization"
+        return { orgId, orgName }
+      },
+    }
+  })
+}
+
+export const httpSession = makeHttpSession()

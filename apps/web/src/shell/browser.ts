@@ -1,0 +1,27 @@
+export const defaultFetch: typeof globalThis.fetch = (input, init) => globalThis.fetch(input, init)
+
+export const browserRedirect = (url: string) => {
+  if (typeof window !== "undefined") window.location.assign(url)
+}
+
+export const readCsrfCookie = (): string | undefined => {
+  if (typeof document === "undefined") return undefined
+  const match = /(?:^|;\s*)vc_csrf=([^;]+)/.exec(document.cookie)
+  if (!match) return undefined
+  try {
+    return decodeURIComponent(match[1] ?? "")
+  } catch {
+    return undefined
+  }
+}
+
+export const isBrowserOffline = (): boolean =>
+  typeof navigator !== "undefined" && navigator.onLine === false
+
+export const requestPasskeyAssertion = (options: CredentialRequestOptions): Promise<Credential | null> =>
+  typeof navigator !== "undefined" && navigator.credentials?.get
+    ? navigator.credentials.get(options)
+    : Promise.resolve(null)
+
+export const openBodyReader = (response: Response): ReadableStreamDefaultReader<Uint8Array> | undefined =>
+  response.body?.getReader()

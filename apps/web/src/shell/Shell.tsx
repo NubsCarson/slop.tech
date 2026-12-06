@@ -1,9 +1,10 @@
 // spec/chat/index.md, "Story: See what is running"; spec/chat/index.md, "Story: Decide what waits on me"; spec/billing/index.md, "Story: Never be surprised by a bill"
-import { Alert, EmptyState } from "@repo/ui"
+import { Alert, Button, EmptyState, Toaster, ToastProvider } from "@repo/ui"
 import type { OrgId } from "@vc/kit"
 import { type ReactNode, useId, useState } from "react"
 import { Icon } from "../Icon.tsx"
 import { Link } from "../Link.tsx"
+import { navigate } from "../location.ts"
 import type { Route } from "../routes.ts"
 import type { Viewer } from "../session.vibe"
 import { YourAccount } from "./Account.tsx"
@@ -21,10 +22,18 @@ interface ShellProps {
   readonly route: Route
   readonly org: OrgId
   readonly href: string
-  readonly children: ReactNode
+  readonly children: ReactNode | ((where: Where) => ReactNode)
 }
 
 type Open = { readonly drawer: "running" | "bell"; readonly at: string } | undefined
+
+const missingNoticeOf = (missing: string | null): string | undefined => {
+  if (missing === "project") return "That project was deleted or is no longer available."
+  if (missing === "org") return "That organization was closed or is no longer available."
+  if (missing === "thread") return "That thread is no longer available."
+  if (missing) return "That item was moved or deleted."
+  return undefined
+}
 
 export function Shell({ runtime, viewer, route, org, href, children }: ShellProps) {
   const railId = useId()
@@ -46,50 +55,65 @@ export function Shell({ runtime, viewer, route, org, href, children }: ShellProp
   const gone = orgLive.kind === "failed" && orgLive.trouble === "missing"
   const broken = [orgLive, projectsLive].some((live) => live.kind === "failed")
   const missing = projects !== undefined && route.params.project !== undefined && where.project === undefined
+  const missingNotice = missingNoticeOf(route.query.get("missing"))
+  const fallbackOrg = viewer.orgs[0]?.id ?? org
+  const initialToasts = missingNotice ? [{ id: `missing-${route.query.get("missing")}`, title: missingNotice, variant: "warning" as const }] : []
+
   return (
-    <div className="flex h-dvh overflow-hidden pt-safe-top">
-      <aside aria-label="Navigation" className="hidden w-60 shrink-0 border-r border-border lg:flex lg:flex-col">
-        <Rail where={where} meter={meter} sheet={false} />
-      </aside>
-      <div
-        id={railId}
-        popover="auto"
-        aria-label="Navigation"
-        className="fixed inset-y-0 right-auto left-0 m-0 h-dvh max-h-none w-72 max-w-[86vw] border-r border-border p-0 pt-safe-top shadow-md backdrop:bg-foreground/40 lg:hidden"
-      >
-        <Rail where={where} meter={meter} sheet />
+    <ToastProvider key={`${org}-${missingNotice ?? ""}`} initialToasts={initialToasts}>
+      <div className="flex h-dvh overflow-hidden pt-safe-top">
+        <aside aria-label="Navigation" className="hidden w-60 shrink-0 border-r border-border lg:flex lg:flex-col">
+          <Rail where={where} meter={meter} sheet={false} />
+        </aside>
+        <div
+          id={railId}
+          popover="auto"
+          aria-label="Navigation"
+          className="fixed inset-y-0 right-auto left-0 m-0 h-dvh max-h-none w-72 max-w-[86vw] border-r border-border p-0 pt-safe-top shadow-md backdrop:bg-foreground/40 lg:hidden"
+        >
+          <Rail where={where} meter={meter} sheet />
+        </div>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <TopBar where={where} railId={railId} meter={meter} waiting={waitingLive} openRunning={() => toggle("running")(true)} openBell={() => toggle("bell")(true)} />
+          <Banner meter={meter} billing={may(where.orgFrame?.role, "billing") ? to.orgPlace(org, "billing") : undefined} />
+          <main id="view" className="min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-12 md:pt-8 md:pb-16">
+            {gone || (!broken && missing) ? (
+              <EmptyState title="Not found">
+                <Button
+                  variant="outline"
+                  onClick={() => navigate(`${to.org(fallbackOrg)}?missing=${gone ? "org" : "project"}`, { replace: true })}
+                >
+                  Your projects
+                </Button>
+              </EmptyState>
+            ) : broken ? (
+              <Alert variant="destructive">This page could not load. Reload to try again.</Alert>
+            ) : typeof children === "function" ? children(where) : children}
+          </main>
+          <TabBar where={where} />
+        </div>
+        <RunningDrawer where={where} open={showing === "running"} onOpenChange={toggle("running")} />
+        <BellDrawer where={where} waiting={waitingLive} open={showing === "bell"} onOpenChange={toggle("bell")} />
+        <Toaster position="bottom-center" />
       </div>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <TopBar where={where} railId={railId} meter={meter} waiting={waitingLive} openRunning={() => toggle("running")(true)} openBell={() => toggle("bell")(true)} />
-        <Banner meter={meter} billing={may(where.orgFrame?.role, "billing") ? to.orgPlace(org, "billing") : undefined} />
-        <main id="view" className="min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-12 md:pt-8 md:pb-16">
-          {gone || (!broken && missing) ? (
-            <EmptyState title="Not found">
-              <Link to={to.org(viewer.orgs[0]?.id ?? org)}>Your projects</Link>
-            </EmptyState>
-          ) : broken ? (
-            <Alert variant="destructive">This page could not load. Reload to try again.</Alert>
-          ) : children}
-        </main>
-        <TabBar where={where} />
-      </div>
-      <RunningDrawer where={where} open={showing === "running"} onOpenChange={toggle("running")} />
-      <BellDrawer where={where} waiting={waitingLive} open={showing === "bell"} onOpenChange={toggle("bell")} />
-    </div>
+    </ToastProvider>
   )
 }
 
-export function PersonShell({ runtime, viewer, route, children }: Omit<ShellProps, "org" | "href">) {
+export function PersonShell({ runtime, viewer, route, children }: { readonly runtime: AppRuntime; readonly viewer: Viewer; readonly route: Route; readonly children: ReactNode }) {
   return (
-    <div className="flex min-h-dvh flex-col bg-background pt-safe-top">
-      <header className="flex min-h-14 shrink-0 items-center gap-2 border-b border-border bg-card px-2 py-2 md:gap-3 md:px-4">
-        <Link to={to.home(viewer)} aria-label="VibeCloud" className="flex items-center rounded-md p-1.5 text-foreground no-underline hover:bg-muted">
-          <Icon name="cloud" className="size-5.5" />
-        </Link>
-        <h1 className="min-w-0 flex-1 truncate text-base font-semibold tracking-tight">{route.title}</h1>
-        <YourAccount where={{ runtime, viewer, route }} />
-      </header>
-      <main id="view" className="flex-1 px-4 pt-5 pb-12 md:pt-8 md:pb-16">{children}</main>
-    </div>
+    <ToastProvider>
+      <div className="flex min-h-dvh flex-col bg-background pt-safe-top">
+        <header className="flex min-h-14 shrink-0 items-center gap-2 border-b border-border bg-card px-2 py-2 md:gap-3 md:px-4">
+          <Link to={to.home(viewer)} aria-label="VibeCloud" className="flex items-center rounded-md p-1.5 text-foreground no-underline hover:bg-muted">
+            <Icon name="cloud" className="size-5.5" />
+          </Link>
+          <h1 className="min-w-0 flex-1 truncate text-base font-semibold tracking-tight">{route.title}</h1>
+          <YourAccount where={{ runtime, viewer, route }} />
+        </header>
+        <main id="view" className="flex-1 px-4 pt-5 pb-12 md:pt-8 md:pb-16">{children}</main>
+        <Toaster position="bottom-center" />
+      </div>
+    </ToastProvider>
   )
 }
