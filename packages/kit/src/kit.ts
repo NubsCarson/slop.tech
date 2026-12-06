@@ -258,6 +258,7 @@ export interface Endpoints {
   readonly cloudflare: string; readonly railway: string; readonly telegram: string; readonly webpush: string
   readonly appstore: string; readonly play: string; readonly runners: string; readonly devices: string
   readonly harness: string; readonly oauth: string; readonly clock: string
+  readonly email: string; readonly llm: string; readonly turnstile: string; readonly r2: string
 }
 
 export interface CellDef<K extends CellKind> {

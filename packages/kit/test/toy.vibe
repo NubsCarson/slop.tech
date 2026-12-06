@@ -487,6 +487,7 @@ export function routeTo(world: World) {
 
 const endpointNames = [
   "stripe", "boat", "artifacts", "github", "cloudflare", "railway", "telegram", "webpush", "appstore", "play", "runners", "devices", "harness", "oauth", "clock",
+  "email", "llm", "turnstile", "r2",
 ] as const
 const endpoints = Object.fromEntries(endpointNames.map((name) => [name, `https://${name}.invalid`])) as unknown as Endpoints
 
