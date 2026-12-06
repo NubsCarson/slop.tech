@@ -1,14 +1,18 @@
-import { Layer } from "effect";
-import { defineArea } from "@vc/kit";
-
-export const projects = defineArea({
-  name: "projects",
-  hosts: [],
-  tools: [],
-  emits: [],
-  accepts: [],
-  listens: [],
-  webhooks: [],
-  secrets: [],
-  providers: () => Layer.empty,
-});
+export { projects, projectsMachine } from "./area.vibe";
+export {
+  ProjectsProvider,
+  buildProjectExportFiles,
+  hmacSha256Hex,
+  makeProjectsProviderLayer,
+  mirrorRefusalMessage,
+  sanitizeRepoName,
+  verifyArtifactsSignature,
+  verifyArtifactsWebhook,
+  verifyGitHubSignature,
+  verifyGitHubWebhook,
+  type ArtifactsRepoInfo,
+  type MintedRepoToken,
+  type MirrorCheckResult,
+  type ProjectExportBundle,
+  type ProjectsProviderShape,
+} from "./providers.ts";

@@ -1,0 +1,290 @@
+// spec/projects/index.md, "Story: Start a project from a prompt"; spec/projects/index.md, "Story: Keep my work mine"; spec/projects/index.md, "Story: Wire and tool bindings for projects"
+import { assert, it } from "@effect/vitest"
+import { ids } from "@vc/kit"
+import type { AskId, CellRef, Instant, InstanceKey, OrgId, ProjectId } from "@vc/kit"
+import { fullTwinLayer, inCells, sendHttp, toWebHeaders } from "@vc/harness"
+import {
+  ProjectsProvider,
+  buildProjectExportFiles,
+  hmacSha256Hex,
+  makeProjectsProviderLayer,
+  mirrorRefusalMessage,
+  projects,
+} from "../src/index.ts"
+import type { Project } from "../gen/projects.effect.vibe"
+import { driver as projectsDriver } from "./drivers/projects.ts"
+import { memberActing, staffActing } from "./helpers.auth.ts"
+
+const DAY_MS = 24 * 60 * 60 * 1000
+const startPrompt = `spec/projects/index.md, "Story: Start a project from a prompt"`
+const keepWork = `spec/projects/index.md, "Story: Keep my work mine"`
+const wireProjects = `spec/projects/index.md, "Story: Wire and tool bindings for projects"`
+
+effect function readProject(
+  cells: Effect.Success<ReturnType<typeof inCells>>,
+  ref: CellRef,
+  key: string,
+) {
+  const runtime = try cells.at(ref)
+  const frames = try (runtime.watch("projects", key as InstanceKey, staffActing()) |> Stream.take(%, 1) |> Stream.runCollect(%))
+  return frames[0]!.state as Project
+}
+
+it.live(`Start a project from a prompt & Keep my work mine: provisions all 4 steps via Artifacts/R2/Cloudflare, renames, clones, mirrors, exports complete archive, soft-deletes with passkey step-up, restores within 30d, and purges after 30d (${startPrompt}; ${keepWork}; ${wireProjects})`, () =>
+  effect {
+    const accountId = "0123456789abcdef0123456789abcdef"
+    const cells = try inCells([projects], {
+      schedule: "eager",
+      namespace: `proj-full-${ids.make("IdemKey")}`,
+      secrets: {
+        CLOUDFLARE_ACCOUNT_ID: accountId,
+        ARTIFACTS_NAMESPACE: "vibecloud",
+        EXPORT_BUCKET: "vc-exports",
+        CACHE_BUCKET: "vc-cache",
+      },
+    })
+    try ensuring(effect {
+      const artToken = "cf_art_test_token"
+      const artTokenRes = try Effect.tryPromise(() =>
+        sendHttp("POST", `${cells.endpoints.artifacts}/__control/tokens`, {
+          body: { token: artToken, accounts: [accountId] },
+        }),
+      )
+      try Effect.try(() => assert.strictEqual(artTokenRes.status, 200))
+
+      const bucketExports = try Effect.tryPromise(() =>
+        sendHttp("POST", `${cells.endpoints.r2}/__control/buckets`, {
+          body: { name: "vc-exports", account: accountId },
+        }),
+      )
+      const bucketCache = try Effect.tryPromise(() =>
+        sendHttp("POST", `${cells.endpoints.r2}/__control/buckets`, {
+          body: { name: "vc-cache", account: accountId },
+        }),
+      )
+      try Effect.try(() => {
+        assert.strictEqual(bucketExports.status, 200)
+        assert.strictEqual(bucketCache.status, 200)
+      })
+
+      const providerLayer = try Effect.try(() =>
+        makeProjectsProviderLayer(
+          {
+            CLOUDFLARE_ACCOUNT_ID: accountId,
+            ARTIFACTS_API_TOKEN: artToken,
+            ARTIFACTS_NAMESPACE: "vibecloud",
+            EXPORT_BUCKET: "vc-exports",
+            CACHE_BUCKET: "vc-cache",
+          },
+          cells.endpoints,
+        ),
+      )
+
+      const repo = try (ProjectsProvider.use((p) => p.createArtifactsRepo("demo-app")) |> Effect.provide(%, providerLayer))
+      try Effect.try(() => assert.strictEqual(repo.name, "demo-app"))
+
+      const minted = try (ProjectsProvider.use((p) => p.mintRepoToken("demo-app", "read")) |> Effect.provide(%, providerLayer))
+      try Effect.try(() => assert.isAbove(minted.plaintext.length, 0))
+
+      const bundle = try (ProjectsProvider.use((p) => p.uploadExportArchive("demo-app", ["DATABASE_URL", "OPENAI_API_KEY"], ["postgres"])) |> Effect.provide(%, providerLayer))
+      try Effect.try(() => {
+        assert.isDefined(bundle.files["README.md"])
+        assert.isDefined(bundle.files[".env.example"])
+        assert.isDefined(bundle.files["alchemy.run.ts"])
+        assert.isDefined(bundle.files["data/sqlite.sql"])
+        assert.isDefined(bundle.files["data/r2-manifest.json"])
+        assert.isDefined(bundle.files["repo/refs.json"])
+        assert.isTrue(bundle.files[".env.example"]!.includes("DATABASE_URL="))
+        assert.isTrue(bundle.files["alchemy.run.ts"]!.includes("alchemy/cloudflare"))
+      })
+
+      const org: OrgId = ids.make("OrgId")
+      const project: ProjectId = ids.make("ProjectId")
+      const ref: CellRef = { kind: "project", org, project }
+      const ownerPerson = ids.make("PersonId")
+      const owner = memberActing(org, "Owner", ownerPerson)
+      const dev = memberActing(org, "Developer")
+      const billing = memberActing(org, "Billing")
+      const reviewer = memberActing(org, "Reviewer")
+
+      const readRes = try cells.transport(dev).tool("projects_readProject", { org, project }, ids.make("IdemKey"))
+      try Effect.try(() => assert.strictEqual(readRes.kind, "done"))
+
+      const created = try cells.transport(dev).tool(
+        "projects_create",
+        { org, project, origin: "Prompted", prompt: "Build a recipe box app" },
+        ids.make("IdemKey"),
+      )
+      try Effect.try(() => assert.strictEqual(created.kind, "done"))
+
+      const afterCreate = try readProject(cells, ref, project)
+      try Effect.try(() => {
+        assert.strictEqual(afterCreate.fromPrompt, true)
+        assert.isAtLeast(afterCreate.provisioned, 0)
+      })
+
+      const pCells = try inCells([projects], {
+        schedule: "eager",
+        namespace: `proj-step4-${ids.make("IdemKey")}`,
+        secrets: {
+          CLOUDFLARE_ACCOUNT_ID: accountId,
+          ARTIFACTS_API_TOKEN: artToken,
+          ARTIFACTS_NAMESPACE: "vibecloud",
+          EXPORT_BUCKET: "vc-exports",
+          CACHE_BUCKET: "vc-cache",
+        },
+      })
+      try ensuring(effect {
+        const p2: ProjectId = ids.make("ProjectId")
+        const ref2: CellRef = { kind: "project", org, project: p2 }
+        try pCells.transport(dev).tool("projects_create", { org, project: p2, origin: "Prompted" }, ids.make("IdemKey"))
+        try pCells.settle()
+        const activeProj = try readProject(pCells, ref2, p2)
+        try Effect.try(() => {
+          assert.strictEqual(activeProj.phase, "Active")
+          assert.strictEqual(activeProj.provisioned, 4)
+        })
+
+        try pCells.transport(dev).tool("projects_rename", { org, project: p2, newName: "Recipe box" }, ids.make("IdemKey"))
+        const renamed = try readProject(pCells, ref2, p2)
+        try Effect.try(() => assert.strictEqual(renamed.name, "Recipe box"))
+
+        const billingClone = try pCells.transport(billing).tool("projects_cloneRepository", { org, project: p2 }, ids.make("IdemKey"))
+        const reviewerClone = pCells.transport(reviewer).tool("projects_cloneRepository", { org, project: p2 }, ids.make("IdemKey"))
+          |> Effect.map(%, () => "ok") catch (err) => err.kind
+        try Effect.try(() => {
+          assert.strictEqual(billingClone.kind, "done")
+          assert.strictEqual(reviewerClone, "NotPermitted")
+        })
+
+        const nonEmptyRefused = pCells.transport(dev).tool(
+          "projects_startMirror",
+          { org, project: p2, target: "HasHistory", repo: "tidewater/x" },
+          ids.make("IdemKey"),
+        ) |> Effect.map(%, () => "ok") catch (err) => err.kind
+        const msgHistory = try Effect.try(() => mirrorRefusalMessage("tidewater/x", "HasHistory"))
+        const msgUnreach = try Effect.try(() => mirrorRefusalMessage("tidewater/x", "Unreachable"))
+        try Effect.try(() => {
+          assert.strictEqual(nonEmptyRefused, "Rejected")
+          assert.strictEqual(msgHistory, "tidewater/x already has history. Choose an empty or new repository.")
+          assert.strictEqual(msgUnreach, "The GitHub App can't reach tidewater/x. Add it on GitHub.")
+        })
+
+        try pCells.transport(dev).tool("projects_startMirror", { org, project: p2, target: "NewRepository", repo: "tidewater/recipes" }, ids.make("IdemKey"))
+        const mirrored = try readProject(pCells, ref2, p2)
+        try Effect.try(() => assert.strictEqual(mirrored.mirrored, true))
+
+        try pCells.transport(dev).tool("projects_exportProject", { org, project: p2 }, ids.make("IdemKey"))
+        const exported = try readProject(pCells, ref2, p2)
+        try Effect.try(() => {
+          assert.strictEqual(exported.exported.made, true)
+          assert.strictEqual(exported.exported.deployFile, true)
+          assert.strictEqual(exported.exported.secretNames, true)
+        })
+
+        const removeIdem = ids.make("IdemKey")
+        const needsStepUp = pCells.transport(owner).tool("projects_remove", { org, project: p2 }, removeIdem)
+          |> Effect.map(%, () => ({ kind: "ok" as const, url: "" })) catch (err) => ({ kind: err.kind, url: err.kind === "NeedsBrowser" ? err.url : "" })
+        try Effect.try(() => assert.strictEqual(needsStepUp.kind, "NeedsBrowser"))
+
+        const askId = needsStepUp.url.split("/approve/")[1]?.split("?")[0] as AskId
+        const steppedOwner = memberActing(org, "Owner", ownerPerson, { ask: askId, at: pCells.clockNow() as Instant })
+        const removed = try pCells.transport(steppedOwner).tool("projects_remove", { org, project: p2 }, removeIdem)
+        try Effect.try(() => assert.strictEqual(removed.kind, "done"))
+        const deletedProj = try readProject(pCells, ref2, p2)
+        try Effect.try(() => {
+          assert.strictEqual(deletedProj.phase, "Deleted")
+          assert.strictEqual(deletedProj.mirrored, true)
+        })
+
+        try pCells.advance(10 * DAY_MS)
+        const restored = try pCells.transport(owner).tool("projects_restore", { org, project: p2 }, ids.make("IdemKey"))
+        try Effect.try(() => assert.strictEqual(restored.kind, "done"))
+        const restoredProj = try readProject(pCells, ref2, p2)
+        try Effect.try(() => {
+          assert.strictEqual(restoredProj.phase, "Active")
+          assert.strictEqual(restoredProj.mirrored, true)
+        })
+
+        const removeIdem2 = ids.make("IdemKey")
+        const stepUp2 = pCells.transport(owner).tool("projects_remove", { org, project: p2 }, removeIdem2)
+          |> Effect.map(%, () => "") catch (err) => (err.kind === "NeedsBrowser" ? err.url : "")
+        const askId2 = stepUp2.split("/approve/")[1]?.split("?")[0] as AskId
+        const steppedOwner2 = memberActing(org, "Owner", ownerPerson, { ask: askId2, at: pCells.clockNow() as Instant })
+        try pCells.transport(steppedOwner2).tool("projects_remove", { org, project: p2 }, removeIdem2)
+        try pCells.advance(30 * DAY_MS)
+        const purged = try readProject(pCells, ref2, p2)
+        try Effect.try(() => {
+          assert.strictEqual(purged.phase, "Purged")
+          assert.strictEqual(purged.provisioned, 0)
+        })
+      }, pCells.close())
+    }, cells.close())
+  } |> Effect.provide(%, fullTwinLayer(["artifacts", "github", "r2", "cloudflare", "clock"])),
+)
+
+it.live(`Keep my work mine & Wire bindings: verifies Artifacts and GitHub HMAC webhooks, wallet/hosting wires, and conformance driver (${keepWork}; ${wireProjects})`, () =>
+  effect {
+    const cells = try inCells([projects], { schedule: "manual", namespace: `proj-hooks-${ids.make("IdemKey")}` })
+    try ensuring(effect {
+      const org: OrgId = ids.make("OrgId")
+      const project: ProjectId = ids.make("ProjectId")
+      const ref: CellRef = { kind: "project", org, project }
+
+      const artBody = JSON.stringify({ org, project, repository: { name: "demo" }, data: { ref: "refs/heads/main", after: "abc123" } })
+      const artTs = "1700000000"
+      const artSig = try Effect.tryPromise(() => hmacSha256Hex("whsec_artifacts_twin", `${artTs}.${artBody}`))
+      const artBad = try cells.receiveWebhook("artifacts", try Effect.try(() => toWebHeaders({ "x-artifacts-signature": `t=${artTs},v1=deadbeef` })), artBody)
+      const artGood = try cells.receiveWebhook("artifacts", try Effect.try(() => toWebHeaders({ "x-artifacts-signature": `t=${artTs},v1=${artSig}` })), artBody)
+
+      const ghBody = JSON.stringify({ org, project, ref: "refs/heads/main", repository: { full_name: "tidewater/demo" } })
+      const ghSig = try Effect.tryPromise(() => hmacSha256Hex("whsec_github_twin", ghBody))
+      const ghBad = try cells.receiveWebhook("github", try Effect.try(() => toWebHeaders({ "x-github-event": "push", "x-hub-signature-256": "sha256=deadbeef" })), ghBody)
+      const ghGood = try cells.receiveWebhook("github", try Effect.try(() => toWebHeaders({ "x-github-event": "push", "x-hub-signature-256": `sha256=${ghSig}` })), ghBody)
+
+      try Effect.try(() => {
+        assert.strictEqual(artBad.status, 401)
+        assert.strictEqual(artGood.status, 200)
+        assert.strictEqual(ghBad.status, 401)
+        assert.strictEqual(ghGood.status, 200)
+      })
+
+      const files = try Effect.try(() => buildProjectExportFiles("my-proj", ["SECRET_A"], ["postgres"]))
+      try Effect.try(() => {
+        assert.isTrue(files[".env.example"]!.includes("SECRET_A="))
+        assert.isTrue(files["README.md"]!.includes("postgres"))
+      })
+
+      const runtime = try cells.at(ref)
+      const emptyAck = try runtime.command({
+        kind: "signal",
+        signal: {
+          id: `billing:empty:${ids.make("IdemKey")}`,
+          from: { kind: "org", org },
+          to: ref,
+          key: project as unknown as InstanceKey,
+          body: { kind: "wire", wire: "billingEmptyWalletProjects", msg: {} },
+          cause: { cell: { kind: "org", org }, area: "billing", key: "" as InstanceKey, seq: 1 },
+        },
+      })
+      try Effect.try(() => assert.strictEqual(emptyAck.kind, "ack"))
+      const afterEmpty = try readProject(cells, ref, project)
+      try Effect.try(() => assert.strictEqual(afterEmpty.funded, false))
+
+      try Effect.tryPromise(() => Promise.resolve(projectsDriver.reset()))
+      const d1 = try Effect.tryPromise(() => Promise.resolve(projectsDriver.dispatch("p1", { type: "create", origin: "Prompted" }, "Developer")))
+      const d2 = try Effect.tryPromise(() => Promise.resolve(projectsDriver.dispatch("p1", { type: "provision" }, "Sweeper")))
+      const d3 = try Effect.tryPromise(() => Promise.resolve(projectsDriver.dispatch("p1", { type: "provision" }, "Sweeper")))
+      const d4 = try Effect.tryPromise(() => Promise.resolve(projectsDriver.dispatch("p1", { type: "provision" }, "Sweeper")))
+      const d5 = try Effect.tryPromise(() => Promise.resolve(projectsDriver.dispatch("p1", { type: "provision" }, "Sweeper")))
+      const d6 = try Effect.tryPromise(() => Promise.resolve(projectsDriver.dispatch("p1", { type: "startWork" }, "Developer")))
+      const observed = try Effect.tryPromise(() => Promise.resolve(projectsDriver.observe("p1")))
+      try Effect.try(() => {
+        assert.deepStrictEqual([d1, d2, d3, d4, d5, d6], Array(6).fill("accepted"))
+        assert.strictEqual(observed.phase, "Active")
+        assert.strictEqual(observed.prdHoldsPrompt, true)
+        assert.strictEqual(observed.prdStories, 1)
+      })
+    }, cells.close())
+  } |> Effect.provide(%, fullTwinLayer(["artifacts", "github", "r2", "cloudflare", "clock"])),
+)
