@@ -480,7 +480,7 @@ test("Start a project from a prompt: a member's push through the git edge reache
       expect(overLimit.byteLength).toBeGreaterThan(pushBodyLimit);
       const { wait: answeredBeforeTheRest } = await artifacts.answeredNextReceivePack();
       expect(await postInTwoParts(`${edge("globex")}/git-receive-pack`, { ...as(owner.token), "content-type": "application/x-git-receive-pack-request" }, overLimit, 65_536, answeredBeforeTheRest)).toBe(413);
-      const refused = await git("-c", "http.postBuffer=524288", "push", withPassword(edge("globex"), owner.token), "HEAD:refs/heads/t2");
+      const refused = await git("-c", `http.postBuffer=${8 * pushBodyLimit}`, "push", withPassword(edge("globex"), owner.token), "HEAD:refs/heads/t2");
       expect(refused.status).not.toBe(0);
       expect(refused.stderr).toContain("413");
       expect(await artifacts.refsOf("globex--shop")).toBe([`refs/heads/t1 ${first}`, `refs/heads/t10 ${twice}`, `refs/heads/t3 ${mid}`, `refs/heads/t4 ${hungUp}`, `refs/heads/t5 ${unanswered}`, `refs/heads/t7 ${first}`].join("\n"));
