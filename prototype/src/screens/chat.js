@@ -128,7 +128,7 @@
   const previewOf = (s, t) => s.envs.find((e) => e.id === `preview-${t.id}`);
   const counts = (add, del) => `<span class="num small nowrap"><span class="tone-ok">+${add}</span> <span class="tone-fail">−${del}</span></span>`;
   const mins = (secs) => (secs < 60 ? `${Math.round(secs)}s` : secs < 3600 ? `${Math.floor(secs / 60)}m` : `${Math.floor(secs / 3600)}h ${String(Math.floor((secs % 3600) / 60)).padStart(2, "0")}m`);
-  const coordinator = `<span class="mark vc" role="img" aria-label="VibeCloud" title="VibeCloud">${ui.icon("cloud", 14)}</span>`;
+  const coordinator = `<span class="mark vc" role="img" aria-label="slop.tech" title="slop.tech">${ui.icon("cloud", 14)}</span>`;
   const outLink = (url, label = "Open preview", cls = "btn sm") => `<a class="${cls}" href="https://${esc(url)}" target="_blank" rel="noopener">${/\bclip\b/.test(cls) ? `<span class="clip">${esc(label)}</span>` : esc(label)}${ui.icon("out", 14)}</a>`;
   const previewLink = (...args) => (VC.may("preview") ? outLink(...args) : "");
   const slept = (b) => (b.lastSeenMin >= 1 ? ui.ago(b.lastSeenMin) : "");
@@ -268,8 +268,8 @@
   };
   const push = (s, c, p, t) => {
     c.runs.filter((x) => x.thread === t.id && x.state === "run").forEach((x) => VC.act("runs-cancel", { id: x.id }));
-    const url = `${t.branch}.${p.id}.preview.vibecloud.example`;
-    const run = VC.startRun(c, { title: t.title, thread: t.id, trigger: "push", env: `preview-${t.id}`, note: url.replace(".vibecloud.example", "") });
+    const url = `${t.branch}.${p.id}.preview.slop.tech`;
+    const run = VC.startRun(c, { title: t.title, thread: t.id, trigger: "push", env: `preview-${t.id}`, note: url.replace(".slop.tech", "") });
     run.handIn = true;
     const e = c.envs.find((x) => x.id === `preview-${t.id}`);
     if (e) e.state = "run";
@@ -316,7 +316,7 @@
 
   const mainEnv = (s, c, p) => {
     let e = c.envs.find((x) => x.id === "preview-root");
-    if (!e) c.envs.push(e = { id: "preview-root", name: "Preview", url: `main.${p.id}.preview.vibecloud.example`, version: "v0", by: s.me.name });
+    if (!e) c.envs.push(e = { id: "preview-root", name: "Preview", url: `main.${p.id}.preview.slop.tech`, version: "v0", by: s.me.name });
     return e;
   };
   const merge = (s, c, p, t, how = "Merged.", deployed = null) => {
@@ -358,7 +358,7 @@
     const stop = fail ? names.indexOf(fail.stage) : -1;
     const plan = stop < 0 ? undefined : names.slice(0, stop + 1).map((name, i) => ({ secs: QUICK[name], end: i === stop ? "fail" : "ok", note: i === stop ? fail.note : "" }));
     c.runs.filter((x) => x.thread === "root" && x.state === "run").forEach((x) => VC.act("runs-cancel", { id: x.id }));
-    const r = VC.startRun(c, { title: `main · ${holds}`, thread: "root", trigger: "merge", env: e.id, note: e.url.replace(".vibecloud.example", ""), ...(plan ? { plan } : {}) });
+    const r = VC.startRun(c, { title: `main · ${holds}`, thread: "root", trigger: "merge", env: e.id, note: e.url.replace(".slop.tech", ""), ...(plan ? { plan } : {}) });
     if (fail && fail.trace) c.runTraces[r.id] = { ...fail.trace };
     hold(c, p, r);
     return r;
@@ -1523,7 +1523,7 @@
       ? `<div class="card flush list" role="group" aria-label="Repositories on github.com/${esc(gh.account)}">${gh.repos.map((r) => `<button type="button" data-act="np-import" data-repo="${esc(r.name)}">${ui.icon("branch")}<span class="stack tight grow"><strong class="mono clip">${esc(r.name)}</strong><span class="small quiet clip">${esc(r.what)}</span></span><span class="num small quiet">${ui.ago(r.updatedMin)}</span></button>`).join("")}</div>`
       : gh.pending ? `<div class="row wrap small">${ui.dot("run", "waiting")}<span class="grow">Waiting for GitHub…</span>${ui.btn("Open GitHub again", "np-github", { kind: "ghost", size: "sm", icon: "out" })}</div>`
       : `<div class="row between wrap"><code class="quiet">github.com/${esc(gh.account)}</code>${ui.btn("Connect GitHub", "np-github", { kind: "primary", icon: "out" })}</div>`;
-    const push = `<div class="stack">${ui.cmd("vibecloud push")}<div class="row small quiet">${ui.dot("run", "waiting")}<span>Waiting for the push</span></div></div>`;
+    const push = `<div class="stack">${ui.cmd("slop push")}<div class="row small quiet">${ui.dot("run", "waiting")}<span>Waiting for the push</span></div></div>`;
     return `<div class="stack loose"><div class="seg-full">${ui.seg("ui.newProject.from", FROM, { label: "Start from" })}</div>${{ github, push }[np.from] || prompted}</div>`;
   };
 
@@ -1581,7 +1581,7 @@
     const taken = (x) => [...s.projects, ...s.deleted].some((p) => p.id === x);
     const id = taken(base) ? `${base}-${s.projects.length + s.deleted.length + 1}` : base;
     const p = { id, short: name.split(/\s+/).map((w) => w[0]).join("").toLowerCase().slice(0, 2).padEnd(2, "x"), name, client: s.org.name, org: s.org.slug,
-      running: 0, waiting: 0, spentCents: 0, url: `${id}.vibecloud.example`, targets: ["web"], autoMerge: false, maxParallel: 8, accounts: {},
+      running: 0, waiting: 0, spentCents: 0, url: `${id}.slop.tech`, targets: ["web"], autoMerge: false, maxParallel: 8, accounts: {},
       spine: { design: ["off", "no prototype"] } };
     s.projects.unshift(p);
     s.records[id] = VC_FRESH(p, prompt, s.me.name, false);

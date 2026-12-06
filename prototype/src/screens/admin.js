@@ -48,7 +48,7 @@
   const margin = (m) => `<span class="${m.revenue < m.cost ? "tone-fail" : ""}">${ui.money(m.revenue - m.cost)}</span>`;
   /* Open read-only is the support view: it changes nothing and adds one Staff entry to that organization's Activity. */
   const open = (t) => ui.btn("Open read-only", "admin-open", { kind: "ghost", size: "sm", label: `Open ${t.name} read-only`, data: { name: t.name } });
-  const staffNote = (s, t, what) => { if (t.name === s.org.name) s.audit.unshift({ icon: "eye", what, by: "VibeCloud support", channel: "staff", minutesAgo: 0 }); };
+  const staffNote = (s, t, what) => { if (t.name === s.org.name) s.audit.unshift({ icon: "eye", what, by: "slop.tech support", channel: "staff", minutesAgo: 0 }); };
   const action = (t) => `<span class="row tight" style="justify-content:flex-end">${open(t)}${t.suspended ? ui.btn("Reinstate", "restore-org", { kind: "ghost", size: "sm", data: { name: t.name } }) : ui.btn("Suspend", "open-dialog", { kind: "ghost", size: "sm", label: `Suspend ${t.name}`, data: { name: "suspend-org", arg: t.name } })}</span>`;
 
   const organizations = (s) => {
@@ -120,7 +120,7 @@
       s.ui.adminTab = BODY[r.seg] ? r.seg : "organizations";
       const name = r.seg === "org" ? decodeURIComponent(r.segs[1] || "") : null;
       const t = name && name !== s.ui.adminOrg && s.tenants.find((x) => x.name === name);
-      if (t) staffNote(s, t, `VibeCloud support opened ${t.name} read-only`);
+      if (t) staffNote(s, t, `slop.tech support opened ${t.name} read-only`);
       s.ui.adminOrg = name;
     },
     live: (s) => ({ "admin-sample": sample(s.ui.newKey), "admin-size": size(s.ui.newKey) }),
@@ -210,7 +210,7 @@
     s.platform.activeContainers -= t.suspended.machines;
     t.containers = 0;
     if (t.name === s.org.name) { s.org.suspended = true; VC.halt(s); }
-    staffNote(s, t, `VibeCloud suspended ${t.name}`);
+    staffNote(s, t, `slop.tech suspended ${t.name}`);
     s.ui.dialog = null;
     VC.toast(`Suspended ${t.name}`);
   });
@@ -219,7 +219,7 @@
     const t = s.tenants.find((x) => x.name === el.dataset.name);
     t.suspended = null;
     if (t.name === s.org.name) delete s.org.suspended;
-    staffNote(s, t, `VibeCloud reinstated ${t.name}`);
+    staffNote(s, t, `slop.tech reinstated ${t.name}`);
     VC.toast(`Reinstated ${t.name}`);
   });
 
@@ -236,7 +236,7 @@
     render: (s) => {
       const x = s.platform.stale.find((y) => y.id === s.ui.dialogArg);
       if (!x) return "";
-      return ui.consequence({ text: `${x.what} ${x.id} is deleted at ${x.via}. It has no owner at VibeCloud.`, button: "Delete", act: "delete-stale", data: { id: x.id } });
+      return ui.consequence({ text: `${x.what} ${x.id} is deleted at ${x.via}. It has no owner at slop.tech.`, button: "Delete", act: "delete-stale", data: { id: x.id } });
     },
   });
   VC.on("delete-stale", (el) => {

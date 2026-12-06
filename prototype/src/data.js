@@ -75,7 +75,7 @@ const VC_SEED = {
   vendors: VC_VENDORS,
 
   /* where: "local" = the vendor's own harness on a paired computer, signed in by its owner; "box" = the same harness in a cloud box only that person signs in to;
-     "key" = an API key the user holds, used in cloud containers; "metered" = VibeCloud buys inference at list price plus markup. */
+     "key" = an API key the user holds, used in cloud containers; "metered" = slop.tech buys inference at list price plus markup. */
   accounts: [
     { id: "a1", vendor: "claude", label: "Claude Max", where: "local", device: "MacBook Pro", owner: "mara@tidewater.example",
       windows: [{ name: "5 hours", used: 0.78, resetsMin: 128 }, { name: "Week", used: 0.46, resetsMin: 4380 }] },
@@ -101,14 +101,14 @@ const VC_SEED = {
   ],
   /* Connecting an agent from its terminal: the device code, what to type per vendor, and what to say first. */
   connect: {
-    code: "HBRK-4471", boxCode: "KQ7M-2290", link: "vibecloud.example/device",
+    code: "HBRK-4471", boxCode: "KQ7M-2290", link: "slop.tech/device",
     says: ["Build a booking page for my yoga studio with class passes", "Run the checks and give me the preview link", "What has this project cost this month?"],
     installs: {
-      claude: { cmd: "/plugin install vibecloud", sign: ">", or: "Claude Desktop: Settings → Connectors → add VibeCloud" },
-      codex: { cmd: "npx vibecloud connect codex", sign: "$", or: "ChatGPT: add the VibeCloud app" },
-      antigravity: { cmd: "npx vibecloud connect antigravity", sign: "$" },
-      grok: { cmd: "npx vibecloud connect grok", sign: "$" },
-      muse: { cmd: "npx vibecloud connect muse", sign: "$" },
+      claude: { cmd: "/plugin install slop", sign: ">", or: "Claude Desktop: Settings → Connectors → add slop.tech" },
+      codex: { cmd: "npx slop connect codex", sign: "$", or: "ChatGPT: add the slop.tech app" },
+      antigravity: { cmd: "npx slop connect antigravity", sign: "$" },
+      grok: { cmd: "npx slop connect grok", sign: "$" },
+      muse: { cmd: "npx slop connect muse", sign: "$" },
     },
     heavy: [["pnpm install", "ok", 3], ["pnpm check", "run", 131], ["pnpm build", "off", 0]],
   },
@@ -133,7 +133,7 @@ const VC_SEED = {
     { id: "harbor", short: "hb", name: "Harbor Booking", client: "Port of Astoria", running: 3, waiting: 2, spentCents: 0, url: "book.portofastoria.example", targets: ["web", "ios", "android"],
       autoMerge: false, maxParallel: 5, accounts: {},
       spine: { design: ["wait", "1 open comment"] } },
-    { id: "fieldnotes", short: "fn", name: "Fieldnotes", client: "Tidewater", running: 0, waiting: 1, spentCents: 0, capCents: 500, url: "fieldnotes.vibecloud.example", targets: ["ios", "android"],
+    { id: "fieldnotes", short: "fn", name: "Fieldnotes", client: "Tidewater", running: 0, waiting: 1, spentCents: 0, capCents: 500, url: "fieldnotes.slop.tech", targets: ["ios", "android"],
       autoMerge: false, maxParallel: 8, accounts: {},
       spine: { design: ["ok", "approved"] } },
     { id: "ledgerline", short: "ll", name: "Ledgerline", client: "Tidewater", running: 0, waiting: 0, spentCents: 0, url: "ledger.tidewater.example", targets: ["web"],
@@ -291,7 +291,7 @@ const VC_SEED = {
   /* The prototype a client reviews. A pin names the panel it was left on and sits in percent of that panel, so it stays on its target when the screen reflows. */
   design: {
     versions: [{ n: 4, minutesAgo: 95, by: "Claude Code", note: "Report page, print view" }, { n: 3, minutesAgo: 1500, by: "Antigravity", note: "Tide at arrival" }, { n: 2, minutesAgo: 4300, by: "Codex CLI", note: "Checkout with deposit" }, { n: 1, minutesAgo: 8700, by: "Claude Code", note: "Berth calendar" }],
-    share: { on: true, url: "review.vibecloud.example/r/astoria-7fk2", expires: "never", views: 14 },
+    share: { on: true, url: "review.slop.tech/r/astoria-7fk2", expires: "never", views: 14 },
     reviewers: [{ name: "Dale Whitcombe", org: "Port of Astoria", lastSeenMin: 38, verdict: "changes" }, { name: "Rin Takeda", org: "Port of Astoria", lastSeenMin: 52, verdict: "approved" }],
     comments: [
       { n: 1, panel: "arrivals", x: 55, y: 40, by: "Dale Whitcombe", text: "Can unpaid deposits sort to the top? That's who I call first.", state: "sent", thread: "t4", minutesAgo: 38 },
@@ -322,8 +322,8 @@ const VC_SEED = {
   /* Hosting: what is live, per environment. */
   envs: [
     { id: "production", name: "Production", url: "book.portofastoria.example", state: "ok", version: "v41", deployedMin: 1440, by: "Mara Okafor" },
-    { id: "preview-t4", name: "Preview: daily report", url: "daily-report.harbor.preview.vibecloud.example", state: "ok", version: "v42", deployedMin: 24, by: "Claude Code" },
-    { id: "preview-t1", name: "Preview: berth drag", url: "berth-drag.harbor.preview.vibecloud.example", state: "run", version: "v43", deployedMin: 0, by: "Claude Code" },
+    { id: "preview-t4", name: "Preview: daily report", url: "daily-report.harbor.preview.slop.tech", state: "ok", version: "v42", deployedMin: 24, by: "Claude Code" },
+    { id: "preview-t1", name: "Preview: berth drag", url: "berth-drag.harbor.preview.slop.tech", state: "run", version: "v43", deployedMin: 0, by: "Claude Code" },
   ],
   resources: [
     { kind: "Frontend", what: "Static assets", detail: "412 files, 3.1 MB", state: "ok", monthCents: 0, icon: "globe" },
@@ -395,7 +395,7 @@ const VC_SEED = {
   },
 
   repo: {
-    clone: "https://git.vibecloud.example/tidewater/harbor-booking.git", sizeMb: 48, mirror: { on: false, target: "github.com/tidewater/harbor-booking" },
+    clone: "https://git.slop.tech/tidewater/harbor-booking.git", sizeMb: 48, mirror: { on: false, target: "github.com/tidewater/harbor-booking" },
     commits: [
       { id: "e4b7a10", what: "Sort unpaid deposits to the top of the report", by: "Claude Code", thread: "t4", minutesAgo: 24 },
       { id: "8d1f2c4", what: "Add the harbormaster daily report with a print view", by: "Claude Code", thread: "t4", minutesAgo: 95 },
@@ -467,7 +467,7 @@ const VC_SEED = {
     { icon: "key", what: "Set STRIPE_SECRET_KEY in Harbor Booking for Production", by: "Mara Okafor", channel: "web", minutesAgo: 12000 },
     { icon: "receipt", what: "Added $25.00 to the wallet from card 4242", by: "Mara Okafor", channel: "web", minutesAgo: 20000 },
     { icon: "key", what: "Set STRIPE_SECRET_KEY in Harbor Booking for Production", by: "Mara Okafor", channel: "web", minutesAgo: 26000 },
-    { icon: "eye", what: "VibeCloud support opened Tidewater Studio read-only", by: "VibeCloud support", channel: "staff", minutesAgo: 30200 },
+    { icon: "eye", what: "slop.tech support opened Tidewater Studio read-only", by: "slop.tech support", channel: "staff", minutesAgo: 30200 },
   ],
   /* What reached the builder's channels without waiting on them: a reviewer's comment, reply or verdict. */
   notices: [],
@@ -623,7 +623,7 @@ VC_SEED.records.fieldnotes = {
   storyDrafts: {},
   design: {
     versions: [{ n: 2, minutesAgo: 1500, by: "Claude Code", note: "Photos on a note", fixes: [1] }, { n: 1, minutesAgo: 2950, by: "Codex CLI", note: "Offline queue", fixes: [], outcome: "approved" }],
-    share: { on: true, url: "review.vibecloud.example/r/fieldnotes-3pk8", expires: "never", views: 6 },
+    share: { on: true, url: "review.slop.tech/r/fieldnotes-3pk8", expires: "never", views: 6 },
     reviewers: [{ name: "Kai Moreno", org: "Tidewater docks", lastSeenMin: 1440, verdict: "approved" }],
     comments: [{ n: 1, panel: "waiting to send", x: 50, y: 18, by: "Kai Moreno", text: "Show how many notes are still waiting to send.", state: "resolved", thread: null, minutesAgo: 2700, v: 2, fixedIn: 2, replies: [] }],
     screen: { phone: true, nav: ["Notes", "Queue"], panels: [
@@ -642,14 +642,14 @@ VC_SEED.records.fieldnotes = {
   devices: VC_IDLE_DEVICES().map((d) => (d.id === "ios" || d.id === "android"
     ? Object.assign(d, { thread: "f2", state: "ok", secs: d.id === "ios" ? 1320 : 1080, by: "Claude Code", steps: ["Open Fieldnotes", "Turn off the signal", "Write a note with 3 photos", "Turn the signal on", "See it sent"], step: 5, costCents: d.id === "ios" ? 264 : 216, day: 1 })
     : d)),
-  envs: [{ id: "preview-root", name: "Preview", url: "main.fieldnotes.preview.vibecloud.example", state: "ok", version: "v4", deployedMin: 1490, by: "Claude Code", holds: "Photos on a note" },
-    { id: "preview-f2", name: "Preview: photos on a note", url: "photos.fieldnotes.preview.vibecloud.example", state: "ok", version: "v3", deployedMin: 1500, by: "Claude Code" }],
+  envs: [{ id: "preview-root", name: "Preview", url: "main.fieldnotes.preview.slop.tech", state: "ok", version: "v4", deployedMin: 1490, by: "Claude Code", holds: "Photos on a note" },
+    { id: "preview-f2", name: "Preview: photos on a note", url: "photos.fieldnotes.preview.slop.tech", state: "ok", version: "v3", deployedMin: 1500, by: "Claude Code" }],
   resources: [
     { kind: "Frontend", what: "Static assets", detail: "", state: "ok", monthCents: 0, icon: "globe" },
     { kind: "Backend", what: "Worker", detail: "", cpuMs: 4, state: "ok", monthCents: 0, icon: "bolt" },
     { kind: "Database", what: "SQLite", detail: "", state: "ok", monthCents: 0, icon: "db" },
     { kind: "Files", what: "Object storage", detail: "photos", state: "ok", monthCents: 0, icon: "box" },
-    { kind: "Domain", what: "fieldnotes.vibecloud.example", detail: "", state: "ok", monthCents: 0, icon: "link" },
+    { kind: "Domain", what: "fieldnotes.slop.tech", detail: "", state: "ok", monthCents: 0, icon: "link" },
   ],
   traffic: Array(30).fill(0),
   deploys: [],
@@ -683,7 +683,7 @@ VC_SEED.records.fieldnotes = {
     start: { cached: [["Snapshot", 2], ["180 MB restored", 2]], cold: [["Install", 24], ["Browsers", 0], ["Toolchains", 31]] },
   },
   repo: {
-    clone: "https://git.vibecloud.example/tidewater/fieldnotes.git", sizeMb: 21, mirror: { on: false, target: "github.com/tidewater/fieldnotes" },
+    clone: "https://git.slop.tech/tidewater/fieldnotes.git", sizeMb: 21, mirror: { on: false, target: "github.com/tidewater/fieldnotes" },
     commits: [
       { id: "b81e3f0", what: "Queue a note's photos with it", by: "Claude Code", thread: "f2", minutesAgo: 1500 },
       { id: "4c2a9d1", what: "Show how many notes wait to send", by: "Claude Code", thread: "f2", minutesAgo: 1560 },
@@ -744,7 +744,7 @@ VC_SEED.records.ledgerline = {
   storyDrafts: {},
   design: {
     versions: [{ n: 3, minutesAgo: 4380, by: "Claude Code", note: "Statement as PDF", fixes: [] }, { n: 2, minutesAgo: 26000, by: "Claude Code", note: "Refunds", fixes: [], outcome: "approved" }, { n: 1, minutesAgo: 41000, by: "Codex CLI", note: "Invoice list", fixes: [], outcome: "approved" }],
-    share: { on: false, url: "review.vibecloud.example/r/ledgerline-9qd1", expires: "never", views: 3 },
+    share: { on: false, url: "review.slop.tech/r/ledgerline-9qd1", expires: "never", views: 3 },
     reviewers: [{ name: "Ruth Calloway", org: "Moorage office", lastSeenMin: 4300, verdict: "approved" }],
     comments: [],
     canvas: "ledgerline",
@@ -795,7 +795,7 @@ VC_SEED.records.ledgerline = {
     start: { cached: [["Snapshot", 2], ["96 MB restored", 1]], cold: [["Install", 18], ["Browsers", 12], ["Toolchains", 0]] },
   },
   repo: {
-    clone: "https://git.vibecloud.example/tidewater/ledgerline.git", sizeMb: 14, mirror: { on: true, target: "github.com/tidewater/ledgerline" },
+    clone: "https://git.slop.tech/tidewater/ledgerline.git", sizeMb: 14, mirror: { on: true, target: "github.com/tidewater/ledgerline" },
     commits: [
       { id: "9a4c1e2", what: "Add a statement PDF to each invoice", by: "Claude Code", thread: "l1", minutesAgo: 4380 },
       { id: "51d0b7c", what: "Send a reminder three days before an invoice is due", by: "Codex CLI", thread: null, minutesAgo: 12000 },
@@ -839,12 +839,12 @@ const VC_FRESH = (p, prompt, owner, drafted = true) => {
     prd: prompt ? [{ id: "overview", title: "What this is", stories: [], body: prompt }] : [],
     specs: [],
     storyDrafts: {},
-    design: { versions: [], share: { on: false, url: `review.vibecloud.example/r/${slug}`, expires: "never", views: 0 }, reviewers: [], comments: [],
+    design: { versions: [], share: { on: false, url: `review.slop.tech/r/${slug}`, expires: "never", views: 0 }, reviewers: [], comments: [],
       screen: { phone: false, nav: [p.name, "Home"], panels: [{ title: p.name, rows: [[what.split(/[.,]/)[0].slice(0, 40), ""], ["Start", ""]] }] } },
     runs: [{ id: "r-1", title: "First version", thread: "root", trigger: "push", state: "ok", secs: 96, costCents: VC_RUN_CENTS(96), cacheHit: 0, box: `${p.short}-c1`, cached: [], env: "preview-root", day: VC_SEED.billing.day, stages: VC_STAGES(`${slug}.preview`, [9, 2, 2, 8, 3, 6, 21, 18, 21, 6]) }],
     runTraces: {},
     devices: VC_IDLE_DEVICES(),
-    envs: [{ id: "preview-root", name: "Preview", url: `${slug}.preview.vibecloud.example`, state: "ok", version: "v1", deployedMin: 0, by: owner }],
+    envs: [{ id: "preview-root", name: "Preview", url: `${slug}.preview.slop.tech`, state: "ok", version: "v1", deployedMin: 0, by: owner }],
     resources: [
       { kind: "Frontend", what: "Static assets", detail: "6 files", state: "ok", monthCents: 0, icon: "globe" },
       { kind: "Backend", what: "Worker", detail: "0k requests", cpuMs: 3, state: "ok", monthCents: 0, icon: "bolt" },
@@ -865,8 +865,8 @@ const VC_FRESH = (p, prompt, owner, drafted = true) => {
     containersDeleted: 0, sweeps: [],
     cache: { hitRate: 0, savedMin: 0, sizeMb: 180, capMb: 20000, kinds: [{ name: "Installed packages", what: "node_modules image", sizeMb: 180, hits: 1, keepDays: 14, restoreSecs: 3 }],
       week: [0, 0, 0, 0, 0, 0, 0], readers: [["Containers", 1], ["Checks", 1], ["Your machine", 0]], start: { cached: [["Snapshot", 2], ["180 MB restored", 1]], cold: [["Install", 24], ["Browsers", 12], ["Toolchains", 0]] } },
-    repo: { clone: `https://git.vibecloud.example/${p.org}/${slug}.git`, sizeMb: 1, mirror: { on: false, target: `github.com/${p.org}/${slug}` },
-      commits: [{ id: "a1c0d3e", what: prompt ? "Start from a prompt" : "Start the project", by: "VibeCloud", thread: null, minutesAgo: 0 }],
+    repo: { clone: `https://git.slop.tech/${p.org}/${slug}.git`, sizeMb: 1, mirror: { on: false, target: `github.com/${p.org}/${slug}` },
+      commits: [{ id: "a1c0d3e", what: prompt ? "Start from a prompt" : "Start the project", by: "slop.tech", thread: null, minutesAgo: 0 }],
       files: [["spec/", "the PRD"], ["apps/app/", "React, 6 files"], ["alchemy.run.ts", "deploy"]], sizes: [0.01, 0.9, 0.004],
       changeFiles: {}, shapes: { "PRD and first spec": [["spec/prd.md", 3, 0], ["spec/index.md", 2, 0]], "First screen": [["apps/app/src/App.tsx", 3, 1], ["apps/app/src/screens/First.tsx", 4, 0]], "*": [["apps/app/src/App.tsx", 3, 1], ["spec/index.md", 1, 0]] }, rules: {}, lines: {}, fixes: {} },
     ship: { domains: [{ name: p.url, state: "ok" }], errors: Array(30).fill(0), db: { tables: [["Visits", 0, 0]], taken: [], copy: null }, service: null, logs: [] },
@@ -974,7 +974,7 @@ const VC_DERIVE = (o) => {
   Object.assign(fieldnotes, { capPaused: {}, capAsked: true });
 
   /* Mara's own trial, the other organization she belongs to. */
-  const tide = { id: "tideclock", short: "tc", name: "Tide clock", client: "Mara Okafor", org: "mara-okafor", running: 0, waiting: 0, spentCents: 0, url: "tide-clock.vibecloud.example", targets: ["web"], autoMerge: false, maxParallel: 8, accounts: {},
+  const tide = { id: "tideclock", short: "tc", name: "Tide clock", client: "Mara Okafor", org: "mara-okafor", running: 0, waiting: 0, spentCents: 0, url: "tide-clock.slop.tech", targets: ["web"], autoMerge: false, maxParallel: 8, accounts: {},
     spine: { design: ["off", "no prototype"] } };
   const own = {
     org: { name: "Mara Okafor", slug: "mara-okafor", plan: "Trial", seats: 1 },

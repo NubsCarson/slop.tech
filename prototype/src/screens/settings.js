@@ -121,7 +121,7 @@
     const pol = s.containerPolicy;
     const up = s.containers.filter(awake).sort((a, b) => b.rate - a.rate);
     const asleep = s.containers.filter((c) => c.state === "hibernated");
-    const halt = s.org.suspended ? "Suspended by VibeCloud" : VC.project().capPaused ? VC.pauseWord(s, VC.project()) : "";
+    const halt = s.org.suspended ? "Suspended by slop.tech" : VC.project().capPaused ? VC.pauseWord(s, VC.project()) : "";
     const perHour = VC.hourly(s);
     const snaps = s.containers.filter((c) => c.start === "snapshot").map((c) => c.startSecs).sort((a, b) => a - b);
     const start = snaps.length ? snaps[Math.floor(snaps.length / 2)] : 3;
@@ -299,7 +299,7 @@
     title: "Sync to GitHub",
     render: (s) => {
       const gh = s.github;
-      const lead = `<p>Changes are then reviewed and merged in GitHub pull requests; Merge in VibeCloud turns off.</p>`;
+      const lead = `<p>Changes are then reviewed and merged in GitHub pull requests; Merge in slop.tech turns off.</p>`;
       if (gh.installed) {
         return `<form class="stack loose" data-submit="settings-sync-yes">${lead}
           <label class="field"><span>Repository</span><input class="input mono" id="settings-sync-repo" data-model="ui.syncRepo" value="${esc(s.ui.syncRepo || "")}" autocomplete="off" spellcheck="false"${s.ui.syncNote ? ' aria-invalid="true"' : ""}></label>
@@ -345,7 +345,7 @@
   });
   VC.on("settings-download", (el) => VC.toast(`Downloading ${el.dataset.file}`));
 
-  /* With Sync to GitHub on, pull requests on GitHub are where a change is reviewed and merged; VibeCloud's checks report to them. */
+  /* With Sync to GitHub on, pull requests on GitHub are where a change is reviewed and merged; slop.tech's checks report to them. */
   ui.mergeOrPull = (s, t, icon = "") => {
     if (!s.repo.mirror.on) return ui.btn("Merge", "merge-thread", { kind: "primary", size: "sm", icon, data: { id: t.id } });
     const n = 30 + (Number(String(t.id).replace(/\D/g, "")) || 0);

@@ -89,19 +89,34 @@ const walker = (page) => {
 
 const JOURNEYS = [
   ["First app from my agent", "connect", async ({ at, press, toast, see, route, tap, reach, dialog, demo, expect, open }) => {
-    at("pick Claude"); await tap('[data-act="connect-vendor"][data-key="connect"][data-id="claude"]'); await see("/plugin install vibecloud", "HBRK-4471");
+    at("pick Claude"); await tap('[data-act="connect-vendor"][data-key="connect"][data-id="claude"]'); await see("/plugin install slop", "HBRK-4471");
     at("copy the command"); await press("Copy command"); await toast("Copied");
     at("the page says what the terminal prints"); await see("Your terminal shows a link and a code");
     at("confirm the code"); await demo("confirm-code"); await route("connect"); await toast("Signed in by device code"); await see("Signed in as mara@tidewater.example");
-    at("say what to build"); await demo("say-build"); await see("Yoga Studio created", "PRD, 1 section", "First story", "Preview yoga-studio.preview.vibecloud.example");
+    at("say what to build"); await demo("say-build"); await see("Yoga Studio created", "PRD, 1 section", "First story", "Preview yoga-studio.preview.slop.tech");
     at("the first story is under its PRD section"); await tap('a[data-act="connect-open"][data-to^="prd/"]'); await see("Open the app");
-    at("open the project"); await open("connect"); await press("Open Yoga Studio"); await route("chat"); await see("Yoga Studio", "First story", "Open preview"); await expect('.chat-msgs a[target="_blank"][href*="yoga-studio.preview.vibecloud.example"]', "the first message does not link the preview");
+    at("open the project"); await open("connect"); await press("Open Yoga Studio"); await route("chat"); await see("Yoga Studio", "First story", "Open preview"); await expect('.chat-msgs a[target="_blank"][href*="yoga-studio.preview.slop.tech"]', "the first message does not link the preview");
     at("import a repository from GitHub"); await reach('.rail [data-act="new-project"]'); await press("Import from GitHub", dialog()); await press("Connect GitHub", dialog()); await see("Waiting for GitHub"); await demo("github-app"); await toast("GitHub connected on tidewater"); await tap('.dialog [data-act="np-import"][data-repo="slip-waitlist"]'); await route("chat"); await see("Slip waitlist", "Imported github.com/tidewater/slip-waitlist, 142 files", "Checking");
     at("its checks run as on any push"); await expect('.chat-msgs [data-tick^="run-secs-"]', "the import's checks are not running");
   }],
-  ["First app in the browser", "projects", async ({ at, press, toast, see, route, fill, tap, wait, visible, has, expect, demo, avatar, nav, thread }) => {
+  ["First app in the browser", "projects", async ({ at, press, toast, see, route, fill, tap, wait, visible, has, expect, demo, avatar, nav, thread, open, page }) => {
+    at("signed-in home shows agent deeplinks and recent projects"); await open("home"); await see("Open in your agent", "Claude Desktop", "Antigravity Desktop", "Grok Build", "ChatGPT Desktop", "Recent projects", "Harbor Booking");
+    if (await has('.public-nav [data-go="connect"]')) throw new Error("header still shows agent link");
+    if (await has(".home-fig, .home-price")) throw new Error("home still shows removed diagram or price card");
+    const homeOk = await page.evaluate(() => {
+      const agents = document.querySelector(".home-agents");
+      const prompt = document.querySelector("#home-prompt");
+      const links = Object.fromEntries([...document.querySelectorAll("[data-agent-deeplink]")].map((a) => [a.dataset.agentDeeplink, a.getAttribute("href")]));
+      return !!(agents && prompt && (agents.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING)
+        && links.claude?.startsWith("claude://claude.ai/new?q=") && links.claude.includes("slop.tech")
+        && links.antigravity?.startsWith("antigravity://open?prompt=") && links.antigravity.includes("slop.tech")
+        && links.grokBuild?.startsWith("cursor://anysphere.cursor-deeplink/prompt?text=") && links.grokBuild.includes("slop.tech")
+        && links.chatgpt?.startsWith("codex://threads/new?prompt=") && links.chatgpt.includes("slop.tech") && links.chatgpt.includes("mode=chat"));
+    });
+    if (!homeOk) throw new Error("agent deeplinks are missing, misordered, or malformed");
+    at("jump to a recent project from home"); await tap('.home-recent [data-act="open-project"][data-id="harbor"]'); await route("chat"); await see("Harbor Booking");
     at("sign out"); await avatar("Sign out"); await toast("Signed out"); await route("signin?mode=in");
-    at("type a prompt on the home page"); await tap('.public-nav [data-go="home"]'); await fill("#home-prompt", "A kayak rental with deposits and a waiver"); await press("Start"); await route("signin?mode=join"); await see("Start free", "A kayak rental with deposits and a waiver", "$5 of usage", "No card");
+    at("type a prompt on the home page"); await tap('.public-nav [data-go="home"]'); if (await has(".home-recent")) throw new Error("signed-out home shows recent projects"); await see("Open in your agent"); await fill("#home-prompt", "A kayak rental with deposits and a waiver"); await press("Start"); await route("signin?mode=join"); await see("Start free", "A kayak rental with deposits and a waiver", "$5 of usage", "No card");
     at("sign up by email"); await fill("#signin-email", "sam@kayaks.example"); await press("Email me a link"); await see("Check your email", "sam@kayaks.example"); if (await has('#app [data-act="signin-join"]')) throw new Error("the page opens the link itself"); await demo("email-link"); await toast("sam@kayaks.example confirmed. Trial started"); await route("start"); await see("Connect your agent", "A kayak rental with deposits and a waiver");
     at("Claude is preselected"); await expect('[data-act="connect-vendor"][data-key="start"][data-id="claude"][aria-checked="true"]', "Claude is not preselected");
     if (await has('button.way[data-id="metered"]')) throw new Error("the trial offers pay as you go");
@@ -111,7 +126,7 @@ const JOURNEYS = [
     at("the plan becomes threads with previews"); await wait(12); await see("Checking"); await wait(50); await see("Ready for review");
     at("each ready thread has its preview"); await thread("t11"); await expect('.chat-foot .strip a[target="_blank"]', "the ready thread has no Open preview"); await see("Open preview");
     at("merge all ready"); await thread("root"); await press("Merge all ready (2)"); await toast("Merged 2"); await see("2 of 2 done", "All 2 done. Checking");
-    at("main goes to the project preview"); await wait(50); await see("Checks passed", "Goal done."); await expect('.chat-msgs a[target="_blank"][href*="preview.vibecloud.example"]', "no Open preview on main");
+    at("main goes to the project preview"); await wait(50); await see("Checks passed", "Goal done."); await expect('.chat-msgs a[target="_blank"][href*="preview.slop.tech"]', "no Open preview on main");
     at("the trial is on the meter"); await nav("usage"); await see("Trial credit", "Add a card");
     if (await visible('[data-go="admin"]').count()) throw new Error("a new person sees the Staff console");
   }],
@@ -197,7 +212,7 @@ const JOURNEYS = [
   }],
   ["Leaving", "chat", async ({ at, press, toast, see, route, wait, tap, nav, passkey, reach, avatar, has, dialog, demo }) => {
     at("open Project settings"); if (await has(".project-switch")) { await tap(".project-switch"); await tap('.menu-pop [role="menuitem"]:has-text("Project settings")'); } else await nav("settings"); await route("settings"); await see("Project settings", "General", "Code");
-    at("sync to GitHub"); await tap('[data-act="settings-sync"]'); await see("Merge in VibeCloud turns off"); await press("Connect GitHub", dialog()); await see("Waiting for GitHub"); await demo("github-app"); await see("Repository"); await press("Turn on sync", dialog()); await toast("github.com/tidewater/harbor-booking");
+    at("sync to GitHub"); await tap('[data-act="settings-sync"]'); await see("Merge in slop.tech turns off"); await press("Connect GitHub", dialog()); await see("Waiting for GitHub"); await demo("github-app"); await see("Repository"); await press("Turn on sync", dialog()); await toast("github.com/tidewater/harbor-booking");
     at("export a copy"); await tap('[data-act="settings-export"]'); await wait(6); await tap('[data-act="settings-download"]'); await toast("harbor-booking"); await see("pnpm cli deploy");
     at("delete the project"); await tap('[data-name="delete-project"]'); await passkey(); await toast("Harbor Booking deleted"); await route("projects"); await see("Deleted (1)");
     at("it can be restored"); await tap('.disclosure summary:has-text("Deleted (1)")'); await see("Restore", "30 days left");

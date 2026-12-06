@@ -139,7 +139,7 @@
     Object.assign(i, { done: true, expired: true });
     const p = s.projects.find((x) => x.id === i.project);
     if (p) p.waiting = Math.max(0, p.waiting - 1);
-    s.audit.unshift({ icon: "shield", what: `Expired: ${i.title}`, by: "VibeCloud", channel: "system", minutesAgo: 0 });
+    s.audit.unshift({ icon: "shield", what: `Expired: ${i.title}`, by: "slop.tech", channel: "system", minutesAgo: 0 });
     VC.toast(`Expired: ${i.title}`);
   });
   VC.on("demo-store-approve", () => VC.act("ship-store-answer", { ok: "1" }));
@@ -167,7 +167,7 @@
       const notice = (n) => `<button type="button" class="card pick stack tight" style="padding:0.625rem" data-act="open-pin" data-project="${n.project}" data-pin="${n.pin}"><span class="row tiny quiet">${ui.icon("comment", 12)}<span>${where(n)}</span><span class="right">${ui.ago(n.minutesAgo)}</span></span><span class="small">${esc(n.title)}</span></button>`;
       const feed = [...VC.waiting(s).map((i) => [i.minutesAgo, item(i)]), ...s.notices.slice(0, 3).map((n) => [n.minutesAgo, notice(n)])].sort((a, b) => a[0] - b[0]).map(([, html]) => html);
       return `<div class="demo-phone"><div class="phone"><div class="phone-body" style="padding:0.75rem;gap:0.5rem">
-          <div class="row between tiny quiet"><span class="num">9:41</span><span>VibeCloud</span></div>
+          <div class="row between tiny quiet"><span class="num">9:41</span><span>slop.tech</span></div>
           ${feed.join("") || `<p class="small quiet">Nothing waits on you</p>`}
           <div class="well small row push">${ui.dot(p.running ? "run" : "off", p.running ? "working" : "idle")}<span class="clip grow">${esc(p.name)} · ${p.running ? `${p.running} working` : "idle"}</span></div>
           <form class="composer" data-submit="send"><label class="sr" for="phone-input">Message ${esc(p.name)}</label><input id="phone-input" data-model="ui.draft" value="${esc(s.ui.draft)}" placeholder="Message ${esc(p.name)}" autocomplete="off">

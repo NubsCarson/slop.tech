@@ -1,5 +1,5 @@
 /*
-  VibeCloud prototype core.
+  slop.tech prototype core.
 
   A screen is VC.screen(name, { shell, title, render(state) -> html, flush?, live?, enter?, sheet? }).
     shell: "public" (marketing nav), "app" (rail and the organization top bar), "project" (rail, the project top bar and, on phones, the bottom tab bar),
@@ -406,14 +406,14 @@ const VC = (() => {
     </header>`;
   };
 
-  const SUPPORT = "support@vibecloud.example";
+  const SUPPORT = "support@slop.tech";
   const banner = (name) => {
     const b = state.billing;
     const offline = state.ui.offline ? `<div class="banner reconnect-banner">${ui.dot("wait", "reconnecting")}<span class="grow">Reconnecting… live numbers hold until it is back</span></div>` : "";
     return offline + alerts(name, b);
   };
   const alerts = (name, b) => {
-    if (state.org.suspended) return `<div class="banner" role="status">${ui.dot("fail", "suspended")}<span class="grow">Suspended by VibeCloud. <a href="mailto:${SUPPORT}">Contact support</a></span></div>`;
+    if (state.org.suspended) return `<div class="banner" role="status">${ui.dot("fail", "suspended")}<span class="grow">Suspended by slop.tech. <a href="mailto:${SUPPORT}">Contact support</a></span></div>`;
     if (!b.stop) return "";
     const text = b.stop.stopped ? "Production stopped · data, domains and secrets kept 30 days" : stopsIn(b);
     return `<div class="banner" role="status">${ui.dot("fail", "production")}<span class="grow" data-tick="${b.stop.stopped ? "stop-banner-done" : "stop"}">${esc(text)}</span>${!may("topUp") ? `<span class="small">An Owner or Billing member tops up</span>` : name === "usage" || name === "projects" ? "" : ui.topUp(state, "sm", "danger")}</div>`;
@@ -428,9 +428,9 @@ const VC = (() => {
   const modeLink = (name, mode, label) => `<a href="#signin?mode=${mode}" data-act="signin-mode" data-mode="${mode}"${name === "signin" && state.ui.signinMode === mode ? ' aria-current="page"' : ""}>${label}</a>`;
   const ownPrimary = (name) => { const own = screens[name].ownPrimary; return typeof own === "function" ? own(state) : !!own; };
   const publicNav = (name) => `<header class="public-nav">
-      <a class="brand" href="#home" data-go="home" aria-label="VibeCloud">${ui.icon("cloud", 22)}<span class="wordmark">VibeCloud</span></a>
+      <a class="brand" href="#home" data-go="home" aria-label="slop.tech">${ui.icon("cloud", 22)}<span class="wordmark">slop.tech</span></a>
       <nav class="links" aria-label="Site">
-        ${[["pricing", "Pricing"], ["connect", "Use your agent"]].map(([n, l]) => `<a href="#${n}" data-go="${n}"${name === n ? ' aria-current="page"' : ""}>${l}</a>`).join("")}
+        ${[["pricing", "Pricing"]].map(([n, l]) => `<a href="#${n}" data-go="${n}"${name === n ? ' aria-current="page"' : ""}>${l}</a>`).join("")}
         ${state.me.signedIn ? ui.btn("Open app", null, { go: "projects", kind: ownPrimary(name) ? "" : "primary", size: "sm" }) : `${modeLink(name, "in", "Sign in")}${name === "signin" ? modeLink(name, "join", "Start free") : ui.btn("Start free", "signin-mode", { kind: ownPrimary(name) ? "" : "primary", size: "sm", data: { mode: "join" } })}`}
       </nav>
     </header>`;
@@ -544,7 +544,7 @@ const VC = (() => {
     const lists = same ? [...root.querySelectorAll("[data-stick-bottom]")].map((el) => ({ key: el.dataset.stickBottom, count: el.childElementCount, top: el.scrollTop, atEnd: el.scrollHeight - el.scrollTop - el.clientHeight < 8 })) : [];
     root.innerHTML = chrome(name, screen, state.ui.failed === name ? failedBody(screen) : state.ui.loading === name ? loadingBody(screen) : screen.render(state)) + overlays();
     root.dataset.screen = name;
-    document.title = screen.title ? `${screen.title} · VibeCloud` : "VibeCloud";
+    document.title = screen.title ? `${screen.title} · slop.tech` : "slop.tech";
     scrolls.forEach((was, i) => root.querySelectorAll(SCROLLERS[i]).forEach((el, j) => { if (was[j]) [el.scrollLeft, el.scrollTop] = was[j]; }));
     root.querySelectorAll("[data-stick-bottom]").forEach((el, i) => {
       const was = lists[i];

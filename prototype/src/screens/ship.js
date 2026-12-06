@@ -112,7 +112,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
   const WORD = { Archive: "packaging", Bundle: "packaging", Package: "packaging", Compile: "compiling", Sign: "signing", Upload: "uploading", Notarize: "notarizing" };
   const POSTGRES = [["CPU", 0.025], ["Memory", 0.5], ["Disk", 1], ["Egress", 1]];
   const SERVICE_IDLE_SECS = 20;
-  const ORIGIN = "apps.vibecloud.example";
+  const ORIGIN = "apps.slop.tech";
   const STEP_SECS = 4;
   const SPAN = 30 * 1440;
   const NOW = new Date(2026, 11, 2, 9, 41);
@@ -145,9 +145,9 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
 
   const addressOf = (s) => {
     const url = VC.project().url;
-    return url.endsWith(".vibecloud.example") ? url : `${s.repo.clone.replace(/^.*\/|\.git$/g, "")}.vibecloud.example`;
+    return url.endsWith(".slop.tech") ? url : `${s.repo.clone.replace(/^.*\/|\.git$/g, "")}.slop.tech`;
   };
-  const customOf = (s) => s.ship.domains.find((d) => !d.name.endsWith(".vibecloud.example"));
+  const customOf = (s) => s.ship.domains.find((d) => !d.name.endsWith(".slop.tech"));
   const domainCents = () => VC_PRICED(Math.round(listed("Custom domain", 0.1)));
   const raiseButton = (s) => VC.raiseAction(s, VC.project(), { kind: "primary" });
 
@@ -500,7 +500,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     const own = s.design.canvas === "harbor";
     const phone = own && phoneScreens[at] ? phoneScreens[at] : (x) => sketch(d, at, x);
     const web = own && webScreens[at] ? webScreens[at] : (x) => `<div class="ship-app">${sketch(d, at, x)}</div>`;
-    const url = own ? `daily-report.harbor.preview.vibecloud.example${at > 2 ? "/report" : ""}` : (s.envs.find((e) => e.id !== "production") || s.envs[0] || { url: VC.project().url }).url;
+    const url = own ? `daily-report.harbor.preview.slop.tech${at > 2 ? "/report" : ""}` : (s.envs.find((e) => e.id !== "production") || s.envs[0] || { url: VC.project().url }).url;
     const label = `${d.name}: ${d.steps[at] || "off"}`;
     if (d.id === "ios" || d.id === "android") return `<div class="phone ship-phone ${d.id}" role="img" aria-label="${esc(label)}"><div class="ship-status"><span class="num">9:41</span><i class="ship-cam"></i><span></span></div><div class="phone-body"><div class="ship-app">${phone(live)}</div></div><i class="ship-homebar"></i></div>`;
     if (d.id === "browser") return `<div class="ship-browser" role="img" aria-label="${esc(label)}"><div class="ship-chrome">${ui.dot("off", "")}${ui.dot("off", "")}${ui.dot("off", "")}<span class="ship-url"><span class="clip">${esc(url)}</span></span></div><div class="ship-page small">${web(live)}</div></div>`;

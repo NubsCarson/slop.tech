@@ -23,7 +23,7 @@
     urgent: { wallet: true, cap: true, approval: true, question: false },
     sessions: [
       { id: "s1", device: "MacBook Pro", app: "Chrome", lastMin: 0, here: true },
-      { id: "s2", device: "iPhone", app: "VibeCloud", lastMin: 38 },
+      { id: "s2", device: "iPhone", app: "slop.tech", lastMin: 38 },
       { id: "s4", device: "iPad", app: "Safari", lastMin: 5200 },
     ],
   });
@@ -126,7 +126,7 @@
   VC.dialog("pair-phone", {
     title: "Add a phone",
     render: (s) => `<div class="row loose wrap" style="justify-content:center">${qr(s.prefs.pairCode)}
-        <div class="stack grow" style="flex-basis:15rem"><span class="small quiet">Scan it, or open</span>${ui.cmd("vibecloud.example/pair", "Copy link")}<span class="prefs-code">${esc(s.prefs.pairCode)}</span>
+        <div class="stack grow" style="flex-basis:15rem"><span class="small quiet">Scan it, or open</span>${ui.cmd("slop.tech/pair", "Copy link")}<span class="prefs-code">${esc(s.prefs.pairCode)}</span>
           <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ui.btn("I scanned it", "pair-phone", { kind: "primary" })}</div></div>
       </div>`,
   });
@@ -147,7 +147,7 @@
 
   VC.dialog("connect-telegram", {
     title: "Connect Telegram",
-    render: () => `<div class="stack loose"><span>Send this to @VibeCloudBot</span>${ui.cmd("/start 4821-KQ")}
+    render: () => `<div class="stack loose"><span>Send this to @SlopTechBot</span>${ui.cmd("/start 4821-KQ")}
         <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ui.btn("I sent it", "connect-telegram", { kind: "primary" })}</div></div>`,
   });
   VC.on("connect-telegram", () => {

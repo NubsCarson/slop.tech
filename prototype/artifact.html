@@ -1,4 +1,4 @@
-<title>VibeCloud Prototype</title>
+<title>slop.tech Prototype</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <style>
@@ -479,7 +479,7 @@ body:has(.overlay, .drawer) .toasts { bottom: auto; top: calc(0.5rem + env(safe-
 <div id="app"></div>
 <script>
 /*
-  VibeCloud prototype core.
+  slop.tech prototype core.
 
   A screen is VC.screen(name, { shell, title, render(state) -> html, flush?, live?, enter?, sheet? }).
     shell: "public" (marketing nav), "app" (rail and the organization top bar), "project" (rail, the project top bar and, on phones, the bottom tab bar),
@@ -886,14 +886,14 @@ const VC = (() => {
     </header>`;
   };
 
-  const SUPPORT = "support@vibecloud.example";
+  const SUPPORT = "support@slop.tech";
   const banner = (name) => {
     const b = state.billing;
     const offline = state.ui.offline ? `<div class="banner reconnect-banner">${ui.dot("wait", "reconnecting")}<span class="grow">Reconnecting… live numbers hold until it is back</span></div>` : "";
     return offline + alerts(name, b);
   };
   const alerts = (name, b) => {
-    if (state.org.suspended) return `<div class="banner" role="status">${ui.dot("fail", "suspended")}<span class="grow">Suspended by VibeCloud. <a href="mailto:${SUPPORT}">Contact support</a></span></div>`;
+    if (state.org.suspended) return `<div class="banner" role="status">${ui.dot("fail", "suspended")}<span class="grow">Suspended by slop.tech. <a href="mailto:${SUPPORT}">Contact support</a></span></div>`;
     if (!b.stop) return "";
     const text = b.stop.stopped ? "Production stopped · data, domains and secrets kept 30 days" : stopsIn(b);
     return `<div class="banner" role="status">${ui.dot("fail", "production")}<span class="grow" data-tick="${b.stop.stopped ? "stop-banner-done" : "stop"}">${esc(text)}</span>${!may("topUp") ? `<span class="small">An Owner or Billing member tops up</span>` : name === "usage" || name === "projects" ? "" : ui.topUp(state, "sm", "danger")}</div>`;
@@ -908,9 +908,9 @@ const VC = (() => {
   const modeLink = (name, mode, label) => `<a href="#signin?mode=${mode}" data-act="signin-mode" data-mode="${mode}"${name === "signin" && state.ui.signinMode === mode ? ' aria-current="page"' : ""}>${label}</a>`;
   const ownPrimary = (name) => { const own = screens[name].ownPrimary; return typeof own === "function" ? own(state) : !!own; };
   const publicNav = (name) => `<header class="public-nav">
-      <a class="brand" href="#home" data-go="home" aria-label="VibeCloud">${ui.icon("cloud", 22)}<span class="wordmark">VibeCloud</span></a>
+      <a class="brand" href="#home" data-go="home" aria-label="slop.tech">${ui.icon("cloud", 22)}<span class="wordmark">slop.tech</span></a>
       <nav class="links" aria-label="Site">
-        ${[["pricing", "Pricing"], ["connect", "Use your agent"]].map(([n, l]) => `<a href="#${n}" data-go="${n}"${name === n ? ' aria-current="page"' : ""}>${l}</a>`).join("")}
+        ${[["pricing", "Pricing"]].map(([n, l]) => `<a href="#${n}" data-go="${n}"${name === n ? ' aria-current="page"' : ""}>${l}</a>`).join("")}
         ${state.me.signedIn ? ui.btn("Open app", null, { go: "projects", kind: ownPrimary(name) ? "" : "primary", size: "sm" }) : `${modeLink(name, "in", "Sign in")}${name === "signin" ? modeLink(name, "join", "Start free") : ui.btn("Start free", "signin-mode", { kind: ownPrimary(name) ? "" : "primary", size: "sm", data: { mode: "join" } })}`}
       </nav>
     </header>`;
@@ -1024,7 +1024,7 @@ const VC = (() => {
     const lists = same ? [...root.querySelectorAll("[data-stick-bottom]")].map((el) => ({ key: el.dataset.stickBottom, count: el.childElementCount, top: el.scrollTop, atEnd: el.scrollHeight - el.scrollTop - el.clientHeight < 8 })) : [];
     root.innerHTML = chrome(name, screen, state.ui.failed === name ? failedBody(screen) : state.ui.loading === name ? loadingBody(screen) : screen.render(state)) + overlays();
     root.dataset.screen = name;
-    document.title = screen.title ? `${screen.title} · VibeCloud` : "VibeCloud";
+    document.title = screen.title ? `${screen.title} · slop.tech` : "slop.tech";
     scrolls.forEach((was, i) => root.querySelectorAll(SCROLLERS[i]).forEach((el, j) => { if (was[j]) [el.scrollLeft, el.scrollTop] = was[j]; }));
     root.querySelectorAll("[data-stick-bottom]").forEach((el, i) => {
       const was = lists[i];
@@ -1574,7 +1574,7 @@ const VC_SEED = {
   vendors: VC_VENDORS,
 
   /* where: "local" = the vendor's own harness on a paired computer, signed in by its owner; "box" = the same harness in a cloud box only that person signs in to;
-     "key" = an API key the user holds, used in cloud containers; "metered" = VibeCloud buys inference at list price plus markup. */
+     "key" = an API key the user holds, used in cloud containers; "metered" = slop.tech buys inference at list price plus markup. */
   accounts: [
     { id: "a1", vendor: "claude", label: "Claude Max", where: "local", device: "MacBook Pro", owner: "mara@tidewater.example",
       windows: [{ name: "5 hours", used: 0.78, resetsMin: 128 }, { name: "Week", used: 0.46, resetsMin: 4380 }] },
@@ -1600,14 +1600,14 @@ const VC_SEED = {
   ],
   /* Connecting an agent from its terminal: the device code, what to type per vendor, and what to say first. */
   connect: {
-    code: "HBRK-4471", boxCode: "KQ7M-2290", link: "vibecloud.example/device",
+    code: "HBRK-4471", boxCode: "KQ7M-2290", link: "slop.tech/device",
     says: ["Build a booking page for my yoga studio with class passes", "Run the checks and give me the preview link", "What has this project cost this month?"],
     installs: {
-      claude: { cmd: "/plugin install vibecloud", sign: ">", or: "Claude Desktop: Settings → Connectors → add VibeCloud" },
-      codex: { cmd: "npx vibecloud connect codex", sign: "$", or: "ChatGPT: add the VibeCloud app" },
-      antigravity: { cmd: "npx vibecloud connect antigravity", sign: "$" },
-      grok: { cmd: "npx vibecloud connect grok", sign: "$" },
-      muse: { cmd: "npx vibecloud connect muse", sign: "$" },
+      claude: { cmd: "/plugin install slop", sign: ">", or: "Claude Desktop: Settings → Connectors → add slop.tech" },
+      codex: { cmd: "npx slop connect codex", sign: "$", or: "ChatGPT: add the slop.tech app" },
+      antigravity: { cmd: "npx slop connect antigravity", sign: "$" },
+      grok: { cmd: "npx slop connect grok", sign: "$" },
+      muse: { cmd: "npx slop connect muse", sign: "$" },
     },
     heavy: [["pnpm install", "ok", 3], ["pnpm check", "run", 131], ["pnpm build", "off", 0]],
   },
@@ -1632,7 +1632,7 @@ const VC_SEED = {
     { id: "harbor", short: "hb", name: "Harbor Booking", client: "Port of Astoria", running: 3, waiting: 2, spentCents: 0, url: "book.portofastoria.example", targets: ["web", "ios", "android"],
       autoMerge: false, maxParallel: 5, accounts: {},
       spine: { design: ["wait", "1 open comment"] } },
-    { id: "fieldnotes", short: "fn", name: "Fieldnotes", client: "Tidewater", running: 0, waiting: 1, spentCents: 0, capCents: 500, url: "fieldnotes.vibecloud.example", targets: ["ios", "android"],
+    { id: "fieldnotes", short: "fn", name: "Fieldnotes", client: "Tidewater", running: 0, waiting: 1, spentCents: 0, capCents: 500, url: "fieldnotes.slop.tech", targets: ["ios", "android"],
       autoMerge: false, maxParallel: 8, accounts: {},
       spine: { design: ["ok", "approved"] } },
     { id: "ledgerline", short: "ll", name: "Ledgerline", client: "Tidewater", running: 0, waiting: 0, spentCents: 0, url: "ledger.tidewater.example", targets: ["web"],
@@ -1790,7 +1790,7 @@ const VC_SEED = {
   /* The prototype a client reviews. A pin names the panel it was left on and sits in percent of that panel, so it stays on its target when the screen reflows. */
   design: {
     versions: [{ n: 4, minutesAgo: 95, by: "Claude Code", note: "Report page, print view" }, { n: 3, minutesAgo: 1500, by: "Antigravity", note: "Tide at arrival" }, { n: 2, minutesAgo: 4300, by: "Codex CLI", note: "Checkout with deposit" }, { n: 1, minutesAgo: 8700, by: "Claude Code", note: "Berth calendar" }],
-    share: { on: true, url: "review.vibecloud.example/r/astoria-7fk2", expires: "never", views: 14 },
+    share: { on: true, url: "review.slop.tech/r/astoria-7fk2", expires: "never", views: 14 },
     reviewers: [{ name: "Dale Whitcombe", org: "Port of Astoria", lastSeenMin: 38, verdict: "changes" }, { name: "Rin Takeda", org: "Port of Astoria", lastSeenMin: 52, verdict: "approved" }],
     comments: [
       { n: 1, panel: "arrivals", x: 55, y: 40, by: "Dale Whitcombe", text: "Can unpaid deposits sort to the top? That's who I call first.", state: "sent", thread: "t4", minutesAgo: 38 },
@@ -1821,8 +1821,8 @@ const VC_SEED = {
   /* Hosting: what is live, per environment. */
   envs: [
     { id: "production", name: "Production", url: "book.portofastoria.example", state: "ok", version: "v41", deployedMin: 1440, by: "Mara Okafor" },
-    { id: "preview-t4", name: "Preview: daily report", url: "daily-report.harbor.preview.vibecloud.example", state: "ok", version: "v42", deployedMin: 24, by: "Claude Code" },
-    { id: "preview-t1", name: "Preview: berth drag", url: "berth-drag.harbor.preview.vibecloud.example", state: "run", version: "v43", deployedMin: 0, by: "Claude Code" },
+    { id: "preview-t4", name: "Preview: daily report", url: "daily-report.harbor.preview.slop.tech", state: "ok", version: "v42", deployedMin: 24, by: "Claude Code" },
+    { id: "preview-t1", name: "Preview: berth drag", url: "berth-drag.harbor.preview.slop.tech", state: "run", version: "v43", deployedMin: 0, by: "Claude Code" },
   ],
   resources: [
     { kind: "Frontend", what: "Static assets", detail: "412 files, 3.1 MB", state: "ok", monthCents: 0, icon: "globe" },
@@ -1894,7 +1894,7 @@ const VC_SEED = {
   },
 
   repo: {
-    clone: "https://git.vibecloud.example/tidewater/harbor-booking.git", sizeMb: 48, mirror: { on: false, target: "github.com/tidewater/harbor-booking" },
+    clone: "https://git.slop.tech/tidewater/harbor-booking.git", sizeMb: 48, mirror: { on: false, target: "github.com/tidewater/harbor-booking" },
     commits: [
       { id: "e4b7a10", what: "Sort unpaid deposits to the top of the report", by: "Claude Code", thread: "t4", minutesAgo: 24 },
       { id: "8d1f2c4", what: "Add the harbormaster daily report with a print view", by: "Claude Code", thread: "t4", minutesAgo: 95 },
@@ -1966,7 +1966,7 @@ const VC_SEED = {
     { icon: "key", what: "Set STRIPE_SECRET_KEY in Harbor Booking for Production", by: "Mara Okafor", channel: "web", minutesAgo: 12000 },
     { icon: "receipt", what: "Added $25.00 to the wallet from card 4242", by: "Mara Okafor", channel: "web", minutesAgo: 20000 },
     { icon: "key", what: "Set STRIPE_SECRET_KEY in Harbor Booking for Production", by: "Mara Okafor", channel: "web", minutesAgo: 26000 },
-    { icon: "eye", what: "VibeCloud support opened Tidewater Studio read-only", by: "VibeCloud support", channel: "staff", minutesAgo: 30200 },
+    { icon: "eye", what: "slop.tech support opened Tidewater Studio read-only", by: "slop.tech support", channel: "staff", minutesAgo: 30200 },
   ],
   /* What reached the builder's channels without waiting on them: a reviewer's comment, reply or verdict. */
   notices: [],
@@ -2122,7 +2122,7 @@ VC_SEED.records.fieldnotes = {
   storyDrafts: {},
   design: {
     versions: [{ n: 2, minutesAgo: 1500, by: "Claude Code", note: "Photos on a note", fixes: [1] }, { n: 1, minutesAgo: 2950, by: "Codex CLI", note: "Offline queue", fixes: [], outcome: "approved" }],
-    share: { on: true, url: "review.vibecloud.example/r/fieldnotes-3pk8", expires: "never", views: 6 },
+    share: { on: true, url: "review.slop.tech/r/fieldnotes-3pk8", expires: "never", views: 6 },
     reviewers: [{ name: "Kai Moreno", org: "Tidewater docks", lastSeenMin: 1440, verdict: "approved" }],
     comments: [{ n: 1, panel: "waiting to send", x: 50, y: 18, by: "Kai Moreno", text: "Show how many notes are still waiting to send.", state: "resolved", thread: null, minutesAgo: 2700, v: 2, fixedIn: 2, replies: [] }],
     screen: { phone: true, nav: ["Notes", "Queue"], panels: [
@@ -2141,14 +2141,14 @@ VC_SEED.records.fieldnotes = {
   devices: VC_IDLE_DEVICES().map((d) => (d.id === "ios" || d.id === "android"
     ? Object.assign(d, { thread: "f2", state: "ok", secs: d.id === "ios" ? 1320 : 1080, by: "Claude Code", steps: ["Open Fieldnotes", "Turn off the signal", "Write a note with 3 photos", "Turn the signal on", "See it sent"], step: 5, costCents: d.id === "ios" ? 264 : 216, day: 1 })
     : d)),
-  envs: [{ id: "preview-root", name: "Preview", url: "main.fieldnotes.preview.vibecloud.example", state: "ok", version: "v4", deployedMin: 1490, by: "Claude Code", holds: "Photos on a note" },
-    { id: "preview-f2", name: "Preview: photos on a note", url: "photos.fieldnotes.preview.vibecloud.example", state: "ok", version: "v3", deployedMin: 1500, by: "Claude Code" }],
+  envs: [{ id: "preview-root", name: "Preview", url: "main.fieldnotes.preview.slop.tech", state: "ok", version: "v4", deployedMin: 1490, by: "Claude Code", holds: "Photos on a note" },
+    { id: "preview-f2", name: "Preview: photos on a note", url: "photos.fieldnotes.preview.slop.tech", state: "ok", version: "v3", deployedMin: 1500, by: "Claude Code" }],
   resources: [
     { kind: "Frontend", what: "Static assets", detail: "", state: "ok", monthCents: 0, icon: "globe" },
     { kind: "Backend", what: "Worker", detail: "", cpuMs: 4, state: "ok", monthCents: 0, icon: "bolt" },
     { kind: "Database", what: "SQLite", detail: "", state: "ok", monthCents: 0, icon: "db" },
     { kind: "Files", what: "Object storage", detail: "photos", state: "ok", monthCents: 0, icon: "box" },
-    { kind: "Domain", what: "fieldnotes.vibecloud.example", detail: "", state: "ok", monthCents: 0, icon: "link" },
+    { kind: "Domain", what: "fieldnotes.slop.tech", detail: "", state: "ok", monthCents: 0, icon: "link" },
   ],
   traffic: Array(30).fill(0),
   deploys: [],
@@ -2182,7 +2182,7 @@ VC_SEED.records.fieldnotes = {
     start: { cached: [["Snapshot", 2], ["180 MB restored", 2]], cold: [["Install", 24], ["Browsers", 0], ["Toolchains", 31]] },
   },
   repo: {
-    clone: "https://git.vibecloud.example/tidewater/fieldnotes.git", sizeMb: 21, mirror: { on: false, target: "github.com/tidewater/fieldnotes" },
+    clone: "https://git.slop.tech/tidewater/fieldnotes.git", sizeMb: 21, mirror: { on: false, target: "github.com/tidewater/fieldnotes" },
     commits: [
       { id: "b81e3f0", what: "Queue a note's photos with it", by: "Claude Code", thread: "f2", minutesAgo: 1500 },
       { id: "4c2a9d1", what: "Show how many notes wait to send", by: "Claude Code", thread: "f2", minutesAgo: 1560 },
@@ -2243,7 +2243,7 @@ VC_SEED.records.ledgerline = {
   storyDrafts: {},
   design: {
     versions: [{ n: 3, minutesAgo: 4380, by: "Claude Code", note: "Statement as PDF", fixes: [] }, { n: 2, minutesAgo: 26000, by: "Claude Code", note: "Refunds", fixes: [], outcome: "approved" }, { n: 1, minutesAgo: 41000, by: "Codex CLI", note: "Invoice list", fixes: [], outcome: "approved" }],
-    share: { on: false, url: "review.vibecloud.example/r/ledgerline-9qd1", expires: "never", views: 3 },
+    share: { on: false, url: "review.slop.tech/r/ledgerline-9qd1", expires: "never", views: 3 },
     reviewers: [{ name: "Ruth Calloway", org: "Moorage office", lastSeenMin: 4300, verdict: "approved" }],
     comments: [],
     canvas: "ledgerline",
@@ -2294,7 +2294,7 @@ VC_SEED.records.ledgerline = {
     start: { cached: [["Snapshot", 2], ["96 MB restored", 1]], cold: [["Install", 18], ["Browsers", 12], ["Toolchains", 0]] },
   },
   repo: {
-    clone: "https://git.vibecloud.example/tidewater/ledgerline.git", sizeMb: 14, mirror: { on: true, target: "github.com/tidewater/ledgerline" },
+    clone: "https://git.slop.tech/tidewater/ledgerline.git", sizeMb: 14, mirror: { on: true, target: "github.com/tidewater/ledgerline" },
     commits: [
       { id: "9a4c1e2", what: "Add a statement PDF to each invoice", by: "Claude Code", thread: "l1", minutesAgo: 4380 },
       { id: "51d0b7c", what: "Send a reminder three days before an invoice is due", by: "Codex CLI", thread: null, minutesAgo: 12000 },
@@ -2338,12 +2338,12 @@ const VC_FRESH = (p, prompt, owner, drafted = true) => {
     prd: prompt ? [{ id: "overview", title: "What this is", stories: [], body: prompt }] : [],
     specs: [],
     storyDrafts: {},
-    design: { versions: [], share: { on: false, url: `review.vibecloud.example/r/${slug}`, expires: "never", views: 0 }, reviewers: [], comments: [],
+    design: { versions: [], share: { on: false, url: `review.slop.tech/r/${slug}`, expires: "never", views: 0 }, reviewers: [], comments: [],
       screen: { phone: false, nav: [p.name, "Home"], panels: [{ title: p.name, rows: [[what.split(/[.,]/)[0].slice(0, 40), ""], ["Start", ""]] }] } },
     runs: [{ id: "r-1", title: "First version", thread: "root", trigger: "push", state: "ok", secs: 96, costCents: VC_RUN_CENTS(96), cacheHit: 0, box: `${p.short}-c1`, cached: [], env: "preview-root", day: VC_SEED.billing.day, stages: VC_STAGES(`${slug}.preview`, [9, 2, 2, 8, 3, 6, 21, 18, 21, 6]) }],
     runTraces: {},
     devices: VC_IDLE_DEVICES(),
-    envs: [{ id: "preview-root", name: "Preview", url: `${slug}.preview.vibecloud.example`, state: "ok", version: "v1", deployedMin: 0, by: owner }],
+    envs: [{ id: "preview-root", name: "Preview", url: `${slug}.preview.slop.tech`, state: "ok", version: "v1", deployedMin: 0, by: owner }],
     resources: [
       { kind: "Frontend", what: "Static assets", detail: "6 files", state: "ok", monthCents: 0, icon: "globe" },
       { kind: "Backend", what: "Worker", detail: "0k requests", cpuMs: 3, state: "ok", monthCents: 0, icon: "bolt" },
@@ -2364,8 +2364,8 @@ const VC_FRESH = (p, prompt, owner, drafted = true) => {
     containersDeleted: 0, sweeps: [],
     cache: { hitRate: 0, savedMin: 0, sizeMb: 180, capMb: 20000, kinds: [{ name: "Installed packages", what: "node_modules image", sizeMb: 180, hits: 1, keepDays: 14, restoreSecs: 3 }],
       week: [0, 0, 0, 0, 0, 0, 0], readers: [["Containers", 1], ["Checks", 1], ["Your machine", 0]], start: { cached: [["Snapshot", 2], ["180 MB restored", 1]], cold: [["Install", 24], ["Browsers", 12], ["Toolchains", 0]] } },
-    repo: { clone: `https://git.vibecloud.example/${p.org}/${slug}.git`, sizeMb: 1, mirror: { on: false, target: `github.com/${p.org}/${slug}` },
-      commits: [{ id: "a1c0d3e", what: prompt ? "Start from a prompt" : "Start the project", by: "VibeCloud", thread: null, minutesAgo: 0 }],
+    repo: { clone: `https://git.slop.tech/${p.org}/${slug}.git`, sizeMb: 1, mirror: { on: false, target: `github.com/${p.org}/${slug}` },
+      commits: [{ id: "a1c0d3e", what: prompt ? "Start from a prompt" : "Start the project", by: "slop.tech", thread: null, minutesAgo: 0 }],
       files: [["spec/", "the PRD"], ["apps/app/", "React, 6 files"], ["alchemy.run.ts", "deploy"]], sizes: [0.01, 0.9, 0.004],
       changeFiles: {}, shapes: { "PRD and first spec": [["spec/prd.md", 3, 0], ["spec/index.md", 2, 0]], "First screen": [["apps/app/src/App.tsx", 3, 1], ["apps/app/src/screens/First.tsx", 4, 0]], "*": [["apps/app/src/App.tsx", 3, 1], ["spec/index.md", 1, 0]] }, rules: {}, lines: {}, fixes: {} },
     ship: { domains: [{ name: p.url, state: "ok" }], errors: Array(30).fill(0), db: { tables: [["Visits", 0, 0]], taken: [], copy: null }, service: null, logs: [] },
@@ -2473,7 +2473,7 @@ const VC_DERIVE = (o) => {
   Object.assign(fieldnotes, { capPaused: {}, capAsked: true });
 
   /* Mara's own trial, the other organization she belongs to. */
-  const tide = { id: "tideclock", short: "tc", name: "Tide clock", client: "Mara Okafor", org: "mara-okafor", running: 0, waiting: 0, spentCents: 0, url: "tide-clock.vibecloud.example", targets: ["web"], autoMerge: false, maxParallel: 8, accounts: {},
+  const tide = { id: "tideclock", short: "tc", name: "Tide clock", client: "Mara Okafor", org: "mara-okafor", running: 0, waiting: 0, spentCents: 0, url: "tide-clock.slop.tech", targets: ["web"], autoMerge: false, maxParallel: 8, accounts: {},
     spine: { design: ["off", "no prototype"] } };
   const own = {
     org: { name: "Mara Okafor", slug: "mara-okafor", plan: "Trial", seats: 1 },
@@ -2545,7 +2545,7 @@ const VC_DERIVE = (o) => {
   const margin = (m) => `<span class="${m.revenue < m.cost ? "tone-fail" : ""}">${ui.money(m.revenue - m.cost)}</span>`;
   /* Open read-only is the support view: it changes nothing and adds one Staff entry to that organization's Activity. */
   const open = (t) => ui.btn("Open read-only", "admin-open", { kind: "ghost", size: "sm", label: `Open ${t.name} read-only`, data: { name: t.name } });
-  const staffNote = (s, t, what) => { if (t.name === s.org.name) s.audit.unshift({ icon: "eye", what, by: "VibeCloud support", channel: "staff", minutesAgo: 0 }); };
+  const staffNote = (s, t, what) => { if (t.name === s.org.name) s.audit.unshift({ icon: "eye", what, by: "slop.tech support", channel: "staff", minutesAgo: 0 }); };
   const action = (t) => `<span class="row tight" style="justify-content:flex-end">${open(t)}${t.suspended ? ui.btn("Reinstate", "restore-org", { kind: "ghost", size: "sm", data: { name: t.name } }) : ui.btn("Suspend", "open-dialog", { kind: "ghost", size: "sm", label: `Suspend ${t.name}`, data: { name: "suspend-org", arg: t.name } })}</span>`;
 
   const organizations = (s) => {
@@ -2617,7 +2617,7 @@ const VC_DERIVE = (o) => {
       s.ui.adminTab = BODY[r.seg] ? r.seg : "organizations";
       const name = r.seg === "org" ? decodeURIComponent(r.segs[1] || "") : null;
       const t = name && name !== s.ui.adminOrg && s.tenants.find((x) => x.name === name);
-      if (t) staffNote(s, t, `VibeCloud support opened ${t.name} read-only`);
+      if (t) staffNote(s, t, `slop.tech support opened ${t.name} read-only`);
       s.ui.adminOrg = name;
     },
     live: (s) => ({ "admin-sample": sample(s.ui.newKey), "admin-size": size(s.ui.newKey) }),
@@ -2707,7 +2707,7 @@ const VC_DERIVE = (o) => {
     s.platform.activeContainers -= t.suspended.machines;
     t.containers = 0;
     if (t.name === s.org.name) { s.org.suspended = true; VC.halt(s); }
-    staffNote(s, t, `VibeCloud suspended ${t.name}`);
+    staffNote(s, t, `slop.tech suspended ${t.name}`);
     s.ui.dialog = null;
     VC.toast(`Suspended ${t.name}`);
   });
@@ -2716,7 +2716,7 @@ const VC_DERIVE = (o) => {
     const t = s.tenants.find((x) => x.name === el.dataset.name);
     t.suspended = null;
     if (t.name === s.org.name) delete s.org.suspended;
-    staffNote(s, t, `VibeCloud reinstated ${t.name}`);
+    staffNote(s, t, `slop.tech reinstated ${t.name}`);
     VC.toast(`Reinstated ${t.name}`);
   });
 
@@ -2733,7 +2733,7 @@ const VC_DERIVE = (o) => {
     render: (s) => {
       const x = s.platform.stale.find((y) => y.id === s.ui.dialogArg);
       if (!x) return "";
-      return ui.consequence({ text: `${x.what} ${x.id} is deleted at ${x.via}. It has no owner at VibeCloud.`, button: "Delete", act: "delete-stale", data: { id: x.id } });
+      return ui.consequence({ text: `${x.what} ${x.id} is deleted at ${x.via}. It has no owner at slop.tech.`, button: "Delete", act: "delete-stale", data: { id: x.id } });
     },
   });
   VC.on("delete-stale", (el) => {
@@ -3237,7 +3237,7 @@ const VC_DERIVE = (o) => {
   const previewOf = (s, t) => s.envs.find((e) => e.id === `preview-${t.id}`);
   const counts = (add, del) => `<span class="num small nowrap"><span class="tone-ok">+${add}</span> <span class="tone-fail">−${del}</span></span>`;
   const mins = (secs) => (secs < 60 ? `${Math.round(secs)}s` : secs < 3600 ? `${Math.floor(secs / 60)}m` : `${Math.floor(secs / 3600)}h ${String(Math.floor((secs % 3600) / 60)).padStart(2, "0")}m`);
-  const coordinator = `<span class="mark vc" role="img" aria-label="VibeCloud" title="VibeCloud">${ui.icon("cloud", 14)}</span>`;
+  const coordinator = `<span class="mark vc" role="img" aria-label="slop.tech" title="slop.tech">${ui.icon("cloud", 14)}</span>`;
   const outLink = (url, label = "Open preview", cls = "btn sm") => `<a class="${cls}" href="https://${esc(url)}" target="_blank" rel="noopener">${/\bclip\b/.test(cls) ? `<span class="clip">${esc(label)}</span>` : esc(label)}${ui.icon("out", 14)}</a>`;
   const previewLink = (...args) => (VC.may("preview") ? outLink(...args) : "");
   const slept = (b) => (b.lastSeenMin >= 1 ? ui.ago(b.lastSeenMin) : "");
@@ -3377,8 +3377,8 @@ const VC_DERIVE = (o) => {
   };
   const push = (s, c, p, t) => {
     c.runs.filter((x) => x.thread === t.id && x.state === "run").forEach((x) => VC.act("runs-cancel", { id: x.id }));
-    const url = `${t.branch}.${p.id}.preview.vibecloud.example`;
-    const run = VC.startRun(c, { title: t.title, thread: t.id, trigger: "push", env: `preview-${t.id}`, note: url.replace(".vibecloud.example", "") });
+    const url = `${t.branch}.${p.id}.preview.slop.tech`;
+    const run = VC.startRun(c, { title: t.title, thread: t.id, trigger: "push", env: `preview-${t.id}`, note: url.replace(".slop.tech", "") });
     run.handIn = true;
     const e = c.envs.find((x) => x.id === `preview-${t.id}`);
     if (e) e.state = "run";
@@ -3425,7 +3425,7 @@ const VC_DERIVE = (o) => {
 
   const mainEnv = (s, c, p) => {
     let e = c.envs.find((x) => x.id === "preview-root");
-    if (!e) c.envs.push(e = { id: "preview-root", name: "Preview", url: `main.${p.id}.preview.vibecloud.example`, version: "v0", by: s.me.name });
+    if (!e) c.envs.push(e = { id: "preview-root", name: "Preview", url: `main.${p.id}.preview.slop.tech`, version: "v0", by: s.me.name });
     return e;
   };
   const merge = (s, c, p, t, how = "Merged.", deployed = null) => {
@@ -3467,7 +3467,7 @@ const VC_DERIVE = (o) => {
     const stop = fail ? names.indexOf(fail.stage) : -1;
     const plan = stop < 0 ? undefined : names.slice(0, stop + 1).map((name, i) => ({ secs: QUICK[name], end: i === stop ? "fail" : "ok", note: i === stop ? fail.note : "" }));
     c.runs.filter((x) => x.thread === "root" && x.state === "run").forEach((x) => VC.act("runs-cancel", { id: x.id }));
-    const r = VC.startRun(c, { title: `main · ${holds}`, thread: "root", trigger: "merge", env: e.id, note: e.url.replace(".vibecloud.example", ""), ...(plan ? { plan } : {}) });
+    const r = VC.startRun(c, { title: `main · ${holds}`, thread: "root", trigger: "merge", env: e.id, note: e.url.replace(".slop.tech", ""), ...(plan ? { plan } : {}) });
     if (fail && fail.trace) c.runTraces[r.id] = { ...fail.trace };
     hold(c, p, r);
     return r;
@@ -4632,7 +4632,7 @@ const VC_DERIVE = (o) => {
       ? `<div class="card flush list" role="group" aria-label="Repositories on github.com/${esc(gh.account)}">${gh.repos.map((r) => `<button type="button" data-act="np-import" data-repo="${esc(r.name)}">${ui.icon("branch")}<span class="stack tight grow"><strong class="mono clip">${esc(r.name)}</strong><span class="small quiet clip">${esc(r.what)}</span></span><span class="num small quiet">${ui.ago(r.updatedMin)}</span></button>`).join("")}</div>`
       : gh.pending ? `<div class="row wrap small">${ui.dot("run", "waiting")}<span class="grow">Waiting for GitHub…</span>${ui.btn("Open GitHub again", "np-github", { kind: "ghost", size: "sm", icon: "out" })}</div>`
       : `<div class="row between wrap"><code class="quiet">github.com/${esc(gh.account)}</code>${ui.btn("Connect GitHub", "np-github", { kind: "primary", icon: "out" })}</div>`;
-    const push = `<div class="stack">${ui.cmd("vibecloud push")}<div class="row small quiet">${ui.dot("run", "waiting")}<span>Waiting for the push</span></div></div>`;
+    const push = `<div class="stack">${ui.cmd("slop push")}<div class="row small quiet">${ui.dot("run", "waiting")}<span>Waiting for the push</span></div></div>`;
     return `<div class="stack loose"><div class="seg-full">${ui.seg("ui.newProject.from", FROM, { label: "Start from" })}</div>${{ github, push }[np.from] || prompted}</div>`;
   };
 
@@ -4690,7 +4690,7 @@ const VC_DERIVE = (o) => {
     const taken = (x) => [...s.projects, ...s.deleted].some((p) => p.id === x);
     const id = taken(base) ? `${base}-${s.projects.length + s.deleted.length + 1}` : base;
     const p = { id, short: name.split(/\s+/).map((w) => w[0]).join("").toLowerCase().slice(0, 2).padEnd(2, "x"), name, client: s.org.name, org: s.org.slug,
-      running: 0, waiting: 0, spentCents: 0, url: `${id}.vibecloud.example`, targets: ["web"], autoMerge: false, maxParallel: 8, accounts: {},
+      running: 0, waiting: 0, spentCents: 0, url: `${id}.slop.tech`, targets: ["web"], autoMerge: false, maxParallel: 8, accounts: {},
       spine: { design: ["off", "no prototype"] } };
     s.projects.unshift(p);
     s.records[id] = VC_FRESH(p, prompt, s.me.name, false);
@@ -4802,7 +4802,7 @@ const VC_DERIVE = (o) => {
         ok(to("chat", `${esc(p.name)} created`)),
         ok(to("prd", esc(prd))),
         ok(to(`prd/${section}`, esc(story))),
-        ok(`<a href="https://${esc(p.url.replace(".vibecloud.example", ".preview.vibecloud.example"))}" target="_blank" rel="noopener">Preview ${esc(p.url.replace(".vibecloud.example", ".preview.vibecloud.example"))} ↗</a>`));
+        ok(`<a href="https://${esc(p.url.replace(".slop.tech", ".preview.slop.tech"))}" target="_blank" rel="noopener">Preview ${esc(p.url.replace(".slop.tech", ".preview.slop.tech"))} ↗</a>`));
     }
     if (stage === 4) lines.push(line(`<span class="sign">&gt;</span><span>${esc(said(s))}</span>`), line(`${ui.dot("fail", "refused")}<span>${esc(s.ui.connectRefused)}</span>`));
     return `<div class="log connect-term" role="group" aria-label="${esc(v.harness)} terminal">${lines.join("")}</div>`;
@@ -5284,74 +5284,110 @@ const VC_DERIVE = (o) => {
 
 (() => {
   const { ui, esc } = VC;
-  const SHIPS = [["Web", "globe"], ["iOS", "apple"], ["Android", "android"], ["macOS", "desktop"], ["Windows", "desktop"]];
+
+  const AGENT_PROMPT = "Read https://slop.tech/SKILL.md and follow it.";
+  const encode = (text) => encodeURIComponent(text.replace(/[\ud800-\udfff]/gu, "\ufffd"));
+  const enc = encode(AGENT_PROMPT);
+  const enc2 = encodeURIComponent(enc);
+
+  const AGENT_MARKS = {
+    claude: `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"/></svg>`,
+    antigravity: `<svg width="16" height="16" viewBox="0 0 180 180" fill="currentColor" aria-hidden="true"><path d="M144.248 149.062C151.748 154.688 162.998 150.938 152.685 140.625C121.748 110.625 128.31 28.125 89.8727 28.125C51.4352 28.125 57.9977 110.625 27.0602 140.625C15.8102 151.875 27.9977 154.688 35.4977 149.062C64.5602 129.375 62.6852 94.6875 89.8727 94.6875C117.06 94.6875 115.185 129.375 144.248 149.062Z"/></svg>`,
+    grokBuild: `<svg width="16" height="16" viewBox="0 0 466.73 532.09" fill="currentColor" aria-hidden="true"><path d="M457.43,125.94L244.42,2.96c-6.84-3.95-15.28-3.95-22.12,0L9.3,125.94c-5.75,3.32-9.3,9.46-9.3,16.11v247.99c0,6.65,3.55,12.79,9.3,16.11l213.01,122.98c6.84,3.95,15.28,3.95,22.12,0l213.01-122.98c5.75-3.32,9.3-9.46,9.3-16.11v-247.99c0-6.65-3.55-12.79-9.3-16.11h-.01ZM444.05,151.99l-205.63,356.16c-1.39,2.4-5.06,1.42-5.06-1.36v-233.21c0-4.66-2.49-8.97-6.53-11.31L24.87,145.67c-2.4-1.39-1.42-5.06,1.36-5.06h411.26c5.84,0,9.49,6.33,6.57,11.39h-.01Z"/></svg>`,
+    chatgpt: `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"/></svg>`,
+  };
+
+  /* Desktop deeplinks aligned with deeplinks.fun (agent-deeplinks). */
+  const AGENT_LINKS = [
+    { id: "claude", name: "Claude Desktop", href: `claude://claude.ai/new?q=${enc}` },
+    { id: "antigravity", name: "Antigravity Desktop", href: `antigravity://open?prompt=${enc}` },
+    { id: "grokBuild", name: "Grok Build", href: `cursor://anysphere.cursor-deeplink/prompt?text=${enc2}` },
+    { id: "chatgpt", name: "ChatGPT Desktop", href: `codex://threads/new?prompt=${enc}&mode=chat` },
+  ];
 
   VC.css(`
-.public-body > .page.home { gap: clamp(3rem, 8vw, 5.5rem); padding-top: clamp(1rem, 6vw, 4rem); }
-.home-hero { width: 100%; max-width: 42rem; margin-inline: auto; display: flex; flex-direction: column; gap: 2rem; }
+.public-body > .page.home { gap: clamp(2.25rem, 6vw, 3.5rem); padding-top: clamp(1.5rem, 6vw, 4.25rem); }
+.home-hero { width: 100%; max-width: 44rem; margin-inline: auto; display: flex; flex-direction: column; gap: 1.75rem; }
 .home-hero h1 { text-align: center; }
 .home-hero textarea { min-height: 6rem; font-size: 1rem; }
-.home-fig { display: grid; grid-template-columns: minmax(0, 1fr) clamp(1.5rem, 9vw, 6rem) auto clamp(1.5rem, 9vw, 6rem) minmax(0, 1fr); align-items: stretch; width: 100%; max-width: 48rem; margin-inline: auto; }
-.home-fig ul { display: grid; grid-auto-rows: 1fr; }
-.home-fig li { display: flex; align-items: center; gap: 0.5rem; min-height: 2.5rem; min-width: 0; line-height: 1.2; }
-.home-fig .from li { justify-content: flex-end; text-align: right; }
-.home-fig .from a { display: inline-flex; align-items: center; gap: 0.5rem; color: inherit; min-width: 0; }
-.home-fig .from a:hover { text-decoration: none; color: var(--brand); }
-.home-fig .to li { color: var(--muted-foreground); }
-.home-fig .to li > span:first-of-type { color: var(--foreground); }
-.home-fan { width: 100%; height: 100%; color: var(--input); }
-.home-fan path { fill: none; stroke: currentColor; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-.home-one { align-self: center; display: grid; place-items: center; width: 4rem; height: 4rem; border-radius: calc(var(--radius) + 4px); background: var(--primary); color: var(--primary-foreground); }
-.card.pick.home-price { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; max-width: 48rem; margin-inline: auto; padding: 1.25rem 1.5rem; }
-@media (max-width: 40rem) {
-  .home-fig { grid-template-columns: minmax(0, 1fr) clamp(1rem, 7vw, 6rem) auto clamp(1rem, 7vw, 6rem) minmax(0, 1fr); }
-  .home-fig li { font-size: 0.75rem; gap: 0.375rem; min-height: 2.25rem; }
-  .home-fig .to li { flex-wrap: wrap; row-gap: 0; }
-  .home-fig .from .mark { width: 1.25rem; height: 1.25rem; font-size: 0.5625rem; }
-  .home-one { width: 3rem; height: 3rem; }
-  .card.pick.home-price { padding: 1rem; gap: 0.5rem; }
-  .home-price .big { font-size: 1.375rem; }
+.home-agents { display: flex; flex-direction: column; align-items: center; gap: 0.625rem; }
+.home-agents-label { font-weight: 500; }
+.home-agent-list { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; width: 100%; }
+.home-agent {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
+  padding: 0.5rem 0.875rem; border-radius: var(--radius);
+  border: 1px solid var(--border); background: var(--card); color: var(--foreground);
+  font-size: 0.875rem; font-weight: 500; line-height: 1.25; white-space: nowrap;
+  transition: border-color var(--fast), background var(--fast), color var(--fast);
+}
+.home-agent:hover { border-color: var(--input); background: var(--muted); text-decoration: none; }
+.home-recent { width: 100%; max-width: 44rem; margin-inline: auto; display: flex; flex-direction: column; gap: 0.75rem; }
+.home-recent-grid { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr)); }
+.home-project { display: flex; flex-direction: column; gap: 0.375rem; padding: 1rem; min-width: 0; }
+.home-project-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-width: 0; }
+.home-project-head svg { color: var(--muted-foreground); opacity: 0.7; transition: transform var(--fast), opacity var(--fast); }
+.home-project:hover .home-project-head svg { opacity: 1; transform: translateX(2px); }
+@media (max-width: 36rem) {
+  .home-agent-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-agent { width: 100%; padding: 0.5rem 0.625rem; font-size: 0.8125rem; }
+  .home-agent span { overflow: hidden; text-overflow: ellipsis; }
 }
 `);
 
-  const fan = (n, out) => {
-    const h = n * 10;
-    return `<svg class="home-fan" viewBox="0 0 40 ${h}" preserveAspectRatio="none" aria-hidden="true">${Array.from({ length: n }, (_, i) => {
-      const y = 5 + i * 10;
-      return out ? `<path d="M0 ${h / 2}C20 ${h / 2} 20 ${y} 40 ${y}"/>` : `<path d="M0 ${y}C20 ${y} 20 ${h / 2} 40 ${h / 2}"/>`;
-    }).join("")}</svg>`;
+  const projectStatus = (s, p) => {
+    const r = VC.records(p.id);
+    const asks = VC.waiting(s).filter((i) => i.project === p.id);
+    const prod = r && r.envs.find((e) => e.id === "production");
+    if (prod && (prod.state === "stopped" || (s.billing.stop && s.billing.stop.stopped))) return ["fail", "Production stopped"];
+    if (asks.length) return ["wait", `${asks.length} waiting on you`];
+    if (p.capPaused) return ["wait", "Builds paused"];
+    if (p.running) return ["run", `${p.running} running`];
+    if (prod) return ["ok", "Live"];
+    return ["off", "Not live yet"];
   };
 
-  const figure = (s) => {
-    const from = [...Object.entries(s.vendors).map(([id, v]) => `<li><a href="#connect?agent=${id}" data-go="connect?agent=${id}"><span class="clip">${esc(v.name)}</span>${ui.mark(id)}</a></li>`),
-      `<li><span>Browser</span>${ui.icon("globe")}</li>`];
-    return `<figure class="home-fig" aria-label="From your agent or the browser to every platform">
-      <ul class="from" aria-label="From">${from.join("")}</ul>
-      ${fan(from.length, false)}
-      <div class="home-one" role="img" aria-label="VibeCloud">${ui.icon("cloud", 28)}</div>
-      ${fan(SHIPS.length, true)}
-      <ul class="to" aria-label="To">${SHIPS.map(([name, icon], i) => `<li>${ui.icon(icon)}<span>${name}</span>${i ? "" : `<span class="row tight tiny" aria-label="Installable">${ui.icon("check", 12)}<span>Installable</span></span>`}</li>`).join("")}</ul>
-    </figure>`;
+  const recentProjects = (s) => {
+    if (!s.me.signedIn || !s.projects.length) return "";
+    const recent = s.ui.recent || [];
+    const seen = (p) => (recent.includes(p.id) ? recent.indexOf(p.id) : recent.length + s.projects.indexOf(p));
+    const items = [...s.projects].sort((a, b) => seen(a) - seen(b)).slice(0, 6);
+    const card = (p) => {
+      const r = VC.records(p.id);
+      const prod = r && r.envs.find((e) => e.id === "production");
+      const [tone, words] = projectStatus(s, p);
+      const url = prod ? prod.url : p.url;
+      return `<button type="button" class="card pick home-project" data-act="open-project" data-id="${p.id}">
+        <span class="home-project-head"><strong class="clip">${esc(p.name)}</strong>${ui.icon("arrow", 14)}</span>
+        <span class="row tight small${tone === "wait" ? " tone-warn" : tone === "fail" ? " tone-fail" : " quiet"}">${ui.dot(tone, words)}<span class="clip">${esc(words)}</span></span>
+        ${url ? `<span class="tiny mono quiet clip">${esc(url)}</span>` : ""}
+      </button>`;
+    };
+    return `<section class="home-recent" aria-labelledby="home-recent-title">
+      <div class="row between"><h2 id="home-recent-title">Recent projects</h2><a class="small quiet" href="#projects" data-go="projects">All projects</a></div>
+      <div class="home-recent-grid">${items.map(card).join("")}</div>
+    </section>`;
   };
 
-  const price = (s) => {
-    const deal = ui.deal.terms(s);
-    const fee = ui.usd(deal.planCents, deal.planCents % 100 ? 2 : 0);
-    const adds = `+${ui.deal.pct(deal.rate)}`;
-    const cell = (big, small) => `<span class="stack tight"><span class="big">${big}</span><span class="small quiet">${small}</span></span>`;
-    return `<a class="card pick home-price" href="#pricing" data-go="pricing" aria-label="Pricing: ${fee} per builder, a month; ${adds} on hosting and builds; +$0 on your agent">
-      ${cell(fee, "per builder, a month")}${cell(adds, "on hosting and builds")}${cell("+$0", "on your agent")}</a>`;
-  };
+  const agentDeeplinks = () => `<section class="home-agents" aria-labelledby="home-agents-label">
+      <span id="home-agents-label" class="small quiet home-agents-label">Open in your agent</span>
+      <ul class="home-agent-list">${AGENT_LINKS.map((a) => `<li><a class="home-agent" href="${esc(a.href)}" data-agent-deeplink="${a.id}">${AGENT_MARKS[a.id]}<span>${esc(a.name)}</span></a></li>`).join("")}</ul>
+    </section>`;
+
+  document.addEventListener("click", (ev) => {
+    const link = ev.target.closest("[data-agent-deeplink]");
+    if (!link) return;
+    try { navigator.clipboard.writeText(AGENT_PROMPT).catch(() => {}); } catch (e) { /* no clipboard in this frame */ }
+  });
 
   VC.screen("home", {
     shell: "public", title: "", ownPrimary: true,
     render: (s) => `<div class="page home">
         <section class="home-hero">
           <h1 class="display">What do you want to build?</h1>
+          ${agentDeeplinks()}
           ${ui.composer({ id: "home-prompt", model: "ui.prompt", label: "What do you want to build?", placeholder: "A booking page for my yoga studio with class passes", verb: "Start", submit: "home-start" })}
         </section>
-        ${figure(s)}
-        ${price(s)}
+        ${recentProjects(s)}
       </div>`,
   });
 
@@ -5917,7 +5953,7 @@ const VC_DERIVE = (o) => {
     urgent: { wallet: true, cap: true, approval: true, question: false },
     sessions: [
       { id: "s1", device: "MacBook Pro", app: "Chrome", lastMin: 0, here: true },
-      { id: "s2", device: "iPhone", app: "VibeCloud", lastMin: 38 },
+      { id: "s2", device: "iPhone", app: "slop.tech", lastMin: 38 },
       { id: "s4", device: "iPad", app: "Safari", lastMin: 5200 },
     ],
   });
@@ -6020,7 +6056,7 @@ const VC_DERIVE = (o) => {
   VC.dialog("pair-phone", {
     title: "Add a phone",
     render: (s) => `<div class="row loose wrap" style="justify-content:center">${qr(s.prefs.pairCode)}
-        <div class="stack grow" style="flex-basis:15rem"><span class="small quiet">Scan it, or open</span>${ui.cmd("vibecloud.example/pair", "Copy link")}<span class="prefs-code">${esc(s.prefs.pairCode)}</span>
+        <div class="stack grow" style="flex-basis:15rem"><span class="small quiet">Scan it, or open</span>${ui.cmd("slop.tech/pair", "Copy link")}<span class="prefs-code">${esc(s.prefs.pairCode)}</span>
           <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ui.btn("I scanned it", "pair-phone", { kind: "primary" })}</div></div>
       </div>`,
   });
@@ -6041,7 +6077,7 @@ const VC_DERIVE = (o) => {
 
   VC.dialog("connect-telegram", {
     title: "Connect Telegram",
-    render: () => `<div class="stack loose"><span>Send this to @VibeCloudBot</span>${ui.cmd("/start 4821-KQ")}
+    render: () => `<div class="stack loose"><span>Send this to @SlopTechBot</span>${ui.cmd("/start 4821-KQ")}
         <div class="row end">${ui.btn("Cancel", "close-dialog", { kind: "ghost" })}${ui.btn("I sent it", "connect-telegram", { kind: "primary" })}</div></div>`,
   });
   VC.on("connect-telegram", () => {
@@ -6765,7 +6801,7 @@ const VC_DERIVE = (o) => {
     const pol = s.containerPolicy;
     const up = s.containers.filter(awake).sort((a, b) => b.rate - a.rate);
     const asleep = s.containers.filter((c) => c.state === "hibernated");
-    const halt = s.org.suspended ? "Suspended by VibeCloud" : VC.project().capPaused ? VC.pauseWord(s, VC.project()) : "";
+    const halt = s.org.suspended ? "Suspended by slop.tech" : VC.project().capPaused ? VC.pauseWord(s, VC.project()) : "";
     const perHour = VC.hourly(s);
     const snaps = s.containers.filter((c) => c.start === "snapshot").map((c) => c.startSecs).sort((a, b) => a - b);
     const start = snaps.length ? snaps[Math.floor(snaps.length / 2)] : 3;
@@ -6943,7 +6979,7 @@ const VC_DERIVE = (o) => {
     title: "Sync to GitHub",
     render: (s) => {
       const gh = s.github;
-      const lead = `<p>Changes are then reviewed and merged in GitHub pull requests; Merge in VibeCloud turns off.</p>`;
+      const lead = `<p>Changes are then reviewed and merged in GitHub pull requests; Merge in slop.tech turns off.</p>`;
       if (gh.installed) {
         return `<form class="stack loose" data-submit="settings-sync-yes">${lead}
           <label class="field"><span>Repository</span><input class="input mono" id="settings-sync-repo" data-model="ui.syncRepo" value="${esc(s.ui.syncRepo || "")}" autocomplete="off" spellcheck="false"${s.ui.syncNote ? ' aria-invalid="true"' : ""}></label>
@@ -6989,7 +7025,7 @@ const VC_DERIVE = (o) => {
   });
   VC.on("settings-download", (el) => VC.toast(`Downloading ${el.dataset.file}`));
 
-  /* With Sync to GitHub on, pull requests on GitHub are where a change is reviewed and merged; VibeCloud's checks report to them. */
+  /* With Sync to GitHub on, pull requests on GitHub are where a change is reviewed and merged; slop.tech's checks report to them. */
   ui.mergeOrPull = (s, t, icon = "") => {
     if (!s.repo.mirror.on) return ui.btn("Merge", "merge-thread", { kind: "primary", size: "sm", icon, data: { id: t.id } });
     const n = 30 + (Number(String(t.id).replace(/\D/g, "")) || 0);
@@ -7136,7 +7172,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
   const WORD = { Archive: "packaging", Bundle: "packaging", Package: "packaging", Compile: "compiling", Sign: "signing", Upload: "uploading", Notarize: "notarizing" };
   const POSTGRES = [["CPU", 0.025], ["Memory", 0.5], ["Disk", 1], ["Egress", 1]];
   const SERVICE_IDLE_SECS = 20;
-  const ORIGIN = "apps.vibecloud.example";
+  const ORIGIN = "apps.slop.tech";
   const STEP_SECS = 4;
   const SPAN = 30 * 1440;
   const NOW = new Date(2026, 11, 2, 9, 41);
@@ -7169,9 +7205,9 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
 
   const addressOf = (s) => {
     const url = VC.project().url;
-    return url.endsWith(".vibecloud.example") ? url : `${s.repo.clone.replace(/^.*\/|\.git$/g, "")}.vibecloud.example`;
+    return url.endsWith(".slop.tech") ? url : `${s.repo.clone.replace(/^.*\/|\.git$/g, "")}.slop.tech`;
   };
-  const customOf = (s) => s.ship.domains.find((d) => !d.name.endsWith(".vibecloud.example"));
+  const customOf = (s) => s.ship.domains.find((d) => !d.name.endsWith(".slop.tech"));
   const domainCents = () => VC_PRICED(Math.round(listed("Custom domain", 0.1)));
   const raiseButton = (s) => VC.raiseAction(s, VC.project(), { kind: "primary" });
 
@@ -7524,7 +7560,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     const own = s.design.canvas === "harbor";
     const phone = own && phoneScreens[at] ? phoneScreens[at] : (x) => sketch(d, at, x);
     const web = own && webScreens[at] ? webScreens[at] : (x) => `<div class="ship-app">${sketch(d, at, x)}</div>`;
-    const url = own ? `daily-report.harbor.preview.vibecloud.example${at > 2 ? "/report" : ""}` : (s.envs.find((e) => e.id !== "production") || s.envs[0] || { url: VC.project().url }).url;
+    const url = own ? `daily-report.harbor.preview.slop.tech${at > 2 ? "/report" : ""}` : (s.envs.find((e) => e.id !== "production") || s.envs[0] || { url: VC.project().url }).url;
     const label = `${d.name}: ${d.steps[at] || "off"}`;
     if (d.id === "ios" || d.id === "android") return `<div class="phone ship-phone ${d.id}" role="img" aria-label="${esc(label)}"><div class="ship-status"><span class="num">9:41</span><i class="ship-cam"></i><span></span></div><div class="phone-body"><div class="ship-app">${phone(live)}</div></div><i class="ship-homebar"></i></div>`;
     if (d.id === "browser") return `<div class="ship-browser" role="img" aria-label="${esc(label)}"><div class="ship-chrome">${ui.dot("off", "")}${ui.dot("off", "")}${ui.dot("off", "")}<span class="ship-url"><span class="clip">${esc(url)}</span></span></div><div class="ship-page small">${web(live)}</div></div>`;
@@ -8597,7 +8633,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     dropLogins(s, m);
     s.inbox.filter((i) => !i.done && i.approve && i.by === m.email).forEach((i) => {
       Object.assign(i, { done: true, expired: true });
-      s.audit.unshift({ icon: "shield", what: `Expired: ${i.title}`, by: "VibeCloud", channel: "system", minutesAgo: 0 });
+      s.audit.unshift({ icon: "shield", what: `Expired: ${i.title}`, by: "slop.tech", channel: "system", minutesAgo: 0 });
     });
     note(s, "team", me ? `Left ${s.org.name}` : `Removed ${m.name}`);
     s.ui.dialog = null;
@@ -8749,7 +8785,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     ["Custom domains", ["Custom domains"]],
     ["Your agent", ["Inference"]],
   ];
-  const record = (s, what, by = s.me.name, channel = by === "VibeCloud" ? "system" : "web") => s.audit.unshift({ icon: "receipt", what, by, channel, minutesAgo: 0 });
+  const record = (s, what, by = s.me.name, channel = by === "slop.tech" ? "system" : "web") => s.audit.unshift({ icon: "receipt", what, by, channel, minutesAgo: 0 });
   VC.recordMoney = record;
   const cents = (text) => Math.round(parseFloat(String(text).replace(/[$,\s]/g, "")) * 100) || 0;
   const total = (list) => list.reduce((n, x) => n + x, 0);
@@ -9250,7 +9286,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
         VC.toast(`Auto top-up declined on ${cardName(s)}, and turned off`);
       } else {
         b.ledger.unshift({ minutesAgo: 0, cents: auto.amountCents, what: "Automatic" });
-        record(s, `Auto top-up added ${usd(auto.amountCents)} from ${cardName(s)}`, "VibeCloud");
+        record(s, `Auto top-up added ${usd(auto.amountCents)} from ${cardName(s)}`, "slop.tech");
       }
     }
     const empty = VC.wallet(s).funds <= 0;
@@ -9519,7 +9555,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
     Object.assign(i, { done: true, expired: true });
     const p = s.projects.find((x) => x.id === i.project);
     if (p) p.waiting = Math.max(0, p.waiting - 1);
-    s.audit.unshift({ icon: "shield", what: `Expired: ${i.title}`, by: "VibeCloud", channel: "system", minutesAgo: 0 });
+    s.audit.unshift({ icon: "shield", what: `Expired: ${i.title}`, by: "slop.tech", channel: "system", minutesAgo: 0 });
     VC.toast(`Expired: ${i.title}`);
   });
   VC.on("demo-store-approve", () => VC.act("ship-store-answer", { ok: "1" }));
@@ -9547,7 +9583,7 @@ input.sr:focus-visible + .ship-file, input.sr:focus-visible + span .ship-file-ch
       const notice = (n) => `<button type="button" class="card pick stack tight" style="padding:0.625rem" data-act="open-pin" data-project="${n.project}" data-pin="${n.pin}"><span class="row tiny quiet">${ui.icon("comment", 12)}<span>${where(n)}</span><span class="right">${ui.ago(n.minutesAgo)}</span></span><span class="small">${esc(n.title)}</span></button>`;
       const feed = [...VC.waiting(s).map((i) => [i.minutesAgo, item(i)]), ...s.notices.slice(0, 3).map((n) => [n.minutesAgo, notice(n)])].sort((a, b) => a[0] - b[0]).map(([, html]) => html);
       return `<div class="demo-phone"><div class="phone"><div class="phone-body" style="padding:0.75rem;gap:0.5rem">
-          <div class="row between tiny quiet"><span class="num">9:41</span><span>VibeCloud</span></div>
+          <div class="row between tiny quiet"><span class="num">9:41</span><span>slop.tech</span></div>
           ${feed.join("") || `<p class="small quiet">Nothing waits on you</p>`}
           <div class="well small row push">${ui.dot(p.running ? "run" : "off", p.running ? "working" : "idle")}<span class="clip grow">${esc(p.name)} · ${p.running ? `${p.running} working` : "idle"}</span></div>
           <form class="composer" data-submit="send"><label class="sr" for="phone-input">Message ${esc(p.name)}</label><input id="phone-input" data-model="ui.draft" value="${esc(s.ui.draft)}" placeholder="Message ${esc(p.name)}" autocomplete="off">

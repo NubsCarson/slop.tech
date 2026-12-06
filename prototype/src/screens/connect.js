@@ -36,7 +36,7 @@
         ok(to("chat", `${esc(p.name)} created`)),
         ok(to("prd", esc(prd))),
         ok(to(`prd/${section}`, esc(story))),
-        ok(`<a href="https://${esc(p.url.replace(".vibecloud.example", ".preview.vibecloud.example"))}" target="_blank" rel="noopener">Preview ${esc(p.url.replace(".vibecloud.example", ".preview.vibecloud.example"))} ↗</a>`));
+        ok(`<a href="https://${esc(p.url.replace(".slop.tech", ".preview.slop.tech"))}" target="_blank" rel="noopener">Preview ${esc(p.url.replace(".slop.tech", ".preview.slop.tech"))} ↗</a>`));
     }
     if (stage === 4) lines.push(line(`<span class="sign">&gt;</span><span>${esc(said(s))}</span>`), line(`${ui.dot("fail", "refused")}<span>${esc(s.ui.connectRefused)}</span>`));
     return `<div class="log connect-term" role="group" aria-label="${esc(v.harness)} terminal">${lines.join("")}</div>`;

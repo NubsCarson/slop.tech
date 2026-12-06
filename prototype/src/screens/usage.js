@@ -58,7 +58,7 @@
     ["Custom domains", ["Custom domains"]],
     ["Your agent", ["Inference"]],
   ];
-  const record = (s, what, by = s.me.name, channel = by === "VibeCloud" ? "system" : "web") => s.audit.unshift({ icon: "receipt", what, by, channel, minutesAgo: 0 });
+  const record = (s, what, by = s.me.name, channel = by === "slop.tech" ? "system" : "web") => s.audit.unshift({ icon: "receipt", what, by, channel, minutesAgo: 0 });
   VC.recordMoney = record;
   const cents = (text) => Math.round(parseFloat(String(text).replace(/[$,\s]/g, "")) * 100) || 0;
   const total = (list) => list.reduce((n, x) => n + x, 0);
@@ -559,7 +559,7 @@
         VC.toast(`Auto top-up declined on ${cardName(s)}, and turned off`);
       } else {
         b.ledger.unshift({ minutesAgo: 0, cents: auto.amountCents, what: "Automatic" });
-        record(s, `Auto top-up added ${usd(auto.amountCents)} from ${cardName(s)}`, "VibeCloud");
+        record(s, `Auto top-up added ${usd(auto.amountCents)} from ${cardName(s)}`, "slop.tech");
       }
     }
     const empty = VC.wallet(s).funds <= 0;
