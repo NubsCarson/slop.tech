@@ -86,7 +86,14 @@ function ReviewBody({ runtime, link, review }: { readonly runtime: AppRuntime; r
   const [notice, setNotice] = useState<{ readonly tone: "ok" | "destructive"; readonly text: string } | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const newest = versions[0]
-  if (!newest) return <EmptyState title="This link has ended" />
+  if (!newest) {
+    return (
+      <>
+        <h1 className="sr-only">Review</h1>
+        <EmptyState title="This link has ended" />
+      </>
+    )
+  }
   const version = versions.find((v) => v.n === versionPick) ?? newest
   const comments = [...review.comments, ...added]
     .filter((c) => c.v <= version.n)
@@ -191,9 +198,15 @@ export function ReviewScreen({ runtime, link }: { readonly runtime: AppRuntime; 
   return (
     <div aria-label="Review">
       {loaded.kind === "waiting" ? (
-        <EmptyState title="Opening the review" />
+        <>
+          <h1 className="sr-only">Review</h1>
+          <EmptyState title="Opening the review" />
+        </>
       ) : loaded.kind === "failed" || loaded.value.kind === "ended" ? (
-        <EmptyState title="This link has ended" />
+        <>
+          <h1 className="sr-only">Review</h1>
+          <EmptyState title="This link has ended" />
+        </>
       ) : (
         <ReviewBody runtime={runtime} link={link} review={loaded.value.review} />
       )}

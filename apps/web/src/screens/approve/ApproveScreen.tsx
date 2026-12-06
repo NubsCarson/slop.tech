@@ -135,10 +135,18 @@ function AskBody({ runtime, ask, view }: { readonly runtime: AppRuntime; readonl
 
 export function ApproveScreen({ runtime, ask }: { readonly runtime: AppRuntime; readonly ask: string }) {
   const loaded = useLive(runtime, `approve/${ask}`, () => loadAsk(ask))
-  if (loaded.kind === "waiting") return <EmptyState title="Opening the approval" />
+  if (loaded.kind === "waiting") {
+    return (
+      <>
+        <h1 className="sr-only">Approve</h1>
+        <EmptyState title="Opening the approval" />
+      </>
+    )
+  }
   if (loaded.kind === "failed" || loaded.value.kind === "gone") {
     return (
       <Card className="mx-auto max-w-md gap-2">
+        <h1 className="sr-only">Approve</h1>
         <CardTitle>Nothing to approve</CardTitle>
         <p className="text-sm text-muted-foreground">This ask was settled, expired, or belongs to someone else.</p>
       </Card>

@@ -84,12 +84,14 @@ export function makeHttpLists(options: HttpListsOptions = {}) {
           }
         })
 
-        return effect {
-          closed = true
-          unsub()
-          try Queue.shutdown(trigger)
-          try Fiber.interrupt(fiber)
-        }
+        try Effect.addFinalizer(() =>
+          effect {
+            closed = true
+            unsub()
+            try Queue.shutdown(trigger)
+            try Fiber.interrupt(fiber)
+          },
+        )
       }),
   })
 }
