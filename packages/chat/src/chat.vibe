@@ -1,15 +1,25 @@
-// spec/chat/index.md, "Story: Talk to one chat per project"; spec/chat/index.md, "Story: See what is running"; spec/chat/index.md, "Story: Decide what waits on me"
+// spec/chat/index.md, "Story: Talk to one chat per project"; spec/chat/index.md, "Story: See what is running"; spec/chat/index.md, "Story: Decide what waits on me"; spec/chat/index.md, "Story: Attach files to a prompt or message"
 import {
   CellStore, accept, bindTools, defineArea, emit, host, wholeState,
 } from "@vc/kit"
 import type {
-  Acting, CellRef, GenMachine, InstanceKey, Job, OrgId, ProjectId, ThreadId,
+  Acting, CellRef, GenMachine, InstanceKey, Job, OrgId, ProjectId, SendIn, ThreadId,
 } from "@vc/kit"
 import * as Chat from "../gen/chat.effect.vibe"
-import type { Actor, Event, Halt, Mode, Need, Thread } from "../gen/chat.effect.vibe"
+import type { Actor, AttachmentKind, Event, Halt, Mode, Need, Thread } from "../gen/chat.effect.vibe"
+import { classifyAttachment, normalizeAttachment } from "./attachments.ts"
+import type { PromptAttachment, PromptAttachmentInput } from "./attachments.ts"
 import { ChatProviders, makeChatProviders } from "./providers.vibe"
 
 export type ThreadGroup = "Unstarted" | "Working" | "Waiting on you" | "Ready for review" | "Done"
+
+export interface ThreadTurn {
+  readonly seq: number
+  readonly action: "startThread" | "steer" | "answer" | "addToGoal"
+  readonly mode: Mode
+  readonly text?: string
+  readonly attachments: ReadonlyArray<PromptAttachment>
+}
 
 export interface ThreadSnapshot {
   readonly state: Thread
@@ -25,6 +35,9 @@ export interface ThreadSnapshot {
   }
   readonly canMerge: boolean
   readonly previewReady: boolean
+  readonly draftAttachments: ReadonlyArray<PromptAttachment>
+  readonly attachments: ReadonlyArray<PromptAttachment>
+  readonly turns: ReadonlyArray<ThreadTurn>
 }
 
 export function groupOf(state: Thread): ThreadGroup {
@@ -37,7 +50,16 @@ export function groupOf(state: Thread): ThreadGroup {
   }
 }
 
-export function snapshotOf(state: Thread): ThreadSnapshot {
+export function snapshotOf(
+  state: Thread,
+  extra?: {
+    readonly draftAttachments?: ReadonlyArray<PromptAttachment>
+    readonly turns?: ReadonlyArray<ThreadTurn>
+  },
+): ThreadSnapshot {
+  const draftAttachments = state.draftAttachments === 0 ? [] : (extra?.draftAttachments ?? [])
+  const turns = extra?.turns ?? []
+  const attachments = turns.flatMap((turn) => turn.attachments)
   return {
     state,
     group: groupOf(state),
@@ -45,6 +67,9 @@ export function snapshotOf(state: Thread): ThreadSnapshot {
     checks: { passed: state.checksPassed, failed: state.checksFailed },
     canMerge: state.stage === "Review" && state.checksPassed && !state.cantMerge && !state.paused,
     previewReady: state.stage === "Review" && !state.cantMerge,
+    draftAttachments,
+    attachments,
+    turns,
   }
 }
 
@@ -74,6 +99,100 @@ effect function readThreadState(key: InstanceKey): Thread!! {
   return parsed ?? Chat.initial
 }
 
+effect function readDraftAttachments(key: InstanceKey): ReadonlyArray<PromptAttachment>!! {
+  const store = try Effect.serviceOption(CellStore)
+  if (Option.isNone(store)) return []
+  const [row] = store.value.rows<{ readonly body: string }>(
+    "select body from row where area = 'chat' and kind = 'draft_attachments' and id = ?",
+    key,
+  )
+  if (row === undefined) return []
+  const parsed = Effect.try(() => JSON.parse(row.body) as unknown) catch () => undefined
+  return Array.isArray(parsed) ? (parsed as ReadonlyArray<PromptAttachment>) : []
+}
+
+effect function writeDraftAttachments(key: InstanceKey, items: ReadonlyArray<PromptAttachment>): void!! {
+  const store = try Effect.serviceOption(CellStore)
+  if (Option.isNone(store)) return
+  if (items.length === 0) {
+    store.value.run("delete from row where area = 'chat' and kind = 'draft_attachments' and id = ?", key)
+    return
+  }
+  store.value.run(
+    "insert into row (area, kind, id, body) values ('chat', 'draft_attachments', ?, ?) on conflict (area, kind, id) do update set body = excluded.body",
+    key,
+    JSON.stringify(items),
+  )
+}
+
+effect function readTurns(key: InstanceKey): ReadonlyArray<ThreadTurn>!! {
+  const store = try Effect.serviceOption(CellStore)
+  if (Option.isNone(store)) return []
+  const [row] = store.value.rows<{ readonly body: string }>(
+    "select body from row where area = 'chat' and kind = 'turns' and id = ?",
+    key,
+  )
+  if (row === undefined) return []
+  const parsed = Effect.try(() => JSON.parse(row.body) as unknown) catch () => undefined
+  return Array.isArray(parsed) ? (parsed as ReadonlyArray<ThreadTurn>) : []
+}
+
+effect function appendTurn(
+  key: InstanceKey,
+  turn: Omit<ThreadTurn, "seq">,
+): ReadonlyArray<ThreadTurn>!! {
+  const existing = try readTurns(key)
+  const next: ReadonlyArray<ThreadTurn> = [...existing, { ...turn, seq: existing.length + 1 }]
+  const store = try Effect.serviceOption(CellStore)
+  if (Option.isSome(store)) {
+    store.value.run(
+      "insert into row (area, kind, id, body) values ('chat', 'turns', ?, ?) on conflict (area, kind, id) do update set body = excluded.body",
+      key,
+      JSON.stringify(next),
+    )
+  }
+  return next
+}
+
+effect function snapshotFor(key: InstanceKey, state: Thread): ThreadSnapshot!! {
+  const draftAttachments = state.draftAttachments === 0 ? [] : (try readDraftAttachments(key))
+  const turns = try readTurns(key)
+  return snapshotOf(state, { draftAttachments, turns })
+}
+
+interface CoordinateContext {
+  readonly text?: string
+  readonly attachments: ReadonlyArray<PromptAttachment>
+}
+
+const coordinateContexts = new Map<string, CoordinateContext>()
+
+function recordCoordinateContext(key: InstanceKey, steers: number, ctx: CoordinateContext): void {
+  coordinateContexts.set(`${key}:${steers}`, ctx)
+  coordinateContexts.set(key as string, ctx)
+}
+
+schema AttachmentInput {
+  id?: string
+  name: string
+  mimeType?: string
+  bytes: number
+  content?: string
+  encoding?: "utf8" | "base64"
+}
+
+schema AttachFileInput {
+  org: string
+  project: string
+  thread: string
+  id?: string
+  name: string
+  mimeType?: string
+  bytes: number
+  content?: string
+  encoding?: "utf8" | "base64"
+}
+
 schema ThreadAddress {
   org: string
   project: string
@@ -92,6 +211,9 @@ schema StartThreadInput {
   project: string
   thread: string
   prompt?: string
+  message?: string
+  mode?: "plan" | "build" | "Plan" | "Build"
+  attachments?: ReadonlyArray<AttachmentInput>
   section?: string
   storyId?: number
   commentId?: string
@@ -102,6 +224,9 @@ schema SteerInput {
   project: string
   thread: string
   note?: string
+  message?: string
+  mode?: "plan" | "build" | "Plan" | "Build"
+  attachments?: ReadonlyArray<AttachmentInput>
 }
 
 schema AnswerInput {
@@ -109,6 +234,8 @@ schema AnswerInput {
   project: string
   thread: string
   answer?: string
+  message?: string
+  attachments?: ReadonlyArray<AttachmentInput>
 }
 
 schema SetAutoMergeInput {
@@ -132,6 +259,8 @@ schema AddToGoalInput {
   project: string
   thread: string
   note?: string
+  message?: string
+  attachments?: ReadonlyArray<AttachmentInput>
 }
 
 function threadAt(input: { readonly org: string; readonly project: string; readonly thread: string }) {
@@ -200,10 +329,44 @@ const chatJobs: ReadonlyArray<Job<Event, Thread, ChatProviders>> = [{
     && (event.type === "startThread" || event.type === "chatStartThread" || event.type === "steer"),
   perform: (key, accepted) => effect {
     const providers = try ChatProviders
-    try providers.complete(`Coordinate thread ${key} in ${accepted.mode} mode (steers=${accepted.steers})`)
+    const ctx = coordinateContexts.get(`${key}:${accepted.steers}`) ?? coordinateContexts.get(key as string)
+    const header = `Coordinate thread ${key} in ${accepted.mode} mode (steers=${accepted.steers})`
+    const text = ctx?.text?.trim() ?? ""
+    const prompt = text === "" ? header : `${header}\n\n${text}`
+    try providers.coordinate(prompt, ctx?.attachments ?? [])
     return []
   },
 }]
+
+function classifyForEvent(item: PromptAttachmentInput): { readonly supported: boolean; readonly kind: AttachmentKind; readonly bytes: number } {
+  const trimmedName = item.name.trim()
+  const detected = trimmedName === "" ? undefined : classifyAttachment(trimmedName, item.mimeType)
+  const validBytes = Number.isSafeInteger(item.bytes) ? item.bytes : -1
+  return {
+    supported: detected !== undefined,
+    kind: detected ?? "Text",
+    bytes: validBytes,
+  }
+}
+
+effect function stageInlineAttachments(
+  key: InstanceKey,
+  incoming: ReadonlyArray<PromptAttachmentInput> | undefined,
+  actor: Actor,
+  detail: ThreadDetail,
+  send: SendIn,
+) {
+  const existing = try readDraftAttachments(key)
+  if (incoming === undefined || incoming.length === 0) return existing
+  const combined: Array<PromptAttachment> = [...existing]
+  for (const raw of incoming) {
+    const { supported, kind, bytes } = classifyForEvent(raw)
+    try send(key, { type: "attachFile", supported, kind, bytes }, actor, detail)
+    const normalized = normalizeAttachment(raw, combined.length)
+    if (normalized !== undefined) combined.push(normalized)
+  }
+  return combined
+}
 
 const threadHost = host(threadMachine, {
   cell: "thread",
@@ -231,6 +394,8 @@ const chatTools = bindTools(
     rebase: Chat.toolRebaseThread.instance,
     stopGoal: Chat.toolStopChatGoal.instance,
     addToGoal: Chat.toolAddToGoal.instance,
+    attachFile: Chat.toolAttachFile.instance,
+    clearAttachments: Chat.toolClearAttachments.instance,
   },
   {
     readThread: ThreadAddress,
@@ -249,116 +414,213 @@ const chatTools = bindTools(
     rebase: ThreadAddress,
     stopGoal: ThreadAddress,
     addToGoal: AddToGoalInput,
+    attachFile: AttachFileInput,
+    clearAttachments: ThreadAddress,
   },
   {
     readThread: {
       at: threadAt,
       run: (_acting, input) => effect {
-        const state = try readThreadState(input.thread as InstanceKey)
-        return snapshotOf(state)
+        const key = input.thread as InstanceKey
+        const state = try readThreadState(key)
+        return try snapshotFor(key, state)
       },
     },
     setMode: {
       at: threadAt,
-      run: (acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "setMode", m: input.mode as Mode }, actorFor(acting), baseDetail(acting, input))
-          |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
+      run: (acting, input, send) => effect {
+        const key = input.thread as InstanceKey
+        const { after } = try send(key, { type: "setMode", m: input.mode as Mode }, actorFor(acting), baseDetail(acting, input))
+        return try snapshotFor(key, after as Thread)
+      },
     },
     startThread: {
       at: threadAt,
-      run: (acting, input, send) =>
-        send(
-          input.thread as InstanceKey,
-          { type: "startThread" },
-          actorFor(acting),
-          { ...baseDetail(acting, input), section: input.section, storyId: input.storyId } satisfies ThreadDetail,
-        ) |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
+      run: (acting, input, send) => effect {
+        const key = input.thread as InstanceKey
+        const actor = actorFor(acting)
+        const detail: ThreadDetail = { ...baseDetail(acting, input), section: input.section, storyId: input.storyId }
+        const turnAttachments = try stageInlineAttachments(key, input.attachments, actor, detail, send)
+        const { after } = try send(key, { type: "startThread" }, actor, detail)
+        const thread = after as Thread
+        const text = input.prompt ?? input.message
+        try writeDraftAttachments(key, [])
+        if (text !== undefined || turnAttachments.length > 0) {
+          try appendTurn(key, { action: "startThread", mode: thread.mode, ...(text === undefined ? {} : { text }), attachments: turnAttachments })
+        }
+        recordCoordinateContext(key, thread.steers, { ...(text === undefined ? {} : { text }), attachments: turnAttachments })
+        return try snapshotFor(key, thread)
+      },
     },
     steer: {
       at: threadAt,
-      run: (acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "steer" }, actorFor(acting), baseDetail(acting, input))
-          |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
+      run: (acting, input, send) => effect {
+        const key = input.thread as InstanceKey
+        const actor = actorFor(acting)
+        const detail = baseDetail(acting, input)
+        const turnAttachments = try stageInlineAttachments(key, input.attachments, actor, detail, send)
+        const { after } = try send(key, { type: "steer" }, actor, detail)
+        const thread = after as Thread
+        const text = input.note ?? input.message
+        try writeDraftAttachments(key, [])
+        if (text !== undefined || turnAttachments.length > 0) {
+          try appendTurn(key, { action: "steer", mode: thread.mode, ...(text === undefined ? {} : { text }), attachments: turnAttachments })
+        }
+        recordCoordinateContext(key, thread.steers, { ...(text === undefined ? {} : { text }), attachments: turnAttachments })
+        return try snapshotFor(key, thread)
+      },
     },
     discard: {
       at: threadAt,
-      run: (acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "discard" }, actorFor(acting), baseDetail(acting, input))
-          |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
+      run: (acting, input, send) => effect {
+        const key = input.thread as InstanceKey
+        const { after } = try send(key, { type: "discard" }, actorFor(acting), baseDetail(acting, input))
+        try writeDraftAttachments(key, [])
+        return try snapshotFor(key, after as Thread)
+      },
     },
     stopAgent: {
       at: threadAt,
-      run: (acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "stopAgent" }, actorFor(acting), baseDetail(acting, input))
-          |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
+      run: (acting, input, send) => effect {
+        const key = input.thread as InstanceKey
+        const { after } = try send(key, { type: "stopAgent" }, actorFor(acting), baseDetail(acting, input))
+        return try snapshotFor(key, after as Thread)
+      },
     },
     stopSubagent: {
       at: threadAt,
-      run: (acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "stopSubagent" }, actorFor(acting), baseDetail(acting, input))
-          |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
+      run: (acting, input, send) => effect {
+        const key = input.thread as InstanceKey
+        const { after } = try send(key, { type: "stopSubagent" }, actorFor(acting), baseDetail(acting, input))
+        return try snapshotFor(key, after as Thread)
+      },
     },
     stopCommand: {
       at: threadAt,
-      run: (acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "stopCommand" }, actorFor(acting), baseDetail(acting, input))
-          |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
+      run: (acting, input, send) => effect {
+        const key = input.thread as InstanceKey
+        const { after } = try send(key, { type: "stopCommand" }, actorFor(acting), baseDetail(acting, input))
+        return try snapshotFor(key, after as Thread)
+      },
     },
     answer: {
       at: threadAt,
-      run: (acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "answer" }, actorFor(acting), baseDetail(acting, input))
-          |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
+      run: (acting, input, send) => effect {
+        const key = input.thread as InstanceKey
+        const actor = actorFor(acting)
+        const detail = baseDetail(acting, input)
+        const turnAttachments = try stageInlineAttachments(key, input.attachments, actor, detail, send)
+        const { after } = try send(key, { type: "answer" }, actor, detail)
+        const thread = after as Thread
+        const text = input.answer ?? input.message
+        try writeDraftAttachments(key, [])
+        if (text !== undefined || turnAttachments.length > 0) {
+          try appendTurn(key, { action: "answer", mode: thread.mode, ...(text === undefined ? {} : { text }), attachments: turnAttachments })
+        }
+        return try snapshotFor(key, thread)
+      },
     },
     continueThread: {
       at: threadAt,
-      run: (acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "continueThread" }, actorFor(acting), baseDetail(acting, input))
-          |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
+      run: (acting, input, send) => effect {
+        const key = input.thread as InstanceKey
+        const { after } = try send(key, { type: "continueThread" }, actorFor(acting), baseDetail(acting, input))
+        return try snapshotFor(key, after as Thread)
+      },
     },
     setAutoMerge: {
       at: threadAt,
-      run: (acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "setAutoMerge", allowed: input.allowed }, actorFor(acting), baseDetail(acting, input))
-          |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
+      run: (acting, input, send) => effect {
+        const key = input.thread as InstanceKey
+        const { after } = try send(key, { type: "setAutoMerge", allowed: input.allowed }, actorFor(acting), baseDetail(acting, input))
+        return try snapshotFor(key, after as Thread)
+      },
     },
     mergeThread: {
       at: threadAt,
-      run: (acting, input, send) =>
-        send(
-          input.thread as InstanceKey,
+      run: (acting, input, send) => effect {
+        const key = input.thread as InstanceKey
+        const { after } = try send(
+          key,
           { type: "mergeThread" },
           actorFor(acting),
           { ...baseDetail(acting, input), section: input.section, storyId: input.storyId, mergedComments: input.mergedComments } satisfies ThreadDetail,
-        ) |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
+        )
+        try writeDraftAttachments(key, [])
+        return try snapshotFor(key, after as Thread)
+      },
     },
     mergeReady: {
       at: threadAt,
-      run: (acting, input, send) =>
-        send(
-          input.thread as InstanceKey,
+      run: (acting, input, send) => effect {
+        const key = input.thread as InstanceKey
+        const { after } = try send(
+          key,
           { type: "mergeReady" },
           actorFor(acting),
           { ...baseDetail(acting, input), section: input.section, storyId: input.storyId, mergedComments: input.mergedComments } satisfies ThreadDetail,
-        ) |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
+        )
+        try writeDraftAttachments(key, [])
+        return try snapshotFor(key, after as Thread)
+      },
     },
     rebase: {
       at: threadAt,
-      run: (acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "rebase" }, actorFor(acting), baseDetail(acting, input))
-          |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
+      run: (acting, input, send) => effect {
+        const key = input.thread as InstanceKey
+        const { after } = try send(key, { type: "rebase" }, actorFor(acting), baseDetail(acting, input))
+        return try snapshotFor(key, after as Thread)
+      },
     },
     stopGoal: {
       at: threadAt,
-      run: (acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "stopGoal" }, actorFor(acting), baseDetail(acting, input))
-          |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
+      run: (acting, input, send) => effect {
+        const key = input.thread as InstanceKey
+        const { after } = try send(key, { type: "stopGoal" }, actorFor(acting), baseDetail(acting, input))
+        return try snapshotFor(key, after as Thread)
+      },
     },
     addToGoal: {
       at: threadAt,
-      run: (acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "addToGoal" }, actorFor(acting), baseDetail(acting, input))
-          |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
+      run: (acting, input, send) => effect {
+        const key = input.thread as InstanceKey
+        const actor = actorFor(acting)
+        const detail = baseDetail(acting, input)
+        const turnAttachments = try stageInlineAttachments(key, input.attachments, actor, detail, send)
+        const { after } = try send(key, { type: "addToGoal" }, actor, detail)
+        const thread = after as Thread
+        const text = input.note ?? input.message
+        try writeDraftAttachments(key, [])
+        if (text !== undefined || turnAttachments.length > 0) {
+          try appendTurn(key, { action: "addToGoal", mode: thread.mode, ...(text === undefined ? {} : { text }), attachments: turnAttachments })
+        }
+        return try snapshotFor(key, thread)
+      },
+    },
+    attachFile: {
+      at: threadAt,
+      run: (acting, input, send) => effect {
+        const key = input.thread as InstanceKey
+        const actor = actorFor(acting)
+        const detail = baseDetail(acting, input)
+        const { supported, kind, bytes } = classifyForEvent(input)
+        const { after } = try send(key, { type: "attachFile", supported, kind, bytes }, actor, detail)
+        const existing = try readDraftAttachments(key)
+        const normalized = normalizeAttachment(input, existing.length)
+        if (normalized !== undefined) {
+          try writeDraftAttachments(key, [...existing, normalized])
+        }
+        return try snapshotFor(key, after as Thread)
+      },
+    },
+    clearAttachments: {
+      at: threadAt,
+      run: (acting, input, send) => effect {
+        const key = input.thread as InstanceKey
+        const { after } = try send(key, { type: "clearDraftAttachments" }, actorFor(acting), baseDetail(acting, input))
+        try writeDraftAttachments(key, [])
+        return try snapshotFor(key, after as Thread)
+      },
     },
   },
 )

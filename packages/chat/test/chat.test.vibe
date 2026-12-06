@@ -1,16 +1,27 @@
-// spec/chat/index.md, "Story: Talk to one chat per project"; spec/chat/index.md, "Story: See what is running"; spec/chat/index.md, "Story: Decide what waits on me"; spec/chat/index.md, "Story: Wire and tool bindings for chat"
+// spec/chat/index.md, "Story: Talk to one chat per project"; spec/chat/index.md, "Story: See what is running"; spec/chat/index.md, "Story: Decide what waits on me"; spec/chat/index.md, "Story: Attach files to a prompt or message"; spec/chat/index.md, "Story: Wire and tool bindings for chat"
 import { assert, it } from "@effect/vitest"
 import { ids } from "@vc/kit"
 import type { CellRef, InstanceKey, Reply, Signal } from "@vc/kit"
 import { inCells, sendHttp } from "@vc/harness"
 import { Twins, startTwins } from "@vc/twins"
-import { ChatProviders, chat, makeChatProviders } from "../src/index.ts"
-import type { ThreadSnapshot } from "../src/index.ts"
+import {
+  ALLOWED_ATTACHMENT_ACCEPT,
+  ChatProviders,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_ATTACHMENT_BYTES,
+  MAX_TOTAL_ATTACHMENT_BYTES,
+  chat,
+  classifyAttachment,
+  makeChatProviders,
+  validateAttachmentBatch,
+} from "../src/index.ts"
+import type { PromptAttachmentInput, ThreadSnapshot } from "../src/index.ts"
 import { memberOf } from "./session.auth.vibe"
 
 const storyChat = `spec/chat/index.md, "Story: Talk to one chat per project"`
 const storyRunning = `spec/chat/index.md, "Story: See what is running"`
 const storyDecide = `spec/chat/index.md, "Story: Decide what waits on me"`
+const storyAttach = `spec/chat/index.md, "Story: Attach files to a prompt or message"`
 const storyWires = `spec/chat/index.md, "Story: Wire and tool bindings for chat"`
 
 effect function same(actual: unknown, expected: unknown) {
@@ -148,5 +159,179 @@ it.live(`See what is running and decide what waits on me: accept wires for check
       try same(aTarget.cell, orgCell)
       try check(aMsg.person !== "owner", "chatAskApprovals never defaults person to literal owner")
     }
+  }
+})
+
+it.live(`Attach files to a prompt or message: images, HTML, PDFs, Markdown, and text are accepted, persisted on thread turns, and forwarded to coordinator LLM while unsupported and oversized files are refused without mutating draft or thread (${storyAttach})`, () => effect {
+  try same(classifyAttachment("hero.png", "image/png"), "Image")
+  try same(classifyAttachment("photo.jpg", "image/jpeg"), "Image")
+  try same(classifyAttachment("photo.jpeg", "image/jpeg"), "Image")
+  try same(classifyAttachment("banner.webp", "image/webp"), "Image")
+  try same(classifyAttachment("anim.gif", "image/gif"), "Image")
+  try same(classifyAttachment("logo.svg", "image/svg+xml"), "Image")
+  try same(classifyAttachment("pasted", "image/avif"), "Image")
+  try same(classifyAttachment("landing.html", "text/html"), "Html")
+  try same(classifyAttachment("legacy.htm", ""), "Html")
+  try same(classifyAttachment("brief.pdf", "application/pdf"), "Pdf")
+  try same(classifyAttachment("spec.md", "text/markdown"), "Markdown")
+  try same(classifyAttachment("README.markdown", ""), "Markdown")
+  try same(classifyAttachment("notes.md", "text/plain"), "Markdown")
+  try same(classifyAttachment("todo.txt", "text/plain"), "Text")
+  try same(classifyAttachment("archive.zip", "application/zip"), undefined)
+  try same(classifyAttachment("setup.exe", "application/octet-stream"), undefined)
+  try same(classifyAttachment("bundle.js", "text/javascript"), undefined)
+  try check(ALLOWED_ATTACHMENT_ACCEPT.includes("image/*") && ALLOWED_ATTACHMENT_ACCEPT.includes(".pdf") && ALLOWED_ATTACHMENT_ACCEPT.includes(".html") && ALLOWED_ATTACHMENT_ACCEPT.includes(".md") && ALLOWED_ATTACHMENT_ACCEPT.includes(".txt"), "accept string lists all five supported kinds")
+
+  const overCountBatch: ReadonlyArray<PromptAttachmentInput> = Array.from({ length: MAX_ATTACHMENTS_PER_MESSAGE + 1 }, (_, i) => ({
+    name: `note-${i}.txt`,
+    mimeType: "text/plain",
+    bytes: 64,
+    content: `Note ${i}`,
+  }))
+  const overCount = validateAttachmentBatch(overCountBatch)
+  try check(!overCount.ok && overCount.reason === "too_many_files", "more than 10 attachments refused")
+
+  const overTotal = validateAttachmentBatch([
+    { name: "a.pdf", mimeType: "application/pdf", bytes: MAX_ATTACHMENT_BYTES },
+    { name: "b.pdf", mimeType: "application/pdf", bytes: MAX_ATTACHMENT_BYTES },
+    { name: "c.pdf", mimeType: "application/pdf", bytes: MAX_TOTAL_ATTACHMENT_BYTES - 2 * MAX_ATTACHMENT_BYTES + 1 },
+  ])
+  try check(!overTotal.ok && overTotal.reason === "total_size_exceeded", "combined size above 25 MiB refused")
+
+  provide startTwins(["clock", "llm", "artifacts", "harness"]) {
+    const { endpoints } = try Twins
+    const cells = try inCells([chat], { secrets: { LLM_API_KEY: "sk-ant-twin", ARTIFACTS_TOKEN: "cf_twin_token", HARNESS_TOKEN: "twin-harness-token" } })
+    const org = ids.make("OrgId")
+    const project = ids.make("ProjectId")
+    const thread = ids.make("ThreadId")
+    const acting = memberOf(org)
+    const transport = cells.transport(acting)
+    const base = { org, project, thread }
+
+    const stagedImg = try done<ThreadSnapshot>(
+      try transport.tool("chat_attachFile", {
+        ...base,
+        name: "mockup.png",
+        mimeType: "image/png",
+        bytes: 128,
+        content: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        encoding: "base64",
+      }, ids.make("IdemKey")),
+      "stage png attachment",
+    )
+    try same(stagedImg.group, "Unstarted")
+    try same(stagedImg.state.draftAttachments, 1)
+    try same(stagedImg.draftAttachments.length, 1)
+    try same(stagedImg.draftAttachments[0]?.kind, "Image")
+
+    const refusedUnsupported = (transport.tool("chat_attachFile", {
+      ...base,
+      name: "archive.zip",
+      mimeType: "application/zip",
+      bytes: 512,
+    }, ids.make("IdemKey")) |> Effect.map(%, (reply) => reply.kind)) catch (err) => err.kind
+    try same(refusedUnsupported, "Rejected")
+
+    const refusedOversized = (transport.tool("chat_attachFile", {
+      ...base,
+      name: "huge.pdf",
+      mimeType: "application/pdf",
+      bytes: MAX_ATTACHMENT_BYTES + 1,
+    }, ids.make("IdemKey")) |> Effect.map(%, (reply) => reply.kind)) catch (err) => err.kind
+    try same(refusedOversized, "Rejected")
+
+    const afterRefusal = try done<ThreadSnapshot>(try transport.tool("chat_readThread", base, ids.make("IdemKey")), "read after refused attach")
+    try same(afterRefusal.group, "Unstarted")
+    try same(afterRefusal.state.draftAttachments, 1)
+    try same(afterRefusal.draftAttachments.length, 1)
+
+    const cleared = try done<ThreadSnapshot>(try transport.tool("chat_clearAttachments", base, ids.make("IdemKey")), "clear draft attachments")
+    try same(cleared.state.draftAttachments, 0)
+    try same(cleared.draftAttachments.length, 0)
+
+    const allFiveAttachments: ReadonlyArray<PromptAttachmentInput> = [
+      {
+        name: "mockup.png",
+        mimeType: "image/png",
+        bytes: 128,
+        content: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        encoding: "base64",
+      },
+      {
+        name: "landing.html",
+        mimeType: "text/html",
+        bytes: 42,
+        content: "<main><h1>Yoga Studio</h1></main>",
+      },
+      {
+        name: "pricing.pdf",
+        mimeType: "application/pdf",
+        bytes: 256,
+        content: "JVBERi0xLjQK",
+        encoding: "base64",
+      },
+      {
+        name: "requirements.md",
+        mimeType: "text/markdown",
+        bytes: 34,
+        content: "# Requirements\n- Class passes",
+      },
+      {
+        name: "notes.txt",
+        mimeType: "text/plain",
+        bytes: 24,
+        content: "Keep navigation minimal.",
+      },
+    ]
+
+    const refusedStart = (transport.tool("chat_startThread", {
+      ...base,
+      prompt: "Build from files",
+      attachments: [
+        allFiveAttachments[0]!,
+        { name: "malware.exe", mimeType: "application/x-msdownload", bytes: 100 },
+      ],
+    }, ids.make("IdemKey")) |> Effect.map(%, (reply) => reply.kind)) catch (err) => err.kind
+    try same(refusedStart, "Rejected")
+
+    const stillUnstarted = try done<ThreadSnapshot>(try transport.tool("chat_readThread", base, ids.make("IdemKey")), "still unstarted after refused batch")
+    try same(stillUnstarted.group, "Unstarted")
+    try same(stillUnstarted.state.attachments, 0)
+    try same(stillUnstarted.state.draftAttachments, 0)
+
+    const started = try done<ThreadSnapshot>(try transport.tool("chat_startThread", {
+      ...base,
+      prompt: "Build the yoga studio booking app from these files",
+      attachments: allFiveAttachments,
+    }, ids.make("IdemKey")), "startThread with 5 supported attachments")
+    try same(started.group, "Working")
+    try same(started.state.attachments, 5)
+    try same(started.state.draftAttachments, 0)
+    try same(started.attachments.length, 5)
+    try same(started.attachments.map((a) => a.kind), ["Image", "Html", "Pdf", "Markdown", "Text"])
+    try same(started.turns.length, 1)
+    try same(started.turns[0]?.attachments.length, 5)
+
+    const steered = try done<ThreadSnapshot>(try transport.tool("chat_steer", {
+      ...base,
+      note: "Match this SVG badge too",
+      attachments: [{ name: "badge.svg", mimeType: "image/svg+xml", bytes: 32, content: "<svg><circle r=\"4\"/></svg>" }],
+    }, ids.make("IdemKey")), "steer with svg attachment")
+    try same(steered.state.attachments, 6)
+    try same(steered.turns.length, 2)
+
+    const persisted = try done<ThreadSnapshot>(try transport.tool("chat_readThread", base, ids.make("IdemKey")), "read persisted turns and attachments")
+    try same(persisted.state.attachments, 6)
+    try same(persisted.attachments.length, 6)
+    try same(persisted.turns.length, 2)
+
+    try cells.deliverAll()
+
+    const llmLog = try Effect.tryPromise(() => sendHttp("GET", `${endpoints.llm}/__twin/messages`))
+    const recorded = (llmLog.json as { readonly messages?: ReadonlyArray<{ readonly prompt?: string }> }).messages ?? []
+    try check(recorded.length >= 2, "coordinate jobs called real endpoints.llm for startThread and steer")
+    const combinedPrompts = recorded.map((m) => m.prompt ?? "").join("\n---\n")
+    try check(combinedPrompts.includes("mockup.png") && combinedPrompts.includes("landing.html") && combinedPrompts.includes("pricing.pdf") && combinedPrompts.includes("requirements.md") && combinedPrompts.includes("notes.txt") && combinedPrompts.includes("badge.svg"), "LLM prompt context includes every attached file")
+    try check(combinedPrompts.includes("Yoga Studio") && combinedPrompts.includes("Class passes") && combinedPrompts.includes("Keep navigation minimal."), "LLM prompt context includes inline HTML, Markdown, and text content")
   }
 })

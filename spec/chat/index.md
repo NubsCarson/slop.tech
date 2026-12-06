@@ -47,7 +47,9 @@ the person who started it has left the organization or no longer builds
 there, whether a suspension or a deletion set it aside so that it no longer
 starts or goes back to work by itself
 ([below](#suspending-the-organization-or-deleting-the-project-closes-its-working-and-waiting-threads-and-reinstating-or-restoring-it-starts-nothing)),
-and how many goals the project has open (none at first).
+and how many goals the project has open (none at first), how many files and
+bytes are staged on its composer draft (none at first), and how many accepted
+attachments have been recorded on turns sent to it (none at first).
 
 The person, the project chat, the thread's agent, the platform's checks and
 VibeCloud act on it. The person is a member who may build in the project (an Owner, an
@@ -65,14 +67,16 @@ type Thread = {
   stage: Stage, need: Need, agents: int, subagents: int, commands: int, steers: int, failures: int,
   stopped: bool, restarted: bool, checksPassed: bool, checksFailed: bool, mode: Mode, autoMerge: bool,
   merged: bool, unattended: bool, paused: bool, room: bool, cantMerge: bool, mirrored: bool,
-  starterLeft: bool, setAside: bool, goals: int
+  starterLeft: bool, setAside: bool, goals: int,
+  draftAttachments: int, draftBytes: int, attachments: int
 }
 
 pure val initial: Thread = {
   stage: Unstarted, need: NoNeed, agents: 0, subagents: 0, commands: 0, steers: 0, failures: 0,
   stopped: false, restarted: false, checksPassed: false, checksFailed: false, mode: Build, autoMerge: false,
   merged: false, unattended: false, paused: false, room: true, cantMerge: false, mirrored: false,
-  starterLeft: false, setAside: false, goals: 0
+  starterLeft: false, setAside: false, goals: 0,
+  draftAttachments: 0, draftBytes: 0, attachments: 0
 }
 ```
 
@@ -137,7 +141,8 @@ planned, though the person may still stop the open one.
 ```quint
 pure def canAddToGoal(t: Thread, by: Actor): bool =
   by == Person and t.mode == Build and t.goals == 1 and mayStartWork(t)
-pure def addToGoal(t: Thread, by: Actor): Thread = t
+pure def addToGoal(t: Thread, by: Actor): Thread =
+  { ...t, attachments: t.attachments + t.draftAttachments, draftAttachments: 0, draftBytes: 0 }
 
 pure def stepANewGoalOnlyAfterTheOpenOneEnds(before: Thread, via: str, after: Thread): bool =
   (after.goals > before.goals implies (via == "startGoal" and before.goals == 0)) and
@@ -171,7 +176,8 @@ place of the composer, and nothing starts until they connect one.
 pure def canStartThread(t: Thread, by: Actor): bool =
   by == Person and t.stage == Unstarted and mayStartWork(t) and t.room
 pure def startThread(t: Thread, by: Actor): Thread =
-  { ...t, stage: Working, agents: 1, stopped: false, starterLeft: false, setAside: false }
+  { ...t, stage: Working, agents: 1, stopped: false, starterLeft: false, setAside: false,
+    attachments: t.attachments + t.draftAttachments, draftAttachments: 0, draftBytes: 0 }
 pure def canChatStartThread(t: Thread, by: Actor): bool =
   by == ProjectChat and t.stage == Unstarted and mayStartWork(t) and t.room and projectChatMayStart(t) and not(t.setAside)
 pure def chatStartThread(t: Thread, by: Actor): Thread = startThread(t, by)
@@ -212,7 +218,8 @@ pure def canSteer(t: Thread, by: Actor): bool =
     hasAStarter(t)
 pure def steer(t: Thread, by: Actor): Thread =
   { ...t, stage: Working, steers: t.steers + 1, checksPassed: false, checksFailed: false, agents: 1,
-    stopped: false, restarted: false, setAside: false }
+    stopped: false, restarted: false, setAside: false,
+    attachments: t.attachments + t.draftAttachments, draftAttachments: 0, draftBytes: 0 }
 ```
 
 ### A thread is handed in for review only when nothing it started is still running
@@ -238,7 +245,7 @@ depended on it.
 pure def canDiscard(t: Thread, by: Actor): bool = by == Person and t.stage != Unstarted and t.stage != Done
 pure def discard(t: Thread, by: Actor): Thread =
   { ...t, stage: Done, need: NoNeed, agents: 0, subagents: 0, commands: 0, checksFailed: false,
-    setAside: false }
+    setAside: false, draftAttachments: 0, draftBytes: 0 }
 ```
 
 ### Suspending the organization or deleting the project closes its working and waiting threads, and reinstating or restoring it starts nothing
@@ -265,7 +272,7 @@ pure def canHalt(t: Thread, why: Halt, by: Actor): bool = by == VibeCloud
 pure def halt(t: Thread, why: Halt, by: Actor): Thread =
   val closed =
     if (t.stage == Working or t.stage == Waiting)
-      { ...t, stage: Done, need: NoNeed, agents: 0, subagents: 0, commands: 0 }
+      { ...t, stage: Done, need: NoNeed, agents: 0, subagents: 0, commands: 0, draftAttachments: 0, draftBytes: 0 }
     else t
   { ...closed, setAside: closed.setAside or closed.checksFailed or closed.stage == Unstarted,
     goals: if (why == Deleted) 0 else closed.goals }
@@ -463,7 +470,9 @@ pure def ask(t: Thread, what: Need, by: Actor): Thread = { ...t, stage: Waiting,
 
 pure def canAnswer(t: Thread, by: Actor): bool =
   t.stage == Waiting and by == Person and mayStartWork(t) and hasAStarter(t) and (t.need != Retry or t.room)
-pure def answer(t: Thread, by: Actor): Thread = { ...t, stage: Working, need: NoNeed, agents: 1, stopped: false }
+pure def answer(t: Thread, by: Actor): Thread =
+  { ...t, stage: Working, need: NoNeed, agents: 1, stopped: false,
+    attachments: t.attachments + t.draftAttachments, draftAttachments: 0, draftBytes: 0 }
 
 pure val eval_witness_canAnswer =
   (("chatStartThread", ProjectChat), ("ask", Question, Agent), ("answer", Person))
@@ -682,11 +691,13 @@ merged until its agent has rebased it
 pure def canMergeThread(t: Thread, by: Actor): bool =
   by == Person and t.stage == Review and not(t.cantMerge)
 pure def mergeThread(t: Thread, by: Actor): Thread =
-  { ...t, stage: Done, merged: true, unattended: false, checksFailed: false, setAside: false }
+  { ...t, stage: Done, merged: true, unattended: false, checksFailed: false, setAside: false,
+    draftAttachments: 0, draftBytes: 0 }
 pure def canAutoMergeThread(t: Thread, by: Actor): bool =
   by == ProjectChat and t.stage == Review and not(t.cantMerge) and t.autoMerge and t.checksPassed and mayStartWork(t) and not(t.mirrored)
 pure def autoMergeThread(t: Thread, by: Actor): Thread =
-  { ...t, stage: Done, merged: true, unattended: true, checksFailed: false, setAside: false }
+  { ...t, stage: Done, merged: true, unattended: true, checksFailed: false, setAside: false,
+    draftAttachments: 0, draftBytes: 0 }
 ```
 
 ### The person may merge a thread marked Checks failed
@@ -863,6 +874,111 @@ pure val restValues = Set(
 
 pure val eval_witness_canMergeReady =
   (("chatStartThread", ProjectChat), ("handIn", Agent), ("recordChecks", true, Checks), ("mergeReady", Person))
+```
+
+## Story: Attach files to a prompt or message
+
+> As a builder, I want to attach images, HTML files, PDFs, Markdown and plain
+> text files to my prompt or chat message, so that the coordinator and thread
+> agent see mockups, documents and notes alongside what I type.
+
+From the home prompt and the project chat composer, "Add files" accepts only
+the five supported file kinds: images (`.png`, `.jpg`, `.jpeg`, `.webp`,
+`.gif`, `.svg` / `image/*`), HTML (`.html`, `.htm` / `text/html`), PDF
+(`.pdf` / `application/pdf`), Markdown (`.md`, `.markdown` / `text/markdown`),
+and plain text (`.txt` / `text/plain`). Up to 10 files, at most 10 MiB each
+and 25 MiB combined, may be attached to a single message.
+
+### Only images, HTML, PDFs, Markdown and plain text files within the size and count limits may be attached to a composer draft
+
+Only the person attaches or clears draft files, and never on a thread that is
+done. Unsupported file types, negative or oversized files, and files that would
+exceed the per-message count or combined byte limit are refused without
+mutating the thread or losing the draft.
+
+```quint
+type AttachmentKind = Image | Html | Pdf | Markdown | Text
+
+pure val maxAttachmentsPerTurn: int = 10
+pure val maxAttachmentBytes: int = 10485760
+pure val maxTurnAttachmentBytes: int = 26214400
+
+pure def isAttachmentAccepted(supported: bool, bytes: int): bool =
+  supported and bytes >= 0 and bytes <= maxAttachmentBytes
+
+pure def canAttachFile(t: Thread, supported: bool, kind: AttachmentKind, bytes: int, by: Actor): bool =
+  by == Person and t.stage != Done and isAttachmentAccepted(supported, bytes) and
+    t.draftAttachments < maxAttachmentsPerTurn and t.draftBytes + bytes <= maxTurnAttachmentBytes
+
+pure def attachFile(t: Thread, supported: bool, kind: AttachmentKind, bytes: int, by: Actor): Thread =
+  { ...t, draftAttachments: t.draftAttachments + 1, draftBytes: t.draftBytes + bytes }
+
+pure def canClearDraftAttachments(t: Thread, by: Actor): bool =
+  by == Person and t.stage != Done and t.draftAttachments > 0
+
+pure def clearDraftAttachments(t: Thread, by: Actor): Thread =
+  { ...t, draftAttachments: 0, draftBytes: 0 }
+
+pure val supportedValues = Set(false, true)
+pure val kindValues = Set(Image, Html, Pdf, Markdown, Text)
+pure val bytesValues = Set(-1, 0, 1024, 10485760, 10485761)
+pure val tValues = Set(
+  initial,
+  { ...initial, draftAttachments: maxAttachmentsPerTurn, draftBytes: 10240 },
+  { ...initial, stage: Done }
+)
+
+pure def lawUnsupportedOrOversizedFileIsRefused(t: Thread, supported: bool, kind: AttachmentKind, bytes: int, by: Actor): bool =
+  (not(supported) or bytes < 0 or bytes > maxAttachmentBytes or
+    t.draftAttachments >= maxAttachmentsPerTurn or t.draftBytes + bytes > maxTurnAttachmentBytes) implies
+      not(canAttachFile(t, supported, kind, bytes, by))
+
+pure val eval_witness_canClearDraftAttachments =
+  (("attachFile", true, Markdown, 1024, Person), ("clearDraftAttachments", Person))
+```
+
+### Draft attachments stay within the per-message count and byte limits, and a done thread holds no draft attachments
+
+```quint
+pure def alwaysAttachmentsWithinBounds(t: Thread): bool =
+  t.draftAttachments >= 0 and
+  t.draftAttachments <= maxAttachmentsPerTurn and
+  t.draftBytes >= 0 and
+  t.draftBytes <= maxTurnAttachmentBytes and
+  (t.draftAttachments == 0 implies t.draftBytes == 0) and
+  t.attachments >= 0 and
+  (t.stage == Done implies (t.draftAttachments == 0 and t.draftBytes == 0))
+```
+
+### Attaching a file leaves the thread stage unchanged, and sending a turn records its draft attachments on the thread
+
+When the person starts a thread, steers it, answers it or adds to a goal, the
+staged draft attachments are recorded on the thread's turn so the coordinator
+and agent receive them, and the composer draft is cleared. Attachments recorded
+on earlier turns are never lost.
+
+```quint
+pure def stepAttachmentsRecordedOnTurn(before: Thread, via: str, after: Thread): bool =
+  (via == "attachFile" implies
+    (after.stage == before.stage and after.draftAttachments == before.draftAttachments + 1 and
+      after.attachments == before.attachments)) and
+  (after.attachments > before.attachments implies
+    ((via == "startThread" or via == "chatStartThread" or via == "steer" or via == "answer" or via == "addToGoal") and
+      after.attachments == before.attachments + before.draftAttachments and
+      after.draftAttachments == 0 and after.draftBytes == 0)) and
+  (after.attachments >= before.attachments)
+```
+
+### A builder can attach files of the supported kinds and send them on a thread
+
+```quint
+pure def sometimesAttachmentsSentOnThread(t: Thread): bool =
+  t.stage == Working and t.attachments >= 2 and t.draftAttachments == 0
+
+pure val eval_witness_sometimesAttachmentsSentOnThread =
+  (("attachFile", true, Image, 1024, Person),
+   ("attachFile", true, Pdf, 1024, Person),
+   ("startThread", Person))
 ```
 
 ## Story: Wire and tool bindings for chat
@@ -1052,5 +1168,13 @@ pure val toolStopChatGoal: T::Tool = {
 pure val toolAddToGoal: T::Tool = {
   name: "addToGoal", fullName: "chat_addToGoal", does: T::Sends("addToGoal"),
   as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolAttachFile: T::Tool = {
+  name: "attachFile", fullName: "chat_attachFile", does: T::Sends("attachFile"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web, T::Agent, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolClearAttachments: T::Tool = {
+  name: "clearAttachments", fullName: "chat_clearAttachments", does: T::Sends("clearDraftAttachments"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web, T::Agent, T::Cli), stepUp: T::NoStepUp, machine: reflected
 }
 ```

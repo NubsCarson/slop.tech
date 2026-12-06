@@ -1,4 +1,4 @@
-// spec/chat/index.md, "Story: Talk to one chat per project"; spec/chat/index.md, "Story: See what is running"; spec/chat/index.md, "Story: Decide what waits on me"
+// spec/chat/index.md, "Story: Talk to one chat per project"; spec/chat/index.md, "Story: See what is running"; spec/chat/index.md, "Story: Decide what waits on me"; spec/chat/index.md, "Story: Attach files to a prompt or message"
 import { Effect, Layer } from "effect";
 import {
   CellStore,
@@ -21,7 +21,7 @@ import {
 } from "@vc/kit";
 import { openDatabase, scratchDir, type Database } from "@vc/harness";
 import type { Driver, Options } from "../../gen/chat.conformance.ts";
-import type { Event, Thread } from "../../gen/chat.ts";
+import type { AttachmentKind, Event, Thread } from "../../gen/chat.ts";
 import { chat, type ThreadSnapshot } from "../../src/index.ts";
 import { memberOf } from "../session.auth.vibe";
 
@@ -103,6 +103,17 @@ async function cellFor(run: Run, key: string): Promise<LiveCell> {
   return live;
 }
 
+function sampleFileFor(supported: boolean, kind: AttachmentKind): { readonly name: string; readonly mimeType: string } {
+  if (!supported) return { name: "archive.zip", mimeType: "application/zip" };
+  switch (kind) {
+    case "Image": return { name: "mockup.png", mimeType: "image/png" };
+    case "Html": return { name: "page.html", mimeType: "text/html" };
+    case "Pdf": return { name: "brief.pdf", mimeType: "application/pdf" };
+    case "Markdown": return { name: "notes.md", mimeType: "text/markdown" };
+    case "Text": return { name: "readme.txt", mimeType: "text/plain" };
+  }
+}
+
 function toolFor(run: Run, key: string, event: Event, by: unknown): { readonly tool: string; readonly input: unknown } | undefined {
   if (by !== "Person") return undefined;
   const base = { org: run.org, project: run.project, thread: key };
@@ -122,6 +133,11 @@ function toolFor(run: Run, key: string, event: Event, by: unknown): { readonly t
     case "rebase": return { tool: "chat_rebase", input: base };
     case "stopGoal": return { tool: "chat_stopGoal", input: base };
     case "addToGoal": return { tool: "chat_addToGoal", input: base };
+    case "attachFile": {
+      const sample = sampleFileFor(event.supported, event.kind);
+      return { tool: "chat_attachFile", input: { ...base, ...sample, bytes: event.bytes } };
+    }
+    case "clearDraftAttachments": return { tool: "chat_clearAttachments", input: base };
     case "addAgent":
     case "ask":
     case "autoConflictWithMain":

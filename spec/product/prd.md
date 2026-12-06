@@ -160,8 +160,9 @@ Spec: [projects](../projects/). Prototype: `#projects`, `#settings`.
   provisioned without a question. A project can also start from an existing
   repository, pushed from the CLI ([`vibecloud push`](#connect-your-agent))
   or imported through the GitHub App; the checks run on it as on any push. A
-  prompt typed on the home page before sign-up is kept through sign-up and
-  never asked for again; once the person has connected their agent, the
+  prompt typed on the home page before sign-up (together with any attached
+  images, HTML, PDFs, Markdown, or plain text files) is kept through sign-up
+  and never asked for again; once the person has connected their agent, the
   first project is made from it. A project made from a prompt starts with a
   PRD that holds the prompt and a first story with its rules, written by its
   first thread.
@@ -221,6 +222,12 @@ Spec: [chat](../chat/). Prototype: `#chat`.
   has one goal open at a time: a message sent while one runs is added to it,
   or starts a new goal after the person confirms stopping the open one. `/goal`
   and `/swarm` are accepted and change nothing. Plan only plans.
+- Builders can attach images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`,
+  `.svg`), HTML (`.html`, `.htm`), PDF (`.pdf`), Markdown (`.md`, `.markdown`),
+  and plain text (`.txt`) files to the home prompt and chat composer (up to 10
+  files, 10 MiB each, 25 MiB per message). Unsupported or oversized files are
+  refused without losing the draft; accepted attachments are recorded on the
+  thread's turn and passed to the coordinator and agent.
 - A thread ready for review shows its summary, diff size, checks and preview.
   Merging it is the user's call unless the project is set to merge when checks
   pass, in project settings. Several ready threads whose checks passed can be
@@ -228,7 +235,8 @@ Spec: [chat](../chat/). Prototype: `#chat`.
 
 Stories: [Talk to one chat per project](../chat/index.md#story-talk-to-one-chat-per-project),
 [See what is running](../chat/index.md#story-see-what-is-running),
-[Decide what waits on me](../chat/index.md#story-decide-what-waits-on-me).
+[Decide what waits on me](../chat/index.md#story-decide-what-waits-on-me),
+[Attach files to a prompt or message](../chat/index.md#story-attach-files-to-a-prompt-or-message).
 
 ### Goals and swarm
 

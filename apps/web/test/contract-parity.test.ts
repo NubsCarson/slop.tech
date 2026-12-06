@@ -70,9 +70,9 @@ const loadControlRegistry = () => {
 
 const isIdPrefix = (token: string) => /^(?:org|prj|thr|per|ask|key|run|cnt)_/.test(token)
 
-it(`Web tool names and watch targets match Control's real 187-tool and 16-area host registry (spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"; spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it")`, () => {
+it(`Web tool names and watch targets match Control's real 189-tool and 16-area host registry (spec/delivery/index.md, "Story: Nothing is lost and nothing is taken twice"; spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it")`, () => {
   const { tools, hostPairs } = loadControlRegistry()
-  assert.strictEqual(tools.size, 187)
+  assert.strictEqual(tools.size, 189)
   assert.isAtLeast(hostPairs.size, 16)
 
   const webSrc = path.join(repoRoot, "apps/web/src")

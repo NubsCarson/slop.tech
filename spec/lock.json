@@ -1212,73 +1212,73 @@
         "56771275086a"
       ],
       "Story: Talk to one chat per project / A thread is not started, working, waiting on me, ready for review or done": [
-        "16bea7f4b792",
-        "91a01ae3092e"
+        "a7472f0ad1c3",
+        "35751197956a"
       ],
       "Story: Talk to one chat per project / Only the person switches the composer between Plan and Build": [
         "e3b0c44298fc",
         "76f7e28dbadd",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Talk to one chat per project / In Plan the project chat starts no thread": [
         "2a028ddf7865",
         "20f503dedcd4",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Talk to one chat per project / A project has one goal open at most": [
         "fcc68e93a864",
         "601820216e5e",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Talk to one chat per project / In Build the project chat plans a message as a new goal only while no goal is open": [
         "ee68c16a5729",
         "252a54c0014e",
-        "544ffcc277a3"
+        "448f407047db"
       ],
       "Story: Talk to one chat per project / A Build message sent while a goal is open is added to it, or starts a new goal only after the person stops the open one": [
         "3b175c22329f",
-        "f7ef731f9719",
-        "1987ba540789"
+        "a5de9cef359d",
+        "592a97b4eccf"
       ],
       "Story: Talk to one chat per project / The project chat or the person starts a thread, never an agent, and it starts working with one agent": [
         "afd8f0b98db9",
-        "33ac33ca980a",
-        "544ffcc277a3"
+        "e0605a4b04aa",
+        "448f407047db"
       ],
       "Story: Talk to one chat per project / A thread goes to work only while its project has a free place under its parallel limit": [
         "f99449432cda",
         "ce8964c01eac",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Talk to one chat per project / The person can steer a thread that is working or ready for review, and it goes back to work": [
         "75962713c926",
-        "3ee6dec8fb9f",
-        "4a63af3008eb"
+        "524fba6e64cf",
+        "ccd611977372"
       ],
       "Story: Talk to one chat per project / A thread is handed in for review only when nothing it started is still running": [
         "053145fd9bae",
         "9b32e2932fc9",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Talk to one chat per project / The person can close a thread without merging it, and everything under it stops": [
         "83a0a938f43a",
-        "1c937dfee832",
-        "743a8cbb1a6f"
+        "035ec676a7b9",
+        "e46d1cffb88b"
       ],
       "Story: Talk to one chat per project / Suspending the organization or deleting the project closes its working and waiting threads, and reinstating or restoring it starts nothing": [
         "890edb270c00",
-        "039659da3e67",
-        "743a8cbb1a6f"
+        "628e0d199b62",
+        "e46d1cffb88b"
       ],
       "Story: Talk to one chat per project / A thread that is done stays done, and a started thread is never unstarted": [
         "e3b0c44298fc",
         "56d961f067ef",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Talk to one chat per project / A thread the person steered can be handed in for review": [
         "e3b0c44298fc",
         "0ac30a9384ca",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "## Story: See what is running": [
         "93da1900290e"
@@ -1286,172 +1286,195 @@
       "Story: See what is running / A thread has one agent at most": [
         "ab11f499058e",
         "1ad717884622",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: See what is running / The project chat puts an agent back once on a working thread whose agent ended by itself, never on one the person stopped": [
         "b94917e5b9fc",
         "bb8b2fa3fdf3",
-        "4a63af3008eb"
+        "ccd611977372"
       ],
       "Story: See what is running / A working thread whose agent ends by itself a second time waits on the person to try again": [
         "c4235345a859",
         "a878035a5449",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: See what is running / Only the agent on a working thread starts sub-agents and commands": [
         "82f42fb94ed0",
         "5ccb95e80eb5",
-        "1987ba540789"
+        "592a97b4eccf"
       ],
       "Story: See what is running / Anything running can be stopped, and stopping the agent stops what it started": [
         "a73e45f3c758",
         "aafd79596943",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: See what is running / A sub-agent or a command runs only under an agent": [
         "e3b0c44298fc",
         "ce4ee45db13e",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: See what is running / Nothing runs under a thread that is not started, ready for review or done": [
         "e3b0c44298fc",
         "bc9ee28d0906",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: See what is running / What is running is never counted below zero": [
         "abbfeb813c11",
         "c0da8a895c50",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: See what is running / An agent, a sub-agent and a command can run under one thread at once": [
         "e3b0c44298fc",
         "6cfca9ae39a6",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: See what is running / Everything under a working thread can be stopped while the thread stays open": [
         "e3b0c44298fc",
         "acfd8671f23f",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "## Story: Decide what waits on me": [
         "cfafa7e6bc45"
       ],
       "Story: Decide what waits on me / A thread stops only for a question, an approval or a try again, and only the person's answer sends it back to work": [
         "44cb8852b4e5",
-        "085c400c957b",
-        "4a63af3008eb"
+        "7faa2c19b777",
+        "ccd611977372"
       ],
       "Story: Decide what waits on me / A waiting thread leaves waiting only by the person's answer or by being closed": [
         "b2def286fbf0",
         "a51c332663bb",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Decide what waits on me / A thread waits on the person exactly when it has a question, needs an approval or waits to try again": [
         "e3b0c44298fc",
         "4f87282aba58",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Decide what waits on me / A thread whose starter left waits for a builder to continue it on their own account": [
         "7e34334ff99a",
         "ad80314b36a6",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Decide what waits on me / A thread whose starter left can wait with a question for a builder to continue it": [
         "e3b0c44298fc",
         "436adfe6c395",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Decide what waits on me / Checks pass only on work that was handed in": [
         "14889f7963b2",
         "d2c312b20f75",
-        "4a63af3008eb"
+        "ccd611977372"
       ],
       "Story: Decide what waits on me / Failing checks send a thread back to work, and an agent starts on it": [
         "c6a38997de9c",
         "9aa3c5a2554e",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Decide what waits on me / A thread marked Checks failed stays ready for review until its project has a free place, then goes back to work": [
         "00f9f9af93dc",
         "8f68665d0868",
-        "4a63af3008eb"
+        "ccd611977372"
       ],
       "Story: Decide what waits on me / A thread whose checks failed can be handed in again and pass them": [
         "e3b0c44298fc",
         "cdf780bcb881",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Decide what waits on me / Only the person turns auto-merge on or off": [
         "e3b0c44298fc",
         "39ef338dd5e4",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Decide what waits on me / While the project is paused nothing new starts under its threads": [
         "4bf36de5d11e",
         "4f899306c87c",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Decide what waits on me / While the project is paused the person still merges a thread by hand, and auto-merge and Merge all ready wait until builds resume": [
         "89ed8c4d2f8b",
         "97946e2b54e2",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Decide what waits on me / The person merges a thread that is ready for review; the project chat only with auto-merge on and checks passed": [
         "50ad6c19ce58",
-        "8ac1336eba64",
-        "1987ba540789"
+        "696d237b130e",
+        "592a97b4eccf"
       ],
       "Story: Decide what waits on me / The person may merge a thread marked Checks failed": [
         "a578b13d669e",
         "7cd9ab39dd6f",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Decide what waits on me / Only the person turns the project's mirror to GitHub on or off": [
         "73e19db566b2",
         "df530069cbb6",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Decide what waits on me / In a project mirrored to GitHub the person merges on the thread's pull request there, and auto-merge and Merge all ready are off while the mirror is on": [
         "0278fcda3aad",
         "641531ebbd70",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Decide what waits on me / A thread whose merge conflicts with main stays ready for review, marked Can't merge, until its agent rebases it on request": [
         "5512c4a02342",
         "2c81fbd6e49a",
-        "4870c049d4d1"
+        "2cf648e19252"
       ],
       "Story: Decide what waits on me / A thread is merged without the person only from review, with auto-merge on, checks passed and no mirror to GitHub": [
         "e3b0c44298fc",
         "8d6c8cccbd74",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Decide what waits on me / A merged thread is done, and one merged without the person had passing checks": [
         "e3b0c44298fc",
         "02e1a674cd8e",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Decide what waits on me / A thread can wait on the person for an approval": [
         "e3b0c44298fc",
         "cbe6a75cacc6",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Decide what waits on me / A thread whose checks pass can merge without the person once auto-merge is on": [
         "e3b0c44298fc",
         "12e483da0bca",
-        "743a8cbb1a6f"
+        "e46d1cffb88b"
       ],
       "Story: Decide what waits on me / Merging all ready threads merges each ready, passed thread in order and stops at the first that cannot merge": [
         "b823b22a58fb",
         "c010d255d2ca",
-        "c35c251a71d6"
+        "9daa75563c44"
+      ],
+      "## Story: Attach files to a prompt or message": [
+        "4428d730ab81"
+      ],
+      "Story: Attach files to a prompt or message / Only images, HTML, PDFs, Markdown and plain text files within the size and count limits may be attached to a composer draft": [
+        "6eef4547ea25",
+        "928a039ac5dc",
+        "e46d1cffb88b"
+      ],
+      "Story: Attach files to a prompt or message / Draft attachments stay within the per-message count and byte limits, and a done thread holds no draft attachments": [
+        "e3b0c44298fc",
+        "02617bd0f995",
+        "7c021998f673"
+      ],
+      "Story: Attach files to a prompt or message / Attaching a file leaves the thread stage unchanged, and sending a turn records its draft attachments on the thread": [
+        "c6266b9e1000",
+        "9493e48502ef",
+        "e46d1cffb88b"
+      ],
+      "Story: Attach files to a prompt or message / A builder can attach files of the supported kinds and send them on a thread": [
+        "e3b0c44298fc",
+        "3c7ccb42cf67",
+        "7c021998f673"
       ],
       "## Story: Wire and tool bindings for chat": [
         "796da2524ec3"
       ],
       "Story: Wire and tool bindings for chat / Chat declares its cross-area wires and external tools": [
         "e3b0c44298fc",
-        "8588bb16278b",
+        "2c83026fd25c",
         "678a048cc563"
       ]
     },
