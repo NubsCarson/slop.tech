@@ -607,7 +607,7 @@ export const oauth: Twin = {
       const input = Object.fromEntries(new URLSearchParams(try bodyText(request)))
       if (provider === "google") {
         const token = query(request).get("token") ?? input.token ?? ""
-        if (!forget(token, "google", undefined)) return try reply({ error: "invalid_token", error_description: "Token expired or revoked" }, 400)
+        if (!forget(token, "google", undefined)) return try reply({ error: "invalid_token" }, 400)
         return try reply({})
       }
       const basic = basicClient(header(request, "authorization"))

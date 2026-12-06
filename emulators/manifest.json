@@ -36,9 +36,14 @@
       "files": [
         "packages/twins/src/boat.vibe"
       ],
-      "status": "unverified",
-      "contractHash": "1ee4ad4f6f2c1ca247df88993e214e6be06df6dacebe4b68930bbedb839ea428",
-      "notes": "Boat.dev sandbox provisioning, exec, preview proxy, metering, and concurrency cap emulator (mounted at /boat)."
+      "status": "verified",
+      "contractHash": "bd692f7431bed206c6c39dc95bd4f919d1ca3a82ecab64aadb24145c69c7a5a9",
+      "notes": "Boat.dev sandbox provisioning, exec, preview proxy, metering, and concurrency cap emulator (mounted at /boat).",
+      "verifiedAt": "2026-12-06T11:42:26.278Z",
+      "verifiedEndpoints": [
+        "GET /api/v1/sandboxes"
+      ],
+      "capturesDir": "emulators/captures/boat"
     },
     {
       "service": "clock",
@@ -102,9 +107,15 @@
       "files": [
         "packages/twins/src/github.vibe"
       ],
-      "status": "unverified",
-      "contractHash": "1496de2db42d4deefca7805ca29d59ff553db7dc23992d9d006c1c5e4bb682b6",
-      "notes": "GitHub REST, GitHub Apps, repository mirror, PR, and signed webhook delivery emulator (mounted at /github)."
+      "status": "verified",
+      "contractHash": "0ceca523452968454f1a24dad617c5222e16bca2dc727e14d093e104590e8d9d",
+      "notes": "GitHub REST, GitHub Apps, repository mirror, PR, and signed webhook delivery emulator (mounted at /github).",
+      "verifiedAt": "2026-12-06T11:42:25.669Z",
+      "verifiedEndpoints": [
+        "GET /repos/lalalune/vibecloud",
+        "GET /repos/lalalune/vibecloud/git/ref/heads/main"
+      ],
+      "capturesDir": "emulators/captures/github"
     },
     {
       "service": "harness",
@@ -141,9 +152,18 @@
       "files": [
         "packages/twins/src/oauth.vibe"
       ],
-      "status": "unverified",
-      "contractHash": "e117b66e0977c627c848ca0ee161859d905aeec37d00449cdb4c9e66656b248a",
-      "notes": "OAuth 2.0 / OIDC emulator for Google, GitHub, and Apple Sign-In with PKCE, JWKS, device flow, and token revocation (mounted at /oauth)."
+      "status": "verified",
+      "contractHash": "a1894342f01ddc07bb19a706f7b91143df63b76607b83017af93ad25938152d5",
+      "notes": "OAuth 2.0 / OIDC emulator for Google, GitHub, and Apple Sign-In with PKCE, JWKS, device flow, and token revocation (mounted at /oauth).",
+      "verifiedAt": "2026-12-06T11:42:25.288Z",
+      "verifiedEndpoints": [
+        "GET /.well-known/openid-configuration",
+        "GET /auth/keys",
+        "GET /oauth2/v3/certs",
+        "GET /v1/userinfo",
+        "POST /revoke"
+      ],
+      "capturesDir": "emulators/captures/oauth"
     },
     {
       "service": "play",
@@ -180,9 +200,14 @@
       "files": [
         "packages/twins/src/railway.vibe"
       ],
-      "status": "unverified",
-      "contractHash": "e92e84e6816543b6f8346fe32ef650c834ac2223a888dbfa1cdf16c9c9dabbb5",
-      "notes": "Railway GraphQL API emulator for container services, deployments, env vars, and domains (mounted at /railway)."
+      "status": "verified",
+      "contractHash": "80ccd9bd7149b9a5ee4ead51e9cf20306a27d6f2a92c5cdf14023798355e80bb",
+      "notes": "Railway GraphQL API emulator for container services, deployments, env vars, and domains (mounted at /railway).",
+      "verifiedAt": "2026-12-06T11:42:25.836Z",
+      "verifiedEndpoints": [
+        "POST /graphql/v2"
+      ],
+      "capturesDir": "emulators/captures/railway"
     },
     {
       "service": "runners",
@@ -232,9 +257,14 @@
       "files": [
         "packages/twins/src/turnstile.vibe"
       ],
-      "status": "unverified",
-      "contractHash": "0ffdabf2116ec6e04f7968ad9c2ee6c609e2e156f6445ad43f1a5ff81d5d892c",
-      "notes": "Cloudflare Turnstile /0/siteverify emulator with deterministic pass/fail/expired/duplicate token semantics (mounted at /turnstile)."
+      "status": "verified",
+      "contractHash": "4d174c266e2d4c2123997dc272f36f2eb958bb4e039f0ef2e0d7b55d2e947daf",
+      "notes": "Cloudflare Turnstile /0/siteverify emulator with deterministic pass/fail/expired/duplicate token semantics (mounted at /turnstile).",
+      "verifiedAt": "2026-12-06T11:42:23.909Z",
+      "verifiedEndpoints": [
+        "POST /turnstile/v0/siteverify"
+      ],
+      "capturesDir": "emulators/captures/turnstile"
     },
     {
       "service": "webpush",

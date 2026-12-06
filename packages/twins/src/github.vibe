@@ -340,7 +340,7 @@ function ghReply(body: unknown, status = 200, bucket?: RateBucket, extra: Readon
 }
 
 function ghError(status: number, message: string, bucket?: RateBucket, extra: Readonly<Record<string, string>> = {}, errors?: ReadonlyArray<Json>) {
-  return ghReply({ message, documentation_url: DOCS_URL, ...(errors === undefined ? {} : { errors }) }, status, bucket, extra)
+  return ghReply({ message, documentation_url: DOCS_URL, status: String(status), ...(errors === undefined ? {} : { errors }) }, status, bucket, extra)
 }
 
 effect function checkAndConsumeRate(state: GithubState, key: string, now: number) {

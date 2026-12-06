@@ -1,3 +1,4 @@
+import { generateKeyPairSync, sign } from "node:crypto";
 import { Effect } from "effect";
 import fs from "node:fs";
 import path from "node:path";
@@ -13,8 +14,12 @@ import {
   resolveManifestStatus,
   SecretLeakError,
   validateCapturedExchange,
+  verifyEmulatorParity,
+  type CapturedExchange,
 } from "vibestack/emulate";
 import { startTwins, twinNames, Twins, type TwinName } from "../src/index.ts";
+import { railwayTwinToken } from "../src/railway.vibe";
+import { turnstileTestSecrets, turnstileTestTokens } from "../src/turnstile.vibe";
 import { replayCapturedExchange, toCapturedExchange } from "./contracts.vibe";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -61,6 +66,79 @@ function captureFilesUnder(capturesRoot: string): ReadonlyArray<{ readonly servi
     }
   }
   return found.sort((a, b) => a.filePath.localeCompare(b.filePath));
+}
+
+function signRs256Jwt(privateKeyPem: string, claims: Readonly<Record<string, unknown>>): string {
+  const head = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url");
+  const body = Buffer.from(JSON.stringify(claims)).toString("base64url");
+  const sig = sign("RSA-SHA256", Buffer.from(`${head}.${body}`), privateKeyPem).toString("base64url");
+  return `${head}.${body}.${sig}`;
+}
+
+async function seedGithubParityToken(origin: string, namespace: string): Promise<string> {
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const publicPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+  const privatePem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const nsHeaders = { "content-type": "application/json", [NAMESPACE_HEADER]: namespace };
+  const appRes = await fetch(`${origin}/__control/github/app`, {
+    method: "POST",
+    headers: nsHeaders,
+    body: JSON.stringify({ id: 901, slug: "parity-app", name: "Parity App", public_key: publicPem, installations: [{ id: 9001, account: { login: "lalalune", type: "User" }, repository_selection: "all" }] }),
+  });
+  expect(appRes.status).toBe(201);
+  const repoRes = await fetch(`${origin}/__control/github/repo`, {
+    method: "POST",
+    headers: nsHeaders,
+    body: JSON.stringify({ owner: "lalalune", owner_type: "User", name: "vibecloud", default_branch: "main", auto_init: true }),
+  });
+  expect(repoRes.status).toBe(201);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const jwt = signRs256Jwt(privatePem, { iat: nowSec - 30, exp: nowSec + 300, iss: "901" });
+  const tokRes = await fetch(`${origin}/github/app/installations/9001/access_tokens`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${jwt}`, accept: "application/vnd.github+json", [NAMESPACE_HEADER]: namespace },
+  });
+  expect(tokRes.status).toBe(201);
+  const tokBody = (await tokRes.json()) as { readonly token: string };
+  return tokBody.token;
+}
+
+function replayTargetFor(
+  service: string,
+  fileName: string,
+  capture: CapturedExchange,
+  githubToken: string,
+  namespace: string,
+): { readonly path: string; readonly headers: Record<string, string>; readonly body: unknown } {
+  const parsed = new URL(capture.request.url);
+  const headers: Record<string, string> = { ...capture.request.headers, [NAMESPACE_HEADER]: namespace };
+  if (service === "turnstile") {
+    let body: unknown = capture.request.body;
+    if (fileName.includes("pass")) body = { secret: turnstileTestSecrets.alwaysPass, response: turnstileTestTokens.pass };
+    else if (fileName.includes("fail")) body = { secret: turnstileTestSecrets.alwaysFail, response: turnstileTestTokens.pass };
+    else if (fileName.includes("spent")) body = { secret: turnstileTestSecrets.alreadySpent, response: turnstileTestTokens.pass };
+    else if (fileName.includes("missing")) body = {};
+    return { path: `${parsed.pathname}${parsed.search}`, headers, body };
+  }
+  if (service === "oauth") {
+    const provider = parsed.hostname.includes("apple") ? "apple" : "google";
+    return { path: `/oauth/${provider}${parsed.pathname}${parsed.search}`, headers, body: capture.request.body };
+  }
+  if (service === "github") {
+    if (headers.authorization === "[REDACTED]") {
+      headers.authorization = fileName.includes("bad-credentials") ? "Bearer ghs_invalid_parity_check" : `Bearer ${githubToken}`;
+    }
+    return { path: `/github${parsed.pathname}${parsed.search}`, headers, body: capture.request.body };
+  }
+  if (service === "railway") {
+    if (headers.authorization === "[REDACTED]") headers.authorization = `Bearer ${railwayTwinToken}`;
+    return { path: `/railway${parsed.pathname}${parsed.search}`, headers, body: capture.request.body };
+  }
+  if (service === "boat") {
+    if (headers.authorization === "[REDACTED]") headers.authorization = "Bearer boat_parity_test";
+    return { path: `/boat${parsed.pathname.replace(/^\/api\/v1/, "")}${parsed.search}`, headers, body: capture.request.body };
+  }
+  return { path: `${parsed.pathname}${parsed.search}`, headers, body: capture.request.body };
 }
 
 async function withAllTwins<A>(run: (endpoints: Readonly<Record<TwinName, string>>, origin: string) => Promise<A>): Promise<A> {
@@ -218,11 +296,24 @@ describe(`Emulator parity and manifest verification (spec/containers/index.md, "
       expect(stripeReplay.issues).toEqual([]);
 
       const committed = captureFilesUnder(path.join(repoRoot, "emulators/captures"));
-      for (const item of committed) {
+      expect(committed.length).toBeGreaterThanOrEqual(15);
+      const githubParityNs = "parity-replay-github";
+      const githubToken = await seedGithubParityToken(origin, githubParityNs);
+      for (const [index, item] of committed.entries()) {
         const raw: unknown = JSON.parse(fs.readFileSync(item.filePath, "utf8"));
         const validated = validateCapturedExchange(raw, item.filePath);
         expect(() => assertNoSecrets(validated)).not.toThrow();
-        const result = await replayCapturedExchange(validated, origin);
+        const ns = item.service === "github" ? githubParityNs : `parity-replay-${item.service}-${index}`;
+        const target = replayTargetFor(item.service, path.basename(item.filePath), validated, githubToken, ns);
+        const result = await verifyEmulatorParity({
+          realCapture: validated,
+          emulatorOrigin: origin,
+          path: target.path,
+          method: validated.request.method,
+          headers: target.headers,
+          body: target.body,
+        });
+        expect(result.issues, `capture ${item.filePath} must match local emulator`).toEqual([]);
         expect(result.ok, `capture ${item.filePath} must match local emulator`).toBe(true);
       }
     });

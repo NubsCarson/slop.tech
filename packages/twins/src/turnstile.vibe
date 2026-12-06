@@ -20,6 +20,7 @@ interface SecretEntry {
   readonly behavior: "pass" | "fail" | "spent"
   readonly hostnames: ReadonlyArray<string> | undefined
   readonly defaultHostname: string
+  readonly testingKey?: boolean
 }
 
 interface MintedToken {
@@ -76,9 +77,9 @@ export const turnstile: Twin = {
   start: (controls: Controls) => effect {
     const secrets = new Map<string, SecretEntry>([
       [turnstileTwinSecret, { secret: turnstileTwinSecret, behavior: "pass", hostnames: undefined, defaultHostname: "vibecloud.test" }],
-      [turnstileTestSecrets.alwaysPass, { secret: turnstileTestSecrets.alwaysPass, behavior: "pass", hostnames: undefined, defaultHostname: "example.com" }],
-      [turnstileTestSecrets.alwaysFail, { secret: turnstileTestSecrets.alwaysFail, behavior: "fail", hostnames: undefined, defaultHostname: "example.com" }],
-      [turnstileTestSecrets.alreadySpent, { secret: turnstileTestSecrets.alreadySpent, behavior: "spent", hostnames: undefined, defaultHostname: "example.com" }],
+      [turnstileTestSecrets.alwaysPass, { secret: turnstileTestSecrets.alwaysPass, behavior: "pass", hostnames: undefined, defaultHostname: "example.com", testingKey: true }],
+      [turnstileTestSecrets.alwaysFail, { secret: turnstileTestSecrets.alwaysFail, behavior: "fail", hostnames: undefined, defaultHostname: "example.com", testingKey: true }],
+      [turnstileTestSecrets.alreadySpent, { secret: turnstileTestSecrets.alreadySpent, behavior: "spent", hostnames: undefined, defaultHostname: "example.com", testingKey: true }],
     ])
     const minted = new Map<string, MintedToken>()
     const spent = new Set<string>()
@@ -107,15 +108,15 @@ export const turnstile: Twin = {
       const payload = parseVerifyPayload(raw, contentType)
 
       if (payload.secret === undefined || payload.secret.trim() === "") {
-        return try reply(record(now, { success: false, "error-codes": ["missing-input-secret"] }, payload.remoteip))
+        return try reply(record(now, { success: false, "error-codes": ["missing-input-secret"], messages: [] }, payload.remoteip), 400)
       }
       if (payload.response === undefined || payload.response.trim() === "") {
-        return try reply(record(now, { success: false, "error-codes": ["missing-input-response"] }, payload.remoteip))
+        return try reply(record(now, { success: false, "error-codes": ["missing-input-response"], messages: [] }, payload.remoteip), 400)
       }
 
       const secretEntry = secrets.get(payload.secret)
       if (secretEntry === undefined) {
-        return try reply(record(now, { success: false, "error-codes": ["invalid-input-secret"] }, payload.remoteip))
+        return try reply(record(now, { success: false, "error-codes": ["invalid-input-secret"], messages: [] }, payload.remoteip))
       }
 
       const idemKey = payload.idempotency_key !== undefined && payload.idempotency_key !== ""
@@ -126,22 +127,24 @@ export const turnstile: Twin = {
         if (cached !== undefined) return try reply(cached)
       }
 
+      const testMeta = secretEntry.testingKey === true ? { metadata: { result_with_testing_key: true } } : {}
+
       const finish = (body: Readonly<Record<string, unknown>>) => {
         if (idemKey !== undefined) idempotent.set(idemKey, body)
         return reply(record(now, body, payload.remoteip))
       }
 
       if (secretEntry.behavior === "fail") {
-        return try finish({ success: false, "error-codes": ["invalid-input-response"] })
+        return try finish({ success: false, "error-codes": ["invalid-input-response"], messages: [], ...testMeta })
       }
       if (secretEntry.behavior === "spent" || payload.response === turnstileTestTokens.spent) {
-        return try finish({ success: false, "error-codes": ["timeout-or-duplicate"] })
+        return try finish({ success: false, "error-codes": ["timeout-or-duplicate"], messages: [], ...testMeta })
       }
       if (payload.response === turnstileTestTokens.fail) {
-        return try finish({ success: false, "error-codes": ["invalid-input-response"] })
+        return try finish({ success: false, "error-codes": ["invalid-input-response"], messages: [], ...testMeta })
       }
       if (spent.has(payload.response)) {
-        return try finish({ success: false, "error-codes": ["timeout-or-duplicate"] })
+        return try finish({ success: false, "error-codes": ["timeout-or-duplicate"], messages: [], ...testMeta })
       }
 
       const issued = minted.get(payload.response)
@@ -186,6 +189,15 @@ export const turnstile: Twin = {
           })
         }
         spent.add(payload.response)
+        if (secretEntry.testingKey === true) {
+          return try finish({
+            success: true,
+            challenge_ts: iso(now),
+            hostname,
+            "error-codes": [],
+            ...testMeta,
+          })
+        }
         return try finish({
           success: true,
           challenge_ts: iso(now),

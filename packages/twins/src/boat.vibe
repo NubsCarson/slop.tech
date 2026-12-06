@@ -1385,7 +1385,7 @@ effect function boatRunning(controls: Controls) {
     if (parts[0] === "__twin" && parts[1] === "hosted") return try hosted(request, parts)
     if (parts[0] === "__twin") return try control(request, parts[1] ?? "")
     const token = bearer(request)
-    if (token === undefined || !token.startsWith("boat_")) return try fail(401, "unauthorized", "Missing or invalid bearer token")
+    if (token === undefined || !token.startsWith("boat_")) return try fail(401, "unauthorized", "Missing or invalid bearer token", {}, { error: "Missing or invalid bearer token" })
     try sweep()
     const method = request.method
     if (parts[0] === "saved-snapshots") {

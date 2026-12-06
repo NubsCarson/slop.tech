@@ -943,6 +943,10 @@ function resolveQuery(state: RailwayState, auth: AuthContext, field: GqlField, n
   const args = field.args
   const input = isRecord(args.input) ? args.input : {}
 
+  if (field.name === "me") {
+    return { ok: true, value: { __typename: "User", id: "00000000-0000-4000-8000-000000000001", name: auth.workspace.name } }
+  }
+
   if (field.name === "project") {
     const id = asStr(args.id)
     if (id === undefined) return { ok: false, message: "id is required", code: "BAD_USER_INPUT" }
