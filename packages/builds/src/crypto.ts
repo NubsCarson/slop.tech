@@ -66,20 +66,25 @@ export async function hmacSha256Hex(secret: string, data: Uint8Array | string): 
   return bytesToHex(new Uint8Array(sig));
 }
 
+export const WEBHOOK_REPLAY_WINDOW_SEC = 300;
+
 export async function verifySignedWebhook(
   sigHeader: string | null,
   secret: string,
   body: Uint8Array,
+  nowSec: number = Math.floor(Date.now() / 1000),
 ): Promise<boolean> {
-  if (sigHeader === null || sigHeader === "") return false;
+  if (secret === "" || sigHeader === null || sigHeader === "") return false;
   const parts = new Map<string, string>();
   for (const entry of sigHeader.split(",")) {
     const idx = entry.indexOf("=");
-    if (idx > 0) parts.set(entry.slice(0, idx), entry.slice(idx + 1));
+    if (idx > 0) parts.set(entry.slice(0, idx).trim(), entry.slice(idx + 1).trim());
   }
   const timestamp = parts.get("t");
   const signature = parts.get("v1");
   if (timestamp === undefined || signature === undefined || timestamp === "" || signature === "") return false;
+  const parsedTs = Number(timestamp);
+  if (!Number.isFinite(parsedTs) || Math.abs(nowSec - parsedTs) > WEBHOOK_REPLAY_WINDOW_SEC) return false;
   const bodyText = new TextDecoder().decode(body);
   const expected = await hmacSha256Hex(secret, `${timestamp}.${bodyText}`);
   return timingSafeEqualHex(expected, signature);

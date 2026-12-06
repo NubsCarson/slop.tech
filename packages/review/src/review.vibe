@@ -1,6 +1,6 @@
 // spec/review/index.md, "Story: Share a prototype with a client"; spec/review/index.md, "Story: Comment and approve as a client"
 import {
-  CellStore, accept, bindTools, defineArea, emit, host, wholeState,
+  CellStore, accept, bindTools, defineArea, emit, host, parseCellName, wholeState,
 } from "@vc/kit"
 import type {
   CellRef, GenMachine, Instant, InstanceKey, Job, OrgId, ProjectId, ThreadId,
@@ -55,10 +55,68 @@ effect function readReviewState(key: InstanceKey): ReviewState!! {
   return parsed ?? Review.initial
 }
 
+interface ReviewContacts {
+  readonly builderEmail?: string
+  readonly reviewers: Readonly<Record<string, string>>
+}
+
+const reviewContactCache = new Map<string, ReviewContacts>()
+
+function contactScopeKey(org: string, project: string, key: string): string {
+  return `${org}:${project}:${key}`
+}
+
+effect function persistReviewContact(org: string, project: string, key: string, update: { readonly builderEmail?: string; readonly reviewer?: readonly [number, string] }) {
+  const scope = contactScopeKey(org, project, key)
+  let current: ReviewContacts = reviewContactCache.get(scope) ?? { reviewers: {} }
+  const store = try Effect.serviceOption(CellStore)
+  if (Option.isSome(store)) {
+    const [row] = store.value.rows<{ readonly body: string }>(
+      "select body from row where area = ? and kind = 'contacts' and id = ?",
+      "review",
+      key,
+    )
+    if (row !== undefined) {
+      const parsed = Effect.try(() => JSON.parse(row.body) as ReviewContacts) catch () => undefined
+      if (parsed !== undefined && typeof parsed.reviewers === "object" && parsed.reviewers !== null) {
+        current = parsed
+      }
+    }
+  }
+  const nextReviewers: Record<string, string> = { ...current.reviewers }
+  if (update.reviewer !== undefined && update.reviewer[1].trim() !== "") {
+    nextReviewers[String(update.reviewer[0])] = update.reviewer[1].trim()
+  }
+  const builderEmail = update.builderEmail !== undefined && update.builderEmail.trim() !== ""
+    ? update.builderEmail.trim()
+    : current.builderEmail
+  const next: ReviewContacts = {
+    ...(builderEmail === undefined ? {} : { builderEmail }),
+    reviewers: nextReviewers,
+  }
+  reviewContactCache.set(scope, next)
+  if (Option.isSome(store)) {
+    store.value.run(
+      "insert into row (area, kind, id, body) values (?, 'contacts', ?, ?) on conflict (area, kind, id) do update set body = excluded.body",
+      "review",
+      key,
+      JSON.stringify(next),
+    )
+  }
+}
+
+function contactsForJob(idem: string, key: string): ReviewContacts | undefined {
+  const colon = idem.lastIndexOf(":")
+  const ref = colon > 0 ? parseCellName(idem.slice(0, colon)) : undefined
+  if (ref === undefined || ref.kind !== "project") return undefined
+  return reviewContactCache.get(contactScopeKey(ref.org, ref.project, key))
+}
+
 schema ReviewAddress {
   org: string
   project: string
   review?: string
+  builderEmail?: string
 }
 
 schema ReadReviewInput {
@@ -90,6 +148,7 @@ schema JoinReviewInput {
   who: number
   withName: boolean
   withEmail: boolean
+  email?: string
 }
 
 schema ReviewerInput {
@@ -97,6 +156,7 @@ schema ReviewerInput {
   project: string
   review?: string
   who: number
+  email?: string
 }
 
 schema VerdictInput {
@@ -135,11 +195,18 @@ const reviewJobs: ReadonlyArray<Job<Event, ReviewState, ReviewProviders>> = [{
     || event.type === "approve"
     || event.type === "wantChanges"
     || event.type === "changeVerdict",
-  perform: (key, accepted) => effect {
+  perform: (key, accepted, idem) => effect {
     const providers = try ReviewProviders
-    const recipients = accepted.subscribers.length > 0
-      ? accepted.subscribers.map((id) => `reviewer-${id}@example.test`)
-      : [`builder-${key as string}@example.test`]
+    const contacts = contactsForJob(idem as string, key as string)
+    const subscriberEmails = accepted.subscribers
+      .map((id) => contacts?.reviewers[String(id)])
+      .filter((addr): addr is string => addr !== undefined && addr.includes("@"))
+    const recipients = subscriberEmails.length > 0
+      ? subscriberEmails
+      : contacts?.builderEmail !== undefined && contacts.builderEmail.includes("@")
+        ? [contacts.builderEmail]
+        : []
+    if (recipients.length === 0) return []
     try providers.sendNotice(
       recipients,
       `Prototype v${accepted.version} update`,
@@ -210,9 +277,14 @@ const reviewTools = bindTools(
     },
     share: {
       at: reviewAt,
-      run: (_acting, input, send) =>
-        send(reviewKey(input), { type: "share" }, "Builder" as Actor)
-          |> Effect.map(%, ({ after }) => reviewSnapshotOf(after as ReviewState)),
+      run: (_acting, input, send) => effect {
+        const k = reviewKey(input)
+        const stepped = try send(k, { type: "share" }, "Builder" as Actor)
+        if (input.builderEmail !== undefined) {
+          try persistReviewContact(input.org, input.project, k as string, { builderEmail: input.builderEmail })
+        }
+        return reviewSnapshotOf(stepped.after as ReviewState)
+      },
     },
     stopSharing: {
       at: reviewAt,
@@ -256,18 +328,29 @@ const reviewTools = bindTools(
     },
     joinReview: {
       at: reviewAt,
-      run: (_acting, input, send) =>
-        send(
-          reviewKey(input),
+      run: (_acting, input, send) => effect {
+        const k = reviewKey(input)
+        const stepped = try send(
+          k,
           { type: "joinReview", who: input.who, withName: input.withName, withEmail: input.withEmail },
           "Reviewer" as Actor,
-        ) |> Effect.map(%, ({ after }) => reviewSnapshotOf(after as ReviewState, input.who)),
+        )
+        if (input.email !== undefined) {
+          try persistReviewContact(input.org, input.project, k as string, { reviewer: [input.who, input.email] })
+        }
+        return reviewSnapshotOf(stepped.after as ReviewState, input.who)
+      },
     },
     addEmail: {
       at: reviewAt,
-      run: (_acting, input, send) =>
-        send(reviewKey(input), { type: "addEmail", who: input.who }, "Reviewer" as Actor)
-          |> Effect.map(%, ({ after }) => reviewSnapshotOf(after as ReviewState, input.who)),
+      run: (_acting, input, send) => effect {
+        const k = reviewKey(input)
+        const stepped = try send(k, { type: "addEmail", who: input.who }, "Reviewer" as Actor)
+        if (input.email !== undefined) {
+          try persistReviewContact(input.org, input.project, k as string, { reviewer: [input.who, input.email] })
+        }
+        return reviewSnapshotOf(stepped.after as ReviewState, input.who)
+      },
     },
     comment: {
       at: reviewAt,

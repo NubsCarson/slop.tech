@@ -1,9 +1,11 @@
 import {
+  CellStore,
   accept,
   bindTools,
   defineArea,
   emit,
   host,
+  parseCellName,
   type CellRef,
   type GenMachine,
   type InstanceKey,
@@ -79,22 +81,57 @@ function personAt(input: { readonly person: string; readonly key?: string }) {
   return { cell: { kind: "person" as const, person: input.person as PersonId } as CellRef, key: (input.key ?? "") as InstanceKey }
 }
 
+effect function readAgentsState(key: InstanceKey): Work!! {
+  const store = try Effect.serviceOption(CellStore)
+  if (Option.isNone(store)) return initial
+  const [row] = store.value.rows<{ readonly state: string }>(
+    "select state from machine where area = ? and key = ?",
+    "agents",
+    key,
+  )
+  if (row === undefined) return initial
+  const parsed = Effect.try(() => JSON.parse(row.state) as unknown) catch () => undefined
+  if (parsed === undefined) return initial
+  return decodeState(parsed) catch () => initial
+}
+
+function personKeyFromIdem(idem: string, key: InstanceKey): string {
+  const colon = idem.lastIndexOf(":")
+  const ref = colon > 0 ? parseCellName(idem.slice(0, colon)) : undefined
+  if (ref !== undefined && ref.kind === "person") {
+    return (key as string) === "" ? ref.person : `${ref.person}:${key as string}`
+  }
+  return (key as string) === "" ? "default" : (key as string)
+}
+
 function agentsClock(state: Work, last: Instant, now: Instant): { readonly events: ReadonlyArray<Event>; readonly next?: Instant } {
   const events: Array<Event> = []
+  let didReset = false
   const elapsedMin = Math.floor(Math.max(0, (now as number) - (last as number)) / MINUTE_MS)
   let soonestMin: number | undefined
   const check = (account: Account, resetMin: number, used: number) => {
     if (resetMin <= 0) return
     if (elapsedMin >= resetMin) {
-      if (used > 0 || resetMin > 0) events.push({ type: "resetWindow", account })
-    } else if (soonestMin === undefined || resetMin < soonestMin) {
-      soonestMin = resetMin
+      if (used > 0) {
+        events.push({ type: "resetWindow", account })
+        didReset = true
+      } else {
+        events.push({ type: "reportReset", account, minutes: 0 })
+      }
+    } else {
+      const remaining = resetMin - elapsedMin
+      if (elapsedMin > 0) {
+        events.push({ type: "reportReset", account, minutes: remaining })
+      }
+      if (soonestMin === undefined || remaining < soonestMin) {
+        soonestMin = remaining
+      }
     }
   }
   check("FirstA", state.resetFirst, state.usedFirst)
   check("SecondA", state.resetSecond, state.usedSecond)
   check("OnlyB", state.resetOther, state.usedOther)
-  if (events.length > 0 && (state.way === "Waiting" || state.way === "ByKey")) {
+  if (didReset && (state.way === "Waiting" || state.way === "ByKey")) {
     events.push({ type: "resume" })
   }
   return soonestMin === undefined ? { events } : { events, next: ((now as number) + soonestMin * MINUTE_MS) as Instant }
@@ -106,9 +143,9 @@ const agentsJobs: ReadonlyArray<Job<Event, Work, AgentsProvider>> = [{
     (event.type === "signIn" && event.home === "InBoxVolume") ||
     (event.type === "addSecondAccount" && event.home === "InBoxVolume") ||
     event.type === "stopBuilding",
-  perform: (key, accepted) => effect {
+  perform: (key, accepted, idem) => effect {
     const provider = try AgentsProvider
-    const personKey = (key as string) === "" ? "default" : (key as string)
+    const personKey = personKeyFromIdem(idem as string, key)
     if (!accepted.builds) {
       const boxId = activeCloudBoxOf(personKey)
       wipePersonCredentials(personKey)
@@ -152,7 +189,11 @@ const agentsTools = bindTools(
   {
     readAgents: {
       at: personAt,
-      run: (_acting, input) => succeed({ person: input.person, key: input.key ?? "" }),
+      run: (_acting, input) => effect {
+        const key = (input.key ?? "") as InstanceKey
+        const state = try readAgentsState(key)
+        return { person: input.person, key: key as string, state }
+      },
     },
     signIn: {
       at: personAt,
@@ -265,7 +306,7 @@ export const agents = defineArea({
     },
   ],
   webhooks: [],
-  secrets: ["BOAT_API_KEY", "LLM_API_KEY"],
+  secrets: ["BOAT_API_KEY", "LLM_API_KEY", "LLM_VAULT_SECRET"],
   providers: makeAgentsProviderLayer,
 })
 
