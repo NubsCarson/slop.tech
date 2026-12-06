@@ -8,6 +8,23 @@ module node {
   import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
+  import {
+    assertNoSecrets,
+    diffShapes as emulateDiffShapes,
+    extractShape,
+    normalizeContentType,
+    redactHeaders,
+    redactPayload,
+    redactUrl,
+    saveCapture,
+    verifyEmulatorParity,
+    type CapturedExchange,
+    type DiffShapesOptions,
+    type ParityVerificationResult,
+    type ShapeNode,
+  } from "vibestack/emulate"
+
+  export type { CapturedExchange, DiffShapesOptions, ParityVerificationResult, ShapeNode }
 
   export type Environment = Readonly<Record<string, string | undefined>>
 
@@ -43,10 +60,20 @@ module node {
     readonly unreached?: true
   }
 
+  export interface ExchangeRequestMeta {
+    readonly method: string
+    readonly url: string
+    readonly headers: Readonly<Record<string, string>>
+    readonly body?: unknown
+  }
+
   export interface Exchange {
     readonly label: string
     readonly status: number
     readonly body: unknown
+    readonly contentType?: string
+    readonly responseHeaders?: Readonly<Record<string, string>>
+    readonly request?: ExchangeRequestMeta
     readonly unreached?: true
   }
 
@@ -325,14 +352,41 @@ export default { fetch(request, env) { return new Response(env.GREETING) } }
         return { status: 0, headers: {}, text: String(error), json: undefined, unreached: true }
       }
     }
-    const exchangeOf = (label: string, answer: Answer): Exchange => answer.unreached ? { label, status: 0, body: answer.text, unreached: true } : { label, status: answer.status, body: answer.json ?? answer.text }
+    const requestMetaOf = (request: Ask): ExchangeRequestMeta => {
+      const key = request.key === false ? undefined : request.key ?? target.key
+      const rawHeaders: Record<string, string> = {
+        accept: "application/json",
+        "user-agent": "vibecloud-twin-verify",
+        ...(key === undefined ? {} : contract.authorize(key)),
+        ...(request.form !== undefined ? { "content-type": "application/x-www-form-urlencoded" } : request.json !== undefined ? { "content-type": "application/json" } : {}),
+        ...request.headers,
+      }
+      const rawBody = request.form !== undefined ? request.form : request.json
+      return {
+        method: request.method.toUpperCase(),
+        url: redactUrl(url(request.path)),
+        headers: redactHeaders(rawHeaders),
+        ...(rawBody === undefined ? {} : { body: redactPayload(rawBody) }),
+      }
+    }
+    const exchangeOf = (label: string, request: Ask, answer: Answer): Exchange =>
+      answer.unreached
+        ? { label, status: 0, body: answer.text, request: requestMetaOf(request), unreached: true }
+        : {
+            label,
+            status: answer.status,
+            body: answer.json ?? answer.text,
+            contentType: normalizeContentType(answer.headers["content-type"] ?? "application/json"),
+            responseHeaders: redactHeaders(answer.headers),
+            request: requestMetaOf(request),
+          }
     const pause = (ms: number) => Effect.runPromise(Effect.sleep(Duration.millis(ms)))
     const tools: Walk = {
       target,
       unique: randomBytes(4).toString("hex"),
       ask: async (label, request) => {
         const answer = await send(request)
-        exchanges.push(exchangeOf(label, answer))
+        exchanges.push(exchangeOf(label, request, answer))
         return answer
       },
       until: async (label, request, done, seconds) => {
@@ -342,7 +396,7 @@ export default { fetch(request, env) { return new Response(env.GREETING) } }
           await pause(500)
           answer = await send(request)
         }
-        exchanges.push(exchangeOf(label, answer))
+        exchanges.push(exchangeOf(label, request, answer))
         return answer
       },
       note: (label, status, body) => { exchanges.push({ label, status, body }) },
@@ -365,27 +419,82 @@ export default { fetch(request, env) { return new Response(env.GREETING) } }
     return exchanges
   }
 
-  export function shapeOf(value: unknown): unknown {
-    if (value === null) return "null"
-    if (Array.isArray(value)) return value.length === 0 ? [] : [shapeOf(value[0])]
-    if (typeof value === "object") return Object.fromEntries(Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)).map(([key, inner]) => [key, shapeOf(inner)]))
-    return typeof value
+  /** @throws {never} */
+  export function shapeOf(value: unknown): ShapeNode {
+    return extractShape(value)
   }
 
-  export function diffShapes(real: unknown, twin: unknown, at = "$"): ReadonlyArray<string> {
-    if (Array.isArray(real) && Array.isArray(twin)) return real.length === 0 || twin.length === 0 ? [] : diffShapes(real[0], twin[0], `${at}[]`)
-    const isObject = (value: unknown) => typeof value === "object" && value !== null && !Array.isArray(value)
-    if (isObject(real) && isObject(twin)) {
-      const r = real as Record<string, unknown>
-      const t = twin as Record<string, unknown>
-      return [
-        ...Object.keys(r).filter((key) => !(key in t)).map((key) => `${at}.${key}: missing in twin`),
-        ...Object.keys(t).filter((key) => !(key in r)).map((key) => `${at}.${key}: only in twin`),
-        ...Object.keys(r).filter((key) => key in t).flatMap((key) => diffShapes(r[key], t[key], `${at}.${key}`)),
-      ]
+  /** @throws {never} */
+  export function diffShapes(real: unknown, twin: unknown, options?: DiffShapesOptions): ReadonlyArray<string> {
+    return emulateDiffShapes(real, twin, options).issues.map((issue) => `${issue.path}: ${issue.message}`)
+  }
+
+  function stepSlug(label: string, index: number): string {
+    const clean = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
+    return `${String(index + 1).padStart(2, "0")}-${clean || "step"}`
+  }
+
+  export function toCapturedExchange(exchange: Exchange): CapturedExchange {
+    const req = exchange.request ?? { method: "GET", url: "https://example.invalid/", headers: {} }
+    const contentType = normalizeContentType(exchange.contentType ?? "application/json")
+    const redactedRequestHeaders = redactHeaders(req.headers)
+    const redactedResponseHeaders = redactHeaders(exchange.responseHeaders ?? {})
+    const redactedReqBody = req.body === undefined ? undefined : redactPayload(req.body)
+    const redactedResBody = redactPayload(exchange.body)
+    const capture: CapturedExchange = {
+      version: 1,
+      capturedAt: new Date().toISOString(),
+      request: {
+        method: req.method.toUpperCase(),
+        url: redactUrl(req.url),
+        headers: redactedRequestHeaders,
+        ...(redactedReqBody === undefined ? {} : { body: redactedReqBody }),
+      },
+      response: {
+        status: exchange.status,
+        contentType,
+        headers: redactedResponseHeaders,
+        body: redactedResBody,
+      },
+      shape: {
+        status: exchange.status,
+        contentType,
+        body: extractShape(redactedResBody),
+      },
     }
-    if (real === "null" || twin === "null") return []
-    return JSON.stringify(real) === JSON.stringify(twin) ? [] : [`${at}: real ${JSON.stringify(real)}, twin ${JSON.stringify(twin)}`]
+    assertNoSecrets(capture)
+    return capture
+  }
+
+  export function writeRedactedCaptures(rootDir: string, service: string, exchanges: ReadonlyArray<Exchange>): ReadonlyArray<string> {
+    const written: Array<string> = []
+    exchanges.forEach((exchange, index) => {
+      if (exchange.unreached || exchange.request === undefined) return
+      const capture = toCapturedExchange(exchange)
+      const filePath = join(rootDir, "emulators", "captures", service, `${stepSlug(exchange.label, index)}.json`)
+      saveCapture(filePath, capture)
+      written.push(filePath)
+    })
+    return written
+  }
+
+  export async function replayCapturedExchange(
+    capture: CapturedExchange,
+    emulatorOrigin: string,
+    options: { readonly path?: string; readonly headers?: Readonly<Record<string, string>>; readonly diffOptions?: DiffShapesOptions } = {},
+  ): Promise<ParityVerificationResult> {
+    assertNoSecrets(capture)
+    const parsedUrl = new URL(capture.request.url)
+    const targetPath = options.path ?? `${parsedUrl.pathname}${parsedUrl.search}`
+    return verifyEmulatorParity({
+      realCapture: capture,
+      emulatorOrigin,
+      path: targetPath,
+      method: capture.request.method,
+      headers: options.headers ?? capture.request.headers,
+      body: capture.request.body,
+      diffOptions: options.diffOptions,
+    })
   }
 
   export interface Step {
@@ -428,10 +537,10 @@ export default { fetch(request, env) { return new Response(env.GREETING) } }
   }
 }
 
-import { compare, contracts, twinOnly, walk } from node
-import type { Answer, Ask, Contract, Environment, Exchange, Real, Step, Verdict, Walk } from node
-export { compare, contracts, twinOnly, walk }
-export type { Answer, Ask, Contract, Environment, Exchange, Real, Step, Verdict, Walk }
+import { compare, contracts, diffShapes, replayCapturedExchange, shapeOf, toCapturedExchange, twinOnly, walk, writeRedactedCaptures } from node
+import type { Answer, Ask, CapturedExchange, Contract, DiffShapesOptions, Environment, Exchange, ExchangeRequestMeta, ParityVerificationResult, Real, ShapeNode, Step, Verdict, Walk } from node
+export { compare, contracts, diffShapes, replayCapturedExchange, shapeOf, toCapturedExchange, twinOnly, walk, writeRedactedCaptures }
+export type { Answer, Ask, CapturedExchange, Contract, DiffShapesOptions, Environment, Exchange, ExchangeRequestMeta, ParityVerificationResult, Real, ShapeNode, Step, Verdict, Walk }
 
 export function contractFor(name: string): Contract | undefined {
   return contracts[name]
