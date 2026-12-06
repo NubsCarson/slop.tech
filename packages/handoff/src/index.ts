@@ -1,14 +1,10 @@
-import { Layer } from "effect";
-import { defineArea } from "@vc/kit";
-
-export const handoff = defineArea({
-  name: "handoff",
-  hosts: [],
-  tools: [],
-  emits: [],
-  accepts: [],
-  listens: [],
-  webhooks: [],
-  secrets: [],
-  providers: () => Layer.empty,
-});
+export { handoff, workMachine } from "./area.vibe";
+export type { Actor, Driver, Event, Work } from "./area.vibe";
+export {
+  HandoffProvider,
+  clearHandoffTargets,
+  configureHandoffTarget,
+  handoffTargetOf,
+  makeHandoffProviderLayer,
+} from "./provider.vibe";
+export type { HeavyExecResult, VendorCloudTarget, VendorHandoffRequest, VendorHandoffResult } from "./provider.vibe";
