@@ -16,8 +16,8 @@ import {
   type SqlDriver,
 } from "@vc/kit";
 import type { Driver, Options } from "../../gen/keys.conformance.ts";
-import { initial, type Deal, type Event, type Role } from "../../gen/keys.ts";
-import { keys, keysHost } from "../../src/keys.vibe";
+import type { Deal, Event, Role } from "../../gen/keys.ts";
+import { initial, keys, keysHost } from "../../src/keys.vibe";
 import { senderOf } from "../../src/sender.auth.ts";
 
 const unwired: Endpoints = {

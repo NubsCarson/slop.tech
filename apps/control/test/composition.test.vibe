@@ -1,0 +1,234 @@
+// spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/identity/index.md, "Story: Work as a team"; spec/handoff/index.md, "Story: Connect the agent I already use"
+import { assert, it } from "@effect/vitest"
+import { cellsOf, ids, type CellKind, type CellRef, type IdemKey } from "@vc/kit"
+import { inCells, scratchDir } from "@vc/harness"
+import { Twins, startTwins } from "@vc/twins"
+import { areas } from "../src/areas.vibe"
+import { twinClock } from "../src/clock.vibe"
+import { serveLocal } from "../src/local.vibe"
+import { policiesFor } from "../src/policies.vibe"
+import { edge } from "../src/worker.vibe"
+import { sendTo } from "./http.ts"
+import { outsider, owner, stubCredentials } from "./stub.vibe"
+
+const expectedAreas = [
+  "identity",
+  "billing",
+  "keys",
+  "projects",
+  "hosting",
+  "containers",
+  "cache",
+  "checks",
+  "chat",
+  "handoff",
+  "agents",
+  "approvals",
+  "swarm",
+  "prd",
+  "review",
+  "builds",
+] as const
+
+const domainCellKinds: ReadonlyArray<CellKind> = ["org", "project", "thread", "container", "person", "cache"]
+const allCellKinds: ReadonlyArray<CellKind> = [...domainCellKinds, "platform"]
+
+type Handler = (request: Request) => Promise<Response>
+
+effect function ask(handler: Handler, path: string, init: { readonly method?: string; readonly as?: string; readonly body?: unknown; readonly headers?: Record<string, string> } = {}) {
+  const headers: Record<string, string> = { "content-type": "application/json", ...init.headers }
+  if (init.as !== undefined) headers.authorization = `Bearer ${init.as}`
+  const received = try promise(() => sendTo(handler, `http://control.test${path}`, {
+    method: init.method ?? (init.body === undefined ? "GET" : "POST"),
+    headers,
+    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+  }))
+  const body = Effect.try(() => JSON.parse(received.text) as unknown) catch () => received.text
+  return { status: received.status, body, headers: received.headers }
+}
+
+it.live(`Work runs only while the organization may pay for it: all 16 real domain areas compose cleanly with zero duplicate tools, zero duplicate webhook vendors, zero duplicate outside listeners, matched emit/accept wire pairs, valid provider layers, and all 7 cell kinds live in Control API and MCP (spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/identity/index.md, "Story: Work as a team"; spec/handoff/index.md, "Story: Connect the agent I already use")`, () => effect {
+  provide startTwins(["clock", "stripe", "email", "turnstile", "oauth"]) {
+    const { endpoints } = try Twins
+    const defs = try Effect.try(() => cellsOf(areas))
+    const edgeApp = try edge(areas)
+
+    const toolNames = areas.flatMap((a) => a.tools.map((t) => `${a.name}:${t.instance.fullName}`))
+    const fullNames = areas.flatMap((a) => a.tools.map((t) => t.instance.fullName))
+    const seenTools = new Set<string>()
+    const duplicateTools: Array<string> = []
+    for (const name of fullNames) {
+      if (seenTools.has(name)) duplicateTools.push(name)
+      seenTools.add(name)
+    }
+
+    const emitMap = new Map<string, { readonly from: string; readonly to: string; readonly area: string }>()
+    const acceptMap = new Map<string, { readonly from: string; readonly to: string; readonly area: string }>()
+    const duplicateEmits: Array<string> = []
+    const duplicateAccepts: Array<string> = []
+    for (const area of areas) {
+      for (const e of area.emits) {
+        if (emitMap.has(e.wire.name)) duplicateEmits.push(`${e.wire.name} (${emitMap.get(e.wire.name)?.area}, ${area.name})`)
+        emitMap.set(e.wire.name, { from: e.wire.from, to: e.wire.to, area: area.name })
+      }
+      for (const a of area.accepts) {
+        if (acceptMap.has(a.wire.name)) duplicateAccepts.push(`${a.wire.name} (${acceptMap.get(a.wire.name)?.area}, ${area.name})`)
+        acceptMap.set(a.wire.name, { from: a.wire.from, to: a.wire.to, area: area.name })
+      }
+    }
+    const unmatchedEmits = [...emitMap.keys()].filter((name) => !acceptMap.has(name))
+    const unmatchedAccepts = [...acceptMap.keys()].filter((name) => !emitMap.has(name))
+    const mismatchedEndpoints = [...emitMap.entries()]
+      .filter(([name, e]) => {
+        const a = acceptMap.get(name)
+        return a !== undefined && (a.from !== e.from || a.to !== e.to)
+      })
+      .map(([name]) => name)
+
+    const vendorOwners = new Map<string, Array<string>>()
+    for (const area of areas) {
+      for (const hook of area.webhooks) {
+        vendorOwners.set(hook.vendor, [...(vendorOwners.get(hook.vendor) ?? []), area.name])
+      }
+    }
+    const duplicateVendors = [...vendorOwners.entries()].filter(([, owners]) => owners.length > 1)
+
+    const providerLayers = areas.map((area) => {
+      const secrets = Object.fromEntries(area.secrets.map((name) => [name, `twin-${name}`] as const))
+      return { name: area.name, layer: area.providers(secrets, endpoints) }
+    })
+
+    const cells = try inCells(areas, { policy: policiesFor("20"), dir: scratchDir() })
+    const clock = twinClock(endpoints.clock)
+    const handler = try serveLocal(areas, { at: cells.at, settle: cells.settle(), clock, credentials: stubCredentials })
+
+    const health = try ask(handler, "/api/v1/health")
+    const listedTools = try ask(handler, "/api/v1/tools")
+    const manifestTools = ((listedTools.body as { readonly tools?: ReadonlyArray<{ readonly name: string; readonly inputSchema?: { readonly type?: string } }> }).tools ?? [])
+
+    const claude = `agent:claude-code:mcp:${owner}`
+    const init = try ask(handler, "/mcp", {
+      as: claude,
+      body: { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } },
+    })
+    const mcpSession = { "mcp-session-id": init.headers["mcp-session-id"] ?? "" }
+    const mcpList = try ask(handler, "/mcp", {
+      as: claude,
+      headers: mcpSession,
+      body: { jsonrpc: "2.0", id: 2, method: "tools/list" },
+    })
+    const mcpTools = ((mcpList.body as { readonly result?: { readonly tools?: ReadonlyArray<{ readonly name: string }> } }).result?.tools ?? [])
+
+    const org = ids.make("OrgId")
+    const project = ids.make("ProjectId")
+    const thread = ids.make("ThreadId")
+    const container = ids.make("ContainerId")
+    const person = ids.make("PersonId")
+    const cellRefs: ReadonlyArray<CellRef> = [
+      { kind: "org", org },
+      { kind: "project", org, project },
+      { kind: "thread", org, project, thread },
+      { kind: "container", org, project, container },
+      { kind: "person", person },
+      { kind: "cache", scope: org },
+      { kind: "platform" },
+    ]
+    const bootedCells: Array<CellKind> = []
+    for (const ref of cellRefs) {
+      const rt = try cells.at(ref)
+      try rt.command({ kind: "alarm", now: try clock.now })
+      bootedCells.push(ref.kind)
+    }
+
+    const orgRt = try cells.at({ kind: "org", org })
+    const staffActing = { principal: ({ kind: "staff", person } as unknown as { readonly kind: "staff"; readonly person: typeof person } & never), org, role: "Staff" as const }
+    const ownerActing = { principal: ({ kind: "person", person, via: "web" } as unknown as { readonly kind: "person"; readonly person: typeof person; readonly via: "web" } & never), org, role: "Owner" as const }
+    const keyIssued = try orgRt.command({
+      kind: "tool",
+      tool: "keys_issuePercent",
+      acting: staffActing,
+      input: { org, percent: 50, uses: 1, days: 30, label: "Comp", word: "COMP", suffix: "2026" },
+      idem: "comp-key-1" as IdemKey,
+    })
+    const signedIn = try orgRt.command({
+      kind: "tool",
+      tool: "identity_signIn",
+      acting: ownerActing,
+      input: { org, door: "GitHub" },
+      idem: "comp-signin-1" as IdemKey,
+    })
+    const suspended = try orgRt.command({
+      kind: "tool",
+      tool: "identity_suspend",
+      acting: staffActing,
+      input: { org },
+      idem: "comp-susp-1" as IdemKey,
+    })
+    const reinstated = try orgRt.command({
+      kind: "tool",
+      tool: "identity_reinstate",
+      acting: staffActing,
+      input: { org },
+      idem: "comp-rein-1" as IdemKey,
+    })
+    try cells.settle()
+
+    const staffIssueKeyHttp = try ask(handler, "/api/v1/tools/keys_issuePercent", {
+      as: `staff:${owner}`,
+      body: { org, key: "http-key", percent: 25, uses: 1, days: 14, label: "HttpKey", word: "HTTP", suffix: "2026" },
+    })
+    const staffSuspendHttp = try ask(handler, "/api/v1/tools/identity_suspend", {
+      as: `staff:${owner}`,
+      body: { org },
+    })
+    const staffNonStaffWriteHttp = try ask(handler, "/api/v1/tools/billing_chooseAutoTopUp", {
+      as: `staff:${owner}`,
+      body: { org, wanted: true },
+    })
+    const personOwnAgentReadHttp = try ask(handler, "/api/v1/tools/agents_readAgents", {
+      as: `session:${owner}`,
+      body: { person: owner },
+    })
+    const personOtherAgentReadHttp = try ask(handler, "/api/v1/tools/agents_readAgents", {
+      as: `session:${outsider}`,
+      body: { person: owner },
+    })
+
+    try Effect.try(() => {
+      assert.ok(edgeApp !== undefined)
+      assert.deepStrictEqual(areas.map((a) => a.name).sort(), [...expectedAreas].sort())
+      assert.strictEqual(duplicateTools.length, 0, `duplicate tools: ${duplicateTools.join(", ")}`)
+      assert.strictEqual(fullNames.length, 187, `expected 187 tools across 16 areas, got ${fullNames.length} (${toolNames.length})`)
+      assert.strictEqual(duplicateEmits.length, 0, `duplicate emits: ${duplicateEmits.join(", ")}`)
+      assert.strictEqual(duplicateAccepts.length, 0, `duplicate accepts: ${duplicateAccepts.join(", ")}`)
+      assert.strictEqual(unmatchedEmits.length, 0, `unmatched emits: ${unmatchedEmits.join(", ")}`)
+      assert.strictEqual(unmatchedAccepts.length, 0, `unmatched accepts: ${unmatchedAccepts.join(", ")}`)
+      assert.strictEqual(mismatchedEndpoints.length, 0, `mismatched wire endpoints: ${mismatchedEndpoints.join(", ")}`)
+      assert.strictEqual(emitMap.size, 82, `expected 82 matched wire pairs, got ${emitMap.size}`)
+      assert.strictEqual(duplicateVendors.length, 0, `duplicate webhook vendors: ${JSON.stringify(duplicateVendors)}`)
+      assert.strictEqual(providerLayers.length, 16)
+      for (const kind of domainCellKinds) {
+        assert.ok(defs[kind].hosts.length > 0, `domain cell kind ${kind} has no hosts`)
+      }
+      const totalHosts = allCellKinds.reduce((sum, kind) => sum + defs[kind].hosts.length, 0)
+      assert.strictEqual(totalHosts, 17, `expected 17 hosts across 16 areas, got ${totalHosts}`)
+      assert.deepStrictEqual(health.body, { ok: true })
+      assert.strictEqual(listedTools.status, 200)
+      assert.ok(manifestTools.length > 0, "expected non-empty listed tool manifest")
+      assert.ok(manifestTools.every((t) => t.inputSchema?.type === "object"), "every tool inputSchema must be object")
+      assert.strictEqual(init.status, 200)
+      assert.strictEqual(mcpList.status, 200)
+      assert.ok(mcpTools.length > 0, "expected Agent-surface tools on MCP")
+      assert.deepStrictEqual(bootedCells, allCellKinds)
+      assert.strictEqual(keyIssued.kind, "done")
+      assert.strictEqual(signedIn.kind, "done")
+      assert.strictEqual(suspended.kind, "done")
+      assert.strictEqual(reinstated.kind, "done")
+      assert.strictEqual(staffIssueKeyHttp.status, 200)
+      assert.strictEqual(staffSuspendHttp.status, 200)
+      assert.strictEqual(staffNonStaffWriteHttp.status, 403)
+      assert.strictEqual(personOwnAgentReadHttp.status, 200)
+      assert.strictEqual(personOtherAgentReadHttp.status, 403)
+    })
+  }
+})

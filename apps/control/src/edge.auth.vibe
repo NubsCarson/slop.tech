@@ -112,7 +112,7 @@ effect function roleOf(org: OrgId, person: PersonId) {
 effect function member(principal: Verified, cell: CellRef, person: PersonId): Acting!OutsideTenant!Cells {
   if (cell.kind === "person") {
     if (cell.person !== person) throw new OutsideTenant({ cell: cellName(cell) })
-    return { principal }
+    return { principal, role: "Developer" }
   }
   if (cell.kind === "cache" && cell.scope === "public") return { principal }
   const org = orgOf(cell)
@@ -161,15 +161,15 @@ export effect function recordStaffSupportAccess(person: PersonId, org: OrgId, ce
   })
 }
 
-effect function staffActing(principal: Verified, cell: CellRef, person: PersonId, mode: AccessMode, area?: string): Acting!OutsideTenant {
+effect function staffActing(principal: Verified, cell: CellRef, person: PersonId, mode: AccessMode, area?: string, staffAction = false): Acting!OutsideTenant {
   if (cell.kind === "platform") return { principal, role: "Staff" }
   const org = orgOf(cell)
-  if (mode !== "read" || org === undefined) throw new OutsideTenant({ cell: cellName(cell) })
+  if ((!staffAction && mode !== "read") || org === undefined) throw new OutsideTenant({ cell: cellName(cell) })
   try recordStaffSupportAccess(person, org, cellName(cell), area)
   return { principal, org, role: "Staff" }
 }
 
-export effect function acting(evidence: Evidence, cell: CellRef, mode: AccessMode = "write", area?: string): Acting!OutsideTenant!Cells {
+export effect function acting(evidence: Evidence, cell: CellRef, mode: AccessMode = "write", area?: string, staffAction = false): Acting!OutsideTenant!Cells {
   const principal = verifiedFrom(evidence)
   const outside = fail(new OutsideTenant({ cell: cellName(cell) }))
   return try match (principal) {
@@ -177,7 +177,7 @@ export effect function acting(evidence: Evidence, cell: CellRef, mode: AccessMod
     when { kind: "agent", let person }: member(principal, cell, person);
     when { kind: "run" }: runReaches(principal, cell) ? succeed({ principal, org: principal.org } satisfies Acting) : outside;
     when { kind: "reviewer", let link }: reviewerActing(principal, cell, link);
-    when { kind: "staff", let person }: staffActing(principal, cell, person, mode, area);
+    when { kind: "staff", let person }: staffActing(principal, cell, person, mode, area, staffAction);
     when { kind: "service" }: outside;
   }
 }

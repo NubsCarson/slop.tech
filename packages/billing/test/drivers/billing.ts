@@ -16,8 +16,8 @@ import {
   type SqlDriver,
 } from "@vc/kit";
 import type { Driver, Options } from "../../gen/billing.conformance.ts";
-import { initial, type Event, type Role, type Wallet } from "../../gen/billing.ts";
-import { billing, billingHost } from "../../src/billing.vibe";
+import type { Event, Role, Wallet } from "../../gen/billing.ts";
+import { billing, billingHost, initial } from "../../src/billing.vibe";
 import { senderOf } from "../../src/sender.auth.ts";
 
 const unwired: Endpoints = {
