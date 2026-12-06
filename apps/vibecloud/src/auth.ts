@@ -32,8 +32,20 @@ function asString(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
 }
 
-async function resolveUserInfo(controlUrl: string, accessToken: string, fetchImpl?: FetchLike): Promise<SessionUser> {
-  const outcome = await callControlTool<Record<string, unknown>>(controlUrl, accessToken, "identity_whoami", {}, { fetchImpl });
+async function resolveUserInfo(
+  controlUrl: string,
+  accessToken: string,
+  orgHint?: string,
+  fetchImpl?: FetchLike,
+): Promise<SessionUser> {
+  const org = orgHint?.trim() || "default";
+  const outcome = await callControlTool<Record<string, unknown>>(
+    controlUrl,
+    accessToken,
+    "identity_readOrg",
+    { org },
+    { fetchImpl },
+  );
   if (outcome.ok) {
     const val = asRecord(outcome.value) ?? {};
     const user = asRecord(val.user) ?? val;
@@ -41,7 +53,7 @@ async function resolveUserInfo(controlUrl: string, accessToken: string, fetchImp
       id: asString(user.id),
       email: asString(user.email),
       name: asString(user.name),
-      org: asString(val.org) ?? asString(user.org),
+      org: asString(val.org) ?? asString(user.org) ?? orgHint,
       role: asString(val.role) ?? asString(user.role),
     };
   }
@@ -52,6 +64,7 @@ export async function loginWithDeviceCode(
   options: {
     readonly controlUrl?: string;
     readonly computerName?: string;
+    readonly org?: string;
     readonly pollIntervalMs?: number;
     readonly maxAttempts?: number;
   } & AuthDeps = {},
@@ -75,7 +88,7 @@ export async function loginWithDeviceCode(
   });
 
   const now = (options.nowImpl ?? Date.now)();
-  const user = await resolveUserInfo(controlUrl, token.accessToken, options.fetchImpl);
+  const user = await resolveUserInfo(controlUrl, token.accessToken, options.org ?? existing?.user?.org, options.fetchImpl);
   const computer: PairedComputer = {
     id: existing?.computer?.id ?? `cmp_${crypto.randomBytes(6).toString("hex")}`,
     name: computerName,
@@ -101,10 +114,12 @@ export function logoutSession(deps: Pick<AuthDeps, "configDir" | "env"> = {}): {
   return { cleared: clearSession(deps.configDir, deps.env) };
 }
 
-export async function whoamiSession(deps: Pick<AuthDeps, "configDir" | "env" | "fetchImpl"> = {}): Promise<WhoamiResult> {
+export async function whoamiSession(
+  deps: Pick<AuthDeps, "configDir" | "env" | "fetchImpl"> & { readonly org?: string } = {},
+): Promise<WhoamiResult> {
   const session = loadSession(deps.configDir, deps.env);
   if (session === undefined) throw new Error("Not signed in. Run `vibecloud login` first.");
-  const live = await resolveUserInfo(session.controlUrl, session.accessToken, deps.fetchImpl);
+  const live = await resolveUserInfo(session.controlUrl, session.accessToken, deps.org ?? session.user?.org, deps.fetchImpl);
   const merged: SessionUser = {
     id: live.id ?? session.user?.id,
     email: live.email ?? session.user?.email,
@@ -119,6 +134,9 @@ export async function pairComputer(
   options: {
     readonly controlUrl?: string;
     readonly computerName?: string;
+    readonly org?: string;
+    readonly project?: string;
+    readonly thread?: string;
     readonly pollIntervalMs?: number;
     readonly maxAttempts?: number;
   } & AuthDeps = {},
@@ -131,13 +149,23 @@ export async function pairComputer(
   }
   const computerName = options.computerName?.trim() || os.hostname();
   const computerId = existing.computer?.id ?? `cmp_${crypto.randomBytes(6).toString("hex")}`;
-  const outcome = await callControlTool<Record<string, unknown>>(
-    existing.controlUrl,
-    existing.accessToken,
-    "handoff_pairComputer",
-    { computerId, name: computerName },
-    { fetchImpl: options.fetchImpl },
-  );
+  const targetOrg = options.org?.trim() || existing.user?.org || "default";
+  const hasThreadTarget = options.project !== undefined && options.project !== "" && options.thread !== undefined && options.thread !== "";
+  const outcome = hasThreadTarget
+    ? await callControlTool<Record<string, unknown>>(
+      existing.controlUrl,
+      existing.accessToken,
+      "handoff_confirmCode",
+      { org: targetOrg, project: options.project, thread: options.thread, key: computerId },
+      { fetchImpl: options.fetchImpl },
+    )
+    : await callControlTool<Record<string, unknown>>(
+      existing.controlUrl,
+      existing.accessToken,
+      "identity_pairComputer",
+      { org: targetOrg, key: computerId },
+      { fetchImpl: options.fetchImpl },
+    );
   if (!outcome.ok && outcome.status !== 404) {
     throw new Error(`Failed to pair computer: ${outcome.error}`);
   }
@@ -152,19 +180,41 @@ export async function pairComputer(
 }
 
 export async function unpairComputer(
-  deps: Pick<AuthDeps, "configDir" | "env" | "fetchImpl"> = {},
+  deps: Pick<AuthDeps, "configDir" | "env" | "fetchImpl"> & {
+    readonly org?: string;
+    readonly project?: string;
+    readonly thread?: string;
+  } = {},
 ): Promise<{ readonly unpaired: boolean; readonly computerId?: string }> {
   const env = deps.env ?? process.env;
   const existing = loadSession(deps.configDir, env);
   if (existing === undefined) return { unpaired: false };
   const computerId = existing.computer?.id;
-  const outcome = await callControlTool<Record<string, unknown>>(
-    existing.controlUrl,
-    existing.accessToken,
-    "handoff_forgetComputer",
-    { ...(computerId === undefined ? {} : { computerId }) },
-    { fetchImpl: deps.fetchImpl },
-  );
+  const targetOrg = deps.org?.trim() || existing.user?.org || "default";
+  const hasThreadTarget = deps.project !== undefined && deps.project !== "" && deps.thread !== undefined && deps.thread !== "";
+  const outcome = hasThreadTarget
+    ? await callControlTool<Record<string, unknown>>(
+      existing.controlUrl,
+      existing.accessToken,
+      "handoff_forgetComputer",
+      {
+        org: targetOrg,
+        project: deps.project,
+        thread: deps.thread,
+        ...(computerId === undefined ? {} : { key: computerId }),
+      },
+      { fetchImpl: deps.fetchImpl },
+    )
+    : await callControlTool<Record<string, unknown>>(
+      existing.controlUrl,
+      existing.accessToken,
+      "identity_forgetComputer",
+      {
+        org: targetOrg,
+        ...(computerId === undefined ? {} : { key: computerId }),
+      },
+      { fetchImpl: deps.fetchImpl },
+    );
   if (!outcome.ok && outcome.status !== 404) {
     throw new Error(`Failed to unpair computer: ${outcome.error}`);
   }

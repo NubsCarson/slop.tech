@@ -240,8 +240,10 @@ describe(`vibecloud user CLI (spec/handoff/index.md, "Story: Connect the agent I
         const tool = decodeURIComponent(req.url.slice("/api/v1/tools/".length));
         seenTools.push(tool);
         const input = JSON.parse(body.toString("utf8")) as Record<string, unknown>;
-        if (tool === "identity_whoami") return json(200, { kind: "done", value: { user: { id: "usr_1", email: "ada@vibecloud.test", name: "Ada" }, org: "acme", role: "Owner" } });
-        if (tool === "handoff_pairComputer") return json(200, { kind: "done", value: { computerId: input.computerId, name: input.name } });
+        if (tool === "identity_readOrg") return json(200, { kind: "done", value: { user: { id: "usr_1", email: "ada@vibecloud.test", name: "Ada" }, org: "acme", role: "Owner" } });
+        if (tool === "identity_pairComputer") return json(200, { kind: "done", value: { computerId: input.key, org: input.org } });
+        if (tool === "handoff_confirmCode") return json(200, { kind: "done", value: { computerId: input.key, org: input.org, project: input.project, thread: input.thread } });
+        if (tool === "identity_forgetComputer") return json(200, { kind: "done", value: { forgotten: true } });
         if (tool === "handoff_forgetComputer") return json(200, { kind: "done", value: { forgotten: true } });
         return json(404, { kind: "refused", why: { kind: "NotAnInput", issues: "unknown tool" } });
       }
@@ -274,10 +276,15 @@ describe(`vibecloud user CLI (spec/handoff/index.md, "Story: Connect the agent I
       expect((JSON.parse(paired.stdout) as { computer: { name: string } }).computer.name).toBe("ada-studio");
       expect(fs.statSync(file).mode & 0o777).toBe(0o600);
 
+      const pairedThread = await execCli(["pair", "--org", "acme", "--project", "recipes", "--thread", "th_42", "--name", "ada-studio", "--json"], { cwd, configDir });
+      expect(pairedThread.code).toBe(0);
+
       const unpaired = await execCli(["unpair", "--json"], { cwd, configDir });
       expect(unpaired.code).toBe(0);
-      expect(seenTools).toContain("handoff_pairComputer");
-      expect(seenTools).toContain("handoff_forgetComputer");
+      expect(seenTools).toContain("identity_readOrg");
+      expect(seenTools).toContain("identity_pairComputer");
+      expect(seenTools).toContain("handoff_confirmCode");
+      expect(seenTools).toContain("identity_forgetComputer");
       expect(fs.existsSync(file)).toBe(false);
 
       const afterUnpair = await execCli(["whoami"], { cwd, configDir });
@@ -313,12 +320,16 @@ describe(`vibecloud user CLI (spec/handoff/index.md, "Story: Connect the agent I
         res.writeHead(cgi.status, cgi.headers).end(cgi.body);
         return;
       }
-      if (parsed.pathname === "/api/v1/tools/projects_gitToken" && req.method === "POST") {
-        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ kind: "done", value: { token: gitToken } }));
+      if (parsed.pathname === "/api/v1/git/repo-token" && req.method === "POST") {
+        const input = JSON.parse(body.toString("utf8")) as { org?: string; project?: string };
+        expect(input.org).toBe("acme");
+        expect(input.project).toBe("recipe-box");
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ token: gitToken }));
         return;
       }
-      if (parsed.pathname === "/api/v1/tools/projects_resolveOrCreate" && req.method === "POST") {
-        const input = JSON.parse(body.toString("utf8")) as { org: string; project: string };
+      if (parsed.pathname === "/api/v1/tools/projects_create" && req.method === "POST") {
+        const input = JSON.parse(body.toString("utf8")) as { org: string; project: string; origin: string };
+        expect(input.origin).toBe("Imported");
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
           kind: "done",
           value: {
@@ -386,7 +397,7 @@ describe(`vibecloud user CLI (spec/handoff/index.md, "Story: Connect the agent I
     const server = await startHttpServer((req, res, body) => {
       const tool = req.url?.startsWith("/api/v1/tools/") ? decodeURIComponent(req.url.slice("/api/v1/tools/".length)) : "";
       const input = body.byteLength > 0 ? (JSON.parse(body.toString("utf8")) as Record<string, unknown>) : {};
-      if (tool === "containers_run") {
+      if (tool === "handoff_runHeavyCommand" && input.mode === "run") {
         const frames = [
           { type: "stdout", data: "Starting vite dev server...\n" },
           { type: "url", url: "http://localhost:5173" },
@@ -396,21 +407,21 @@ describe(`vibecloud user CLI (spec/handoff/index.md, "Story: Connect the agent I
         res.writeHead(200, { "content-type": "application/x-ndjson" }).end(frames.map((f) => JSON.stringify(f)).join("\n") + "\n");
         return;
       }
-      if (tool === "containers_exec") {
+      if (tool === "handoff_runHeavyCommand" && input.mode === "exec") {
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
           kind: "done",
           value: { stdout: "node v26.13.0\n", stderr: "", exitCode: 0, urls: [] },
         }));
         return;
       }
-      if (tool === "containers_status") {
+      if (tool === "containers_readPool") {
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
           kind: "done",
           value: { running: 1, paused: false, org: "acme" },
         }));
         return;
       }
-      if (tool === "containers_logs") {
+      if (tool === "checks_readChecks") {
         res.writeHead(200, { "content-type": "application/x-ndjson" }).end(`${JSON.stringify({ type: "stdout", data: "[check] all green\n" })}\n${JSON.stringify({ type: "exit", exitCode: 0 })}\n`);
         return;
       }
@@ -460,20 +471,20 @@ describe(`vibecloud user CLI (spec/handoff/index.md, "Story: Connect the agent I
     const server = await startHttpServer((req, res, body) => {
       const tool = req.url?.startsWith("/api/v1/tools/") ? decodeURIComponent(req.url.slice("/api/v1/tools/".length)) : "";
       const input = JSON.parse(body.toString("utf8")) as Record<string, unknown>;
-      if (tool === "handoff_toCloud") {
+      if (tool === "handoff_handOff" && input.patch !== undefined) {
         capturedHandoff = input;
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
           kind: "done",
-          value: { threadId: input.threadId ?? "th_42", url: "https://vibecloud.test/acme/recipes/t/th_42" },
+          value: { threadId: input.thread ?? "th_42", url: "https://vibecloud.test/acme/recipes/t/th_42" },
         }));
         return;
       }
-      if (tool === "handoff_heartbeat") {
+      if (tool === "handoff_readHandoff") {
         heartbeats.push(input);
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ kind: "done", value: { ok: true } }));
         return;
       }
-      if (tool === "handoff_machineQuiet") {
+      if (tool === "handoff_handOff") {
         quietNotices.push(input);
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ kind: "done", value: { offeredCloud: true } }));
         return;
@@ -524,5 +535,39 @@ describe(`vibecloud user CLI (spec/handoff/index.md, "Story: Connect the agent I
     } finally {
       await server.close();
     }
+  });
+
+  it(`contract parity: every Control tool called by apps/vibecloud exists in generated domain specs (spec/handoff/index.md, "Story: Connect the agent I already use")`, () => {
+    const repoRoot = path.resolve(import.meta.dirname, "../../..");
+    const packagesDir = path.join(repoRoot, "packages");
+    const registered = new Set<string>();
+    for (const pkg of fs.readdirSync(packagesDir)) {
+      const genDir = path.join(packagesDir, pkg, "gen");
+      if (!fs.existsSync(genDir)) continue;
+      for (const file of fs.readdirSync(genDir)) {
+        if (!file.endsWith(".ts") || file.startsWith("_") || file.endsWith(".conformance.ts")) continue;
+        const text = fs.readFileSync(path.join(genDir, file), "utf8");
+        for (const match of text.matchAll(/"fullName"\s*:\s*"([^"]+)"/g)) {
+          if (match[1] !== undefined) registered.add(match[1]);
+        }
+      }
+    }
+    expect(registered.size).toBeGreaterThanOrEqual(180);
+
+    const srcDir = path.join(repoRoot, "apps", "vibecloud", "src");
+    const called: string[] = [];
+    for (const file of fs.readdirSync(srcDir)) {
+      if (!file.endsWith(".ts")) continue;
+      const text = fs.readFileSync(path.join(srcDir, file), "utf8");
+      for (const match of text.matchAll(/(?:callControlTool|streamControlTool)[\s\S]{0,240}?"([a-z]+_[a-zA-Z0-9_]+)"/g)) {
+        if (match[1] !== undefined) called.push(match[1]);
+      }
+      for (const match of text.matchAll(/\/api\/v1\/tools\/([a-z]+_[a-zA-Z0-9_]+)/g)) {
+        if (match[1] !== undefined) called.push(match[1]);
+      }
+    }
+    expect(called.length).toBeGreaterThan(0);
+    const unknown = [...new Set(called)].filter((name) => !registered.has(name));
+    expect(unknown).toEqual([]);
   });
 });

@@ -167,3 +167,62 @@ it.live(`Nothing is lost and nothing is taken twice: a manual network holds mess
     try check(cells.inFlight().length === 0, "the sender kept a row the receiver acknowledged")
   }
 })
+
+it.live(`Nothing is lost and nothing is taken twice: eager settle() fails loudly if pending outbox work does not converge within maxSettleRounds (${kept}; ${story})`, () => effect {
+  const pingMachine: GenMachine<CounterState, Bump, unknown, CounterState> = {
+    module: "spin__ping",
+    initial: { count: 0 },
+    apply: (current) => Effect.succeed({ count: current.count + 1 }),
+    decodeEvent: Schema.decodeUnknownEffect(Bump),
+    decodeState: Schema.decodeUnknownEffect(CounterState),
+  }
+  const pongMachine: GenMachine<EchoState, Heard, unknown, EchoState> = {
+    module: "spin__pong",
+    initial: { heard: 0 },
+    apply: (current) => Effect.succeed({ heard: current.heard + 1 }),
+    decodeEvent: Schema.decodeUnknownEffect(Heard),
+    decodeState: Schema.decodeUnknownEffect(EchoState),
+  }
+  const pingToPong = { name: "pingToPong", from: "spin__ping", after: ["Bump"], to: "spin__pong", does: "Heard", as: "platform", onRefused: "Alert" as const }
+  const pongToPing = { name: "pongToPing", from: "spin__pong", after: ["Heard"], to: "spin__ping", does: "Bump", as: "platform", onRefused: "Alert" as const }
+  const spinner = defineArea({
+    name: "spin",
+    hosts: [
+      host(pingMachine, { cell: "org", self, reads: () => "Build" }),
+      host(pongMachine, { cell: "project", self, reads: () => "Build" }),
+    ],
+    tools: bindTools(
+      { kick: { name: "kick", fullName: "spin_kick", does: { tag: "Sends", value: "Bump" }, as: ["Developer"], needs: "Developer", surfaces: ["Agent"], stepUp: "NoStepUp" } },
+      { kick: Addressed },
+      { kick: { at: (input) => ({ cell: { kind: "org", org: input.org as OrgId }, key: input.key as InstanceKey }), run: (_acting, input, send) => send(input.key as InstanceKey, { type: "Bump" }, "person") } },
+    ),
+    emits: [
+      emit({ ...pingToPong, side: "Emit" } satisfies WireInstance & { readonly side: "Emit" }, (_accepted, _before, _detail, key) => ({ project: key as string }), (msg, from) => ({
+        cell: { kind: "project", org: (from as Extract<CellRef, { kind: "org" }>).org, project: msg.project as ProjectId },
+        key: msg.project as InstanceKey,
+      })),
+      emit({ ...pongToPing, side: "Emit" } satisfies WireInstance & { readonly side: "Emit" }, (_accepted, _before, _detail, key) => ({ project: key as string }), (msg, from) => ({
+        cell: { kind: "org", org: (from as Extract<CellRef, { kind: "project" }>).org },
+        key: msg.project as InstanceKey,
+      })),
+    ],
+    accepts: [
+      accept({ ...pingToPong, side: "Accept" } satisfies WireInstance & { readonly side: "Accept" }, Bumped, () => ({ event: { type: "Heard" as const }, detail: undefined }), () => self),
+      accept({ ...pongToPing, side: "Accept" } satisfies WireInstance & { readonly side: "Accept" }, Bumped, () => ({ event: { type: "Bump" as const }, detail: undefined }), () => self),
+    ],
+    listens: [],
+    webhooks: [],
+    secrets: [],
+    providers: () => Layer.empty,
+  })
+  provide startTwins(["clock"]) {
+    const cells = try inCells([spinner], { maxSettleRounds: 5 })
+    const org = ids.make("OrgId")
+    const project = ids.make("ProjectId")
+    const transport = cells.transport(memberOf(org))
+    const exit = try Effect.exit(transport.tool("spin_kick", { org, key: project }, ids.make("Idem") as never))
+    try check(exit._tag === "Failure", "infinite wire loop must fail settle() instead of silently succeeding")
+    const defect = exit._tag === "Failure" ? String(exit.cause) : ""
+    try check(defect.includes("did not converge after 5 rounds"), `expected convergence error, got: ${defect}`)
+  }
+})

@@ -107,6 +107,46 @@ export function formatGitCredentialOutput(fields: GitCredentialFields): string {
   return lines.length === 0 ? "" : `${lines.join("\n")}\n\n`;
 }
 
+function parseGitRepoPath(rawPath: string | undefined, fallbackOrg?: string): { readonly org?: string; readonly project?: string } {
+  if (rawPath === undefined || rawPath === "") return { org: fallbackOrg };
+  const cleaned = rawPath.replace(/^\/+/, "").replace(/^git\//, "").replace(/\.git$/, "");
+  const parts = cleaned.split("/").filter((part) => part !== "");
+  if (parts.length >= 2) return { org: parts[0], project: parts[1] };
+  return { org: fallbackOrg, project: parts[0] };
+}
+
+async function mintRepoToken(
+  controlUrl: string,
+  accessToken: string,
+  coords: { readonly org?: string; readonly project?: string; readonly host?: string; readonly path?: string },
+  fetchImpl?: FetchLike,
+): Promise<string | undefined> {
+  const fetcher = fetchImpl ?? fetch;
+  try {
+    const response = await fetcher(`${controlUrl}/api/v1/git/repo-token`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+        authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        ...(coords.org === undefined ? {} : { org: coords.org }),
+        ...(coords.project === undefined ? {} : { project: coords.project }),
+        ...(coords.host === undefined ? {} : { host: coords.host }),
+        ...(coords.path === undefined ? {} : { path: coords.path }),
+      }),
+    });
+    if (!response.ok) return undefined;
+    const raw = JSON.parse(await response.text()) as unknown;
+    const rec = asRecord(raw);
+    const val = rec?.kind === "done" ? asRecord(rec.value) : rec;
+    return asString(val?.token) ?? asString(val?.password);
+  } catch {
+    return undefined;
+  }
+}
+
 export async function handleGitCredential(
   action: "get" | "store" | "erase",
   stdinText: string,
@@ -124,19 +164,14 @@ export async function handleGitCredential(
   const allowed = allowedGitHosts(session);
   if (!allowed.has(request.host.toLowerCase())) return "";
 
-  let token = session.accessToken;
-  const scoped = await callControlTool<Record<string, unknown>>(
+  const coords = parseGitRepoPath(request.path, session.user?.org);
+  const minted = await mintRepoToken(
     session.controlUrl,
     session.accessToken,
-    "projects_gitToken",
-    { host: request.host, ...(request.path === undefined ? {} : { path: request.path }) },
-    { fetchImpl: options.fetchImpl },
+    { org: coords.org, project: coords.project, host: request.host, path: request.path },
+    options.fetchImpl,
   );
-  if (scoped.ok) {
-    const val = asRecord(scoped.value);
-    const minted = asString(val?.token) ?? asString(val?.password);
-    if (minted !== undefined) token = minted;
-  }
+  const token = minted ?? session.accessToken;
   return formatGitCredentialOutput({
     protocol: request.protocol ?? "https",
     host: request.host,
@@ -166,13 +201,22 @@ export async function pushRepository(options: PushOptions): Promise<PushResult> 
   const projectSlug = options.project?.trim() || slugifyName(name);
   const orgSlug = options.org?.trim() || session.user?.org || "default";
 
-  const resolved = await callControlTool<Record<string, unknown>>(
+  let resolved = await callControlTool<Record<string, unknown>>(
     session.controlUrl,
     session.accessToken,
-    "projects_resolveOrCreate",
-    { org: orgSlug, project: projectSlug, name, branch },
+    "projects_create",
+    { org: orgSlug, project: projectSlug, origin: "Imported", name },
     { fetchImpl: options.fetchImpl },
   );
+  if (!resolved.ok && (resolved.status === 409 || resolved.status === 422)) {
+    resolved = await callControlTool<Record<string, unknown>>(
+      session.controlUrl,
+      session.accessToken,
+      "projects_readProject",
+      { org: orgSlug, project: projectSlug },
+      { fetchImpl: options.fetchImpl },
+    );
+  }
   if (!resolved.ok) throw new Error(`Failed to resolve VibeCloud project: ${resolved.error}`);
 
   const val = asRecord(resolved.value) ?? {};
@@ -181,7 +225,10 @@ export async function pushRepository(options: PushOptions): Promise<PushResult> 
   const remoteUrl = asString(val.remoteUrl) ?? `${session.controlUrl}/git/${finalOrg}/${finalProject}.git`;
   const projectUrl = asString(val.projectUrl) ?? `${session.controlUrl}/${finalOrg}/${finalProject}`;
   const previewUrl = asString(val.previewUrl) ?? `https://${finalOrg}--${finalProject}.preview.vibecloud.dev`;
-  const gitToken = asString(val.gitToken) ?? session.accessToken;
+  const mintedToken = asString(val.gitToken)
+    ?? (await mintRepoToken(session.controlUrl, session.accessToken, { org: finalOrg, project: finalProject }, options.fetchImpl))
+    ?? session.accessToken;
+  const gitToken = mintedToken;
 
   const remoteName = options.remoteName?.trim() || "vibecloud";
   const existingRemote = await runGit(["remote", "get-url", remoteName], repoRoot);

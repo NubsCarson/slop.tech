@@ -488,13 +488,15 @@ interface Lives {
 const lives = new WeakMap<object, Lives>()
 
 export effect function lifetimeOf(twin: string, namespace?: string) {
+  const ambient = try Effect.serviceOption(Scope.Scope)
+  if (Option.isSome(ambient)) {
+    return try Scope.fork(ambient.value)
+  }
   const scopeKey = namespace === undefined ? twin : `${twin}:${namespace}`
   const server = try Effect.serviceOption(HttpServer.HttpServer)
-  const answering = try Effect.serviceOption(HttpServerRequest.HttpServerRequest)
-  const ambient = try Effect.serviceOption(Scope.Scope)
   const key = Option.getOrUndefined(server)
   const known = key === undefined ? undefined : lives.get(key)
-  const life: Lives = known ?? { root: Option.isNone(answering) && Option.isSome(ambient) ? ambient.value : try Scope.make(), current: new Map() }
+  const life: Lives = known ?? { root: try Scope.make(), current: new Map() }
   if (key !== undefined && known === undefined) lives.set(key, life)
   const previous = life.current.get(scopeKey)
   if (previous !== undefined) try Scope.close(previous, Exit.void)

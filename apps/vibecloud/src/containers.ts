@@ -7,6 +7,7 @@ export interface ContainerRunOptions extends StreamCallbacks {
   readonly org?: string;
   readonly project?: string;
   readonly threadId?: string;
+  readonly container?: string;
   readonly cwd?: string;
   readonly watch?: boolean;
   readonly configDir?: string;
@@ -17,6 +18,7 @@ export interface ContainerRunOptions extends StreamCallbacks {
 export interface ContainerStatusOptions {
   readonly org?: string;
   readonly project?: string;
+  readonly container?: string;
   readonly configDir?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly fetchImpl?: FetchLike;
@@ -25,6 +27,7 @@ export interface ContainerStatusOptions {
 export interface ContainerLogsOptions extends StreamCallbacks {
   readonly org?: string;
   readonly project?: string;
+  readonly container?: string;
   readonly runId?: string;
   readonly tail?: number;
   readonly configDir?: string;
@@ -36,17 +39,21 @@ export async function runInContainer(options: ContainerRunOptions): Promise<Stre
   if (options.command.length === 0) throw new Error("Provide a command to run inside the container.");
   const session = loadSession(options.configDir, options.env);
   if (session === undefined) throw new Error("Not signed in. Run `vibecloud login` first.");
-  const toolName = options.mode === "exec" ? "containers_exec" : "containers_run";
+  const org = options.org?.trim() || session.user?.org || "default";
+  const project = options.project?.trim() || "default";
+  const thread = options.threadId?.trim() || "default";
   return streamControlTool(
     session.controlUrl,
     session.accessToken,
-    toolName,
+    "handoff_runHeavyCommand",
     {
+      org,
+      project,
+      thread,
+      mode: options.mode,
       command: options.command.join(" "),
       argv: [...options.command],
-      ...(options.org === undefined ? {} : { org: options.org }),
-      ...(options.project === undefined ? {} : { project: options.project }),
-      ...(options.threadId === undefined ? {} : { threadId: options.threadId }),
+      ...(options.container === undefined ? {} : { sandboxId: options.container }),
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
       ...(options.watch === true ? { watch: true } : {}),
     },
@@ -62,16 +69,24 @@ export async function runInContainer(options: ContainerRunOptions): Promise<Stre
 export async function getContainerStatus(options: ContainerStatusOptions = {}): Promise<Record<string, unknown>> {
   const session = loadSession(options.configDir, options.env);
   if (session === undefined) throw new Error("Not signed in. Run `vibecloud login` first.");
-  const outcome = await callControlTool<Record<string, unknown>>(
-    session.controlUrl,
-    session.accessToken,
-    "containers_status",
-    {
-      ...(options.org === undefined ? {} : { org: options.org }),
-      ...(options.project === undefined ? {} : { project: options.project }),
-    },
-    { fetchImpl: options.fetchImpl },
-  );
+  const org = options.org?.trim() || session.user?.org || "default";
+  const project = options.project?.trim() || "default";
+  const hasContainer = options.container !== undefined && options.container !== "";
+  const outcome = hasContainer
+    ? await callControlTool<Record<string, unknown>>(
+      session.controlUrl,
+      session.accessToken,
+      "containers_readContainer",
+      { org, project, container: options.container },
+      { fetchImpl: options.fetchImpl },
+    )
+    : await callControlTool<Record<string, unknown>>(
+      session.controlUrl,
+      session.accessToken,
+      "containers_readPool",
+      { org, project },
+      { fetchImpl: options.fetchImpl },
+    );
   if (!outcome.ok) throw new Error(`Failed to fetch status: ${outcome.error}`);
   return outcome.value;
 }
@@ -79,14 +94,18 @@ export async function getContainerStatus(options: ContainerStatusOptions = {}): 
 export async function getContainerLogs(options: ContainerLogsOptions = {}): Promise<StreamedRunResult> {
   const session = loadSession(options.configDir, options.env);
   if (session === undefined) throw new Error("Not signed in. Run `vibecloud login` first.");
+  const org = options.org?.trim() || session.user?.org || "default";
+  const project = options.project?.trim() || "default";
+  const container = options.container ?? options.runId;
+  const hasContainer = container !== undefined && container !== "";
   return streamControlTool(
     session.controlUrl,
     session.accessToken,
-    "containers_logs",
+    hasContainer ? "containers_readContainer" : "checks_readChecks",
     {
-      ...(options.org === undefined ? {} : { org: options.org }),
-      ...(options.project === undefined ? {} : { project: options.project }),
-      ...(options.runId === undefined ? {} : { runId: options.runId }),
+      org,
+      project,
+      ...(hasContainer ? { container } : {}),
       ...(options.tail === undefined ? {} : { tail: options.tail }),
     },
     {
