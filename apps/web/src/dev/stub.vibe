@@ -1,4 +1,4 @@
-// spec/handoff/index.md, "Story: Connect the agent I already use"; spec/chat/index.md, "Story: See what is running"; spec/prd/index.md, "Story: Edit the PRD and keep the specs in step"
+// spec/handoff/index.md, "Story: Connect the agent I already use"; spec/chat/index.md, "Story: See what is running"; spec/chat/index.md, "Story: Attach files to a prompt or message"; spec/prd/index.md, "Story: Edit the PRD and keep the specs in step"
 import { type CellRef, type IdemKey, type InstanceKey, type OrgId, type PersonId, type Reply, Transport } from "@vc/kit"
 import { type ListRef, Lists } from "../frames.vibe"
 import { type CodeAsk, type Door, type Entry, Session, type Viewer } from "../session.vibe"
@@ -19,6 +19,60 @@ const mara: Viewer = {
 
 const harbor = { id: "harbor", name: "Harbor Booking", running: 2, waiting: 1 }
 
+const sampleChat = {
+  autoMerge: false,
+  goal: { id: "g1", title: "Launch class passes checkout", done: 2, total: 3, running: true },
+  threads: [
+    {
+      id: "t4",
+      title: "Class passes checkout",
+      state: "review",
+      harness: "Claude Code",
+      where: "MacBook Air",
+      previewUrl: "t4.harbor.slop.example",
+      diffFilename: "src/passes.ts",
+      diff: "@@ -1,2 +1,3 @@\n export const passPrice = 120\n+export const classCount = 10\n+export const expiresDays = 90",
+      checkLog: "pnpm check: all green",
+      stages: [
+        { name: "Generate", state: "ok", secs: 2 },
+        { name: "Types", state: "ok", secs: 3 },
+        { name: "Tests", state: "ok", secs: 5 },
+      ],
+      messages: [
+        {
+          id: "m1",
+          from: "user",
+          text: "Build the 10-class pass checkout flow from the attached spec and mockup.",
+          mode: "build",
+          attachments: [
+            {
+              id: "att-1-pricing.md",
+              name: "pricing-notes.md",
+              mimeType: "text/markdown",
+              kind: "Markdown",
+              bytes: 1840,
+            },
+            {
+              id: "att-2-waiver.pdf",
+              name: "studio-waiver.pdf",
+              mimeType: "application/pdf",
+              kind: "Pdf",
+              bytes: 48200,
+            },
+          ],
+        },
+        {
+          id: "m2",
+          from: "agent",
+          text: "Implemented the 10-class pass checkout, waiver step, and validation tests.",
+        },
+      ],
+    },
+    { id: "t5", title: "Instructor schedule export", state: "working", messages: [] },
+    { id: "t6", title: "Approve refund grace window", state: "waiting", messages: [] },
+  ],
+}
+
 const scene: Readonly<Record<string, unknown>> = {
   "org:tidewater/identity/mara": { name: "Tidewater Studio", role: "Owner" },
   "org:tidewater/billing/": { spentCents: 4312, capCents: 20000, month: "December" },
@@ -26,6 +80,8 @@ const scene: Readonly<Record<string, unknown>> = {
   "org:mara/billing/": { spentCents: 500, capCents: 500, month: "December", trialDaysLeft: 12 },
   "org:portlab/identity/mara": { name: "Port Lab", role: "Admin" },
   "org:portlab/billing/": { spentCents: 1890, capCents: 5000, month: "December", stop: { stopped: false, leftMinutes: 2472 } },
+  "thread:tidewater/harbor/main/chat/": sampleChat,
+  "thread:tidewater/harbor/t4/chat/": sampleChat,
 }
 
 const listed: Readonly<Record<string, unknown>> = {
@@ -95,6 +151,17 @@ const stubTransport = Layer.effect(Transport, effect {
     effect tool(fullName: string, input: unknown, _idem: IdemKey) {
       const code = typeof input === "object" && input !== null && "code" in input ? input.code : undefined
       if (fullName === "handoff_confirmCode" && typeof code === "string" && asks.has(code)) return { kind: "done", value: { code }, seq: 1 } satisfies Reply
+      if (
+        fullName === "projects_create" ||
+        fullName === "chat_attachFile" ||
+        fullName === "chat_clearAttachments" ||
+        fullName === "chat_startThread" ||
+        fullName === "chat_steer" ||
+        fullName === "chat_answer" ||
+        fullName === "chat_addToGoal"
+      ) {
+        return { kind: "done", value: { ok: true }, seq: 1 } satisfies Reply
+      }
       return { kind: "refused", why: { kind: "Rejected", event: fullName } } satisfies Reply
     },
     watch: (cell: CellRef, area: string, key: InstanceKey) => served(session, () => scene[`${addressOf(cell)}/${area}/${key}`]),

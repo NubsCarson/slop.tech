@@ -1,6 +1,7 @@
 // spec/identity/index.md, "Story: Work as a team"; spec/billing/index.md, "Story: Try before paying"; spec/handoff/index.md, "Story: Connect the agent I already use"
 import { Alert, Button, Input } from "@repo/ui"
 import { useState } from "react"
+import { loadHomeDraft } from "../../attachments.ts"
 import { Icon } from "../../Icon.tsx"
 import type { Kept } from "../../location.ts"
 import { dollars } from "../../money.ts"
@@ -169,12 +170,16 @@ export function SignIn({ runtime, mode, kept, invite, onEntered }: SignInProps) 
     onEntered(who)
   }
 
+  const storedDraft = loadHomeDraft()
+  const promptText = kept.prompt ?? (storedDraft.prompt || undefined)
+  const promptAttachments = kept.attachments && kept.attachments.length > 0 ? kept.attachments : storedDraft.attachments
+
   return (
     <div className="mx-auto flex max-w-sm flex-col gap-8 pt-2 sm:pt-12">
       <h1 className="text-2xl font-semibold tracking-tight">{invite ? "Accept invitation" : join ? "Start free" : "Sign in"}</h1>
       {invite ? <InviteBanner runtime={runtime} inviteId={invite} onAccepted={() => undefined} /> : null}
       {inviteError ? <Alert variant="destructive">{inviteError}</Alert> : null}
-      <Said text={kept.prompt} />
+      <Said text={promptText} attachments={promptAttachments} />
       {join && !invite ? <TrialFacts /> : null}
       <Doors key={mode} runtime={runtime} mode={mode} passkey={!join || Boolean(invite)} onEntered={(who) => void handleEntered(who)} />
     </div>

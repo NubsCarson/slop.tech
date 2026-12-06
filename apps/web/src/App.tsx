@@ -78,12 +78,12 @@ function SignInPage({ runtime, viewer, route, kept }: { readonly runtime: AppRun
 }
 
 function PublicPage({ runtime, viewer, route, here }: { readonly runtime: AppRuntime; readonly viewer: Viewer | undefined; readonly route: Route; readonly here: Here }) {
-  if (route.place === "home") return <Home runtime={runtime} viewer={viewer} kept={here.kept.prompt} />
+  if (route.place === "home") return <Home runtime={runtime} viewer={viewer} kept={here.kept} />
   if (route.place === "pricing") return <Pricing viewer={viewer} />
   if (route.place === "connect") return <Connect agent={route.query.get("agent")} />
   if (route.place === "start") {
     return viewer
-      ? <Start agent={route.query.get("agent")} kept={here.kept} />
+      ? <Start runtime={runtime} viewer={viewer} agent={route.query.get("agent")} kept={here.kept} />
       : <SignIn runtime={runtime} mode="join" kept={here.kept} onEntered={() => undefined} />
   }
   return <SignInPage runtime={runtime} viewer={viewer} route={route} kept={here.kept} />
