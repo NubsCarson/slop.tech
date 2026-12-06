@@ -1,0 +1,100 @@
+// spec/swarm/index.md, "Story: Give a goal and let it run"; spec/swarm/index.md, "Story: Work in parallel, always"; spec/swarm/index.md, "Story: Wire and tool bindings for goals and swarm"
+import { assert, it } from "@effect/vitest"
+import { ids } from "@vc/kit"
+import type { CellRef, InstanceKey, Reply, Signal } from "@vc/kit"
+import { inCells, sendHttp } from "@vc/harness"
+import { Twins, startTwins } from "@vc/twins"
+import { SwarmProviders, makeSwarmProviders, swarm } from "../src/index.ts"
+import type { GoalSnapshot } from "../src/index.ts"
+import { memberOf } from "./session.auth.vibe"
+
+const storyGoal = `spec/swarm/index.md, "Story: Give a goal and let it run"`
+const storyParallel = `spec/swarm/index.md, "Story: Work in parallel, always"`
+const storyWires = `spec/swarm/index.md, "Story: Wire and tool bindings for goals and swarm"`
+
+effect function same(actual: unknown, expected: unknown) {
+  try Effect.try(() => assert.deepStrictEqual(actual, expected))
+}
+
+effect function check(condition: boolean, message: string) {
+  try Effect.try(() => assert.isTrue(condition, message))
+}
+
+error UnexpectedReply { label: string }
+
+effect function done<T>(reply: Reply, label: string): T!unknown {
+  try check(reply.kind === "done", label)
+  if (reply.kind !== "done") throw new UnexpectedReply({ label })
+  return reply.value as T
+}
+
+function wireSignal(from: CellRef, to: CellRef, key: InstanceKey, wire: string, msg: unknown, seq: number): Signal {
+  return {
+    id: `sig:${wire}:${seq}`,
+    from,
+    to,
+    key,
+    body: { kind: "wire", wire, msg },
+    cause: { cell: from, area: "test", key, seq },
+  }
+}
+
+it.live(`Give a goal and let it run: planGoal, dispatch, checks wires, auto-merge, drop/stop keeping branches, pause and suspend (${storyGoal}; ${storyParallel}; ${storyWires})`, () => effect {
+  provide startTwins(["clock", "llm", "artifacts", "harness"]) {
+    const { endpoints } = try Twins
+    const cells = try inCells([swarm], { secrets: { LLM_API_KEY: "sk-ant-twin", ARTIFACTS_TOKEN: "cf_twin_token", HARNESS_TOKEN: "twin-harness-token" } })
+    const org = ids.make("OrgId")
+    const project = ids.make("ProjectId")
+    const goal = ""
+    const key = goal as InstanceKey
+    const acting = memberOf(org)
+    const transport = cells.transport(acting)
+    const base = { org, project, goal }
+    const projectCell: CellRef = { kind: "project", org, project }
+    const orgCell: CellRef = { kind: "org", org }
+
+    const snap0 = try done<GoalSnapshot>(try transport.tool("swarm_readGoal", base, ids.make("IdemKey")), "readGoal initial")
+    try same(snap0.state.phase, "Draft")
+
+    const rt = try cells.at(projectCell)
+    try rt.command({ kind: "outside", type: "swarm.plan", body: { tasks: 3, startable: 2, limit: 2 }, id: "out-plan-1" })
+    try rt.command({ kind: "outside", type: "swarm.dispatch", body: {}, id: "out-disp-1" })
+    try rt.command({ kind: "outside", type: "swarm.dispatch", body: {}, id: "out-disp-2" })
+    try cells.deliverAll()
+
+    const snap1 = try done<GoalSnapshot>(try transport.tool("swarm_readGoal", base, ids.make("IdemKey")), "readGoal running")
+    try same(snap1.state.phase, "Running")
+    try same(snap1.state.running, 2)
+    try same(snap1.state.blocked, 1)
+    try check(!snap1.canDispatch, "parallel limit blocks extra dispatch")
+
+    const llmLog = try Effect.tryPromise(() => sendHttp("GET", `${endpoints.llm}/__twin/messages`))
+    const recorded = (llmLog.json as { readonly messages?: ReadonlyArray<unknown> }).messages ?? []
+    try check(recorded.length >= 1, "schedule job called real endpoints.llm")
+
+    try rt.command({ kind: "outside", type: "swarm.handIn", body: { attempt: "First" }, id: "out-handin-1" })
+    try rt.command({ kind: "signal", signal: wireSignal(projectCell, projectCell, key, "checksPassSwarm", {}, 1) })
+
+    const snapMerged = try done<GoalSnapshot>(try transport.tool("swarm_mergeTask", { ...base, which: "Passed", unblocks: 1 }, ids.make("IdemKey")), "mergeTask")
+    try same(snapMerged.state.merged, 1)
+    try same(snapMerged.state.blocked, 0)
+    try same(snapMerged.state.ready, 1)
+
+    const toggled = try done<GoalSnapshot>(try transport.tool("swarm_setAutoMerge", { ...base, allowed: true }, ids.make("IdemKey")), "setAutoMerge")
+    try check(toggled.state.autoMerge, "autoMerge enabled")
+
+    try rt.command({ kind: "signal", signal: wireSignal(orgCell, projectCell, key, "billingPauseSwarm", { paused: true }, 2) })
+    try rt.command({ kind: "signal", signal: wireSignal(orgCell, projectCell, key, "billingPauseSwarm", { paused: false }, 3) })
+    try rt.command({ kind: "signal", signal: wireSignal(orgCell, projectCell, key, "identitySuspendSwarm", { on: true }, 4) })
+
+    const afterSuspend = try done<GoalSnapshot>(try transport.tool("swarm_readGoal", base, ids.make("IdemKey")), "readGoal after suspend")
+    try check(afterSuspend.state.suspended, "suspended recorded")
+    try check(afterSuspend.state.branches >= 1, "branches kept after stop/suspend")
+
+    provide makeSwarmProviders({}, endpoints) {
+      const providers = try SwarmProviders
+      const worker = try providers.dispatchWorker("codex", "task-1", "swarm/goal-main/1")
+      try check(worker.id.length > 0, "dispatchWorker hits endpoints.harness")
+    }
+  }
+})

@@ -1,14 +1,5 @@
-import { Layer } from "effect";
-import { defineArea } from "@vc/kit";
-
-export const swarm = defineArea({
-  name: "swarm",
-  hosts: [],
-  tools: [],
-  emits: [],
-  accepts: [],
-  listens: [],
-  webhooks: [],
-  secrets: [],
-  providers: () => Layer.empty,
-});
+// spec/swarm/index.md, "Story: Give a goal and let it run"
+export { goalSnapshotOf, swarm } from "./swarm.vibe"
+export type { GoalSnapshot } from "./swarm.vibe"
+export { SwarmProviders, makeSwarmProviders } from "./providers.vibe"
+export type { PlannedDecomposition, WorkerLaunch } from "./providers.vibe"

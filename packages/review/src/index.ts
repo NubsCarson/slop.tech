@@ -1,14 +1,5 @@
-import { Layer } from "effect";
-import { defineArea } from "@vc/kit";
-
-export const review = defineArea({
-  name: "review",
-  hosts: [],
-  tools: [],
-  emits: [],
-  accepts: [],
-  listens: [],
-  webhooks: [],
-  secrets: [],
-  providers: () => Layer.empty,
-});
+// spec/review/index.md, "Story: Share a prototype with a client"
+export { review, reviewSnapshotOf } from "./review.vibe"
+export type { ReviewSnapshot } from "./review.vibe"
+export { ReviewProviders, makeReviewProviders } from "./providers.vibe"
+export type { SentEmail } from "./providers.vibe"
