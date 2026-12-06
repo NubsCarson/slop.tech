@@ -1,0 +1,122 @@
+// spec/identity/index.md, "Story: Work as a team"; spec/billing/index.md, "Story: Try before paying"; spec/handoff/index.md, "Story: Connect the agent I already use"
+import { Alert, Button, Input } from "@repo/ui"
+import { useState } from "react"
+import { Icon } from "../../Icon.tsx"
+import type { Kept } from "../../location.ts"
+import { dollars } from "../../money.ts"
+import { attempt } from "../../run.ts"
+import { type Door, type Provider, signIn, type Viewer } from "../../session.vibe"
+import type { AppRuntime } from "../../shell/watches.ts"
+import { trial } from "./catalog.ts"
+import { Said } from "./Said.tsx"
+
+export type Mode = "in" | "join"
+
+const providers: ReadonlyArray<Provider> = ["GitHub", "Google", "Apple"]
+const looksLikeEmail = (text: string) => /^\S+@\S+\.\S+$/.test(text)
+
+type Step =
+  | { readonly kind: "choose"; readonly note?: string }
+  | { readonly kind: "busy" }
+  | { readonly kind: "sent"; readonly email: string }
+
+interface DoorsProps {
+  readonly runtime: AppRuntime
+  readonly mode: Mode
+  readonly passkey: boolean
+  readonly onEntered: (viewer: Viewer) => void
+}
+
+export function Doors({ runtime, mode, passkey, onEntered }: DoorsProps) {
+  const [step, setStep] = useState<Step>({ kind: "choose" })
+  const [email, setEmail] = useState("")
+  const [typo, setTypo] = useState(false)
+  const enter = async (door: Door) => {
+    setStep({ kind: "busy" })
+    const outcome = await attempt(runtime, signIn(door, mode))
+    if (outcome.kind === "failed") return setStep({ kind: "choose", note: outcome.error?.reason ?? "Sign-in did not finish. Try again." })
+    if (outcome.value.kind === "linkSent") return setStep({ kind: "sent", email: outcome.value.email })
+    setStep({ kind: "choose" })
+    onEntered(outcome.value.viewer)
+  }
+  if (step.kind === "sent") {
+    return (
+      <div className="flex flex-col gap-2">
+        <strong>Check your email</strong>
+        <span className="truncate text-sm text-muted-foreground">{step.email}</span>
+        <Button variant="ghost" className="self-start" onClick={() => setStep({ kind: "choose" })}>Back</Button>
+      </div>
+    )
+  }
+  const busy = step.kind === "busy"
+  return (
+    <div className="flex flex-col gap-4">
+      {step.kind === "choose" && step.note ? <Alert variant="destructive">{step.note}</Alert> : null}
+      {passkey ? (
+        <Button size="lg" className="w-full" disabled={busy} onClick={() => void enter({ kind: "passkey" })}>
+          <Icon name="key" className="size-4" />Sign in with passkey
+        </Button>
+      ) : null}
+      <div className="grid grid-cols-3 gap-2">
+        {providers.map((provider) => (
+          <Button key={provider} variant="outline" disabled={busy} onClick={() => void enter({ kind: "provider", provider })}>{provider}</Button>
+        ))}
+      </div>
+      <form
+        className="flex flex-col gap-1"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault()
+          const typed = email.trim()
+          setTypo(!looksLikeEmail(typed))
+          if (looksLikeEmail(typed)) void enter({ kind: "email", email: typed })
+        }}
+      >
+        <div className="flex gap-2">
+          <Input
+            type="email"
+            aria-label="Email"
+            autoComplete="email"
+            placeholder="you@example.com"
+            value={email}
+            aria-invalid={typo || undefined}
+            aria-describedby={typo ? "email-note" : undefined}
+            onChange={(event) => setEmail(event.target.value)}
+            className="min-w-0 flex-1"
+          />
+          <Button type="submit" variant="secondary" disabled={busy}>Email me a link</Button>
+        </div>
+        {typo ? <span id="email-note" role="alert" className="text-sm text-destructive">Type your email first</span> : null}
+      </form>
+    </div>
+  )
+}
+
+export function TrialFacts() {
+  return (
+    <div role="img" aria-label={`Trial: ${dollars(trial.cents)} of usage, ${trial.days} days, no card`} className="flex flex-wrap gap-x-6 gap-y-2 text-xl font-semibold tracking-tight">
+      <span>{dollars(trial.cents)} of usage</span>
+      <span>{trial.days} days</span>
+      <span>No card</span>
+    </div>
+  )
+}
+
+interface SignInProps {
+  readonly runtime: AppRuntime
+  readonly mode: Mode
+  readonly kept: Kept
+  readonly onEntered: (viewer: Viewer) => void
+}
+
+export function SignIn({ runtime, mode, kept, onEntered }: SignInProps) {
+  const join = mode === "join"
+  return (
+    <div className="mx-auto flex max-w-sm flex-col gap-8 pt-2 sm:pt-12">
+      <h1 className="text-2xl font-semibold tracking-tight">{join ? "Start free" : "Sign in"}</h1>
+      <Said text={kept.prompt} />
+      {join ? <TrialFacts /> : null}
+      <Doors key={mode} runtime={runtime} mode={mode} passkey={!join} onEntered={onEntered} />
+    </div>
+  )
+}

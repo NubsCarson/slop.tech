@@ -1,0 +1,212 @@
+// spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else"; spec/handoff/index.md, "Story: Connect the agent I already use"; spec/approvals/index.md, "Story: Step up for anything risky"
+import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from "better-auth"
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api"
+import { makeSignature } from "better-auth/crypto"
+import { jwt, magicLink, organization } from "better-auth/plugins"
+import { adminAc, memberAc, ownerAc } from "better-auth/plugins/organization/access"
+import { mcp } from "@better-auth/mcp"
+import { oauthDeviceAuthorization } from "@better-auth/oauth-provider"
+import { passkey } from "@better-auth/passkey"
+import { isReservedSlug } from "@vc/kit"
+import type { ClockShape } from "@vc/kit"
+
+export interface AuthSetup {
+  readonly database: BetterAuthOptions["database"]
+  readonly origin: string
+  readonly secret: string
+  readonly clock: ClockShape
+  readonly sendMagicLink: (mail: { readonly email: string; readonly url: string }) => Promise<void>
+}
+
+export error AuthMisconfigured { cause: unknown }
+
+export const authPaths = {
+  base: "/auth",
+  signIn: "/signin",
+  consent: "/signin/consent",
+  mcp: "/mcp",
+} as const
+
+export const memberRoles = { owner: "Owner", admin: "Admin", developer: "Developer", billing: "Billing" } as const
+
+const orgRoles = { owner: ownerAc, admin: adminAc, developer: memberAc, billing: memberAc }
+
+export const agentScope = "mcp"
+
+export const agentScopes = ["openid", "profile", "email", "offline_access", agentScope]
+
+export function mcpResource(origin: string) {
+  return `${origin}${authPaths.mcp}`
+}
+
+export function issuerOf(origin: string) {
+  return `${origin}${authPaths.base}`
+}
+
+const slugPattern = /^(?=.{1,40}$)[a-z0-9]+(?:-[a-z0-9]+)*$/
+
+export function isSlug(text: string) {
+  return slugPattern.test(text)
+}
+
+function slugAllowed(slug: string | undefined) {
+  if (slug === undefined) return Promise.resolve(undefined)
+  if (!isSlug(slug)) return Promise.reject(new APIError("BAD_REQUEST", { message: "a slug is 1 to 40 lowercase letters, digits and single hyphens, and starts and ends with a letter or digit" }))
+  if (isReservedSlug(slug)) return Promise.reject(new APIError("BAD_REQUEST", { message: `${slug} is an address VibeCloud uses for its own pages, so no org may take it` }))
+  return Promise.resolve(undefined)
+}
+
+function oneRole(role: string) {
+  if (Object.hasOwn(memberRoles, role)) return Promise.resolve(undefined)
+  return Promise.reject(new APIError("BAD_REQUEST", { message: "a member holds exactly one role: owner, admin, developer or billing" }))
+}
+
+type StoredSlug = (organizationId: string) => Promise<string | undefined>
+
+async function slugNeverFreed(slug: string | undefined, organizationId: string, storedSlug: StoredSlug) {
+  if (slug === undefined || slug === (await storedSlug(organizationId))) return undefined
+  throw new APIError("BAD_REQUEST", { message: "an org's slug names its repositories and previews, so it is fixed when the org is created" })
+}
+
+interface DeviceCodeQuery {
+  readonly model: "deviceCode"
+  readonly where?: ReadonlyArray<{ readonly field: string; readonly value: unknown }>
+  readonly data?: Readonly<Record<string, unknown>>
+}
+
+function isDeviceCodeQuery(query: unknown): query is DeviceCodeQuery {
+  return typeof query === "object" && query !== null && "model" in query && query.model === "deviceCode"
+}
+
+async function sealedQuery(query: DeviceCodeQuery, secret: string): Promise<DeviceCodeQuery> {
+  const seal = (code: unknown) => (typeof code === "string" ? makeSignature(code, secret) : Promise.resolve(code))
+  const where = query.where === undefined
+    ? undefined
+    : await Promise.all(query.where.map(async (clause) => (clause.field === "deviceCode" ? { ...clause, value: await seal(clause.value) } : clause)))
+  const data = query.data === undefined || !("deviceCode" in query.data) ? query.data : { ...query.data, deviceCode: await seal(query.data.deviceCode) }
+  return { ...query, where, data }
+}
+
+function sealingDeviceCodes<A extends object>(adapter: A, secret: string): A {
+  return new Proxy(adapter, {
+    get: (target, property, receiver) => {
+      const value: unknown = Reflect.get(target, property, receiver)
+      if (typeof value !== "function") return value
+      if (property === "transaction") return (work: (trx: object) => unknown) => value.call(target, (trx: object) => work(sealingDeviceCodes(trx, secret)))
+      return (query: unknown, ...rest: ReadonlyArray<unknown>) =>
+        isDeviceCodeQuery(query) ? sealedQuery(query, secret).then((sealed) => value.call(target, sealed, ...rest)) : value.call(target, query, ...rest)
+    },
+  })
+}
+
+function deviceCodesSealed(secret: string) {
+  return {
+    id: "device-codes-sealed",
+    init: (context) => ({ context: { adapter: sealingDeviceCodes(context.adapter, secret) } }),
+  } satisfies BetterAuthPlugin
+}
+
+const passkeyFreshMs = 5 * 60 * 1000
+
+const passkeySignIn = "/passkey/verify-authentication"
+
+const passkeyChanges: ReadonlySet<string> = new Set(["/passkey/generate-register-options", "/passkey/verify-registration", "/passkey/delete-passkey"])
+
+function presentedAt(session: object) {
+  return "passkeyAt" in session && typeof session.passkeyAt === "number" ? session.passkeyAt : undefined
+}
+
+function passkeysNeedAPasskey(clock: ClockShape) {
+  const now = () => Effect.runPromise(clock.now)
+  return {
+    id: "passkeys-need-a-passkey",
+    schema: { session: { fields: { passkeyAt: { type: "number", required: false, input: false } } } },
+    init: () => ({
+      options: {
+        databaseHooks: {
+          session: { create: { before: async (session, context) => (context?.path === passkeySignIn ? { data: { ...session, passkeyAt: await now() } } : undefined) } },
+        },
+      },
+    }),
+    hooks: {
+      before: [{
+        matcher: (context) => passkeyChanges.has(context.path ?? ""),
+        handler: createAuthMiddleware(async (context) => {
+          const signedIn = await getSessionFromCtx(context)
+          if (signedIn === null) return
+          const held = await context.context.adapter.count({ model: "passkey", where: [{ field: "userId", value: signedIn.user.id }] })
+          const at = presentedAt(signedIn.session)
+          if (held === 0 || (at !== undefined && (await now()) - at <= passkeyFreshMs)) return
+          throw new APIError("FORBIDDEN", { message: "adding or removing a passkey needs a passkey you already have, presented in the last five minutes" })
+        }),
+      }],
+    },
+  } satisfies BetterAuthPlugin
+}
+
+const minuteS = 60
+
+export const signInLimits = {
+  "/sign-in/magic-link": { window: 10 * minuteS, max: 5 },
+  "/oauth2/register": { window: 60 * minuteS, max: 10 },
+  "/device/code": { window: 10 * minuteS, max: 10 },
+} as const
+
+function options(setup: AuthSetup, storedSlug: StoredSlug) {
+  return {
+    appName: "VibeCloud",
+    baseURL: setup.origin,
+    basePath: authPaths.base,
+    secret: setup.secret,
+    database: setup.database,
+    trustedOrigins: [setup.origin],
+    disabledPaths: ["/token"],
+    rateLimit: { enabled: true, storage: "database", customRules: signInLimits },
+    advanced: { ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] } },
+    plugins: [
+      passkey({ rpID: new URL(setup.origin).hostname, rpName: "VibeCloud", origin: setup.origin }),
+      passkeysNeedAPasskey(setup.clock),
+      magicLink({ storeToken: "hashed", sendMagicLink: ({ email, url }) => setup.sendMagicLink({ email, url }) }),
+      organization({
+        roles: orgRoles,
+        disableOrganizationDeletion: true,
+        organizationHooks: {
+          beforeCreateOrganization: ({ organization }) => slugAllowed(organization.slug),
+          beforeUpdateOrganization: ({ organization, member }) => slugNeverFreed(organization.slug, member.organizationId, storedSlug),
+          beforeAddMember: ({ member }) => oneRole(member.role),
+          beforeUpdateMemberRole: ({ newRole }) => oneRole(newRole),
+          beforeCreateInvitation: ({ invitation }) => oneRole(invitation.role),
+        },
+      }),
+      jwt({ disableSettingJwtHeader: true }),
+      mcp({
+        loginPage: authPaths.signIn,
+        consentPage: authPaths.consent,
+        resource: mcpResource(setup.origin),
+        scopes: agentScopes,
+        allowDynamicClientRegistration: true,
+        allowUnauthenticatedClientRegistration: true,
+        clientRegistrationDefaultApplicationType: "infer",
+        clientRegistrationDefaultScopes: agentScopes,
+        clientRegistrationDefaultResources: [mcpResource(setup.origin)],
+        clientRegistrationAllowedResources: [mcpResource(setup.origin)],
+      }),
+      oauthDeviceAuthorization({ verificationUri: authPaths.signIn }),
+      deviceCodesSealed(setup.secret),
+    ],
+  } satisfies BetterAuthOptions
+}
+
+export effect function makeAuth(setup: AuthSetup) {
+  const built: { auth?: Auth } = {}
+  const storedSlug: StoredSlug = async (organizationId) => {
+    const context = await built.auth?.$context
+    const stored = await context?.adapter.findOne<{ slug: string }>({ model: "organization", where: [{ field: "id", value: organizationId }] })
+    return stored?.slug
+  }
+  const auth = try Effect.try({ try: () => betterAuth(options(setup, storedSlug)), catch: (cause) => new AuthMisconfigured({ cause }) })
+  built.auth = auth
+  return auth
+}
+
+export type Auth = ReturnType<typeof betterAuth<ReturnType<typeof options>>>

@@ -7,24 +7,47 @@ lemma {:induction false} FoldMergesWhileClean(f: (Batch, Queued) -> Batch, c: Ba
   if |queue| == 0 {
     assert c.threads + seq(|queue|, i_map requires 0 <= i_map < |queue| => var q := queue[i_map]; mergedInTurn(q)) == c.threads;
   } else {
-    var d := Batch(c.threads + [mergedInTurn(queue[0])], false);
-    assert f(c, queue[0]) == d;
-    var tail := queue[1..];
-    forall e: Batch, i | 0 <= i < |tail| && !e.stopped ensures f(e, tail[i]) == Batch(e.threads + [mergedInTurn(tail[i])], false) {
-      assert tail[i] == queue[i + 1];
-    }
-    FoldMergesWhileClean(f, d, tail);
-    var later := seq(|tail|, i_map requires 0 <= i_map < |tail| => var q := tail[i_map]; mergedInTurn(q));
-    var all := seq(|queue|, i_map requires 0 <= i_map < |queue| => var q := queue[i_map]; mergedInTurn(q));
-    forall i | 0 <= i < |all| ensures ([mergedInTurn(queue[0])] + later)[i] == all[i] {
-      if i > 0 {
-        assert ([mergedInTurn(queue[0])] + later)[i] == later[i - 1];
-        assert tail[i - 1] == queue[i];
-      }
-    }
-    assert [mergedInTurn(queue[0])] + later == all;
-    assert d.threads + later == c.threads + all;
+    CleanStepOnHead(f, c, queue);
+    CleanStepOnTail(f, queue);
+    FoldMergesWhileClean(f, Batch(c.threads + [mergedInTurn(queue[0])], false), queue[1..]);
+    MergedSplit(queue);
+    ThreadsAppend(c.threads, mergedInTurn(queue[0]), seq(|queue[1..]|, i_map requires 0 <= i_map < |queue[1..]| => var q := queue[1..][i_map]; mergedInTurn(q)), seq(|queue|, i_map requires 0 <= i_map < |queue| => var q := queue[i_map]; mergedInTurn(q)));
   }
+}
+
+lemma CleanStepOnHead(f: (Batch, Queued) -> Batch, c: Batch, queue: seq<Queued>)
+  requires !c.stopped
+  requires |queue| > 0
+  requires forall d: Batch, i :: 0 <= i < |queue| && !d.stopped ==> f(d, queue[i]) == Batch(d.threads + [mergedInTurn(queue[i])], false)
+  ensures Std.Collections.Seq.FoldLeft(f, c, queue) == Std.Collections.Seq.FoldLeft(f, Batch(c.threads + [mergedInTurn(queue[0])], false), queue[1..])
+{
+  assert f(c, queue[0]) == Batch(c.threads + [mergedInTurn(queue[0])], false);
+}
+
+lemma CleanStepOnTail(f: (Batch, Queued) -> Batch, queue: seq<Queued>)
+  requires |queue| > 0
+  requires forall d: Batch, i :: 0 <= i < |queue| && !d.stopped ==> f(d, queue[i]) == Batch(d.threads + [mergedInTurn(queue[i])], false)
+  ensures forall d: Batch, i :: 0 <= i < |queue[1..]| && !d.stopped ==> f(d, queue[1..][i]) == Batch(d.threads + [mergedInTurn(queue[1..][i])], false)
+{
+  forall e: Batch, i | 0 <= i < |queue[1..]| && !e.stopped ensures f(e, queue[1..][i]) == Batch(e.threads + [mergedInTurn(queue[1..][i])], false) {
+    assert queue[1..][i] == queue[i + 1];
+  }
+}
+
+lemma MergedSplit(queue: seq<Queued>)
+  requires |queue| > 0
+  ensures seq(|queue|, i_map requires 0 <= i_map < |queue| => var q := queue[i_map]; mergedInTurn(q)) == [mergedInTurn(queue[0])] + seq(|queue[1..]|, i_map requires 0 <= i_map < |queue[1..]| => var q := queue[1..][i_map]; mergedInTurn(q))
+{
+  var tail := queue[1..];
+  var later := seq(|tail|, i_map requires 0 <= i_map < |tail| => var q := tail[i_map]; mergedInTurn(q));
+  var all := seq(|queue|, i_map requires 0 <= i_map < |queue| => var q := queue[i_map]; mergedInTurn(q));
+  forall i | 0 <= i < |all| ensures ([mergedInTurn(queue[0])] + later)[i] == all[i] {
+    if i > 0 {
+      assert ([mergedInTurn(queue[0])] + later)[i] == later[i - 1];
+      assert tail[i - 1] == queue[i];
+    }
+  }
+  assert [mergedInTurn(queue[0])] + later == all;
 }
 
 lemma {:induction false} FoldLeavesAfterStopping(f: (Batch, Queued) -> Batch, c: Batch, rest: seq<Queued>)
