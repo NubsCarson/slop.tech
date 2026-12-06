@@ -1,19 +1,20 @@
 import type { Controls, Twin } from "./twin.vibe"
-import { type Json, type Posted, bodyJson, iso, parseJson, query, randomToken, reply, run, scratchDir, segments, send, utf8, writeTree } from "./boat.vibe"
+import { type Json, type Posted, bearer, bodyJson, header, iso, parseJson, query, randomToken, reply, run, scratchDir, segments, send, sha256Hex, utf8, writeTree } from "./boat.vibe"
 
 export type HarnessName = "claude" | "codex" | "antigravity" | "grok" | "muse"
 
-const clients: Readonly<Record<HarnessName, { readonly name: string; readonly version: string; readonly limit: string }>> = {
-  claude: { name: "claude-code", version: "2.1.0", limit: "Claude AI usage limit reached" },
-  codex: { name: "codex-mcp-client", version: "0.60.0", limit: "You've hit your usage limit" },
-  antigravity: { name: "antigravity", version: "1.0.0", limit: "Model quota limit exceeded" },
-  grok: { name: "grok-build", version: "0.1.0", limit: "Rate limit reached" },
-  muse: { name: "muse", version: "0.1.0", limit: "Usage limit reached" },
+const clients: Readonly<Record<HarnessName, { readonly name: string; readonly version: string; readonly limit: string; readonly defaultPlan: string }>> = {
+  claude: { name: "claude-code", version: "2.1.0", limit: "Claude AI usage limit reached", defaultPlan: "max" },
+  codex: { name: "codex-mcp-client", version: "0.60.0", limit: "You've hit your usage limit", defaultPlan: "plus" },
+  antigravity: { name: "antigravity", version: "1.0.0", limit: "Model quota limit exceeded", defaultPlan: "pro" },
+  grok: { name: "grok-build", version: "0.1.0", limit: "Rate limit reached", defaultPlan: "premium" },
+  muse: { name: "muse", version: "0.1.0", limit: "Usage limit reached", defaultPlan: "power" },
 }
 
 const protocolVersion = "2025-06-18"
 const fiveHours = 5 * 60 * 60 * 1000
 const sevenDays = 7 * 24 * 60 * 60 * 1000
+export const quietThresholdMs = 2 * 60 * 1000
 
 interface Window {
   used: number
@@ -31,6 +32,12 @@ interface Repository {
   readonly token: string | undefined
 }
 
+interface AgentCredits {
+  hasCredits: boolean
+  unlimited: boolean
+  balance: string
+}
+
 interface Agent {
   readonly id: string
   harness: HarnessName
@@ -41,12 +48,81 @@ interface Agent {
   accessToken: string | undefined
   session: string | undefined
   computer: "awake" | "asleep"
+  lastHeartbeatAt: number | undefined
+  heartbeatCount: number
+  planTier: string
+  contributorMode: boolean
+  email: string
+  credits: AgentCredits
   repository: Repository | undefined
   usagePerCall: number
   readonly fiveHour: Window
   readonly sevenDay: Window
   nextId: number
   readonly log: Array<Json>
+}
+
+interface GrokMessage {
+  readonly id: string
+  readonly type: "user_message" | "assistant_message"
+  readonly text: string
+  readonly createdAt: string
+}
+
+interface GrokCloudAgent {
+  readonly id: string
+  readonly name: string
+  status: "RUNNING" | "FINISHED" | "FAILED"
+  readonly model: string
+  readonly source: {
+    readonly repository: string
+    readonly ref: string
+    readonly branch: string
+    readonly commitSha: string
+  }
+  readonly target: {
+    readonly branchName: string
+    readonly url: string
+    readonly prUrl: string | null
+    readonly autoCreatePr: boolean
+  }
+  readonly createdAt: string
+  updatedAt: string
+  turnCount: number
+  readonly messages: Array<GrokMessage>
+  syncState: {
+    readonly synced: boolean
+    readonly branch: string
+    readonly baseCommitSha: string
+    readonly headCommitSha: string
+    readonly uncommittedCarried: boolean
+  }
+}
+
+interface VendorHandoff {
+  readonly id: string
+  readonly vendor: "codex" | "antigravity"
+  readonly agentId: string
+  readonly status: "running" | "completed"
+  readonly url: string
+  readonly prompt: string
+  readonly syncState: {
+    readonly synced: boolean
+    readonly repository: string
+    readonly branch: string
+    readonly baseCommitSha: string
+    readonly headCommitSha: string
+    readonly uncommittedFiles: ReadonlyArray<string>
+    readonly note: string
+    readonly handedAt: string
+  }
+}
+
+interface HarnessWorld {
+  readonly controls: Controls
+  readonly agents: Map<string, Agent>
+  readonly grokAgents: Map<string, GrokCloudAgent>
+  readonly handoffs: Map<string, VendorHandoff>
 }
 
 schema Step {
@@ -60,6 +136,11 @@ schema Step {
   push?: boolean | { remote?: string; token?: string; branch?: string; message?: string; files?: Record<string, string> }
   limit?: { resetMinutes: number; window?: "fiveHour" | "sevenDay" }
   computer?: "asleep" | "awake"
+  heartbeat?: boolean
+  planTier?: string
+  contributorMode?: boolean
+  email?: string
+  credits?: { hasCredits?: boolean; unlimited?: boolean; balance?: string }
   usage?: { fiveHour?: number; sevenDay?: number; perCall?: number }
 }
 
@@ -72,220 +153,506 @@ function messagesOf(posted: Posted): ReadonlyArray<Json> {
   return typeof parsed === "object" && parsed !== null ? [parsed as Json] : []
 }
 
-export const harness: Twin = {
-  name: "harness",
-  start: (controls: Controls) => effect {
-    const agents = new Map<string, Agent>()
+function promptTextOf(raw: unknown): string {
+  if (typeof raw === "string") return raw.trim()
+  if (typeof raw === "object" && raw !== null && typeof (raw as Json).text === "string") return String((raw as Json).text).trim()
+  return ""
+}
 
-    function agentOf(id: string, name: HarnessName | undefined): Agent {
-      const known = agents.get(id)
-      if (known !== undefined) {
-        if (name !== undefined) known.harness = name
-        return known
-      }
-      const made: Agent = {
-        id, harness: name ?? "claude", vibecloud: undefined, clientId: clients[name ?? "claude"].name, paths: { deviceCode: "/auth/device/code", deviceToken: "/auth/device/token", mcp: "/mcp" },
-        deviceCode: undefined, accessToken: undefined, session: undefined, computer: "awake", repository: undefined, usagePerCall: 1,
-        fiveHour: { used: 0, resetsAt: undefined }, sevenDay: { used: 0, resetsAt: undefined }, nextId: 1, log: [],
-      }
-      agents.set(id, made)
-      return made
+function stringListOf(raw: unknown): ReadonlyArray<string> {
+  if (!Array.isArray(raw)) return []
+  return raw.filter((v): v is string => typeof v === "string")
+}
+
+function isHarnessName(value: string): value is HarnessName {
+  return value === "claude" || value === "codex" || value === "antigravity" || value === "grok" || value === "muse"
+}
+
+function agentOf(world: HarnessWorld, id: string, name: HarnessName | undefined): Agent {
+  const known = world.agents.get(id)
+  if (known !== undefined) {
+    if (name !== undefined) known.harness = name
+    return known
+  }
+  const chosen: HarnessName = name ?? (isHarnessName(id) ? id : "claude")
+  const made: Agent = {
+    id,
+    harness: chosen,
+    vibecloud: undefined,
+    clientId: clients[chosen].name,
+    paths: { deviceCode: "/auth/device/code", deviceToken: "/auth/device/token", mcp: "/mcp" },
+    deviceCode: undefined,
+    accessToken: undefined,
+    session: undefined,
+    computer: "awake",
+    lastHeartbeatAt: undefined,
+    heartbeatCount: 0,
+    planTier: clients[chosen].defaultPlan,
+    contributorMode: true,
+    email: "builder@vibecloud.test",
+    credits: { hasCredits: false, unlimited: false, balance: "0" },
+    repository: undefined,
+    usagePerCall: 1,
+    fiveHour: { used: 0, resetsAt: undefined },
+    sevenDay: { used: 0, resetsAt: undefined },
+    nextId: 1,
+    log: [],
+  }
+  world.agents.set(id, made)
+  return made
+}
+
+effect function windows(world: HarnessWorld, agent: Agent) {
+  const now = try world.controls.now
+  for (const w of [agent.fiveHour, agent.sevenDay]) {
+    if (w.resetsAt !== undefined && w.resetsAt <= now) {
+      w.used = 0
+      w.resetsAt = undefined
     }
+  }
+  return now
+}
 
-    effect function windows(agent: Agent) {
-      const now = try controls.now
-      for (const w of [agent.fiveHour, agent.sevenDay]) {
-        if (w.resetsAt !== undefined && w.resetsAt <= now) {
-          w.used = 0
-          w.resetsAt = undefined
-        }
-      }
-      return now
+effect function quietState(world: HarnessWorld, agent: Agent) {
+  const now = try world.controls.now
+  const quietMs = agent.lastHeartbeatAt === undefined ? null : Math.max(0, now - agent.lastHeartbeatAt)
+  const timedOut = quietMs !== null && quietMs >= quietThresholdMs
+  const quiet = agent.computer === "asleep" || timedOut
+  return { now, quiet, quietMs, timedOut, computer: quiet ? "asleep" : agent.computer }
+}
+
+effect function useWindow(world: HarnessWorld, agent: Agent) {
+  const now = try windows(world, agent)
+  agent.fiveHour.used = Math.min(100, agent.fiveHour.used + agent.usagePerCall)
+  agent.sevenDay.used = Math.min(100, agent.sevenDay.used + agent.usagePerCall / 10)
+  agent.fiveHour.resetsAt = agent.fiveHour.resetsAt ?? now + fiveHours
+  agent.sevenDay.resetsAt = agent.sevenDay.resetsAt ?? now + sevenDays
+}
+
+effect function agentRefusal(world: HarnessWorld, agent: Agent) {
+  const now = try windows(world, agent)
+  const q = try quietState(world, agent)
+  if (q.quiet) {
+    if (q.timedOut && agent.computer !== "asleep") {
+      return { refused: "asleep", reason: "quiet", quietMs: q.quietMs, message: "The computer this harness runs on has gone quiet (no heartbeat for 2 minutes)" }
     }
+    return { refused: "asleep", message: "The computer this harness runs on is asleep" }
+  }
+  const full = [agent.fiveHour, agent.sevenDay].find((w) => w.used >= 100)
+  if (full !== undefined) return { refused: "limit", message: `${clients[agent.harness].limit}|${Math.floor((full.resetsAt ?? now) / 1000)}`, resetsAt: iso(full.resetsAt ?? now) }
+  return undefined
+}
 
-    effect function use(agent: Agent) {
-      const now = try windows(agent)
-      agent.fiveHour.used = Math.min(100, agent.fiveHour.used + agent.usagePerCall)
-      agent.sevenDay.used = Math.min(100, agent.sevenDay.used + agent.usagePerCall / 10)
+effect function postToVibeCloud(world: HarnessWorld, agent: Agent, path: string, body: string, headers: Readonly<Record<string, string>>) {
+  if (agent.vibecloud === undefined) return { status: 0, headers: {}, body: JSON.stringify({ error: "not_connected", error_description: "connect the harness to a VibeCloud first" }) }
+  const posted = (tryPromise(() => send(`${agent.vibecloud}${path}`, { method: "POST", headers: { "user-agent": `${clients[agent.harness].name}/${clients[agent.harness].version}`, ...headers }, body })) catch (error) => ({ status: 0, headers: {}, body: JSON.stringify({ error: "unreachable", error_description: String(error) }) }))
+  agent.log.push({ at: iso(try world.controls.now), path, status: posted.status })
+  return posted
+}
+
+effect function callRpc(world: HarnessWorld, agent: Agent, method: string, params: Json | undefined, notification = false) {
+  const id = agent.nextId++
+  const message = notification ? { jsonrpc: "2.0", method, ...(params === undefined ? {} : { params }) } : { jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) }
+  const headers = {
+    "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": protocolVersion,
+    ...(agent.accessToken === undefined ? {} : { authorization: `Bearer ${agent.accessToken}` }),
+    ...(agent.session === undefined ? {} : { "mcp-session-id": agent.session }),
+  }
+  const posted = try postToVibeCloud(world, agent, agent.paths.mcp, JSON.stringify(message), headers)
+  const session = posted.headers["mcp-session-id"]
+  if (session !== undefined) agent.session = session
+  const answer = messagesOf(posted).find((m) => m.id === id)
+  return { status: posted.status, result: answer?.result, error: answer?.error, challenge: posted.headers["www-authenticate"] }
+}
+
+function repositoryIn(result: unknown): string | undefined {
+  if (typeof result !== "object" || result === null) return undefined
+  const answer = result as Json
+  const structured = answer.structuredContent as Json | undefined
+  if (typeof structured?.repository === "string") return structured.repository
+  const texts = Array.isArray(answer.content) ? (answer.content as ReadonlyArray<Json>).map((c) => parseJson(String(c.text ?? ""))) : []
+  const named = texts.find((t): t is Json => typeof t === "object" && t !== null && typeof (t as Json).repository === "string")
+  return named === undefined ? undefined : String(named.repository)
+}
+
+effect function pushWork(world: HarnessWorld, agent: Agent, step: NonNullable<Step["push"]>) {
+  const refused = try agentRefusal(world, agent)
+  if (refused !== undefined) return refused
+  if (step === false) return { pushed: false, stage: "script", error: "push: false asks for no push" }
+  const asked = typeof step === "object" ? step : {}
+  const remote = asked.remote ?? agent.repository?.remote
+  if (remote === undefined) return { pushed: false, stage: "repository", error: "No managed repository yet: call projects_create first, or give push.remote" }
+  if (asked.remote !== undefined) agent.repository = { remote: asked.remote, token: asked.token }
+  const token = asked.token ?? (asked.remote === undefined ? agent.repository?.token : undefined) ?? agent.accessToken
+  const branch = asked.branch ?? "main"
+  return try scoped(effect {
+    const work = try scratchDir("harness")
+    const auth = token === undefined ? [] : ["-c", `http.extraHeader=Authorization: Bearer ${token}`]
+    const git = (args: ReadonlyArray<string>, cwd: string) => promise(() => run("git", ["-c", `user.name=${clients[agent.harness].name}`, "-c", "user.email=agent@harness.twin", "-c", `init.defaultBranch=${branch}`, ...auth, ...args], { cwd, env: { GIT_TERMINAL_PROMPT: "0" } }))
+    const cloned = try git(["clone", "--quiet", "--", remote, "repo"], work)
+    if (cloned.code !== 0) return { pushed: false, stage: "clone", remote, error: cloned.stderr.trim() }
+    const repo = `${work}/repo`
+    try git(["checkout", "--quiet", "-B", branch], repo)
+    const files = asked.files ?? { [`notes/${randomToken(4)}.md`]: `# ${asked.message ?? "Work from the agent"}\n` }
+    try Effect.orDie(Effect.try(() => writeTree(repo, files)))
+    try git(["add", "--all"], repo)
+    try git(["commit", "--quiet", "--allow-empty", "-m", asked.message ?? "Work from the agent"], repo)
+    const pushed = try git(["push", "--quiet", "origin", `HEAD:refs/heads/${branch}`], repo)
+    const sha = utf8((try git(["rev-parse", "HEAD"], repo)).stdout).trim()
+    if (pushed.code !== 0) return { pushed: false, stage: "push", remote, error: pushed.stderr.trim() }
+    try useWindow(world, agent)
+    return { pushed: true, remote, sha, branch }
+  })
+}
+
+effect function runStep(world: HarnessWorld, input: Step) {
+  const agent = agentOf(world, input.agent ?? "claude", input.harness)
+  const done: Record<string, unknown> = { agent: agent.id, harness: agent.harness }
+  if (input.planTier !== undefined) {
+    agent.planTier = input.planTier
+    done.planTier = input.planTier
+  }
+  if (input.contributorMode !== undefined) {
+    agent.contributorMode = input.contributorMode
+    done.contributorMode = input.contributorMode
+  }
+  if (input.email !== undefined) {
+    agent.email = input.email
+    done.email = input.email
+  }
+  if (input.credits !== undefined) {
+    if (input.credits.hasCredits !== undefined) agent.credits.hasCredits = input.credits.hasCredits
+    if (input.credits.unlimited !== undefined) agent.credits.unlimited = input.credits.unlimited
+    if (input.credits.balance !== undefined) agent.credits.balance = input.credits.balance
+    done.credits = { ...agent.credits }
+  }
+  if (input.computer !== undefined) {
+    agent.computer = input.computer
+    done.computer = input.computer
+  }
+  if (input.heartbeat === true) {
+    const now = try world.controls.now
+    agent.lastHeartbeatAt = now
+    agent.heartbeatCount += 1
+    agent.computer = "awake"
+    done.heartbeat = { lastHeartbeatAt: iso(now), heartbeatCount: agent.heartbeatCount }
+  }
+  if (input.usage !== undefined) {
+    const now = try windows(world, agent)
+    if (input.usage.fiveHour !== undefined) {
+      agent.fiveHour.used = input.usage.fiveHour
       agent.fiveHour.resetsAt = agent.fiveHour.resetsAt ?? now + fiveHours
+    }
+    if (input.usage.sevenDay !== undefined) {
+      agent.sevenDay.used = input.usage.sevenDay
       agent.sevenDay.resetsAt = agent.sevenDay.resetsAt ?? now + sevenDays
     }
-
-    effect function refusal(agent: Agent) {
-      const now = try windows(agent)
-      if (agent.computer === "asleep") return { refused: "asleep", message: "The computer this harness runs on is asleep" }
-      const full = [agent.fiveHour, agent.sevenDay].find((w) => w.used >= 100)
-      if (full !== undefined) return { refused: "limit", message: `${clients[agent.harness].limit}|${Math.floor((full.resetsAt ?? now) / 1000)}`, resetsAt: iso(full.resetsAt ?? now) }
-      return undefined
-    }
-
-    effect function post(agent: Agent, path: string, body: string, headers: Readonly<Record<string, string>>) {
-      if (agent.vibecloud === undefined) return { status: 0, headers: {}, body: JSON.stringify({ error: "not_connected", error_description: "connect the harness to a VibeCloud first" }) }
-      const posted = (tryPromise(() => send(`${agent.vibecloud}${path}`, { method: "POST", headers: { "user-agent": `${clients[agent.harness].name}/${clients[agent.harness].version}`, ...headers }, body })) catch (error) => ({ status: 0, headers: {}, body: JSON.stringify({ error: "unreachable", error_description: String(error) }) }))
-      agent.log.push({ at: iso(try controls.now), path, status: posted.status })
-      return posted
-    }
-
-    effect function rpc(agent: Agent, method: string, params: Json | undefined, notification = false) {
-      const id = agent.nextId++
-      const message = notification ? { jsonrpc: "2.0", method, ...(params === undefined ? {} : { params }) } : { jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) }
-      const headers = {
-        "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": protocolVersion,
-        ...(agent.accessToken === undefined ? {} : { authorization: `Bearer ${agent.accessToken}` }),
-        ...(agent.session === undefined ? {} : { "mcp-session-id": agent.session }),
-      }
-      const posted = try post(agent, agent.paths.mcp, JSON.stringify(message), headers)
-      const session = posted.headers["mcp-session-id"]
-      if (session !== undefined) agent.session = session
-      const answer = messagesOf(posted).find((m) => m.id === id)
-      return { status: posted.status, result: answer?.result, error: answer?.error, challenge: posted.headers["www-authenticate"] }
-    }
-
-    effect function connect(agent: Agent, step: NonNullable<Step["connect"]>) {
-      agent.vibecloud = step.vibecloud.replace(/\/+$/, "")
-      agent.clientId = step.clientId ?? clients[agent.harness].name
-      agent.paths = { deviceCode: step.paths?.deviceCode ?? "/auth/device/code", deviceToken: step.paths?.deviceToken ?? "/auth/device/token", mcp: step.paths?.mcp ?? "/mcp" }
-      agent.accessToken = undefined
-      agent.session = undefined
-      const posted = try post(agent, agent.paths.deviceCode, new URLSearchParams({ client_id: agent.clientId, scope: step.scope ?? "openid profile email offline_access" }).toString(), { "content-type": "application/x-www-form-urlencoded", accept: "application/json" })
-      const body = (parseJson(posted.body) ?? {}) as Json
-      agent.deviceCode = typeof body.device_code === "string" ? body.device_code : undefined
-      return { status: posted.status, userCode: body.user_code, verificationUri: body.verification_uri, verificationUriComplete: body.verification_uri_complete, expiresIn: body.expires_in, interval: body.interval, error: body.error }
-    }
-
-    effect function confirm(agent: Agent) {
-      if (agent.deviceCode === undefined) return { signedIn: false, error: "no_device_code" }
-      const posted = try post(agent, agent.paths.deviceToken, new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: agent.deviceCode, client_id: agent.clientId }).toString(), { "content-type": "application/x-www-form-urlencoded", accept: "application/json" })
+    if (input.usage.perCall !== undefined) agent.usagePerCall = input.usage.perCall
+    done.usage = { fiveHour: agent.fiveHour.used, sevenDay: agent.sevenDay.used }
+  }
+  if (input.limit !== undefined) {
+    const now = try world.controls.now
+    const w = input.limit.window === "sevenDay" ? agent.sevenDay : agent.fiveHour
+    w.used = 100
+    w.resetsAt = now + input.limit.resetMinutes * 60 * 1000
+    done.limit = { window: input.limit.window ?? "fiveHour", resetsAt: iso(w.resetsAt) }
+  }
+  if (input.connect !== undefined) {
+    agent.vibecloud = input.connect.vibecloud.replace(/\/+$/, "")
+    agent.clientId = input.connect.clientId ?? clients[agent.harness].name
+    agent.paths = { deviceCode: input.connect.paths?.deviceCode ?? "/auth/device/code", deviceToken: input.connect.paths?.deviceToken ?? "/auth/device/token", mcp: input.connect.paths?.mcp ?? "/mcp" }
+    agent.accessToken = undefined
+    agent.session = undefined
+    const posted = try postToVibeCloud(world, agent, agent.paths.deviceCode, new URLSearchParams({ client_id: agent.clientId, scope: input.connect.scope ?? "openid profile email offline_access" }).toString(), { "content-type": "application/x-www-form-urlencoded", accept: "application/json" })
+    const body = (parseJson(posted.body) ?? {}) as Json
+    agent.deviceCode = typeof body.device_code === "string" ? body.device_code : undefined
+    done.connect = { status: posted.status, userCode: body.user_code, verificationUri: body.verification_uri, verificationUriComplete: body.verification_uri_complete, expiresIn: body.expires_in, interval: body.interval, error: body.error }
+  }
+  if (input.confirmDevice === true) {
+    if (agent.deviceCode === undefined) done.confirmDevice = { signedIn: false, error: "no_device_code" }
+    else {
+      const posted = try postToVibeCloud(world, agent, agent.paths.deviceToken, new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: agent.deviceCode, client_id: agent.clientId }).toString(), { "content-type": "application/x-www-form-urlencoded", accept: "application/json" })
       const body = (parseJson(posted.body) ?? {}) as Json
       if (typeof body.access_token === "string") {
         agent.accessToken = body.access_token
         agent.deviceCode = undefined
-        return { signedIn: true, tokenType: body.token_type, scope: body.scope }
-      }
-      return { signedIn: false, error: body.error ?? `status ${posted.status}` }
+        done.confirmDevice = { signedIn: true, tokenType: body.token_type, scope: body.scope }
+      } else done.confirmDevice = { signedIn: false, error: body.error ?? `status ${posted.status}` }
     }
-
-    effect function pair(agent: Agent) {
-      const init = try rpc(agent, "initialize", { protocolVersion, capabilities: { roots: { listChanged: false } }, clientInfo: { name: clients[agent.harness].name, version: clients[agent.harness].version } })
-      if (init.result === undefined) return { paired: false, status: init.status, error: init.error, challenge: init.challenge }
-      try rpc(agent, "notifications/initialized", undefined, true)
-      const listed = try rpc(agent, "tools/list", {})
+  }
+  if (input.pair === true) {
+    const init = try callRpc(world, agent, "initialize", { protocolVersion, capabilities: { roots: { listChanged: false } }, clientInfo: { name: clients[agent.harness].name, version: clients[agent.harness].version } })
+    if (init.result === undefined) done.pair = { paired: false, status: init.status, error: init.error, challenge: init.challenge }
+    else {
+      try callRpc(world, agent, "notifications/initialized", undefined, true)
+      const listed = try callRpc(world, agent, "tools/list", {})
       const tools = Array.isArray((listed.result as Json | undefined)?.tools) ? ((listed.result as Json).tools as ReadonlyArray<Json>).map((t) => String(t.name)) : []
-      return { paired: true, session: agent.session ?? null, server: (init.result as Json).serverInfo ?? null, tools }
+      done.pair = { paired: true, session: agent.session ?? null, server: (init.result as Json).serverInfo ?? null, tools }
     }
-
-    function repositoryIn(result: unknown): string | undefined {
-      if (typeof result !== "object" || result === null) return undefined
-      const answer = result as Json
-      const structured = answer.structuredContent as Json | undefined
-      if (typeof structured?.repository === "string") return structured.repository
-      const texts = Array.isArray(answer.content) ? (answer.content as ReadonlyArray<Json>).map((c) => parseJson(String(c.text ?? ""))) : []
-      const named = texts.find((t): t is Json => typeof t === "object" && t !== null && typeof (t as Json).repository === "string")
-      return named === undefined ? undefined : String(named.repository)
-    }
-
-    effect function call(agent: Agent, name: string, args: Json) {
-      const refused = try refusal(agent)
-      if (refused !== undefined) return refused
-      const answered = try rpc(agent, "tools/call", { name, arguments: args })
-      if (answered.result !== undefined) try use(agent)
+  }
+  if (input.call !== undefined) {
+    const refused = try agentRefusal(world, agent)
+    if (refused !== undefined) done.call = refused
+    else {
+      const answered = try callRpc(world, agent, "tools/call", { name: input.call, arguments: (input.arguments ?? {}) as Json })
+      if (answered.result !== undefined) try useWindow(world, agent)
       const repository = repositoryIn(answered.result)
       if (repository !== undefined) agent.repository = { remote: repository, token: undefined }
-      return { status: answered.status, result: answered.result ?? null, error: answered.error ?? null }
+      done.call = { status: answered.status, result: answered.result ?? null, error: answered.error ?? null }
     }
+  }
+  if (input.push !== undefined) done.push = try pushWork(world, agent, input.push)
+  return done
+}
 
-    effect function push(agent: Agent, step: NonNullable<Step["push"]>) {
-      const refused = try refusal(agent)
-      if (refused !== undefined) return refused
-      if (step === false) return { pushed: false, stage: "script", error: "push: false asks for no push" }
-      const asked = typeof step === "object" ? step : {}
-      const remote = asked.remote ?? agent.repository?.remote
-      if (remote === undefined) return { pushed: false, stage: "repository", error: "No managed repository yet: call projects_create first, or give push.remote" }
-      if (asked.remote !== undefined) agent.repository = { remote: asked.remote, token: asked.token }
-      const token = asked.token ?? (asked.remote === undefined ? agent.repository?.token : undefined) ?? agent.accessToken
-      const branch = asked.branch ?? "main"
-      return try scoped(effect {
-        const work = try scratchDir("harness")
-        const auth = token === undefined ? [] : ["-c", `http.extraHeader=Authorization: Bearer ${token}`]
-        const git = (args: ReadonlyArray<string>, cwd: string) => promise(() => run("git", ["-c", `user.name=${clients[agent.harness].name}`, "-c", "user.email=agent@harness.twin", "-c", `init.defaultBranch=${branch}`, ...auth, ...args], { cwd, env: { GIT_TERMINAL_PROMPT: "0" } }))
-        const cloned = try git(["clone", "--quiet", "--", remote, "repo"], work)
-        if (cloned.code !== 0) return { pushed: false, stage: "clone", remote, error: cloned.stderr.trim() }
-        const repo = `${work}/repo`
-        try git(["checkout", "--quiet", "-B", branch], repo)
-        const files = asked.files ?? { [`notes/${randomToken(4)}.md`]: `# ${asked.message ?? "Work from the agent"}\n` }
-        try Effect.orDie(Effect.try(() => writeTree(repo, files)))
-        try git(["add", "--all"], repo)
-        try git(["commit", "--quiet", "--allow-empty", "-m", asked.message ?? "Work from the agent"], repo)
-        const pushed = try git(["push", "--quiet", "origin", `HEAD:refs/heads/${branch}`], repo)
-        const sha = utf8((try git(["rev-parse", "HEAD"], repo)).stdout).trim()
-        if (pushed.code !== 0) return { pushed: false, stage: "push", remote, error: pushed.stderr.trim() }
-        try use(agent)
-        return { pushed: true, remote, sha, branch }
-      })
+effect function anthropicUsage(world: HarnessWorld, agent: Agent) {
+  try windows(world, agent)
+  const view = (w: Window) => ({ utilization: w.used, resets_at: w.resetsAt === undefined ? null : iso(w.resetsAt) })
+  return { five_hour: view(agent.fiveHour), seven_day: view(agent.sevenDay), seven_day_opus: null }
+}
+
+effect function codexRateLimits(world: HarnessWorld, agent: Agent) {
+  const now = try windows(world, agent)
+  const bucket = {
+    limitId: "codex",
+    limitName: "Codex",
+    planType: agent.planTier,
+    usedPercent: agent.fiveHour.used,
+    windowDurationMins: 300,
+    resetsAt: Math.floor((agent.fiveHour.resetsAt ?? now + fiveHours) / 1000),
+    primary: { usedPercent: agent.fiveHour.used, windowDurationMins: 300, resetsAt: Math.floor((agent.fiveHour.resetsAt ?? now + fiveHours) / 1000) },
+    secondary: { usedPercent: agent.sevenDay.used, windowDurationMins: 10080, resetsAt: Math.floor((agent.sevenDay.resetsAt ?? now + sevenDays) / 1000) },
+    credits: { ...agent.credits },
+  }
+  return { rateLimits: bucket, rateLimitsByLimitId: { codex: bucket } }
+}
+
+effect function antigravityStatusline(world: HarnessWorld, agent: Agent) {
+  const now = try windows(world, agent)
+  const bucketOf = (w: Window, defaultDuration: number) => {
+    const remaining = Math.max(0, Math.min(1, Math.round((1 - w.used / 100) * 10000) / 10000))
+    const target = w.resetsAt ?? (w.used > 0 ? now + defaultDuration : undefined)
+    const resetInSeconds = target === undefined ? 0 : Math.max(0, Math.ceil((target - now) / 1000))
+    return { remaining_fraction: remaining, reset_time: target === undefined ? null : iso(target), reset_in_seconds: resetInSeconds }
+  }
+  const fiveH = bucketOf(agent.fiveHour, fiveHours)
+  const weekly = bucketOf(agent.sevenDay, sevenDays)
+  return {
+    plan_tier: agent.planTier,
+    email: agent.email,
+    remaining_fraction: fiveH.remaining_fraction,
+    reset_time: fiveH.reset_time,
+    reset_in_seconds: fiveH.reset_in_seconds,
+    quota: { "gemini-5h": fiveH, "gemini-weekly": weekly },
+  }
+}
+
+effect function museUsage(world: HarnessWorld, agent: Agent) {
+  try windows(world, agent)
+  const view = (w: Window) => ({ utilization: w.used, resets_at: w.resetsAt === undefined ? null : iso(w.resetsAt) })
+  return { five_hour: view(agent.fiveHour), seven_day: view(agent.sevenDay), contributor_mode: agent.contributorMode, plan: agent.planTier }
+}
+
+effect function handleCodexRpc(world: HarnessWorld, request: HttpServerRequest.HttpServerRequest, agentId: string) {
+  const input = try bodyJson(request)
+  const rpcId = input.id ?? 1
+  const method = typeof input.method === "string" ? input.method : ""
+  if (method !== "account/rateLimits/read") return try reply({ jsonrpc: "2.0", id: rpcId, error: { code: -32601, message: `Method not found: ${method}` } }, 200)
+  const params = (typeof input.params === "object" && input.params !== null ? input.params : {}) as Json
+  const resolvedId = typeof params.agent === "string" ? params.agent : agentId
+  return try reply({ jsonrpc: "2.0", id: rpcId, result: try codexRateLimits(world, agentOf(world, resolvedId, "codex")) })
+}
+
+effect function handleGrokCloud(world: HarnessWorld, request: HttpServerRequest.HttpServerRequest, rest: ReadonlyArray<string>) {
+  const token = (bearer(request) ?? header(request, "x-api-key") ?? "").trim()
+  if (token === "") return try reply({ error: "unauthorized", message: "Missing Grok Cloud Agents API key" }, 401)
+  if (rest.length === 0 && request.method === "GET") return try reply({ agents: [...world.grokAgents.values()] })
+  if (rest.length === 0 && request.method === "POST") {
+    const input = try bodyJson(request)
+    const prompt = promptTextOf(input.prompt)
+    if (prompt === "") return try reply({ error: "invalid_request", message: "prompt text is required" }, 400)
+    const sourceRec = (typeof input.source === "object" && input.source !== null ? input.source : {}) as Json
+    const targetRec = (typeof input.target === "object" && input.target !== null ? input.target : {}) as Json
+    const now = try world.controls.now
+    const id = `bc_${randomToken(8)}`
+    const repository = typeof sourceRec.repository === "string" ? sourceRec.repository : "https://github.com/acme/app"
+    const branch = typeof sourceRec.branch === "string" ? sourceRec.branch : typeof sourceRec.ref === "string" ? sourceRec.ref : "main"
+    const baseCommitSha = typeof sourceRec.commitSha === "string" ? sourceRec.commitSha : sha256Hex(`${id}:base`).slice(0, 40)
+    const hasDiff = typeof sourceRec.uncommittedDiff === "string" && sourceRec.uncommittedDiff !== ""
+    const headCommitSha = hasDiff ? sha256Hex(`${baseCommitSha}:${String(sourceRec.uncommittedDiff)}`).slice(0, 40) : baseCommitSha
+    const branchName = typeof targetRec.branchName === "string" ? targetRec.branchName : `grok/${id}`
+    const autoCreatePr = targetRec.autoCreatePr === true
+    const created: GrokCloudAgent = {
+      id,
+      name: typeof input.name === "string" ? input.name : prompt.slice(0, 64),
+      status: "RUNNING",
+      model: typeof input.model === "string" ? input.model : "grok-4.7",
+      source: { repository, ref: branch, branch, commitSha: baseCommitSha },
+      target: { branchName, url: `https://grok.com/agents/${id}`, prUrl: autoCreatePr ? `${repository}/pull/1` : null, autoCreatePr },
+      createdAt: iso(now),
+      updatedAt: iso(now),
+      turnCount: 1,
+      messages: [{ id: `msg_${randomToken(6)}`, type: "user_message", text: prompt, createdAt: iso(now) }],
+      syncState: { synced: true, branch: branchName, baseCommitSha, headCommitSha, uncommittedCarried: hasDiff },
     }
+    world.grokAgents.set(id, created)
+    return try reply(created, 201)
+  }
+  const id = rest[0] ?? ""
+  const found = world.grokAgents.get(id)
+  if (found === undefined) return try reply({ error: "not_found", message: `No Grok cloud agent ${id}` }, 404)
+  if (rest.length === 1 && request.method === "GET") return try reply(found)
+  if (rest.length === 2 && rest[1] === "followup" && request.method === "POST") {
+    const input = try bodyJson(request)
+    const prompt = promptTextOf(input.prompt)
+    if (prompt === "") return try reply({ error: "invalid_request", message: "followup prompt text is required" }, 400)
+    const now = try world.controls.now
+    found.turnCount += 1
+    found.updatedAt = iso(now)
+    found.messages.push({ id: `msg_${randomToken(6)}`, type: "user_message", text: prompt, createdAt: iso(now) })
+    found.syncState = { ...found.syncState, headCommitSha: sha256Hex(`${found.syncState.headCommitSha}:${found.turnCount}:${prompt}`).slice(0, 40) }
+    return try reply({ id: found.id, status: found.status, agent: found })
+  }
+  return try reply({ error: "not_found", message: `Unknown Grok cloud route ${request.method} /grok/v1/agents/${rest.join("/")}` }, 404)
+}
 
-    effect function step(input: Step) {
-      const agent = agentOf(input.agent ?? "claude", input.harness)
-      const done: Record<string, unknown> = { agent: agent.id, harness: agent.harness }
-      if (input.computer !== undefined) {
-        agent.computer = input.computer
-        done.computer = input.computer
-      }
-      if (input.usage !== undefined) {
-        const now = try windows(agent)
-        if (input.usage.fiveHour !== undefined) {
-          agent.fiveHour.used = input.usage.fiveHour
-          agent.fiveHour.resetsAt = agent.fiveHour.resetsAt ?? now + fiveHours
+effect function handleVendorHandoff(world: HarnessWorld, request: HttpServerRequest.HttpServerRequest, vendor: "codex" | "antigravity", defaultAgentId: string) {
+  const input = try bodyJson(request)
+  const agentId = typeof input.agent === "string" ? input.agent : defaultAgentId
+  const agent = agentOf(world, agentId, vendor)
+  if (vendor === "antigravity") {
+    const tier = (typeof input.planTier === "string" ? input.planTier : agent.planTier).toLowerCase()
+    if (tier !== "pro" && tier !== "ultra") {
+      return try reply({ error: "plan_not_eligible", message: "Antigravity Remote Agents require a Pro or Ultra plan", planTier: tier }, 403)
+    }
+  }
+  const repository = typeof input.repository === "string" ? input.repository : agent.repository?.remote ?? "https://github.com/acme/app"
+  const branch = typeof input.branch === "string" ? input.branch : "main"
+  const now = try world.controls.now
+  const id = vendor === "codex" ? `codex_cloud_${randomToken(8)}` : `agy_remote_${randomToken(8)}`
+  const baseCommitSha = typeof input.commitSha === "string" ? input.commitSha : sha256Hex(`${id}:base`).slice(0, 40)
+  const uncommittedFiles = stringListOf(input.uncommittedFiles)
+  const headCommitSha = uncommittedFiles.length > 0 ? sha256Hex(`${baseCommitSha}:${uncommittedFiles.join(",")}`).slice(0, 40) : baseCommitSha
+  const record: VendorHandoff = {
+    id,
+    vendor,
+    agentId: agent.id,
+    status: "running",
+    url: vendor === "codex" ? `https://chatgpt.com/codex/tasks/${id}` : `https://antigravity.google/remote-agents/${id}`,
+    prompt: promptTextOf(input.prompt),
+    syncState: { synced: true, repository, branch, baseCommitSha, headCommitSha, uncommittedFiles, note: typeof input.note === "string" ? input.note : "", handedAt: iso(now) },
+  }
+  world.handoffs.set(id, record)
+  return try reply(record, 201)
+}
+
+effect function handleHeartbeat(world: HarnessWorld, request: HttpServerRequest.HttpServerRequest, agentId: string) {
+  const agent = agentOf(world, agentId, undefined)
+  if (request.method === "POST") {
+    const input = try bodyJson(request)
+    const now = try world.controls.now
+    agent.lastHeartbeatAt = now
+    agent.heartbeatCount += 1
+    agent.computer = input.computer === "asleep" ? "asleep" : "awake"
+    const q = try quietState(world, agent)
+    return try reply({ ok: true, agent: agent.id, harness: agent.harness, lastHeartbeatAt: iso(now), heartbeatCount: agent.heartbeatCount, quiet: q.quiet, quietMs: q.quietMs, thresholdMs: quietThresholdMs, computer: q.computer, offersCloudHandoff: q.quiet })
+  }
+  const q = try quietState(world, agent)
+  return try reply({ ok: true, agent: agent.id, harness: agent.harness, lastHeartbeatAt: agent.lastHeartbeatAt === undefined ? null : iso(agent.lastHeartbeatAt), heartbeatCount: agent.heartbeatCount, quiet: q.quiet, quietMs: q.quietMs, thresholdMs: quietThresholdMs, computer: q.computer, offersCloudHandoff: q.quiet })
+}
+
+effect function stateList(world: HarnessWorld) {
+  const all = []
+  for (const agent of world.agents.values()) {
+    const q = try quietState(world, agent)
+    all.push({
+      id: agent.id,
+      harness: agent.harness,
+      vibecloud: agent.vibecloud ?? null,
+      signedIn: agent.accessToken !== undefined,
+      session: agent.session ?? null,
+      repository: agent.repository?.remote ?? null,
+      computer: q.computer,
+      quiet: q.quiet,
+      quietMs: q.quietMs,
+      lastHeartbeatAt: agent.lastHeartbeatAt === undefined ? null : iso(agent.lastHeartbeatAt),
+      heartbeatCount: agent.heartbeatCount,
+      planTier: agent.planTier,
+      contributorMode: agent.contributorMode,
+      usage: try anthropicUsage(world, agent),
+      log: agent.log,
+    })
+  }
+  return all
+}
+
+effect function handleHarnessControl(world: HarnessWorld, request: HttpServerRequest.HttpServerRequest, action: string) {
+  if (action === "script" && request.method === "POST") {
+    const decoded = try Effect.result(Schema.decodeUnknownEffect(Step)(try bodyJson(request)))
+    if (decoded._tag === "Failure") return try reply({ error: "invalid_script", message: String(decoded.failure) }, 400)
+    return try reply(try runStep(world, decoded.success))
+  }
+  if (action === "state" && request.method === "GET") return try reply(try stateList(world))
+  if (action.startsWith("heartbeat/")) return try handleHeartbeat(world, request, action.slice("heartbeat/".length))
+  return try reply({ ok: false, error: `unknown harness control ${request.method} ${action}` }, 404)
+}
+
+effect function handleHarnessAnswer(world: HarnessWorld, request: HttpServerRequest.HttpServerRequest, path: string) {
+  const parts = segments(path)
+  if (parts[0] === "__twin") return try handleHarnessControl(world, request, parts.slice(1).join("/"))
+  if (parts[0] === "grok" && parts[1] === "v1" && parts[2] === "agents") return try handleGrokCloud(world, request, parts.slice(3))
+  if (parts[0] === "codex" && parts[1] === "v1" && parts[2] === "handoff") {
+    if (parts.length === 3 && request.method === "POST") return try handleVendorHandoff(world, request, "codex", "codex")
+    if (parts.length === 4 && request.method === "GET") {
+      const found = world.handoffs.get(parts[3] ?? "")
+      if (found === undefined || found.vendor !== "codex") return try reply({ error: "not_found", message: `No Codex handoff ${parts[3] ?? ""}` }, 404)
+      return try reply(found)
+    }
+  }
+  if (parts[0] === "antigravity" && parts[1] === "v1" && parts[2] === "remote-agents") {
+    if (parts.length === 3 && request.method === "POST") return try handleVendorHandoff(world, request, "antigravity", "antigravity")
+    if (parts.length === 4 && request.method === "GET") {
+      const found = world.handoffs.get(parts[3] ?? "")
+      if (found === undefined || found.vendor !== "antigravity") return try reply({ error: "not_found", message: `No Antigravity remote agent ${parts[3] ?? ""}` }, 404)
+      return try reply(found)
+    }
+  }
+  if (request.method === "POST" && parts[0] === "codex" && parts[1] === "rpc" && parts.length === 2) return try handleCodexRpc(world, request, "codex")
+  if (request.method === "POST" && parts[1] === "codex" && parts[2] === "rpc" && parts.length === 3) return try handleCodexRpc(world, request, parts[0] ?? "codex")
+  if (request.method === "GET" && parts[1] === "codex" && parts[2] === "rate-limits" && parts.length === 3) return try reply(try codexRateLimits(world, agentOf(world, parts[0] ?? "codex", "codex")))
+  if (request.method === "GET" && parts[0] === "antigravity" && parts[1] === "statusline" && parts.length === 2) return try reply(try antigravityStatusline(world, agentOf(world, "antigravity", "antigravity")))
+  if (request.method === "GET" && parts[1] === "antigravity" && parts[2] === "statusline" && parts.length === 3) return try reply(try antigravityStatusline(world, agentOf(world, parts[0] ?? "antigravity", "antigravity")))
+  if (request.method === "GET" && parts[0] === "muse" && parts[1] === "usage" && parts.length === 2) return try reply(try museUsage(world, agentOf(world, "muse", "muse")))
+  if (request.method === "GET" && parts[1] === "muse" && parts[2] === "usage" && parts.length === 3) return try reply(try museUsage(world, agentOf(world, parts[0] ?? "muse", "muse")))
+  if (parts.length === 2 && parts[1] === "heartbeat" && (request.method === "POST" || request.method === "GET")) return try handleHeartbeat(world, request, parts[0] ?? "claude")
+  if (parts.length === 3 && parts[1] === "handoff" && request.method === "POST") {
+    if (parts[2] === "codex") return try handleVendorHandoff(world, request, "codex", parts[0] ?? "codex")
+    if (parts[2] === "antigravity") return try handleVendorHandoff(world, request, "antigravity", parts[0] ?? "antigravity")
+  }
+  if (request.method === "GET" && parts[1] === "api" && parts[2] === "oauth" && parts[3] === "usage") {
+    const agent = world.agents.get(parts[0] ?? "")
+    if (agent === undefined) return try reply({ type: "error", error: { type: "not_found_error", message: `No harness agent ${parts[0] ?? ""}` } }, 404)
+    return try reply(try anthropicUsage(world, agent))
+  }
+  const agent = query(request).get("agent")
+  return try reply({ type: "error", error: { type: "not_found_error", message: `No route ${request.method} ${path}${agent === null ? "" : ` for ${agent}`}` } }, 404)
+}
+
+export const harness: Twin = {
+  name: "harness",
+  start: (controls: Controls) => effect {
+    const world: HarnessWorld = { controls, agents: new Map(), grokAgents: new Map(), handoffs: new Map() }
+    return {
+      answer: (request, path) => handleHarnessAnswer(world, request, path),
+      control: (request, action) => handleHarnessControl(world, request, action),
+      snapshot: () => effect {
+        return {
+          namespace: controls.namespace,
+          agents: try stateList(world),
+          grokAgents: [...world.grokAgents.values()].map((a) => ({ id: a.id, status: a.status, turnCount: a.turnCount, branch: a.syncState.branch })),
+          handoffs: [...world.handoffs.values()].map((h) => ({ id: h.id, vendor: h.vendor, branch: h.syncState.branch })),
         }
-        if (input.usage.sevenDay !== undefined) {
-          agent.sevenDay.used = input.usage.sevenDay
-          agent.sevenDay.resetsAt = agent.sevenDay.resetsAt ?? now + sevenDays
-        }
-        if (input.usage.perCall !== undefined) agent.usagePerCall = input.usage.perCall
-        done.usage = { fiveHour: agent.fiveHour.used, sevenDay: agent.sevenDay.used }
-      }
-      if (input.limit !== undefined) {
-        const now = try controls.now
-        const window = input.limit.window === "sevenDay" ? agent.sevenDay : agent.fiveHour
-        window.used = 100
-        window.resetsAt = now + input.limit.resetMinutes * 60 * 1000
-        done.limit = { window: input.limit.window ?? "fiveHour", resetsAt: iso(window.resetsAt) }
-      }
-      if (input.connect !== undefined) done.connect = try connect(agent, input.connect)
-      if (input.confirmDevice === true) done.confirmDevice = try confirm(agent)
-      if (input.pair === true) done.pair = try pair(agent)
-      if (input.call !== undefined) done.call = try call(agent, input.call, (input.arguments ?? {}) as Json)
-      if (input.push !== undefined) done.push = try push(agent, input.push)
-      return done
+      },
     }
-
-    effect function usage(agent: Agent) {
-      try windows(agent)
-      const view = (w: Window) => ({ utilization: w.used, resets_at: w.resetsAt === undefined ? null : iso(w.resetsAt) })
-      return { five_hour: view(agent.fiveHour), seven_day: view(agent.sevenDay), seven_day_opus: null }
-    }
-
-    effect function answer(request: HttpServerRequest.HttpServerRequest, path: string) {
-      const parts = segments(path)
-      if (parts[0] === "__twin" && parts[1] === "script" && request.method === "POST") {
-        const decoded = try Effect.result(Schema.decodeUnknownEffect(Step)(try bodyJson(request)))
-        if (decoded._tag === "Failure") return try reply({ error: "invalid_script", message: String(decoded.failure) }, 400)
-        return try reply(try step(decoded.success))
-      }
-      if (parts[0] === "__twin" && parts[1] === "state") {
-        const all = []
-        for (const agent of agents.values()) all.push({ id: agent.id, harness: agent.harness, vibecloud: agent.vibecloud ?? null, signedIn: agent.accessToken !== undefined, session: agent.session ?? null, repository: agent.repository?.remote ?? null, computer: agent.computer, usage: try usage(agent), log: agent.log })
-        return try reply(all)
-      }
-      if (request.method === "GET" && parts[1] === "api" && parts[2] === "oauth" && parts[3] === "usage") {
-        const agent = agents.get(parts[0] ?? "")
-        if (agent === undefined) return try reply({ type: "error", error: { type: "not_found_error", message: `No harness agent ${parts[0] ?? ""}` } }, 404)
-        return try reply(try usage(agent))
-      }
-      const agent = query(request).get("agent")
-      return try reply({ type: "error", error: { type: "not_found_error", message: `No route ${request.method} ${path}${agent === null ? "" : ` for ${agent}`}` } }, 404)
-    }
-
-    return { answer }
   },
 }
