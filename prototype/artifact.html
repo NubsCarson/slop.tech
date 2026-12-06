@@ -905,13 +905,13 @@ const VC = (() => {
     return `<nav class="tabbar" aria-label="Project tabs"${hide ? " hidden" : ""}>${SPINE.map(([n, l, i]) => `<a href="#${n}" data-go="${n}"${n === name ? ' aria-current="page"' : ""}>${ui.icon(i, 20)}<span>${l}</span>${tabDot(status[n])}</a>`).join("")}</nav>`;
   };
 
-  const modeLink = (name, mode, label) => `<a href="#signin?mode=${mode}" data-act="signin-mode" data-mode="${mode}"${name === "signin" && state.ui.signinMode === mode ? ' aria-current="page"' : ""}>${label}</a>`;
   const ownPrimary = (name) => { const own = screens[name].ownPrimary; return typeof own === "function" ? own(state) : !!own; };
   const publicNav = (name) => `<header class="public-nav">
       <a class="brand" href="#home" data-go="home" aria-label="slop.tech">${ui.icon("cloud", 22)}<span class="wordmark">slop.tech</span></a>
       <nav class="links" aria-label="Site">
-        ${[["pricing", "Pricing"]].map(([n, l]) => `<a href="#${n}" data-go="${n}"${name === n ? ' aria-current="page"' : ""}>${l}</a>`).join("")}
-        ${state.me.signedIn ? ui.btn("Open app", null, { go: "projects", kind: ownPrimary(name) ? "" : "primary", size: "sm" }) : `${modeLink(name, "in", "Sign in")}${name === "signin" ? modeLink(name, "join", "Start free") : ui.btn("Start free", "signin-mode", { kind: ownPrimary(name) ? "" : "primary", size: "sm", data: { mode: "join" } })}`}
+        ${state.me.signedIn
+          ? ui.btn("Sign in", null, { go: "projects", kind: ownPrimary(name) ? "" : "primary", size: "sm" })
+          : ui.btn("Sign in", "signin-mode", { kind: ownPrimary(name) ? "" : "primary", size: "sm", data: { mode: "in" } })}
       </nav>
     </header>`;
 
@@ -5384,8 +5384,8 @@ const VC_DERIVE = (o) => {
     render: (s) => `<div class="page home">
         <section class="home-hero">
           <h1 class="display">What do you want to build?</h1>
-          ${agentDeeplinks()}
           ${ui.composer({ id: "home-prompt", model: "ui.prompt", label: "What do you want to build?", placeholder: "A booking page for my yoga studio with class passes", verb: "Start", submit: "home-start" })}
+          ${agentDeeplinks()}
         </section>
         ${recentProjects(s)}
       </div>`,

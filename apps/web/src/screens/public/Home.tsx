@@ -128,7 +128,6 @@ export function Home({ runtime, viewer, kept }: { readonly runtime: AppRuntime; 
             Build, ship, and run apps from your coding agent or start right here.
           </p>
         </div>
-        <AgentBar draft={prompt} />
         <form
           className="mx-auto flex w-full max-w-2xl flex-col gap-2 rounded-xl border border-input bg-card p-3 shadow-sm transition-shadow focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20"
           onSubmit={(event) => { event.preventDefault(); start() }}
@@ -147,6 +146,7 @@ export function Home({ runtime, viewer, kept }: { readonly runtime: AppRuntime; 
             <Button type="submit" className="ml-auto"><Icon name="arrow" className="size-3.5" />Start</Button>
           </div>
         </form>
+        <AgentBar draft={prompt} />
       </section>
       {viewer ? <RecentProjects runtime={runtime} viewer={viewer} /> : null}
     </div>

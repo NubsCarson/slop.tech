@@ -378,7 +378,20 @@ it(`Projects screen renders grid, waiting-on-you list, prompt creation, deleted 
   await signedInHome.shows("Harbor Booking")
   await signedInHome.shows("Fieldnotes")
   assert.strictEqual(window.location.pathname, "/")
-  assert.isNull(document.querySelector('header a[href="/connect"]'))
+  const header = document.querySelector("header") ?? assert.fail("no header")
+  assert.isNull(header.querySelector('a[href="/connect"]'))
+  assert.isNull(header.querySelector('a[href="/pricing"]'))
+  assert.notInclude(header.textContent ?? "", "Pricing")
+  assert.notInclude(header.textContent ?? "", "Open app")
+  assert.deepStrictEqual(
+    [...header.querySelectorAll<HTMLAnchorElement>("nav a")].map((a) => [a.textContent?.trim(), a.getAttribute("href")]),
+    [["Sign in", "/tidewater"]],
+  )
+  const promptForm = document.querySelector("main form") ?? assert.fail("no prompt form")
+  const agentSection = document.querySelector('section[aria-labelledby="open-in-agent-heading"]') ?? assert.fail("no agent section")
+  const recentSection = document.querySelector('section[aria-labelledby="recent-projects-heading"]') ?? assert.fail("no recent projects section")
+  assert.isTrue(Boolean(promptForm.compareDocumentPosition(agentSection) & Node.DOCUMENT_POSITION_FOLLOWING))
+  assert.isTrue(Boolean(agentSection.compareDocumentPosition(recentSection) & Node.DOCUMENT_POSITION_FOLLOWING))
   assert.isNull(document.querySelector("figure"))
   assert.notInclude(signedInHome.text(), "per builder, a month")
   const harborLink = document.querySelector<HTMLAnchorElement>('a[href="/tidewater/harbor/chat"]') ?? assert.fail("no recent project link to harbor")
