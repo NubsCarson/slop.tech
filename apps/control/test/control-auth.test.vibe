@@ -222,7 +222,7 @@ it.live(`Sign in and stay signed in: Better Auth over D1 enforces Turnstile, del
       secrets: {
         CF_EMAIL_TOKEN: emailTwinToken,
         CF_ACCOUNT_ID: "00000000000000000000000000000001",
-        EMAIL_FROM: "VibeCloud <auth@vibecloud.test>",
+        EMAIL_FROM: "slop.tech <auth@slop.test>",
         TURNSTILE_SECRET: "1x0000000000000000000000000000000AA",
         GITHUB_CLIENT_ID: "Iv1.vc",
         GITHUB_CLIENT_SECRET: "twin-github-client-secret",
@@ -463,7 +463,7 @@ it.live(`Answer a support question & Comment and approve as a client: HMAC runTo
       assert.deepStrictEqual([staffWriteTenantDenied.status, staffPlatformOk.status, staffWatch.status], [403, 200, 200])
       assert.strictEqual(firstStaffEvent?.[0], "frame")
       assert.ok(audits.length >= 1)
-      assert.strictEqual(audits[0]?.summary, `VibeCloud support opened ${org}`)
+      assert.strictEqual(audits[0]?.summary, `slop.tech support opened ${org}`)
       assert.strictEqual(audits[0]?.person_id, staffPerson)
     })
   }
@@ -757,7 +757,7 @@ it.live(`Step up for anything risky & Sign in and stay signed in: passkey step-u
       secrets: {
         CF_EMAIL_TOKEN: emailTwinToken,
         CF_ACCOUNT_ID: "00000000000000000000000000000001",
-        EMAIL_FROM: "VibeCloud <auth@vibecloud.test>",
+        EMAIL_FROM: "slop.tech <auth@slop.test>",
         TURNSTILE_SECRET: "1x0000000000000000000000000000000AA",
       },
       passkeyStepUps,

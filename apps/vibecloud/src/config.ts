@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export const DEFAULT_CONTROL_URL = "https://vibecloud.dev";
+export const DEFAULT_CONTROL_URL = "https://slop.tech";
 
 export interface PairedComputer {
   readonly id: string;
@@ -46,11 +46,11 @@ export function hostKeyOf(rawUrl: string): string | undefined {
 }
 
 export function resolveConfigDir(env: Readonly<Record<string, string | undefined>> = process.env): string {
-  const explicit = env.VIBECLOUD_CONFIG_DIR?.trim();
+  const explicit = env.SLOP_CONFIG_DIR?.trim() || env.VIBECLOUD_CONFIG_DIR?.trim();
   if (explicit !== undefined && explicit !== "") return path.resolve(explicit);
   const xdg = env.XDG_CONFIG_HOME?.trim();
-  if (xdg !== undefined && xdg !== "") return path.join(path.resolve(xdg), "vibecloud");
-  return path.join(os.homedir(), ".config", "vibecloud");
+  if (xdg !== undefined && xdg !== "") return path.join(path.resolve(xdg), "slop");
+  return path.join(os.homedir(), ".config", "slop");
 }
 
 export function sessionFilePath(configDir?: string, env: Readonly<Record<string, string | undefined>> = process.env): string {
@@ -62,7 +62,7 @@ export function resolveControlUrl(
   session?: SessionData,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string {
-  const candidate = explicit?.trim() || env.VIBECLOUD_URL?.trim() || session?.controlUrl || DEFAULT_CONTROL_URL;
+  const candidate = explicit?.trim() || env.SLOP_URL?.trim() || env.VIBECLOUD_URL?.trim() || session?.controlUrl || DEFAULT_CONTROL_URL;
   return normalizeUrl(candidate);
 }
 

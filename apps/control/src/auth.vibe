@@ -168,7 +168,7 @@ async function slugAllowed(slug: string | undefined, tombstones: SlugTombstones)
     throw new APIError("BAD_REQUEST", { message: "a slug is 1 to 40 lowercase letters, digits and single hyphens, and starts and ends with a letter or digit" })
   }
   if (isReservedSlug(slug)) {
-    throw new APIError("BAD_REQUEST", { message: `${slug} is an address VibeCloud uses for its own pages, so no org may take it` })
+    throw new APIError("BAD_REQUEST", { message: `${slug} is an address slop.tech uses for its own pages, so no org may take it` })
   }
   if (await tombstones.has(slug)) {
     throw new APIError("BAD_REQUEST", { message: `${slug} belonged to a closed organization and can never be reused` })
@@ -249,7 +249,7 @@ export function emailConfigFrom(endpoints?: Partial<Endpoints>, secrets?: Readon
   if (endpoint === "") return undefined
   const token = secrets?.CF_EMAIL_TOKEN ?? secrets?.CF_API_TOKEN ?? secrets?.EMAIL_API_TOKEN ?? ""
   const accountId = secrets?.CF_ACCOUNT_ID ?? "00000000000000000000000000000001"
-  const from = secrets?.EMAIL_FROM ?? "VibeCloud <auth@vibecloud.dev>"
+  const from = secrets?.EMAIL_FROM ?? "slop.tech <auth@slop.tech>"
   if (token === "") return undefined
   return { endpoint, accountId, token, from }
 }
@@ -279,9 +279,9 @@ function magicLinkSenderOf(setup: AuthSetup): (mail: { readonly email: string; r
     return async ({ email, url }) => {
       await sendTransactionalEmail(emailCfg, {
         to: email,
-        subject: "Sign in to VibeCloud",
-        text: `Use this one-time link to sign in to VibeCloud:\n\n${url}\n`,
-        html: `<p>Use this one-time link to sign in to VibeCloud:</p><p><a href="${url}">Sign in to VibeCloud</a></p>`,
+        subject: "Sign in to slop.tech",
+        text: `Use this one-time link to sign in to slop.tech:\n\n${url}\n`,
+        html: `<p>Use this one-time link to sign in to slop.tech:</p><p><a href="${url}">Sign in to slop.tech</a></p>`,
       })
     }
   }
@@ -533,7 +533,7 @@ function options(setup: AuthSetup, storedSlug: StoredSlug, tombstones: SlugTombs
   const nativeSocial = oauthEndpoint === "" ? nativeSocialProviders(social) : undefined
 
   return {
-    appName: "VibeCloud",
+    appName: "slop.tech",
     baseURL: setup.origin,
     basePath: authPaths.base,
     secret: setup.secret,
@@ -544,7 +544,7 @@ function options(setup: AuthSetup, storedSlug: StoredSlug, tombstones: SlugTombs
     advanced: { ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] } },
     ...(nativeSocial !== undefined ? { socialProviders: nativeSocial } : {}),
     plugins: [
-      passkey({ rpID: new URL(setup.origin).hostname, rpName: "VibeCloud", origin: setup.origin }),
+      passkey({ rpID: new URL(setup.origin).hostname, rpName: "slop.tech", origin: setup.origin }),
       passkeysNeedAPasskey(setup.clock, setup.passkeyStepUps),
       magicLink({ storeToken: "hashed", sendMagicLink: ({ email, url }) => sendMagicLink({ email, url }) }),
       organization({

@@ -143,7 +143,7 @@ const credentialOf = (request: Request) => {
   return decoded?.split(":").slice(1).join(":") || undefined;
 };
 
-const signIn = () => new Response("sign in with a VibeCloud token\n", { status: 401, headers: { "www-authenticate": 'Basic realm="VibeCloud"' } });
+const signIn = () => new Response("sign in with a slop.tech token\n", { status: 401, headers: { "www-authenticate": 'Basic realm="slop.tech"' } });
 
 const asAgent = (auth: Auth, origin: string, request: Request, handler: (subject: string) => Promise<Response>) => {
   const token = credentialOf(request);

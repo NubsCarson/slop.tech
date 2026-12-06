@@ -92,9 +92,9 @@ function printResult(io: CliIo, jsonMode: boolean, data: unknown, lines: readonl
 
 function usageText(): string {
   return [
-    "vibecloud — build, preview, run heavy checks, and hand off work on VibeCloud",
+    "slop — build, preview, run heavy checks, and hand off work on slop.tech",
     "",
-    "Usage: vibecloud <command> [options]",
+    "Usage: slop <command> [options]",
     "",
     "Commands:",
     "  connect <claude|codex|antigravity|grok|muse> [--all] [--dir <path>] [--url <url>] [--dry-run]",
@@ -230,7 +230,7 @@ async function handleGitCommands(cmd: string, rest: readonly string[], options: 
   if (cmd === "git-credential") {
     const action = rest[0] ?? "";
     if (action !== "get" && action !== "store" && action !== "erase") {
-      throw new Error("Usage: vibecloud git-credential <get|store|erase>");
+      throw new Error("Usage: slop git-credential <get|store|erase>");
     }
     const output = await handleGitCredential(action, options.stdin ?? "", {
       configDir: options.configDir,
@@ -284,7 +284,7 @@ async function handleContainerCommands(cmd: string, rest: readonly string[], opt
         if (!jsonMode) options.io.writeErr(chunk);
       },
       onUrl: (url) => {
-        if (!jsonMode) options.io.writeOut(`[vibecloud] ${url}\n`);
+        if (!jsonMode) options.io.writeOut(`[slop.tech] ${url}\n`);
       },
     });
     if (jsonMode) options.io.writeOut(`${JSON.stringify(result, null, 2)}\n`);
@@ -381,7 +381,7 @@ export async function runVibecloudCli(options: RunCliOptions): Promise<number> {
     return 0;
   }
   if (cmd === "--version" || cmd === "-v") {
-    options.io.writeOut("vibecloud 0.0.0\n");
+    options.io.writeOut("slop 0.0.0\n");
     return 0;
   }
   try {
@@ -394,7 +394,7 @@ export async function runVibecloudCli(options: RunCliOptions): Promise<number> {
       return await handleContainerCommands(cmd, rest, options);
     }
     if (cmd === "handoff" || cmd === "daemon") return await handleHandoffCommands(cmd, rest, options);
-    options.io.writeErr(`Unknown command '${cmd}'. Run \`vibecloud --help\` for usage.\n`);
+    options.io.writeErr(`Unknown command '${cmd}'. Run \`slop --help\` for usage.\n`);
     return 2;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

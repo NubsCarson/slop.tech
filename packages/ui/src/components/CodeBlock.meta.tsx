@@ -4,7 +4,7 @@ import type { CodeBlockProps } from "./CodeBlock.tsx";
 
 const sampleCode = [
   "export async function deploy(env: string) {",
-  "  const target = `https://${env}.vibecloud.example`;",
+  "  const target = `https://${env}.slop.tech`;",
   "  return { status: \"live\", target };",
   "}",
 ].join("\n");
@@ -18,7 +18,7 @@ export const meta: ComponentMeta<CodeBlockProps> = {
   },
   examples: {
     Command: {
-      code: "git clone https://vibecloud.example/acme/beacon.git",
+      code: "git clone https://slop.tech/acme/beacon.git",
       filename: undefined,
       language: undefined,
       showLineNumbers: false,

@@ -1807,7 +1807,7 @@ export const railway: Twin = {
           railwayTwinWorkspaceId,
           {
             id: railwayTwinWorkspaceId,
-            name: "VibeCloud Pro Workspace",
+            name: "slop.tech Pro Workspace",
             token: railwayTwinToken,
             projectCap: DEFAULT_PROJECT_CAP,
             aupBanned: false,

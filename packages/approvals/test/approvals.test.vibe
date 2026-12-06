@@ -157,7 +157,7 @@ it.live('Answer from anywhere: approvals pairs Telegram, WebPush, and Email chan
       telegramChatId: 1001,
       webpushEndpoint: wpEndpoint,
       emailAddress: "ada@acme.test",
-      replyToAddress: `reply+${org}@vibecloud.test`,
+      replyToAddress: `reply+${org}@slop.test`,
       role: "Owner",
     })
 
@@ -214,11 +214,11 @@ it.live('Answer from anywhere: approvals pairs Telegram, WebPush, and Email chan
     const unsignedEmail = try world.receiveWebhook(
       "email",
       toWebHeaders({ "x-cloudflare-email-dmarc": "pass" }),
-      JSON.stringify({ to: `reply+${org}@vibecloud.test`, from: "ada@acme.test", text: "stop thread", auth: { dmarc: "pass" } }),
+      JSON.stringify({ to: `reply+${org}@slop.test`, from: "ada@acme.test", text: "stop thread", auth: { dmarc: "pass" } }),
     )
     assert.strictEqual(unsignedEmail.status, 401)
 
-    const forgedSenderBody = JSON.stringify({ to: `reply+${org}@vibecloud.test`, from: "attacker@evil.test", text: "stop thread" })
+    const forgedSenderBody = JSON.stringify({ to: `reply+${org}@slop.test`, from: "attacker@evil.test", text: "stop thread" })
     const nowSec = Math.floor(world.clockNow() / 1000)
     const forgedSig = try tryPromise(() => signEmailWebhook(emailSecret, forgedSenderBody, nowSec))
     const forgedSenderEmail = try world.receiveWebhook(
@@ -228,7 +228,7 @@ it.live('Answer from anywhere: approvals pairs Telegram, WebPush, and Email chan
     )
     assert.strictEqual(forgedSenderEmail.status, 401)
 
-    const stopBody = JSON.stringify({ to: `reply+${org}@vibecloud.test`, from: "Ada <ada@acme.test>", text: "stop thread" })
+    const stopBody = JSON.stringify({ to: `reply+${org}@slop.test`, from: "Ada <ada@acme.test>", text: "stop thread" })
     const stopSig = try tryPromise(() => signEmailWebhook(emailSecret, stopBody, nowSec))
     const goodEmail = try world.receiveWebhook(
       "email",
@@ -243,7 +243,7 @@ it.live('Answer from anywhere: approvals pairs Telegram, WebPush, and Email chan
     assert.strictEqual((chatFrames2[0]?.state as StubChatState).stops, 1)
 
     try ownerTx.tool("approvals_requestApproval", { org, project, branch: 7, change: "ProductionDeploy", cents: 0 }, idem())
-    const refuseBody = JSON.stringify({ to: `reply+${org}@vibecloud.test`, from: "ada@acme.test", text: "decline" })
+    const refuseBody = JSON.stringify({ to: `reply+${org}@slop.test`, from: "ada@acme.test", text: "decline" })
     const refuseSig = try tryPromise(() => signEmailWebhook(emailSecret, refuseBody, nowSec))
     const refuseHook = try world.receiveWebhook(
       "email",

@@ -7,7 +7,7 @@ const onDismiss = fn();
 export const meta: ComponentMeta<ToastProps> = {
   args: {
     title: "Production deployed",
-    description: "v14 is live on beacon.vibecloud.example",
+    description: "v14 is live on beacon.slop.tech",
     onDismiss,
   },
   examples: {

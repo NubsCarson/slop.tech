@@ -166,7 +166,7 @@ function formatToolRefusal(why: unknown, fallbackStatus: number): string {
   if (rec === undefined) return `Request failed (HTTP ${fallbackStatus})`;
   const kind = asString(rec.kind);
   if (kind === "NotPermitted") return `Permission denied (requires ${asString(rec.needs) ?? "authorization"})`;
-  if (kind === "NeedsBrowser") return `Action requires the browser: ${asString(rec.url) ?? "open VibeCloud"}`;
+  if (kind === "NeedsBrowser") return `Action requires the browser: ${asString(rec.url) ?? "open slop.tech"}`;
   if (kind === "Rejected") return asString(rec.reason) ?? asString(rec.message) ?? "Request rejected";
   if (kind === "NotAnInput") return asString(rec.issues) ?? "Invalid input";
   return asString(rec.message) ?? asString(rec.error) ?? `Request failed (HTTP ${fallbackStatus})`;

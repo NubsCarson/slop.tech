@@ -5,7 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { runGit, runVibecloudCli, saveSession, sessionFilePath } from "../src/index.ts";
+import { DEFAULT_CONTROL_URL, runGit, runVibecloudCli, saveSession, sessionFilePath } from "../src/index.ts";
 
 const tempDirs: string[] = [];
 
@@ -112,7 +112,7 @@ function runGitHttpBackend(
         REQUEST_METHOD: req.method ?? "GET",
         CONTENT_TYPE: String(req.headers["content-type"] ?? ""),
         CONTENT_LENGTH: String(body.byteLength),
-        REMOTE_USER: "vibecloud",
+        REMOTE_USER: "slop",
       },
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -145,7 +145,7 @@ function runGitHttpBackend(
 
 async function initTempGitRepo(dir: string, branch = "main"): Promise<string> {
   await runGit(["init", "-b", branch], dir);
-  await runGit(["config", "user.email", "ada@vibecloud.test"], dir);
+  await runGit(["config", "user.email", "ada@slop.test"], dir);
   await runGit(["config", "user.name", "Ada Lovelace"], dir);
   fs.writeFileSync(path.join(dir, "README.md"), "# Recipe Box\n", "utf8");
   await runGit(["add", "README.md"], dir);
@@ -154,7 +154,7 @@ async function initTempGitRepo(dir: string, branch = "main"): Promise<string> {
   return sha.stdout.trim();
 }
 
-describe(`vibecloud user CLI (spec/handoff/index.md, "Story: Connect the agent I already use")`, () => {
+describe(`slop.tech user CLI (spec/handoff/index.md, "Story: Connect the agent I already use")`, () => {
   it(`connect configures all 5 agents idempotently, preserves user files, and respects --dry-run (spec/handoff/index.md, "Story: Connect the agent I already use")`, async () => {
     const dir = makeTempDir("connect");
     fs.writeFileSync(path.join(dir, "AGENTS.md"), "# My Team Notes\n\nKeep this untouched.\n", "utf8");
@@ -162,51 +162,56 @@ describe(`vibecloud user CLI (spec/handoff/index.md, "Story: Connect the agent I
     fs.mkdirSync(path.join(dir, ".codex"), { recursive: true });
     fs.writeFileSync(path.join(dir, ".codex", "config.toml"), "model = \"gpt-5.4\"\n", "utf8");
 
-    const dry = await execCli(["connect", "--all", "--dir", dir, "--url", "https://control.vibecloud.test", "--dry-run", "--json"], { cwd: dir });
+    const dry = await execCli(["connect", "--all", "--dir", dir, "--url", "https://control.slop.test", "--dry-run", "--json"], { cwd: dir });
     expect(dry.code).toBe(0);
     const dryJson = JSON.parse(dry.stdout) as { readonly dryRun: boolean; readonly files: readonly { readonly changed: boolean }[] };
     expect(dryJson.dryRun).toBe(true);
     expect(dryJson.files.every((f) => f.changed)).toBe(true);
-    expect(fs.existsSync(path.join(dir, ".agents", "skills", "vibecloud", "SKILL.md"))).toBe(false);
+    expect(fs.existsSync(path.join(dir, ".agents", "skills", "slop", "SKILL.md"))).toBe(false);
 
-    const first = await execCli(["connect", "--all", "--dir", dir, "--url", "https://control.vibecloud.test", "--json"], { cwd: dir });
+    const first = await execCli(["connect", "--all", "--dir", dir, "--url", "https://control.slop.test", "--json"], { cwd: dir });
     expect(first.code).toBe(0);
 
     const claudeMcp = JSON.parse(fs.readFileSync(path.join(dir, ".mcp.json"), "utf8")) as { mcpServers: Record<string, { url: string }> };
     expect(claudeMcp.mcpServers.existing?.url).toBe("https://other.test/mcp");
-    expect(claudeMcp.mcpServers.vibecloud?.url).toBe("https://control.vibecloud.test/mcp");
+    expect(claudeMcp.mcpServers.slop?.url).toBe("https://control.slop.test/mcp");
 
     const codexToml = fs.readFileSync(path.join(dir, ".codex", "config.toml"), "utf8");
     expect(codexToml).toContain("model = \"gpt-5.4\"");
-    expect(codexToml).toContain("[mcp_servers.vibecloud]");
-    expect(codexToml).toContain("https://control.vibecloud.test/mcp");
+    expect(codexToml).toContain("[mcp_servers.slop]");
+    expect(codexToml).toContain("https://control.slop.test/mcp");
 
     for (const rel of [".antigravity/mcp.json", ".grok/mcp.json", ".muse/mcp.json"]) {
       const parsed = JSON.parse(fs.readFileSync(path.join(dir, rel), "utf8")) as { mcpServers: Record<string, { url: string }> };
-      expect(parsed.mcpServers.vibecloud?.url).toBe("https://control.vibecloud.test/mcp");
+      expect(parsed.mcpServers.slop?.url).toBe("https://control.slop.test/mcp");
     }
 
-    const skill = fs.readFileSync(path.join(dir, ".agents", "skills", "vibecloud", "SKILL.md"), "utf8");
-    expect(skill).toContain("name: vibecloud");
-    expect(skill).toContain("https://control.vibecloud.test/mcp");
+    const skill = fs.readFileSync(path.join(dir, ".agents", "skills", "slop", "SKILL.md"), "utf8");
+    expect(skill).toContain("name: slop");
+    expect(skill).toContain("https://control.slop.test/mcp");
 
     const agentsMd = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
     expect(agentsMd).toContain("# My Team Notes\n\nKeep this untouched.");
-    expect(agentsMd).toContain("<!-- >>> vibecloud >>> -->");
-    expect(agentsMd).toContain("https://control.vibecloud.test/mcp");
+    expect(agentsMd).toContain("<!-- >>> slop.tech >>> -->");
+    expect(agentsMd).toContain("https://control.slop.test/mcp");
 
-    const second = await execCli(["connect", "--all", "--dir", dir, "--url", "https://control.vibecloud.test", "--json"], { cwd: dir });
+    const second = await execCli(["connect", "--all", "--dir", dir, "--url", "https://control.slop.test", "--json"], { cwd: dir });
     expect(second.code).toBe(0);
     const secondJson = JSON.parse(second.stdout) as { readonly files: readonly { readonly changed: boolean }[] };
     expect(secondJson.files.every((f) => !f.changed)).toBe(true);
     expect(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8")).toBe(agentsMd);
 
-    const updated = await execCli(["connect", "codex", "--dir", dir, "--url", "https://next.vibecloud.test"], { cwd: dir });
+    const updated = await execCli(["connect", "codex", "--dir", dir, "--url", "https://next.slop.test"], { cwd: dir });
     expect(updated.code).toBe(0);
     const updatedAgents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
-    expect(updatedAgents.match(/<!-- >>> vibecloud >>> -->/g)?.length).toBe(1);
-    expect(updatedAgents).toContain("https://next.vibecloud.test/mcp");
+    expect(updatedAgents.match(/<!-- >>> slop\.tech >>> -->/g)?.length).toBe(1);
+    expect(updatedAgents).toContain("https://next.slop.test/mcp");
     expect(updatedAgents).toContain("Keep this untouched.");
+
+    const help = await execCli(["--help"], { cwd: dir });
+    expect(help.code).toBe(0);
+    expect(help.stdout).toContain("slop.tech");
+    expect(DEFAULT_CONTROL_URL).toBe("https://slop.tech");
 
     const bad = await execCli(["connect", "unknown-agent", "--dir", dir], { cwd: dir });
     expect(bad.code).toBe(1);
@@ -224,8 +229,8 @@ describe(`vibecloud user CLI (spec/handoff/index.md, "Story: Connect the agent I
         return json(200, {
           device_code: "dev_code_1",
           user_code: "WDJB-MJHT",
-          verification_uri: "https://vibecloud.test/device",
-          verification_uri_complete: "https://vibecloud.test/device?user_code=WDJB-MJHT",
+          verification_uri: "https://slop.test/device",
+          verification_uri_complete: "https://slop.test/device?user_code=WDJB-MJHT",
           expires_in: 900,
           interval: 1,
         });
@@ -240,7 +245,7 @@ describe(`vibecloud user CLI (spec/handoff/index.md, "Story: Connect the agent I
         const tool = decodeURIComponent(req.url.slice("/api/v1/tools/".length));
         seenTools.push(tool);
         const input = JSON.parse(body.toString("utf8")) as Record<string, unknown>;
-        if (tool === "identity_readOrg") return json(200, { kind: "done", value: { user: { id: "usr_1", email: "ada@vibecloud.test", name: "Ada" }, org: "acme", role: "Owner" } });
+        if (tool === "identity_readOrg") return json(200, { kind: "done", value: { user: { id: "usr_1", email: "ada@slop.test", name: "Ada" }, org: "acme", role: "Owner" } });
         if (tool === "identity_pairComputer") return json(200, { kind: "done", value: { computerId: input.key, org: input.org } });
         if (tool === "handoff_confirmCode") return json(200, { kind: "done", value: { computerId: input.key, org: input.org, project: input.project, thread: input.thread } });
         if (tool === "identity_forgetComputer") return json(200, { kind: "done", value: { forgotten: true } });
@@ -267,7 +272,7 @@ describe(`vibecloud user CLI (spec/handoff/index.md, "Story: Connect the agent I
       const who = await execCli(["whoami", "--json"], { cwd, configDir });
       expect(who.code).toBe(0);
       const whoJson = JSON.parse(who.stdout) as { user: { email: string; org: string }; computer: { name: string } };
-      expect(whoJson.user.email).toBe("ada@vibecloud.test");
+      expect(whoJson.user.email).toBe("ada@slop.test");
       expect(whoJson.user.org).toBe("acme");
       expect(whoJson.computer.name).toBe("ada-mac");
 
@@ -297,7 +302,7 @@ describe(`vibecloud user CLI (spec/handoff/index.md, "Story: Connect the agent I
     }
   });
 
-  it(`git-credential mints scoped tokens only for VibeCloud hosts and push uploads to a real bare git repository (spec/projects/index.md, "Story: Start a project from a prompt")`, async () => {
+  it(`git-credential mints scoped tokens only for slop.tech hosts and push uploads to a real bare git repository (spec/projects/index.md, "Story: Start a project from a prompt")`, async () => {
     const configDir = makeTempDir("git-cfg");
     const repoDir = makeTempDir("git-repo");
     const bareRoot = makeTempDir("git-bare");
@@ -312,7 +317,7 @@ describe(`vibecloud user CLI (spec/handoff/index.md, "Story: Connect the agent I
       const parsed = new URL(req.url ?? "/", "http://127.0.0.1");
       if (parsed.pathname.startsWith("/git/")) {
         if (req.headers.authorization !== `Bearer ${gitToken}`) {
-          res.writeHead(401, { "www-authenticate": "Basic realm=\"VibeCloud\"" }).end();
+          res.writeHead(401, { "www-authenticate": "Basic realm=\"slop.tech\"" }).end();
           return;
         }
         const pathInfo = parsed.pathname.slice("/git".length);
@@ -337,7 +342,7 @@ describe(`vibecloud user CLI (spec/handoff/index.md, "Story: Connect the agent I
             project: input.project,
             remoteUrl: `${server.url}/git/${input.org}/${input.project}.git`,
             projectUrl: `${server.url}/${input.org}/${input.project}`,
-            previewUrl: `https://${input.org}--${input.project}.preview.vibecloud.test`,
+            previewUrl: `https://${input.org}--${input.project}.preview.slop.test`,
             gitToken,
           },
         }));
@@ -360,7 +365,7 @@ describe(`vibecloud user CLI (spec/handoff/index.md, "Story: Connect the agent I
         stdin: `protocol=http\nhost=${server.host}\npath=git/acme/recipe-box.git\n\n`,
       });
       expect(vcCred.code).toBe(0);
-      expect(vcCred.stdout).toContain("username=vibecloud");
+      expect(vcCred.stdout).toContain("username=slop");
       expect(vcCred.stdout).toContain(`password=${gitToken}`);
 
       const ghCred = await execCli(["git-credential", "get"], {
@@ -377,13 +382,13 @@ describe(`vibecloud user CLI (spec/handoff/index.md, "Story: Connect the agent I
       });
       expect(pushRes.code).toBe(0);
       const pushJson = JSON.parse(pushRes.stdout) as { previewUrl: string; commitSha: string };
-      expect(pushJson.previewUrl).toBe("https://acme--recipe-box.preview.vibecloud.test");
+      expect(pushJson.previewUrl).toBe("https://acme--recipe-box.preview.slop.test");
       expect(pushJson.commitSha).toBe(headSha);
 
       const remoteHead = await runGit(["rev-parse", "refs/heads/main"], bareRepo);
       expect(remoteHead.stdout.trim()).toBe(headSha);
 
-      const remoteUrl = (await runGit(["remote", "get-url", "vibecloud"], repoDir)).stdout.trim();
+      const remoteUrl = (await runGit(["remote", "get-url", "slop"], repoDir)).stdout.trim();
       expect(remoteUrl).not.toContain(gitToken);
     } finally {
       await server.close();
@@ -434,7 +439,7 @@ describe(`vibecloud user CLI (spec/handoff/index.md, "Story: Connect the agent I
       const ran = await execCli(["run", "pnpm", "dev", "--watch"], { cwd, configDir });
       expect(ran.code).toBe(0);
       expect(ran.stdout).toContain("Starting vite dev server...");
-      expect(ran.stdout).toContain("[vibecloud] http://localhost:5173");
+      expect(ran.stdout).toContain("[slop.tech] http://localhost:5173");
       expect(ran.stderr).toContain("warm cache miss");
 
       const failedRun = await execCli(["run", "false"], { cwd, configDir });
@@ -475,7 +480,7 @@ describe(`vibecloud user CLI (spec/handoff/index.md, "Story: Connect the agent I
         capturedHandoff = input;
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
           kind: "done",
-          value: { threadId: input.thread ?? "th_42", url: "https://vibecloud.test/acme/recipes/t/th_42" },
+          value: { threadId: input.thread ?? "th_42", url: "https://slop.test/acme/recipes/t/th_42" },
         }));
         return;
       }

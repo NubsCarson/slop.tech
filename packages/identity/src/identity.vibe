@@ -178,9 +178,9 @@ const identityJobs: ReadonlyArray<Job<Event, Org, IdentityProviders>> = [
     perform: (key, _accepted, idem) => effect {
       const providers = try IdentityProviders
       try (providers.sendEmail({
-        to: key.includes("@") ? key : `${key}@vibecloud.dev`,
-        subject: "Sign in to VibeCloud",
-        text: "Your one-time VibeCloud sign-in link expires in 15 minutes.",
+        to: key.includes("@") ? key : `${key}@slop.tech`,
+        subject: "Sign in to slop.tech",
+        text: "Your one-time slop.tech sign-in link expires in 15 minutes.",
         idempotencyKey: idem,
       }) |> Effect.mapError(%, (err) => ({ retryable: err.retryable })))
       return []
@@ -192,8 +192,8 @@ const identityJobs: ReadonlyArray<Job<Event, Org, IdentityProviders>> = [
     perform: (key, _accepted, idem) => effect {
       const providers = try IdentityProviders
       try (providers.sendEmail({
-        to: key.includes("@") ? key : `owners+${key}@vibecloud.dev`,
-        subject: "Your VibeCloud organization will close in 30 days due to inactivity",
+        to: key.includes("@") ? key : `owners+${key}@slop.tech`,
+        subject: "Your slop.tech organization will close in 30 days due to inactivity",
         text: "Sign in within 30 days to keep your organization open. If closed, your paid balance will be refunded in full.",
         idempotencyKey: idem,
       }) |> Effect.mapError(%, (err) => ({ retryable: err.retryable })))

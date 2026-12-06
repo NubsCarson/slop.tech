@@ -125,7 +125,7 @@ export function buildProjectExportFiles(
   const readme = [
     `# ${projectKey} Export`,
     ``,
-    `This archive contains your complete repository, data snapshots, secret names, and Cloudflare deploy configuration.`,
+    `This archive was exported from slop.tech and contains your complete repository, data snapshots, secret names, and Cloudflare deploy configuration.`,
     ``,
     `## Contents`,
     `- \`repo/refs.json\` — Git branches and commit references`,
@@ -328,7 +328,7 @@ export function makeProjectsProviderLayer(secrets: Readonly<Record<string, strin
           const response = await globalThis.fetch(url, {
             method: "POST",
             headers: artifactsHeaders,
-            body: JSON.stringify({ name, description: `VibeCloud project ${projectKey}` }),
+            body: JSON.stringify({ name, description: `slop.tech project ${projectKey}` }),
           });
           if (response.status === 409) {
             return {

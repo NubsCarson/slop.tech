@@ -305,7 +305,7 @@ effect function handleInbound(world: EmailWorld, request: HttpServerRequest.Http
   const now = try world.controls.now
   const receivedAt = iso(now)
   const id = `inb_${randomToken(12)}`
-  const messageId = `<${id}@vibecloud.test>`
+  const messageId = `<${id}@slop.test>`
   const authenticationResults = `cloudflare.com; dmarc=${dmarc}; spf=${spf}; dkim=${dkim}`
   const allHeaders: Readonly<Record<string, string>> = {
     ...headersOf(input.headers),

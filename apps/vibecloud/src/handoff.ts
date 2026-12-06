@@ -130,7 +130,7 @@ export async function captureLocalWork(dir: string): Promise<CapturedLocalWork> 
 
 export async function handoffWork(options: HandoffOptions): Promise<HandoffResult> {
   const session = loadSession(options.configDir, options.env);
-  if (session === undefined) throw new Error("Not signed in. Run `vibecloud login` first.");
+  if (session === undefined) throw new Error("Not signed in. Run `slop login` first.");
 
   const work = await captureLocalWork(options.dir);
   const target = options.target ?? "cloud";
@@ -175,7 +175,7 @@ export async function handoffWork(options: HandoffOptions): Promise<HandoffResul
 
 export async function runHandoffDaemon(options: DaemonOptions): Promise<DaemonSummary> {
   const session = loadSession(options.configDir, options.env);
-  if (session === undefined) throw new Error("Not signed in. Run `vibecloud login` first.");
+  if (session === undefined) throw new Error("Not signed in. Run `slop login` first.");
 
   const now = options.nowImpl ?? Date.now;
   const sleep = options.sleepImpl ?? ((ms: number) => Effect.runPromise(Effect.sleep(`${ms} millis`)));

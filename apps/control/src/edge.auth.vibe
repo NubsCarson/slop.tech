@@ -157,7 +157,7 @@ export effect function recordStaffSupportAccess(person: PersonId, org: OrgId, ce
     ...(area !== undefined ? { area } : {}),
     mode: "read",
     at,
-    summary: `VibeCloud support opened ${org}`,
+    summary: `slop.tech support opened ${org}`,
   })
 }
 

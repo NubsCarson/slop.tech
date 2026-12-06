@@ -209,8 +209,8 @@ function makeBot(token: string, overrides: Json = {}): BotState {
   const profile: TelegramUser = {
     id,
     is_bot: true,
-    first_name: asString(overrides.first_name) ?? "VibeCloud",
-    username: asString(overrides.username) ?? "vibecloud_bot",
+    first_name: asString(overrides.first_name) ?? "slop.tech",
+    username: asString(overrides.username) ?? "sloptech_bot",
     can_join_groups: asBool(overrides.can_join_groups) ?? true,
     can_read_all_group_messages: asBool(overrides.can_read_all_group_messages) ?? false,
     supports_inline_queries: asBool(overrides.supports_inline_queries) ?? false,

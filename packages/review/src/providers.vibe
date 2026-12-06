@@ -40,7 +40,7 @@ export function makeReviewProviders(secrets: Readonly<Record<string, string>>, e
   const emailBase = trimSlash(endpoints.email)
   const emailAccount = secrets.CLOUDFLARE_ACCOUNT_ID ?? "acct_vibecloud"
   const emailToken = secrets.EMAIL_API_TOKEN ?? "cf_twin_token"
-  const emailFrom = secrets.EMAIL_FROM ?? "reviews@vibecloud.dev"
+  const emailFrom = secrets.EMAIL_FROM ?? "reviews@slop.tech"
 
   return Layer.succeed(ReviewProviders, {
     sendNotice: (to, subject, text, html) => Effect.provide(effect {

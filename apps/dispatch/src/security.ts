@@ -146,8 +146,8 @@ export function refusalResponse(request: Request, spec: RefusalSpec): Response {
   const html = [
     "<!doctype html>",
     '<html lang="en">',
-    `<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(spec.title)}</title></head>`,
-    `<body><main><h1>${escapeHtml(spec.title)}</h1><p>${escapeHtml(spec.detail)}</p></main></body>`,
+    `<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(spec.title)} · slop.tech</title></head>`,
+    `<body><main><h1>${escapeHtml(spec.title)}</h1><p>${escapeHtml(spec.detail)}</p><footer>slop.tech</footer></main></body>`,
     "</html>",
   ].join("")
   return new Response(html, {

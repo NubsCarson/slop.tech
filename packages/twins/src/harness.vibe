@@ -189,7 +189,7 @@ function agentOf(world: HarnessWorld, id: string, name: HarnessName | undefined)
     heartbeatCount: 0,
     planTier: clients[chosen].defaultPlan,
     contributorMode: true,
-    email: "builder@vibecloud.test",
+    email: "builder@slop.test",
     credits: { hasCredits: false, unlimited: false, balance: "0" },
     repository: undefined,
     usagePerCall: 1,
@@ -244,7 +244,7 @@ effect function agentRefusal(world: HarnessWorld, agent: Agent) {
 }
 
 effect function postToVibeCloud(world: HarnessWorld, agent: Agent, path: string, body: string, headers: Readonly<Record<string, string>>) {
-  if (agent.vibecloud === undefined) return { status: 0, headers: {}, body: JSON.stringify({ error: "not_connected", error_description: "connect the harness to a VibeCloud first" }) }
+  if (agent.vibecloud === undefined) return { status: 0, headers: {}, body: JSON.stringify({ error: "not_connected", error_description: "connect the harness to slop.tech first" }) }
   const posted = (tryPromise(() => send(`${agent.vibecloud}${path}`, { method: "POST", headers: { "user-agent": `${clients[agent.harness].name}/${clients[agent.harness].version}`, ...headers }, body })) catch (error) => ({ status: 0, headers: {}, body: JSON.stringify({ error: "unreachable", error_description: String(error) }) }))
   agent.log.push({ at: iso(try world.controls.now), path, status: posted.status })
   return posted

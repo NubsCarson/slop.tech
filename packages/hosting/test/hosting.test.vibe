@@ -53,7 +53,7 @@ effect function setupCloudflareZone(cfUrl: string, namespace: string, accountId:
   const res = try Effect.tryPromise(() =>
     sendHttp("POST", `${cfUrl}/__control/zones`, {
       namespace,
-      body: { id: zoneId, name: "vibecloud.app", account: accountId },
+      body: { id: zoneId, name: "slop.tech", account: accountId },
     }),
   )
   try check(res.status === 200, `zone setup failed (${res.status})`)

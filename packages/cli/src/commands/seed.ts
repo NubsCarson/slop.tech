@@ -347,7 +347,7 @@ async function seedControl(
 
 export const seedCommand = defineCommand({
   name: "seed",
-  summary: "Seed a local VibeCloud dev/twin environment with demo org, members, projects, deal key, wallet, and twin state",
+  summary: "Seed a local slop.tech dev/twin environment with demo org, members, projects, deal key, wallet, and twin state",
   usage: "pnpm cli seed [--control-url <url>] [--twins-url <url>] [--token <token>] [--org <name>] [--namespace <ns>] [--reset] [--json]",
   flags: {
     "control-url": { kind: "string", description: "Control API base URL (defaults to VC_CONTROL_URL or http://127.0.0.1:8787)" },

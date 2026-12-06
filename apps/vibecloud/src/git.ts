@@ -175,7 +175,7 @@ export async function handleGitCredential(
   return formatGitCredentialOutput({
     protocol: request.protocol ?? "https",
     host: request.host,
-    username: "vibecloud",
+    username: "slop",
     password: token,
   });
 }
@@ -183,7 +183,7 @@ export async function handleGitCredential(
 export async function pushRepository(options: PushOptions): Promise<PushResult> {
   const env = options.env ?? process.env;
   const session = loadSession(options.configDir, env);
-  if (session === undefined) throw new Error("Not signed in. Run `vibecloud login` first.");
+  if (session === undefined) throw new Error("Not signed in. Run `slop login` first.");
 
   const top = await runGit(["rev-parse", "--show-toplevel"], options.dir);
   if (top.code !== 0) throw new Error(`Not a git repository: ${options.dir}`);
@@ -217,20 +217,20 @@ export async function pushRepository(options: PushOptions): Promise<PushResult> 
       { fetchImpl: options.fetchImpl },
     );
   }
-  if (!resolved.ok) throw new Error(`Failed to resolve VibeCloud project: ${resolved.error}`);
+  if (!resolved.ok) throw new Error(`Failed to resolve slop.tech project: ${resolved.error}`);
 
   const val = asRecord(resolved.value) ?? {};
   const finalOrg = asString(val.org) ?? orgSlug;
   const finalProject = asString(val.project) ?? projectSlug;
   const remoteUrl = asString(val.remoteUrl) ?? `${session.controlUrl}/git/${finalOrg}/${finalProject}.git`;
   const projectUrl = asString(val.projectUrl) ?? `${session.controlUrl}/${finalOrg}/${finalProject}`;
-  const previewUrl = asString(val.previewUrl) ?? `https://${finalOrg}--${finalProject}.preview.vibecloud.dev`;
+  const previewUrl = asString(val.previewUrl) ?? `https://${finalOrg}--${finalProject}.preview.slop.tech`;
   const mintedToken = asString(val.gitToken)
     ?? (await mintRepoToken(session.controlUrl, session.accessToken, { org: finalOrg, project: finalProject }, options.fetchImpl))
     ?? session.accessToken;
   const gitToken = mintedToken;
 
-  const remoteName = options.remoteName?.trim() || "vibecloud";
+  const remoteName = options.remoteName?.trim() || "slop";
   const existingRemote = await runGit(["remote", "get-url", remoteName], repoRoot);
   const setRemote = existingRemote.code === 0
     ? await runGit(["remote", "set-url", remoteName, remoteUrl], repoRoot)

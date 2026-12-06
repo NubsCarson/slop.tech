@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "bin": {
+    "slop": "./src/main.ts",
     "vibecloud": "./src/main.ts"
   },
   "exports": {
