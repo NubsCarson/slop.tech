@@ -112,13 +112,15 @@ interface Reach { namespaces: Namespaces | undefined }
 
 effect function wiring(areas: ReadonlyArray<AreaModule<string>>) {
   const configured = try Effect.orDie(Config.option(Config.String("VC_ENDPOINTS")))
-  const endpoints: Endpoints = Option.isNone(configured)
-    ? unwired
-    : { ...unwired, ...(try Effect.orDie(Schema.decodeUnknownEffect(Schema.fromJsonString(Wired))(configured.value))) }
   const secrets: Record<string, string> = {}
   for (const name of new Set([...areas.flatMap((area) => area.secrets), ...controlSecretNames])) {
     const secret = try Effect.orDie(Config.option(Config.String(name)))
     if (Option.isSome(secret)) secrets[name] = secret.value
+  }
+  const endpoints: Endpoints = {
+    ...unwired,
+    email: secrets.CF_EMAIL_TOKEN?.trim() ? "https://api.cloudflare.com" : unwired.email,
+    ...(Option.isNone(configured) ? {} : (try Effect.orDie(Schema.decodeUnknownEffect(Schema.fromJsonString(Wired))(configured.value)))),
   }
   const plan = try Effect.orDie(Config.option(Config.String("BOAT_PLAN")))
   return {

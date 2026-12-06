@@ -4,6 +4,9 @@ import { providers } from "@alchemy.run/cloudflare/Providers";
 import * as Alchemy from "alchemy";
 import type { State } from "alchemy/State/State";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import {
   assertStageGuard,
   hashAssetDirectory,
@@ -12,10 +15,23 @@ import {
   verifyDeploymentEndpoints,
 } from "vibestack/alchemy";
 import { cacheGateway } from "./apps/cache-gateway/deploy/cache-gateway.ts";
-import { control } from "./apps/control/deploy/control.ts";
 import { dispatch } from "./apps/dispatch/deploy/dispatch.ts";
 
+await import("vibelang/register");
+const { control } = await import("./apps/control/deploy/control.ts");
+
 const webDist = path.resolve(import.meta.dirname, "apps/web/dist");
+
+const WorkerConfig = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
+
+function runtimeConfig(name: "SLOP_CONTROL_CONFIG" | "SLOP_CACHE_CONFIG", required: boolean): Record<string, Redacted.Redacted<string>> {
+  const raw = process.env[name]?.trim();
+  if (!required && !raw) return {};
+  const decoded = Schema.decodeUnknownOption(WorkerConfig)(raw || "{}");
+  if (Option.isNone(decoded)) throw new Error(`${name} must be a JSON object with string values.`);
+  if (!decoded.value.AUTH_SECRET?.trim()) throw new Error(`${name} must include an AUTH_SECRET.`);
+  return Object.fromEntries(Object.entries(decoded.value).map(([key, value]) => [key, Redacted.make(value)]));
+}
 
 const VerifySlopTech = Alchemy.Action(
   "VerifySlopTech",
@@ -24,26 +40,38 @@ const VerifySlopTech = Alchemy.Action(
     readonly dispatchUrl: string;
     readonly cacheGatewayUrl: string;
     readonly assetHash: string;
+    readonly revision: string | undefined;
+    readonly controlVersion: string | undefined;
+    readonly dispatchVersion: string | undefined;
+    readonly cacheGatewayVersion: string | undefined;
   }) =>
     Effect.tryPromise(async () => {
       const [controlReceipt, dispatchReceipt, cacheReceipt] = await Promise.all([
         verifyDeploymentEndpoints(
           input.controlUrl,
           [
-            { path: "/api/v1/health", expectedStatus: 200 },
+            { path: "/api/v1/health", expectedStatus: 200, expectJson: Schema.is(Schema.Struct({ ok: Schema.Literal(true) })) },
             { path: "/", expectedStatus: 200, bodyIncludes: ['id="root"'] },
+            { path: "/auth/get-session", expectedStatus: 200, expectJson: (session) => session === null },
           ],
           { assetHash: input.assetHash },
         ),
-        verifyDeploymentEndpoints(input.dispatchUrl, [{ path: "/", expectedStatus: [400, 404] }]),
+        verifyDeploymentEndpoints(input.dispatchUrl, [{
+          path: "/",
+          headers: { accept: "application/json" },
+          expectedStatus: 404,
+          expectJson: Schema.is(Schema.Struct({ error: Schema.Literal("route_not_found") })),
+        }]),
         verifyDeploymentEndpoints(input.cacheGatewayUrl, [
-          { path: "/health", expectedStatus: 200 },
-          { path: "/v8/artifacts/status", expectedStatus: 200 },
+          { path: "/health", expectedStatus: 200, expectJson: Schema.is(Schema.Struct({ ok: Schema.Literal(true), service: Schema.Literal("cache-gateway") })) },
+          { path: "/v8/artifacts/status", expectedStatus: 200, expectJson: Schema.is(Schema.Struct({ status: Schema.Literal("enabled") })) },
+          { path: "/v8/artifacts/slop-deploy-probe", expectedStatus: 401 },
         ]),
       ]);
       const ok = controlReceipt.ok && dispatchReceipt.ok && cacheReceipt.ok;
       const summary = {
         ok,
+        revision: input.revision,
         control: controlReceipt,
         dispatch: dispatchReceipt,
         cacheGateway: cacheReceipt,
@@ -63,8 +91,33 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const ctx = yield* Alchemy.AlchemyContext;
     const stageTarget = resolveStage({ stage: yield* Alchemy.Stage, cwd: import.meta.dirname });
-    assertStageGuard(stageTarget, {});
+    const productionControlDomain = process.env.SLOP_CONTROL_DOMAIN?.trim().toLowerCase() || "slop.tech";
+    const productionCacheDomain = process.env.SLOP_CACHE_DOMAIN?.trim().toLowerCase() || "cache.slop.tech";
+    const controlDomain = stageTarget.kind === "production" ? productionControlDomain
+      : stageTarget.kind === "staging" ? process.env.SLOP_STAGING_CONTROL_DOMAIN?.trim().toLowerCase() || undefined : undefined;
+    const cacheDomain = stageTarget.kind === "production" ? productionCacheDomain
+      : stageTarget.kind === "staging" ? process.env.SLOP_STAGING_CACHE_DOMAIN?.trim().toLowerCase() || undefined : undefined;
+    assertStageGuard(stageTarget, {
+      domains: [controlDomain ?? "", cacheDomain ?? ""],
+      productionDomains: ["slop.tech", "cache.slop.tech", productionControlDomain, productionCacheDomain],
+    });
+    const controlConfig = runtimeConfig("SLOP_CONTROL_CONFIG", !ctx.dev);
+    const emailSender = process.env.EMAIL_FROM?.trim();
+    const emailToken = process.env.CF_EMAIL_TOKEN?.trim();
+    if (emailSender) controlConfig.EMAIL_FROM = Redacted.make(emailSender);
+    if (emailToken) {
+      const account = controlConfig.CF_ACCOUNT_ID;
+      const accountId = (account && Redacted.value(account).trim()) || process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
+      if (!accountId) throw new Error("CF_EMAIL_TOKEN requires CF_ACCOUNT_ID in SLOP_CONTROL_CONFIG or CLOUDFLARE_ACCOUNT_ID.");
+      controlConfig.CF_ACCOUNT_ID = Redacted.make(accountId);
+      controlConfig.CF_EMAIL_TOKEN = Redacted.make(emailToken);
+    }
+    const cacheConfig = runtimeConfig("SLOP_CACHE_CONFIG", !ctx.dev);
     const assets = hashAssetDirectory(webDist);
+    const dispatchNamespaceName = `vibecloud-tenants-${stageTarget.stage}`;
+    const controlRouting = controlDomain === "slop.tech"
+      ? { routes: [{ pattern: "slop.tech/*", zoneName: "slop.tech" }] }
+      : controlDomain ? { domain: controlDomain } : {};
 
     const retainStateful = <A, R>(resource: Effect.Effect<A, never, R>) =>
       ctx.dev
@@ -76,7 +129,11 @@ export default Alchemy.Stack(
     const controlQueue = yield* Cloudflare.Queues.Queue("ControlQueue", {}).pipe(Alchemy.AdoptPolicy.adopt(true));
     const controlWorker = yield* control(assets, {
       db: controlDb,
+      ...controlRouting,
       env: {
+        ...controlConfig,
+        ...(controlDomain ? { VC_ORIGIN: `https://${controlDomain}` } : {}),
+        CLOUDFLARE_DISPATCH_NAMESPACE: dispatchNamespaceName,
         STORAGE: controlStorage,
         CONTROL_QUEUE: controlQueue,
       },
@@ -93,14 +150,17 @@ export default Alchemy.Stack(
       ? undefined
       : yield* retainStateful(
           Cloudflare.WorkersForPlatforms.DispatchNamespace("Tenants", {
-            name: `vibecloud-tenants-${stageTarget.stage}`,
+            name: dispatchNamespaceName,
           }),
         );
+    const dispatchUsage = yield* Cloudflare.AnalyticsEngine.Dataset("DispatchUsage", {
+      dataset: `vibecloud_dispatch_${stageTarget.stage.replaceAll("-", "_")}`,
+    });
     const dispatchWorker = yield* dispatch({
       dispatcher: dispatchNamespace,
       routes: dispatchRoutes,
       routesDb: dispatchRoutesDb,
-      meteringUrl: controlWorker.url.as<string>(),
+      env: { USAGE_ANALYTICS: dispatchUsage },
     }).pipe(Alchemy.AdoptPolicy.adopt(true));
 
     const cacheBucket = yield* retainStateful(Cloudflare.R2.Bucket("CacheBucket", {}));
@@ -110,9 +170,11 @@ export default Alchemy.Stack(
       bucket: cacheBucket,
       db: cacheDb,
       kv: cacheKv,
+      ...(cacheDomain ? { domain: cacheDomain } : {}),
+      env: cacheConfig,
     }).pipe(Alchemy.AdoptPolicy.adopt(true));
 
-    const url = controlWorker.url.as<string>();
+    const url = !ctx.dev && controlDomain ? `https://${controlDomain}` : controlWorker.url.as<string>();
     const dispatchUrl = dispatchWorker.url.as<string>();
     const cacheGatewayUrl = cacheGatewayWorker.url.as<string>();
     if (ctx.dev) return { url, dispatchUrl, cacheGatewayUrl, stage: stageTarget.stage };
@@ -122,6 +184,10 @@ export default Alchemy.Stack(
       dispatchUrl,
       cacheGatewayUrl,
       assetHash: assets.hash,
+      revision: process.env.DEPLOY_SHA ?? process.env.GITHUB_SHA,
+      controlVersion: controlWorker.versionId,
+      dispatchVersion: dispatchWorker.versionId,
+      cacheGatewayVersion: cacheGatewayWorker.versionId,
     });
     return { url, dispatchUrl, cacheGatewayUrl, stage: stageTarget.stage, assetHash: assets.hash, receipt };
   }),

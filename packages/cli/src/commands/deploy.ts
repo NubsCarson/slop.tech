@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import type { DeploymentReceipt, StageTarget } from "vibestack/alchemy";
 import type { CliContext, CommandResult } from "../runner.ts";
 import { findBin } from "../workspace.ts";
@@ -24,15 +25,13 @@ interface DeploySummary {
 }
 
 function extractDeployedUrl(output: string): string | undefined {
-  const matches = output.match(/https?:\/\/[^\s"'<>]+/g);
-  if (!matches) return undefined;
-  for (const candidate of matches.toReversed()) {
-    if (!candidate.includes("alchemy.run") && !candidate.includes("cloudflare.com/client/v4")) {
-      return candidate.replace(/[.,);]+$/, "");
-    }
-  }
-  return undefined;
+  return /^  url: '(https?:\/\/[^'\s]+)',?$/m.exec(stripVTControlCharacters(output))?.[1];
 }
+
+const controlProbes = [
+  { path: "/api/v1/health", expectedStatus: 200, bodyIncludes: ['"ok":true'] },
+  { path: "/", expectedStatus: 200, bodyIncludes: ['id="root"'] },
+];
 
 async function runAlchemy(
   bin: string,
@@ -55,7 +54,6 @@ async function runAlchemy(
         if (options.tee) process.stdout.write(chunk);
       });
       child.stderr?.on("data", (chunk: string) => {
-        chunks.push(chunk);
         if (options.tee) process.stderr.write(chunk);
       });
     }
@@ -89,7 +87,7 @@ export async function runDeploy(
   if (flags.verify && flags.url && !flags.destroy && !flags["dry-run"]) {
     const receipt = await verifyDeploymentEndpoints(
       flags.url,
-      [{ path: "/", expectedStatus: 200 }],
+      controlProbes,
       { throwOnFailure: false },
     );
     const data: DeploySummary = {
@@ -158,7 +156,7 @@ export async function runDeploy(
     }
     receipt = await verifyDeploymentEndpoints(
       detectedUrl,
-      [{ path: "/", expectedStatus: 200 }],
+      controlProbes,
       { throwOnFailure: false },
     );
   }

@@ -1,4 +1,4 @@
-import { Clock, ProviderInputs, ids, type CellRef, type Endpoints, type OrgId, type ProjectId, type SqlDriver, type ThreadId } from "@vc/kit"
+import { Clock, ProviderInputs, cloudflareEmailAddress, cloudflareEmailUrl, ids, type CellRef, type Endpoints, type OrgId, type ProjectId, type SqlDriver, type ThreadId } from "@vc/kit"
 import type { Role } from "../gen/identity.effect.vibe"
 
 export interface ChannelTarget {
@@ -267,9 +267,9 @@ export { signEmailWebhook }
 
 export function makeNotifyProviderLayer(secrets: Readonly<Record<string, string>>, endpoints: Endpoints) {
   const botToken = secrets.TELEGRAM_BOT_TOKEN ?? ""
-  const rawCfToken = secrets.CLOUDFLARE_API_TOKEN ?? ""
+  const rawCfToken = secrets.CF_EMAIL_TOKEN ?? secrets.CLOUDFLARE_API_TOKEN ?? ""
   const cfToken = rawCfToken !== "" && !rawCfToken.startsWith("twin-") ? rawCfToken : "cf_twin_token"
-  const rawAccount = secrets.CLOUDFLARE_ACCOUNT_ID ?? ""
+  const rawAccount = secrets.CF_ACCOUNT_ID ?? secrets.CLOUDFLARE_ACCOUNT_ID ?? ""
   const cfAccount = /^[0-9a-f]{32}$/i.test(rawAccount) ? rawAccount : "00000000000000000000000000000001"
   const rawSub = secrets.VAPID_SUBJECT ?? ""
   const vapidSubject = rawSub.startsWith("mailto:") || rawSub.startsWith("https://") ? rawSub : "mailto:approvals@slop.tech"
@@ -309,13 +309,13 @@ export function makeNotifyProviderLayer(secrets: Readonly<Record<string, string>
     },
     sendEmail: (to, subject, text, replyTo) => effect {
       if (endpoints.email === "") return { channel: "Email" as const, ok: true, status: 200 }
-      const url = `${endpoints.email.replace(/\/+$/, "")}/client/v4/accounts/${cfAccount}/email/send`
+      const url = cloudflareEmailUrl(endpoints.email, cfAccount)
       const payload = {
-        from: "noreply@slop.tech",
+        from: cloudflareEmailAddress(secrets.EMAIL_FROM ?? "noreply@slop.tech"),
         to,
         subject,
         text,
-        ...(replyTo === undefined ? {} : { replyTo }),
+        ...(replyTo === undefined ? {} : { reply_to: replyTo }),
       }
       const res = tryPromise(() => postJson(url, { authorization: `Bearer ${cfToken}` }, payload)) catch effect () => {
         throw { retryable: true }

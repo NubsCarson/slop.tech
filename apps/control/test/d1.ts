@@ -11,8 +11,7 @@ function toSqlInput(value: unknown): SQLInputValue {
 function runOp(db: DatabaseSync, op: SqlOp): ReadonlyArray<Record<string, unknown>> {
   const stmt = db.prepare(op.sql);
   const binds = op.binds.map(toSqlInput);
-  const trimmed = op.sql.trim().toLowerCase();
-  if (trimmed.startsWith("select") || trimmed.includes(" returning ")) {
+  if (stmt.columns().length > 0) {
     return stmt.all(...binds);
   }
   stmt.run(...binds);
