@@ -158,7 +158,8 @@ async function handleTurbo(request: Request, url: URL, principal: CachePrincipal
   }
   const hashMatch = /^\/v8\/artifacts\/([^/]+)$/.exec(path);
   if (hashMatch === null) return jsonResponse({ ok: false, error: "not_found", message: `Unknown route ${request.method} ${path}` }, 404);
-  const hash = decodeURIComponent(hashMatch[1] ?? "");
+  const hash = safeDecodeUriComponent(hashMatch[1] ?? "");
+  if (hash === null) return invalidUriResponse();
   const resolved = resolveTurboNamespace(url, principal);
   if (!resolved.ok) return errorResponse(resolved);
   const key = `turbo/${hash}`;
@@ -227,6 +228,18 @@ async function flushMetering(records: readonly MeteringRecord[], env: CacheGatew
   };
   if (ctx !== undefined) ctx.waitUntil(deliver());
   else await deliver();
+}
+
+function safeDecodeUriComponent(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
+function invalidUriResponse(): Response {
+  return jsonResponse({ ok: false, error: "invalid_uri_encoding", message: "Malformed percent-encoding in URL path." }, 400);
 }
 
 async function handleV1Entries(
@@ -329,7 +342,8 @@ export async function handleFetch(request: Request, env: CacheGatewayEnv, ctx?: 
   }
   const usageMatch = /^\/v1\/usage\/([^/]+)$/.exec(url.pathname);
   if (usageMatch !== null && request.method === "GET") {
-    const orgId = decodeURIComponent(usageMatch[1] ?? "");
+    const orgId = safeDecodeUriComponent(usageMatch[1] ?? "");
+    if (orgId === null) return invalidUriResponse();
     if (principal === null) return jsonResponse({ ok: false, error: "unauthorized", message: "Bearer token required." }, 401);
     if ((principal.kind === "run" || principal.kind === "org") && principal.orgId !== orgId) {
       return jsonResponse({ ok: false, error: "cross_org_forbidden", message: "Cannot read another organization's cache usage." }, 403);
@@ -338,7 +352,8 @@ export async function handleFetch(request: Request, env: CacheGatewayEnv, ctx?: 
     return jsonResponse({ ok: true, ...summary });
   }
   if (url.pathname.startsWith("/v1/entries/")) {
-    const key = decodeURIComponent(url.pathname.slice("/v1/entries/".length));
+    const key = safeDecodeUriComponent(url.pathname.slice("/v1/entries/".length));
+    if (key === null) return invalidUriResponse();
     return handleV1Entries(request, url, key, principal, runtime);
   }
   return jsonResponse({ ok: false, error: "not_found", message: `No route ${request.method} ${url.pathname}` }, 404);

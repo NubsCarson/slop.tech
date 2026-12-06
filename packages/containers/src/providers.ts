@@ -1,4 +1,5 @@
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Option } from "effect";
+import { Clock, ProviderInputs } from "@vc/kit";
 import type { CellRef, ContainerId, Endpoints, OrgId, ProjectId } from "@vc/kit";
 
 const encoder = new TextEncoder();
@@ -162,23 +163,27 @@ export async function hmacSha256Hex(secret: string, message: string): Promise<st
   return bytesToHex(new Uint8Array(sig));
 }
 
-export async function verifyBoatSignature(headers: Headers, rawBody: Uint8Array, secret: string): Promise<boolean> {
+export const BOAT_WEBHOOK_REPLAY_TOLERANCE_SEC = 300;
+
+export async function verifyBoatSignature(
+  headers: Headers,
+  rawBody: Uint8Array,
+  secret: string,
+  nowMs: number = Date.now(),
+  toleranceSec: number = BOAT_WEBHOOK_REPLAY_TOLERANCE_SEC,
+): Promise<boolean> {
+  if (secret === "") return false;
   const signatureHeader = headers.get("x-ascii-signature") ?? "";
   const delivery = headers.get("x-ascii-delivery") ?? "";
   const timestamp = headers.get("x-ascii-timestamp") ?? "";
   if (!signatureHeader.startsWith("v1=") || delivery === "" || timestamp === "") return false;
+  const tsSec = /^\d+$/.test(timestamp) ? Number(timestamp) : Math.floor(Date.parse(timestamp) / 1000);
+  if (!Number.isFinite(tsSec) || tsSec <= 0) return false;
+  if (Math.abs(Math.floor(nowMs / 1000) - tsSec) > toleranceSec) return false;
   const presented = signatureHeader.slice(3).trim();
   const bodyText = new TextDecoder().decode(rawBody);
   const expected = await hmacSha256Hex(secret, `${delivery}.${timestamp}.${bodyText}`);
   return timingSafeEqualHex(presented, expected);
-}
-
-const boatFallbackSecret = "whsec_boat_twin";
-
-function readBoatWebhookSecret(): string {
-  const proc = (globalThis as { readonly process?: { readonly env?: Readonly<Record<string, string | undefined>> } }).process;
-  const val = proc?.env?.BOAT_WEBHOOK_SECRET;
-  return val !== undefined && val !== "" ? val : boatFallbackSecret;
 }
 
 function parseBoatWebhookEvents(rawBody: Uint8Array): ReadonlyArray<{ readonly cell: CellRef; readonly type: string; readonly body: unknown }> {
@@ -227,13 +232,22 @@ export function verifyBoatWebhook(
   headers: Headers,
   body: Uint8Array,
 ): Effect.Effect<ReadonlyArray<{ readonly cell: CellRef; readonly type: string; readonly body: unknown }>, { readonly kind: "Unsigned" }> {
-  return Effect.tryPromise({
-    try: async () => {
-      const ok = await verifyBoatSignature(headers, body, readBoatWebhookSecret());
-      if (!ok) throw new Error("unsigned");
-      return parseBoatWebhookEvents(body);
-    },
-    catch: () => ({ kind: "Unsigned" as const }),
+  return Effect.gen(function* () {
+    const inputs = yield* Effect.serviceOption(ProviderInputs);
+    const secret = Option.isSome(inputs) ? inputs.value.secrets.BOAT_WEBHOOK_SECRET : undefined;
+    if (secret === undefined || secret === "") {
+      return yield* Effect.fail({ kind: "Unsigned" as const });
+    }
+    const clockOpt = yield* Effect.serviceOption(Clock);
+    const nowMs = Option.isSome(clockOpt) ? yield* clockOpt.value.now : Date.now();
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const ok = await verifyBoatSignature(headers, body, secret, nowMs);
+        if (!ok) throw new Error("unsigned");
+        return parseBoatWebhookEvents(body);
+      },
+      catch: () => ({ kind: "Unsigned" as const }),
+    });
   });
 }
 

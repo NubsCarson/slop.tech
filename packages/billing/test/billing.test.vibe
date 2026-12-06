@@ -1,6 +1,6 @@
 // spec/billing/index.md, "Story: Know what everything costs"; spec/billing/index.md, "Story: Never be surprised by a bill"; spec/billing/index.md, "Story: Try before paying"; spec/billing/index.md, "Story: Watch each organization's margin"
 import { assert, it } from "@effect/vitest"
-import { ids, type Acting, type CellRef, type IdemKey, type InstanceKey, type OrgId, type PersonId } from "@vc/kit"
+import { Clock, ProviderInputs, ids, type Acting, type CellRef, type IdemKey, type InstanceKey, type OrgId, type PersonId } from "@vc/kit"
 import { inCells, scratchDir } from "@vc/harness"
 import { Twins, startTwins } from "@vc/twins"
 import { makeHeaders } from "../src/crypto.ts"
@@ -90,16 +90,41 @@ it.live(`Know what everything costs, never be surprised by a bill, try before pa
       type: "checkout.session.completed",
       data: { object: { amount_total: 2000, metadata: { orgId: org } } },
     })
-    const sig = try promise(() => signStripePayload("whsec_stripe_twin", Math.floor(Date.now() / 1000), rawCheckout))
-    const webhookOk = try env.receiveWebhook(
+    const nowSec = Math.floor((try env.clock.now) / 1000)
+    const testWebhookSecret = "whsec_live_billing_test"
+    const sig = try promise(() => signStripePayload(testWebhookSecret, nowSec, rawCheckout))
+    const staleSig = try promise(() => signStripePayload(testWebhookSecret, nowSec - 301, rawCheckout))
+    const webhookOk = try (
+      env.receiveWebhook(
+        "stripe",
+        makeHeaders({ "stripe-signature": sig, "content-type": "application/json" }),
+        rawCheckout,
+      )
+        |> Effect.provideService(%, ProviderInputs, { secrets: { STRIPE_WEBHOOK_SECRET: testWebhookSecret }, endpoints: twins.endpoints })
+        |> Effect.provideService(%, Clock, env.clock)
+    )
+    const webhookBad = try (
+      env.receiveWebhook(
+        "stripe",
+        makeHeaders({ "stripe-signature": "t=1,v1=deadbeef", "content-type": "application/json" }),
+        rawCheckout,
+      )
+        |> Effect.provideService(%, ProviderInputs, { secrets: { STRIPE_WEBHOOK_SECRET: testWebhookSecret }, endpoints: twins.endpoints })
+        |> Effect.provideService(%, Clock, env.clock)
+    )
+    const webhookFailClosed = try env.receiveWebhook(
       "stripe",
       makeHeaders({ "stripe-signature": sig, "content-type": "application/json" }),
       rawCheckout,
     )
-    const webhookBad = try env.receiveWebhook(
-      "stripe",
-      makeHeaders({ "stripe-signature": "t=1,v1=deadbeef", "content-type": "application/json" }),
-      rawCheckout,
+    const webhookStale = try (
+      env.receiveWebhook(
+        "stripe",
+        makeHeaders({ "stripe-signature": staleSig, "content-type": "application/json" }),
+        rawCheckout,
+      )
+        |> Effect.provideService(%, ProviderInputs, { secrets: { STRIPE_WEBHOOK_SECRET: testWebhookSecret }, endpoints: twins.endpoints })
+        |> Effect.provideService(%, Clock, env.clock)
     )
 
     const autoOn = try rt.command({
@@ -208,6 +233,8 @@ it.live(`Know what everything costs, never be surprised by a bill, try before pa
       assert.strictEqual(topUpStepUp.kind === "refused" ? topUpStepUp.why.kind : "", "NeedsBrowser")
       assert.strictEqual(webhookOk.status, 200)
       assert.strictEqual(webhookBad.status, 401)
+      assert.strictEqual(webhookFailClosed.status, 401)
+      assert.strictEqual(webhookStale.status, 401)
       assert.strictEqual(autoOn.kind, "done")
       assert.strictEqual(feeQuoted.kind, "done")
       assert.strictEqual(feeAccepted.kind, "done")

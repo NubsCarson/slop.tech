@@ -68,8 +68,14 @@ async function importHmacKey(secret: string): Promise<CryptoKey> {
   );
 }
 
+export const DEFAULT_CACHE_TOKEN_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+
 export async function mintCacheToken(secret: string, claims: CacheTokenClaims): Promise<string> {
-  const payload = base64UrlEncode(encoder.encode(JSON.stringify(claims)));
+  const normalized: CacheTokenClaims = {
+    ...claims,
+    exp: typeof claims.exp === "number" && Number.isFinite(claims.exp) ? claims.exp : Date.now() + DEFAULT_CACHE_TOKEN_TTL_MS,
+  };
+  const payload = base64UrlEncode(encoder.encode(JSON.stringify(normalized)));
   const key = await importHmacKey(secret);
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, toArrayBuffer(encoder.encode(`vcc1.${payload}`))));
   return `vcc1.${payload}.${base64UrlEncode(sig)}`;
@@ -95,7 +101,7 @@ export async function verifyCacheToken(secret: string, token: string, nowMs: num
   }
   if (typeof parsed !== "object" || parsed === null) return null;
   const rec = parsed as Record<string, unknown>;
-  if (typeof rec.exp === "number" && nowMs >= rec.exp) return null;
+  if (typeof rec.exp !== "number" || !Number.isFinite(rec.exp) || nowMs >= rec.exp) return null;
   if (rec.kind === "platform") return { kind: "platform", actor: "Platform" };
   if (rec.kind === "sweeper") return { kind: "sweeper", actor: "Sweeper" };
   if (rec.kind === "run") {

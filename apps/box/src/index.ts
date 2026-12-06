@@ -14,6 +14,7 @@ export {
 export {
   createEgressGuard,
   extractHostsFromCommand,
+  isRestrictedLocalOrMetadataHost,
   normalizeHost,
   TRIAL_EGRESS_ALLOWLIST,
   type EgressAuditEntry,
@@ -22,8 +23,12 @@ export {
   type EgressPolicy,
 } from "./egress.ts";
 export {
+  DEFAULT_EXEC_MAX_OUTPUT_BYTES,
+  DEFAULT_EXEC_TIMEOUT_MS,
+  MAX_EXEC_TIMEOUT_MS,
   runStreamingExec,
   resolveWorkspaceCwd,
+  sanitizeExecEnv,
   type ExecNdjsonFrame,
   type ExecRequest,
 } from "./exec.ts";
@@ -37,6 +42,7 @@ export {
   type HarnessVendor,
 } from "./harness.ts";
 export {
+  MAX_REQUEST_BODY_BYTES,
   startBoxDaemon,
   type BoxDaemonConfig,
   type BoxDaemonHandle,

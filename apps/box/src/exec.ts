@@ -1,7 +1,40 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { resolve, sep } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { dirname, resolve, sep } from "node:path";
 import type { EgressGuard } from "./egress.ts";
+
+export const DEFAULT_EXEC_TIMEOUT_MS = 60_000;
+export const MAX_EXEC_TIMEOUT_MS = 300_000;
+export const DEFAULT_EXEC_MAX_OUTPUT_BYTES = 1_048_576;
+
+const BLOCKED_ENV_EXACT = new Set([
+  "PATH",
+  "HOME",
+  "NODE_OPTIONS",
+  "NODE_EXTRA_CA_CERTS",
+  "BASH_ENV",
+  "ENV",
+  "IFS",
+  "SHELLOPTS",
+  "PS4",
+  "RUBYOPT",
+  "PERL5OPT",
+  "JAVA_TOOL_OPTIONS",
+]);
+
+const BLOCKED_ENV_PREFIXES = [
+  "LD_",
+  "DYLD_",
+  "PYTHON",
+  "VC_RUN_",
+  "VC_BOX_",
+  "VC_CACHE_",
+  "BOAT_",
+  "CLOUDFLARE_",
+  "ARTIFACTS_",
+  "GITHUB_",
+];
 
 export interface ExecRequest {
   readonly cmd: ReadonlyArray<string>;
@@ -9,6 +42,8 @@ export interface ExecRequest {
   readonly env?: Readonly<Record<string, string>>;
   readonly stdin?: string;
   readonly egressTargets?: ReadonlyArray<string>;
+  readonly timeoutMs?: number;
+  readonly maxOutputBytes?: number;
 }
 
 export type ExecNdjsonFrame =
@@ -23,16 +58,57 @@ export type ExecNdjsonFrame =
       readonly egressBlocked?: boolean;
       readonly blockedHost?: string;
       readonly refusalReason?: string;
+      readonly outputTruncated?: boolean;
+      readonly timedOut?: boolean;
       readonly durationMs: number;
     };
 
 /** @throws {never} */
-export function resolveWorkspaceCwd(workspaceDir: string, requestedCwd?: string): string | undefined {
-  const root = resolve(workspaceDir);
-  if (requestedCwd === undefined || requestedCwd === "") return root;
-  const candidate = resolve(root, requestedCwd.replace(/^\/+/, ""));
-  if (candidate === root || candidate.startsWith(`${root}${sep}`)) return candidate;
+export function sanitizeExecEnv(requested?: Readonly<Record<string, string>>): Readonly<Record<string, string>> {
+  const safe: Record<string, string> = {};
+  if (requested === undefined) return safe;
+  for (const [key, value] of Object.entries(requested)) {
+    if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(key)) continue;
+    if (BLOCKED_ENV_EXACT.has(key)) continue;
+    if (BLOCKED_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))) continue;
+    safe[key] = value;
+  }
+  return safe;
+}
+
+function realAncestorOf(target: string): string | undefined {
+  let current = target;
+  for (let i = 0; i < 64; i += 1) {
+    if (existsSync(current)) {
+      try {
+        return realpathSync(current);
+      } catch {
+        return undefined;
+      }
+    }
+    const parent = dirname(current);
+    if (parent === current) return undefined;
+    current = parent;
+  }
   return undefined;
+}
+
+/** @throws {never} */
+export function resolveWorkspaceCwd(workspaceDir: string, requestedCwd?: string): string | undefined {
+  const lexicalRoot = resolve(workspaceDir);
+  let realRoot: string;
+  try {
+    realRoot = existsSync(lexicalRoot) ? realpathSync(lexicalRoot) : lexicalRoot;
+  } catch {
+    return undefined;
+  }
+  if (requestedCwd === undefined || requestedCwd === "") return realRoot;
+  const candidate = resolve(realRoot, requestedCwd.replace(/^\/+/, ""));
+  if (candidate !== realRoot && !candidate.startsWith(`${realRoot}${sep}`)) return undefined;
+  const existingReal = realAncestorOf(candidate);
+  if (existingReal === undefined) return undefined;
+  if (existingReal !== realRoot && !existingReal.startsWith(`${realRoot}${sep}`)) return undefined;
+  return existsSync(candidate) ? existingReal : candidate;
 }
 
 export async function runStreamingExec(
@@ -78,20 +154,47 @@ export async function runStreamingExec(
   }
 
   const [binary = "", ...args] = request.cmd;
+  const timeoutMs =
+    typeof request.timeoutMs === "number" && Number.isFinite(request.timeoutMs)
+      ? Math.max(100, Math.min(MAX_EXEC_TIMEOUT_MS, Math.floor(request.timeoutMs)))
+      : DEFAULT_EXEC_TIMEOUT_MS;
+  const maxOutputBytes =
+    typeof request.maxOutputBytes === "number" && Number.isFinite(request.maxOutputBytes)
+      ? Math.max(256, Math.min(DEFAULT_EXEC_MAX_OUTPUT_BYTES * 4, Math.floor(request.maxOutputBytes)))
+      : DEFAULT_EXEC_MAX_OUTPUT_BYTES;
+
   const childEnv: Record<string, string> = {
     PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
     LANG: "C.UTF-8",
-    ...(request.env ?? {}),
+    ...sanitizeExecEnv(request.env),
+    ...(egressGuard.policy.mode === "allowlist" ? { VC_EGRESS_MODE: "allowlist" } : {}),
   };
 
   return new Promise<{ readonly exitCode: number | null; readonly egressBlocked: boolean }>((resolvePromise) => {
-    const child = spawn(binary, args, { cwd, env: childEnv, stdio: ["pipe", "pipe", "pipe"] });
-    child.stdout.on("data", (chunk: Buffer) => {
-      onFrame({ type: "stdout", data: chunk.toString("utf8") });
+    const child = spawn(binary, args, {
+      cwd,
+      env: childEnv,
+      stdio: ["pipe", "pipe", "pipe"],
+      timeout: timeoutMs,
+      killSignal: "SIGKILL",
     });
-    child.stderr.on("data", (chunk: Buffer) => {
-      onFrame({ type: "stderr", data: chunk.toString("utf8") });
-    });
+    let outputBytes = 0;
+    let outputTruncated = false;
+
+    const emitChunk = (stream: "stdout" | "stderr", chunk: Buffer): void => {
+      if (outputTruncated) return;
+      outputBytes += chunk.byteLength;
+      if (outputBytes > maxOutputBytes) {
+        outputTruncated = true;
+        onFrame({ type: "stderr", data: `[box-exec] output cap exceeded (${maxOutputBytes} bytes); terminating process\n` });
+        child.kill("SIGKILL");
+        return;
+      }
+      onFrame({ type: stream, data: chunk.toString("utf8") });
+    };
+
+    child.stdout.on("data", (chunk: Buffer) => emitChunk("stdout", chunk));
+    child.stderr.on("data", (chunk: Buffer) => emitChunk("stderr", chunk));
     child.on("error", (err) => {
       onFrame({ type: "stderr", data: `${err.message}\n` });
       onFrame({
@@ -103,13 +206,16 @@ export async function runStreamingExec(
       });
       resolvePromise({ exitCode: 127, egressBlocked: false });
     });
-    child.on("close", (code) => {
-      const exitCode = code ?? 1;
+    child.on("close", (code, signal) => {
+      const timedOut = !outputTruncated && signal === "SIGKILL" && code === null;
+      const exitCode = outputTruncated ? 137 : timedOut ? 124 : (code ?? 1);
       onFrame({
         type: "exit",
         commandId,
         exitCode,
-        success: exitCode === 0,
+        success: exitCode === 0 && !outputTruncated && !timedOut,
+        ...(outputTruncated ? { outputTruncated: true } : {}),
+        ...(timedOut ? { timedOut: true } : {}),
         durationMs: Math.max(0, now() - startedAtMs),
       });
       resolvePromise({ exitCode, egressBlocked: false });

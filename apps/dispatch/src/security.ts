@@ -25,6 +25,23 @@ const STRIPPED_COOKIES = new Set([
   "vc_preview_token",
 ])
 
+const STRIPPED_COOKIE_PREFIXES = [
+  "vc_internal_",
+  "better-auth.",
+  "__secure-better-auth.",
+  "__host-better-auth.",
+]
+
+const VIBECLOUD_AUTH_TOKEN_PREFIXES = ["vc_run_", "vc_staff_", "vc_rev_", "vcc1."]
+
+/** @throws {never} */
+export function isVibeCloudAuthHeader(value: string): boolean {
+  const trimmed = value.trim()
+  const lower = trimmed.toLowerCase()
+  const token = lower.startsWith("bearer ") ? trimmed.slice(7).trim() : trimmed
+  return VIBECLOUD_AUTH_TOKEN_PREFIXES.some((prefix) => token.startsWith(prefix))
+}
+
 /** @throws {never} */
 export function escapeHtml(value: string): string {
   return value
@@ -56,7 +73,7 @@ export function filterCookieHeader(rawCookie: string): string | undefined {
     if (trimmed === "") continue
     const eq = trimmed.indexOf("=")
     const name = (eq < 0 ? trimmed : trimmed.slice(0, eq)).trim().toLowerCase()
-    if (STRIPPED_COOKIES.has(name) || name.startsWith("vc_internal_")) continue
+    if (STRIPPED_COOKIES.has(name) || STRIPPED_COOKIE_PREFIXES.some((prefix) => name.startsWith(prefix))) continue
     kept.push(trimmed)
   }
   return kept.length > 0 ? kept.join("; ") : undefined
@@ -69,6 +86,7 @@ export function sanitizeForwardHeaders(incoming: Headers, verifiedHost: string, 
     const lower = key.toLowerCase()
     if (STRIPPED_HEADERS.has(lower)) return
     if (STRIPPED_HEADER_PREFIXES.some((prefix) => lower.startsWith(prefix))) return
+    if (lower === "authorization" && isVibeCloudAuthHeader(value)) return
     if (lower === "cookie") {
       const cleaned = filterCookieHeader(value)
       if (cleaned !== undefined) out.set("cookie", cleaned)

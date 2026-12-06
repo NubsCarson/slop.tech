@@ -1,6 +1,6 @@
 // spec/delivery/index.md, "Story: A message between cells is applied once"
 import { CellStore, Clock, Courier, ProviderInputs, cellName, cellsOf, serveCell } from "@vc/kit"
-import type { Acting, AreaModule, BoundTool, CellRef, CellRuntime, IdemKey, Instant, Policies, Reply, Signal, ToolError, TransportShape } from "@vc/kit"
+import type { Acting, AreaModule, BoundTool, CellRef, CellRuntime, ClockShape, IdemKey, Instant, Policies, ProviderInputsShape, Reply, Signal, ToolError, TransportShape } from "@vc/kit"
 import { DEFAULT_NAMESPACE, NAMESPACE_HEADER, Twins } from "@vc/twins"
 import { openDatabase, scratchDir } from "./sqlite.ts"
 import type { Database } from "./sqlite.ts"
@@ -104,6 +104,14 @@ function resolveSecrets(areas: ReadonlyArray<AreaModule<string>>, overrides?: Re
     areas.flatMap((area) => area.secrets.map((name) => [name, twinDefaultSecrets[name] ?? `twin-${name}`] as const)),
   )
   return { ...defaults, ...(overrides ?? {}) }
+}
+
+effect function verifyWithAmbient<A, E>(run: A!E, defaultClock: ClockShape, defaultInputs: ProviderInputsShape) {
+  const ambientClock = try Effect.serviceOption(Clock)
+  const ambientInputs = try Effect.serviceOption(ProviderInputs)
+  return (run
+    |> Effect.provideService(%, Clock, Option.isSome(ambientClock) ? ambientClock.value : defaultClock)
+    |> Effect.provideService(%, ProviderInputs, Option.isSome(ambientInputs) ? ambientInputs.value : defaultInputs)) catch () => undefined
 }
 
 export effect function inCells(areas: ReadonlyArray<AreaModule<string>>, options: CellsOptions = {}) {
@@ -276,9 +284,7 @@ export effect function inCells(areas: ReadonlyArray<AreaModule<string>>, options
       deliveries.push({ vendor, status: 404, accepted: 0, namespace: ns, at, error: result.error, headers: headersRecord(headers), body: text })
       return result
     }
-    const events = (owner.verify(headers, bytes)
-      |> Effect.provideService(%, Clock, clock)
-      |> Effect.provideService(%, ProviderInputs, { secrets, endpoints })) catch () => undefined
+    const events = try verifyWithAmbient(owner.verify(headers, bytes), clock, { secrets, endpoints })
     if (events === undefined) {
       const result: WebhookResult = { status: 401, accepted: 0, error: "unsigned" }
       deliveries.push({ vendor, status: 401, accepted: 0, namespace: ns, at, error: result.error, headers: headersRecord(headers), body: text })

@@ -2,6 +2,7 @@
 export {
   box,
   buildPreviewBundle,
+  buildPreviewHtml,
   hosting,
   HostingProvider,
   HostingProviderError,

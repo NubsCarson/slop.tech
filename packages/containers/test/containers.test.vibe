@@ -1,6 +1,6 @@
 // spec/containers/index.md, "Story: Start working in seconds"; spec/containers/index.md, "Story: Pay only for seconds that work"; spec/containers/index.md, "Story: Clean up after me"; spec/containers/index.md, "Story: Wire and tool bindings for containers"; spec/containers/pool.md, "Story: Start the next thread on a warm spare"; spec/containers/pool.md, "Story: Let an unused spare sleep"; spec/containers/pool.md, "Story: Wire and tool bindings for the container pool"
 import { assert, it } from "@effect/vitest"
-import { ids } from "@vc/kit"
+import { Clock, ProviderInputs, ids } from "@vc/kit"
 import type { CellRef, ContainerId, InstanceKey, OrgId, ProjectId } from "@vc/kit"
 import { fullTwinLayer, inCells, toWebHeaders } from "@vc/harness"
 import {
@@ -237,20 +237,49 @@ it.live(`Pay only for seconds that work & Wire bindings: enforces Boat HMAC webh
         sandbox: { id: containerId, state: "ready", labels: { org, project, container: containerId } },
       })
       const delivery = "del_boat_1"
-      const timestamp = "1700000000"
-      const validSig = try Effect.tryPromise(() => hmacSha256Hex("whsec_boat_twin", `${delivery}.${timestamp}.${body}`))
-      const unsignedRes = try cells.receiveWebhook(
-        "boat",
-        try Effect.try(() => toWebHeaders({ "x-ascii-delivery": delivery, "x-ascii-timestamp": timestamp, "x-ascii-signature": "v1=deadbeef" })),
-        body,
+      const nowSec = Math.floor((try cells.clock.now) / 1000)
+      const timestamp = String(nowSec)
+      const staleTs = String(nowSec - 301)
+      const boatSecret = "whsec_live_boat_test"
+      const boatInputs = { secrets: { BOAT_WEBHOOK_SECRET: boatSecret }, endpoints: cells.endpoints }
+      const validSig = try Effect.tryPromise(() => hmacSha256Hex(boatSecret, `${delivery}.${timestamp}.${body}`))
+      const staleSig = try Effect.tryPromise(() => hmacSha256Hex(boatSecret, `${delivery}.${staleTs}.${body}`))
+      const unsignedRes = try (
+        cells.receiveWebhook(
+          "boat",
+          try Effect.try(() => toWebHeaders({ "x-ascii-delivery": delivery, "x-ascii-timestamp": timestamp, "x-ascii-signature": "v1=deadbeef" })),
+          body,
+        )
+          |> Effect.provideService(%, ProviderInputs, boatInputs)
+          |> Effect.provideService(%, Clock, cells.clock)
       )
-      const signedRes = try cells.receiveWebhook(
+      const failClosedRes = try cells.receiveWebhook(
         "boat",
         try Effect.try(() => toWebHeaders({ "x-ascii-delivery": delivery, "x-ascii-timestamp": timestamp, "x-ascii-signature": `v1=${validSig}` })),
         body,
       )
+      const staleRes = try (
+        cells.receiveWebhook(
+          "boat",
+          try Effect.try(() => toWebHeaders({ "x-ascii-delivery": delivery, "x-ascii-timestamp": staleTs, "x-ascii-signature": `v1=${staleSig}` })),
+          body,
+        )
+          |> Effect.provideService(%, ProviderInputs, boatInputs)
+          |> Effect.provideService(%, Clock, cells.clock)
+      )
+      const signedRes = try (
+        cells.receiveWebhook(
+          "boat",
+          try Effect.try(() => toWebHeaders({ "x-ascii-delivery": delivery, "x-ascii-timestamp": timestamp, "x-ascii-signature": `v1=${validSig}` })),
+          body,
+        )
+          |> Effect.provideService(%, ProviderInputs, boatInputs)
+          |> Effect.provideService(%, Clock, cells.clock)
+      )
       try Effect.try(() => {
         assert.strictEqual(unsignedRes.status, 401)
+        assert.strictEqual(failClosedRes.status, 401)
+        assert.strictEqual(staleRes.status, 401)
         assert.strictEqual(signedRes.status, 200)
         assert.strictEqual(signedRes.accepted, 1)
       })

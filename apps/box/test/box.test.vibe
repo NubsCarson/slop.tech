@@ -12,6 +12,7 @@ import {
   emitHeartbeatEffect,
   httpJson,
   httpNdjson,
+  makeSymlink,
   makeTempDir,
   mintTokenEffect,
   nodeBinary,
@@ -207,11 +208,13 @@ it.live(`Pay only for seconds that work: streaming NDJSON exec (stdout, stderr, 
 
           const hb1 = try emitHeartbeatEffect(daemon)
           assert.strictEqual(hb1.seq, 1)
+          assert.strictEqual(hb1.controlDelivered, true)
+          assert.strictEqual(hb1.controlStatus, 200)
           const hb2 = try httpJson(`${daemon.url}/heartbeat`, { method: "POST", token })
           assert.strictEqual(hb2.status, 200)
           assert.strictEqual(controlSink.received.length, 2)
-          assert.strictEqual(controlSink.received[0]?.container, container)
-          assert.strictEqual(controlSink.received[1]?.seq, 2)
+          assert.strictEqual(controlSink.received[0]?.body.container, container)
+          assert.isTrue(controlSink.received[0]?.authorization.startsWith("Bearer vc_run_"))
         }, closeDaemonEffect(daemon))
       }, controlSink.close())
     }, Effect.sync(() => {
@@ -508,6 +511,161 @@ it.live(`Bring my own subscriptions: personal cloud-box vendor harness launcher 
       }, closeDaemonEffect(daemon))
     }, Effect.sync(() => {
       cleanupDir(workspaceDir)
+      cleanupDir(volumesRoot)
+    }))
+  })
+
+it.live(`Keep my cache mine & Clean up after me: blocks cache SSRF/cross-tenant override, loopback/metadata trial egress, symlink escape, dangerous env, runaway output, oversized body, and bad URI encoding (${keepCacheMine}; ${cleanUp})`, () =>
+  effect {
+    const workspaceDir = makeTempDir("vc-box-hard-ws-")
+    const outsideDir = makeTempDir("vc-box-hard-out-")
+    const volumesRoot = makeTempDir("vc-box-hard-vol-")
+    const org = ids.make("OrgId")
+    const otherOrg = ids.make("OrgId")
+    const project = ids.make("ProjectId")
+    const container = ids.make("ContainerId")
+    const lease = ids.make("LeaseId")
+    const signingSecret = "test-signing-material-hardened"
+    const nowMs = 1_750_000_000_000
+
+    assert.isFalse(TRIAL_EGRESS_ALLOWLIST.includes("127.0.0.1"))
+    assert.isFalse(TRIAL_EGRESS_ALLOWLIST.includes("localhost"))
+    makeSymlink(outsideDir, `${workspaceDir}/escape-link`)
+
+    try ensuring(effect {
+      const cacheGw = try startCacheGatewayEffect()
+      try ensuring(effect {
+        const daemon = try startDaemonEffect({
+          org,
+          project,
+          container,
+          runTokenSecret: signingSecret,
+          workspaceDir,
+          volumesRoot,
+          cacheUrl: cacheGw.url,
+          egressPolicy: { mode: "allowlist" },
+          maxBodyBytes: 1024,
+          clock: () => nowMs,
+        })
+        try ensuring(effect {
+          const token = try mintTokenEffect(
+            { org, project, container, lease, trusted: true, exp: nowMs + 60_000 },
+            signingSecret,
+          )
+
+          const ssrf = try httpJson(`${daemon.url}/cache/restore`, {
+            method: "POST",
+            token,
+            body: { baseUrl: "http://169.254.169.254/latest/meta-data", hash: "abc" },
+          })
+          assert.strictEqual(ssrf.status, 403)
+          assert.strictEqual(ssrf.body.error, "cache_base_url_override_forbidden")
+
+          const crossOrg = try httpJson(`${daemon.url}/cache/restore`, {
+            method: "POST",
+            token,
+            body: { namespace: otherOrg, hash: "abc" },
+          })
+          assert.strictEqual(crossOrg.status, 403)
+          assert.strictEqual(crossOrg.body.error, "cache_namespace_forbidden")
+
+          const savePublic = try httpJson(`${daemon.url}/cache/save`, {
+            method: "POST",
+            token,
+            body: { namespace: "public", hash: "abc", payloadBase64: utf8ToBase64("x") },
+          })
+          assert.strictEqual(savePublic.status, 403)
+          assert.strictEqual(savePublic.body.error, "cache_namespace_forbidden")
+
+          const restorePublic = try httpJson(`${daemon.url}/cache/restore`, {
+            method: "POST",
+            token,
+            body: { namespace: "public", hash: "missing" },
+          })
+          assert.strictEqual(restorePublic.status, 200)
+          assert.strictEqual(restorePublic.body.hit, false)
+
+          const loopbackBlocked = try httpJson(`${daemon.url}/egress/check`, {
+            method: "POST",
+            token,
+            body: { host: "127.0.0.1" },
+          })
+          assert.strictEqual(loopbackBlocked.status, 403)
+
+          const metaBlocked = try httpNdjson(`${daemon.url}/exec`, {
+            token,
+            body: { cmd: [nodeBinary(), "-e", "console.log('169.254.169.254')"] },
+          })
+          const metaExit = metaBlocked.frames[metaBlocked.frames.length - 1]
+          assert.strictEqual(metaExit?.type, "exit")
+          if (metaExit?.type === "exit") {
+            assert.strictEqual(metaExit.egressBlocked, true)
+            assert.strictEqual(metaExit.blockedHost, "169.254.169.254")
+          }
+
+          const symlinkEscape = try httpNdjson(`${daemon.url}/exec`, {
+            token,
+            body: { cmd: [nodeBinary(), "-e", "console.log('escaped')"], cwd: "escape-link" },
+          })
+          const symlinkStderr = symlinkEscape.frames
+            .filter((f) => f.type === "stderr")
+            .map((f) => (f.type === "stderr" ? f.data : ""))
+            .join("")
+          assert.include(symlinkStderr, "must stay inside workspace")
+
+          const envCheck = try httpNdjson(`${daemon.url}/exec`, {
+            token,
+            body: {
+              cmd: [nodeBinary(), "-e", "console.log(JSON.stringify({ safe: process.env.SAFE_APP_VAR ?? null, preload: process.env.LD_PRELOAD ?? null, opts: process.env.NODE_OPTIONS ?? null }))"],
+              env: {
+                SAFE_APP_VAR: "ok",
+                LD_PRELOAD: "/tmp/evil.so",
+                NODE_OPTIONS: "--require=/tmp/evil.js",
+              },
+            },
+          })
+          const envOut = envCheck.frames
+            .filter((f) => f.type === "stdout")
+            .map((f) => (f.type === "stdout" ? f.data : ""))
+            .join("")
+          const parsedEnv = try Effect.try(() => JSON.parse(envOut) as { safe: string | null; preload: string | null; opts: string | null })
+          assert.strictEqual(parsedEnv.safe, "ok")
+          assert.strictEqual(parsedEnv.preload, null)
+          assert.strictEqual(parsedEnv.opts, null)
+
+          const cappedExec = try httpNdjson(`${daemon.url}/exec`, {
+            token,
+            body: {
+              cmd: [nodeBinary(), "-e", "process.stdout.write('A'.repeat(4096))"],
+              maxOutputBytes: 512,
+            },
+          })
+          const cappedExit = cappedExec.frames[cappedExec.frames.length - 1]
+          assert.strictEqual(cappedExit?.type, "exit")
+          if (cappedExit?.type === "exit") {
+            assert.strictEqual(cappedExit.outputTruncated, true)
+            assert.strictEqual(cappedExit.success, false)
+          }
+
+          const tooLarge = try httpJson(`${daemon.url}/egress/check`, {
+            method: "POST",
+            token,
+            body: { host: "a".repeat(2048) },
+          })
+          assert.strictEqual(tooLarge.status, 413)
+          assert.strictEqual(tooLarge.body.error, "payload_too_large")
+
+          const badUri = try httpJson(`${daemon.url}/harness/volume/%E0%A4%A`, {
+            method: "DELETE",
+            token,
+          })
+          assert.strictEqual(badUri.status, 400)
+          assert.strictEqual(badUri.body.error, "invalid_person_id_encoding")
+        }, closeDaemonEffect(daemon))
+      }, cacheGw.close())
+    }, Effect.sync(() => {
+      cleanupDir(workspaceDir)
+      cleanupDir(outsideDir)
       cleanupDir(volumesRoot)
     }))
   })

@@ -1,5 +1,6 @@
 // spec/billing/index.md, "Story: Know what everything costs"; spec/billing/index.md, "Story: Never be surprised by a bill"; spec/billing/index.md, "Story: Try before paying"; spec/billing/index.md, "Story: Watch each organization's margin"
 import {
+  Clock,
   ProviderInputs,
   accept,
   bindTools,
@@ -10,12 +11,15 @@ import {
   shown,
   type Acting,
   type CellRef,
+  type ContainerId,
   type GenMachine,
   type Instant,
   type InstanceKey,
   type Job,
   type Listener,
   type OrgId,
+  type ProjectId,
+  type ThreadId,
 } from "@vc/kit"
 import type { Sender } from "../gen/_machine.ts"
 import {
@@ -110,7 +114,6 @@ import { ownerSender, roleOfActing, staffSender } from "./sender.auth.ts"
 const hourMs = 60 * 60 * 1000
 const dayMs = 24 * hourMs
 const defaultKey = "" as InstanceKey
-const defaultWebhookSecret = "whsec_stripe_twin"
 
 export interface MillicentBucket {
   readonly meter: Meter
@@ -399,27 +402,127 @@ const billingTools = bindTools(
 
 const sameOrgKey = (key: string) => (_msg: unknown, from: CellRef) => ({ cell: from, key: key as InstanceKey })
 
+function orgOf(from: CellRef): OrgId {
+  return from.kind === "org" ? from.org : ("org_00000000000000000000000000" as OrgId)
+}
+
+function defaultProjectForOrg(org: OrgId): ProjectId {
+  return `prj_${(org as string).replace(/^org_/, "")}` as ProjectId
+}
+
+function defaultThreadForOrg(org: OrgId): ThreadId {
+  return `thr_${(org as string).replace(/^org_/, "")}` as ThreadId
+}
+
+function defaultContainerForOrg(org: OrgId): ContainerId {
+  return `ctr_${(org as string).replace(/^org_/, "")}` as ContainerId
+}
+
+function projectTargetForOrg(from: CellRef, key?: InstanceKey) {
+  const org = orgOf(from)
+  const project = defaultProjectForOrg(org)
+  return { cell: { kind: "project", org, project } as CellRef, key: key ?? ("" as InstanceKey) }
+}
+
+function threadTargetForOrg(from: CellRef) {
+  const org = orgOf(from)
+  const project = defaultProjectForOrg(org)
+  const thread = defaultThreadForOrg(org)
+  return { cell: { kind: "thread", org, project, thread } as CellRef, key: thread as unknown as InstanceKey }
+}
+
+function containerTargetForOrg(from: CellRef) {
+  const org = orgOf(from)
+  const project = defaultProjectForOrg(org)
+  const container = defaultContainerForOrg(org)
+  return { cell: { kind: "container", org, project, container } as CellRef, key: container as unknown as InstanceKey }
+}
+
 function isTrialActive(w: Wallet): boolean {
   return w.trialCredit > 0 && w.trialDays > 0 && w.balance === 0 && w.paidFor === 0
 }
 
 const billingEmits = [
-  emit(emitBillingStopContainers.instance, (after: Wallet) => ({ stopped: after.buildsPaused }), sameOrgKey("containers")),
-  emit(emitBillingTrialContainers.instance, (after: Wallet) => ({ trial: isTrialActive(after) }), sameOrgKey("containers")),
-  emit(emitBillingStopPool.instance, (after: Wallet) => ({ stopped: after.buildsPaused }), sameOrgKey("pool")),
-  emit(emitBillingPauseChecks.instance, (after: Wallet) => (after.buildsPaused ? { paused: true } : undefined), sameOrgKey("checks")),
-  emit(emitBillingPauseHostingBuilds.instance, (after: Wallet) => (after.buildsPaused ? { paused: true } : undefined), sameOrgKey("hosting")),
-  emit(emitBillingResumeHostingBuilds.instance, (after: Wallet) => (!after.buildsPaused ? { paused: false } : undefined), sameOrgKey("hosting")),
-  emit(emitBillingStopHostingProd.instance, (after: Wallet) => (!after.productionUp ? { stopped: true } : undefined), sameOrgKey("hosting")),
-  emit(emitBillingRestartHostingProd.instance, (after: Wallet) => (after.productionUp ? { stopped: false } : undefined), sameOrgKey("hosting")),
-  emit(emitBillingEmptyWalletProjects.instance, (after: Wallet) => (funds(after) === 0 ? { empty: true } : undefined), sameOrgKey("projects")),
-  emit(emitBillingFillWalletProjects.instance, (after: Wallet) => (funds(after) > 0 ? { empty: false } : undefined), sameOrgKey("projects")),
-  emit(emitBillingStopProdProjects.instance, (after: Wallet) => (!after.productionUp ? { stopped: true } : undefined), sameOrgKey("projects")),
-  emit(emitBillingDeleteStoppedProjects.instance, (after: Wallet) => (after.productionDeleted ? { deleted: true } : undefined), sameOrgKey("projects")),
-  emit(emitBillingPauseChat.instance, (after: Wallet) => ({ paused: after.buildsPaused }), sameOrgKey("chat")),
-  emit(emitBillingPauseSwarm.instance, (after: Wallet) => ({ paused: after.projectPaused }), sameOrgKey("swarm")),
-  emit(emitBillingPauseHandoff.instance, (after: Wallet) => ({ paused: after.buildsPaused }), sameOrgKey("handoff")),
-  emit(emitBillingPauseBuilds.instance, (after: Wallet) => ({ paused: after.buildsPaused }), sameOrgKey("builds")),
+  emit(
+    emitBillingStopContainers.instance,
+    (after: Wallet) => ({ stopped: after.buildsPaused }),
+    (_msg, from) => containerTargetForOrg(from),
+  ),
+  emit(
+    emitBillingTrialContainers.instance,
+    (after: Wallet) => ({ onTrial: isTrialActive(after) }),
+    (_msg, from) => containerTargetForOrg(from),
+  ),
+  emit(
+    emitBillingStopPool.instance,
+    (after: Wallet) => ({ stopped: after.buildsPaused }),
+    (_msg, from) => projectTargetForOrg(from, defaultProjectForOrg(orgOf(from)) as unknown as InstanceKey),
+  ),
+  emit(
+    emitBillingPauseChecks.instance,
+    (after: Wallet) => (after.buildsPaused ? { paused: true } : undefined),
+    (_msg, from) => projectTargetForOrg(from),
+  ),
+  emit(
+    emitBillingPauseHostingBuilds.instance,
+    (after: Wallet) => (after.buildsPaused ? { paused: true } : undefined),
+    (_msg, from) => projectTargetForOrg(from),
+  ),
+  emit(
+    emitBillingResumeHostingBuilds.instance,
+    (after: Wallet) => (!after.buildsPaused ? { paused: false } : undefined),
+    (_msg, from) => projectTargetForOrg(from),
+  ),
+  emit(
+    emitBillingStopHostingProd.instance,
+    (after: Wallet) => (!after.productionUp ? { stopped: true } : undefined),
+    (_msg, from) => projectTargetForOrg(from),
+  ),
+  emit(
+    emitBillingRestartHostingProd.instance,
+    (after: Wallet) => (after.productionUp ? { stopped: false } : undefined),
+    (_msg, from) => projectTargetForOrg(from),
+  ),
+  emit(
+    emitBillingEmptyWalletProjects.instance,
+    (after: Wallet) => (funds(after) === 0 ? { empty: true } : undefined),
+    (_msg, from) => projectTargetForOrg(from, defaultProjectForOrg(orgOf(from)) as unknown as InstanceKey),
+  ),
+  emit(
+    emitBillingFillWalletProjects.instance,
+    (after: Wallet) => (funds(after) > 0 ? { empty: false } : undefined),
+    (_msg, from) => projectTargetForOrg(from, defaultProjectForOrg(orgOf(from)) as unknown as InstanceKey),
+  ),
+  emit(
+    emitBillingStopProdProjects.instance,
+    (after: Wallet) => (!after.productionUp ? { stopped: true } : undefined),
+    (_msg, from) => projectTargetForOrg(from, defaultProjectForOrg(orgOf(from)) as unknown as InstanceKey),
+  ),
+  emit(
+    emitBillingDeleteStoppedProjects.instance,
+    (after: Wallet) => (after.productionDeleted ? { deleted: true } : undefined),
+    (_msg, from) => projectTargetForOrg(from, defaultProjectForOrg(orgOf(from)) as unknown as InstanceKey),
+  ),
+  emit(
+    emitBillingPauseChat.instance,
+    (after: Wallet) => ({ paused: after.buildsPaused }),
+    (_msg, from) => threadTargetForOrg(from),
+  ),
+  emit(
+    emitBillingPauseSwarm.instance,
+    (after: Wallet) => ({ paused: after.projectPaused }),
+    (_msg, from) => projectTargetForOrg(from),
+  ),
+  emit(
+    emitBillingPauseHandoff.instance,
+    (after: Wallet) => ({ paused: after.buildsPaused }),
+    (_msg, from) => threadTargetForOrg(from),
+  ),
+  emit(
+    emitBillingPauseBuilds.instance,
+    (after: Wallet) => ({ paused: after.buildsPaused }),
+    (_msg, from) => projectTargetForOrg(from),
+  ),
   emit(
     emitBillingChargeKeys.instance,
     (after: Wallet, before: unknown) => {
@@ -573,12 +676,12 @@ const stripeWebhook = {
   verify: (headers: Headers, body: Uint8Array) => effect {
     const signature = headers.get("stripe-signature") ?? ""
     const inputs = try Effect.serviceOption(ProviderInputs)
-    const configured = Option.isSome(inputs) ? inputs.value.secrets.STRIPE_WEBHOOK_SECRET : undefined
-    const secret = configured !== undefined && configured !== "" && !configured.startsWith("twin-")
-      ? configured
-      : defaultWebhookSecret
+    const secret = Option.isSome(inputs) ? inputs.value.secrets.STRIPE_WEBHOOK_SECRET : undefined
+    if (secret === undefined || secret === "") throw { kind: "Unsigned" as const }
+    const clockOpt = try Effect.serviceOption(Clock)
+    const nowMs = Option.isSome(clockOpt) ? (try clockOpt.value.now) : Date.now()
     const text = decodeUtf8(body)
-    const valid = try Effect.promise(() => verifyStripeSignature(signature, text, secret))
+    const valid = try Effect.promise(() => verifyStripeSignature(signature, text, secret, nowMs))
     if (!valid) throw { kind: "Unsigned" as const }
     const parsed = Effect.try(() => JSON.parse(text) as StripeWebhookPayload) catch () => undefined
     const obj = parsed?.data?.object

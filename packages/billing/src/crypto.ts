@@ -55,7 +55,15 @@ export async function signStripePayload(secret: string, timestampSec: number, ra
   return `t=${timestampSec},v1=${mac}`;
 }
 
-export async function verifyStripeSignature(header: string, rawBody: string, secret: string): Promise<boolean> {
+export const STRIPE_WEBHOOK_TOLERANCE_SEC = 300;
+
+export async function verifyStripeSignature(
+  header: string,
+  rawBody: string,
+  secret: string,
+  nowMs: number = Date.now(),
+  toleranceSec: number = STRIPE_WEBHOOK_TOLERANCE_SEC,
+): Promise<boolean> {
   if (header === "" || secret === "") return false;
   let timestamp = "";
   const signatures: Array<string> = [];
@@ -68,6 +76,10 @@ export async function verifyStripeSignature(header: string, rawBody: string, sec
     else if (key === "v1" && value !== "") signatures.push(value);
   }
   if (timestamp === "" || signatures.length === 0) return false;
+  const tsSec = Number(timestamp);
+  if (!Number.isSafeInteger(tsSec) || tsSec <= 0) return false;
+  const nowSec = Math.floor(nowMs / 1000);
+  if (Math.abs(nowSec - tsSec) > toleranceSec) return false;
   const expected = await hmacSha256Hex(secret, `${timestamp}.${rawBody}`);
   return signatures.some((sig) => timingSafeEqualHex(sig, expected));
 }

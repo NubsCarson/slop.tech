@@ -1,5 +1,5 @@
 import { accept, bindTools, defineArea, emit, host, shown } from "@vc/kit"
-import type { Acting, CellRef, ContainerId, GenMachine, InstanceKey, Instant, Job, OrgId, ProjectId, ToolError } from "@vc/kit"
+import type { Acting, CellRef, ContainerId, GenMachine, InstanceKey, Instant, Job, OrgId, ProjectId, ThreadId, ToolError } from "@vc/kit"
 import * as gen from "../gen/projects.effect.vibe"
 import type { Actor, Event, Project } from "../gen/projects.effect.vibe"
 import {
@@ -331,30 +331,38 @@ export const projects = defineArea({
     ),
     emit(
       gen.emitProjectsHaltChat.instance,
-      (_accepted: Project, _before: unknown, _detail: unknown, key: InstanceKey) => ({ project: key as string, reason: "Stopped: project deleted" }),
-      (_msg, from) => sameProjectTarget(from, (from.kind === "project" ? from.project : "") as InstanceKey),
+      (_accepted: Project, _before: unknown, _detail: unknown, key: InstanceKey) => ({ why: "Deleted" as const, project: key as string }),
+      (_msg, from) => {
+        if (from.kind !== "project") return { cell: { kind: "platform" } as CellRef, key: "" as InstanceKey }
+        const thread = `thr_${(from.project as string).replace(/^prj_/, "")}` as ThreadId
+        return { cell: { kind: "thread", org: from.org, project: from.project, thread } as CellRef, key: thread as unknown as InstanceKey }
+      },
     ),
     emit(
       gen.emitProjectsMirrorChat.instance,
-      (accepted: Project) => ({ mirrored: accepted.mirrored }),
-      (_msg, from) => sameProjectTarget(from, (from.kind === "project" ? from.project : "") as InstanceKey),
+      (accepted: Project) => ({ on: accepted.mirrored }),
+      (_msg, from) => {
+        if (from.kind !== "project") return { cell: { kind: "platform" } as CellRef, key: "" as InstanceKey }
+        const thread = `thr_${(from.project as string).replace(/^prj_/, "")}` as ThreadId
+        return { cell: { kind: "thread", org: from.org, project: from.project, thread } as CellRef, key: thread as unknown as InstanceKey }
+      },
     ),
     emit(
       gen.emitProjectsMirrorSwarm.instance,
-      (accepted: Project) => ({ mirrored: accepted.mirrored }),
-      (_msg, from) => sameProjectTarget(from, (from.kind === "project" ? from.project : "") as InstanceKey),
+      (accepted: Project) => ({ on: accepted.mirrored }),
+      (_msg, from) => sameProjectTarget(from, "" as InstanceKey),
     ),
     emit(
       gen.emitProjectsMirrorHosting.instance,
-      (accepted: Project) => ({ mirrored: accepted.mirrored }),
-      (_msg, from) => sameProjectTarget(from, (from.kind === "project" ? from.project : "") as InstanceKey),
+      (accepted: Project) => ({ on: accepted.mirrored }),
+      (_msg, from) => sameProjectTarget(from, "" as InstanceKey),
     ),
     emit(
       gen.emitProjectsRestoreBilling.instance,
       (_accepted: Project, _before: unknown, _detail: unknown, key: InstanceKey) => ({ project: key as string }),
       (_msg, from) => {
         if (from.kind !== "project") return { cell: { kind: "platform" } as CellRef, key: "" as InstanceKey }
-        return { cell: { kind: "org", org: from.org }, key: from.project as unknown as InstanceKey }
+        return { cell: { kind: "org", org: from.org }, key: "" as InstanceKey }
       },
     ),
   ],

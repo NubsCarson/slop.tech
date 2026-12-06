@@ -2,13 +2,15 @@
 import {
   accept,
   bindTools,
+  Clock,
   defineArea,
   emit,
   host,
-  ids,
+  ProviderInputs,
   shown,
   type Acting,
   type CellRef,
+  type ContainerId,
   type GenMachine,
   type Instant,
   type InstanceKey,
@@ -17,6 +19,7 @@ import {
   type OrgId,
   type PersonId,
   type ProjectId,
+  type ThreadId,
 } from "@vc/kit"
 import type { Sender } from "../gen/_machine.ts"
 import {
@@ -87,7 +90,7 @@ import {
   type Permission,
   type Role,
 } from "../gen/identity.effect.vibe"
-import { decodeUtf8 } from "./codec.ts"
+import { verifyAppleS2sJwt } from "./codec.ts"
 import { IdentityProviders, identityProvidersLayer } from "./providers.vibe"
 import { invitedSender, ownerSender, roleOfActing, staffSender } from "./sender.auth.ts"
 
@@ -371,16 +374,71 @@ const identityTools = bindTools(
 )
 
 const sameOrg = (_msg: unknown, from: CellRef) => ({ cell: from, key: "" as InstanceKey })
-const sameOrgDeal = (_msg: unknown, from: CellRef) => ({ cell: from, key: "" as InstanceKey })
-const sameOrgTarget = (key: string) => (_msg: unknown, from: CellRef) => ({ cell: from, key: key as InstanceKey })
+
+function orgOf(from: CellRef): OrgId {
+  return from.kind === "org" ? from.org : ("org_00000000000000000000000000" as OrgId)
+}
+
+function defaultProjectForOrg(org: OrgId): ProjectId {
+  const suffix = (org as string).replace(/^org_/, "")
+  return `prj_${suffix}` as ProjectId
+}
+
+function defaultThreadForOrg(org: OrgId): ThreadId {
+  const suffix = (org as string).replace(/^org_/, "")
+  return `thr_${suffix}` as ThreadId
+}
+
+function defaultContainerForOrg(org: OrgId): ContainerId {
+  const suffix = (org as string).replace(/^org_/, "")
+  return `ctr_${suffix}` as ContainerId
+}
+
+function defaultPersonForOrg(org: OrgId): PersonId {
+  const suffix = (org as string).replace(/^org_/, "")
+  return `per_${suffix}` as PersonId
+}
+
+function projectTargetForOrg(from: CellRef, key?: InstanceKey) {
+  const org = orgOf(from)
+  const project = defaultProjectForOrg(org)
+  return { cell: { kind: "project", org, project } as CellRef, key: key ?? ("" as InstanceKey) }
+}
+
+function threadTargetForOrg(from: CellRef) {
+  const org = orgOf(from)
+  const project = defaultProjectForOrg(org)
+  const thread = defaultThreadForOrg(org)
+  return { cell: { kind: "thread", org, project, thread } as CellRef, key: thread as unknown as InstanceKey }
+}
+
+function containerTargetForOrg(from: CellRef) {
+  const org = orgOf(from)
+  const project = defaultProjectForOrg(org)
+  const container = defaultContainerForOrg(org)
+  return { cell: { kind: "container", org, project, container } as CellRef, key: container as unknown as InstanceKey }
+}
+
+function personTargetForOrg(from: CellRef) {
+  const person = defaultPersonForOrg(orgOf(from))
+  return { cell: { kind: "person", person } as CellRef, key: "" as InstanceKey }
+}
 
 function isStopped(state: Org): boolean {
   return state.suspended || state.phase !== "Active"
 }
 
 const identityEmits = [
-  emit(emitIdentityOrgClosedProjects.instance, (after: Org) => ({ phase: after.phase }), sameOrgTarget("projects")),
-  emit(emitIdentityOrgRestoredProjects.instance, (after: Org) => ({ phase: after.phase }), sameOrgTarget("projects")),
+  emit(
+    emitIdentityOrgClosedProjects.instance,
+    (after: Org) => ({ phase: after.phase }),
+    (_msg, from) => projectTargetForOrg(from, defaultProjectForOrg(orgOf(from)) as unknown as InstanceKey),
+  ),
+  emit(
+    emitIdentityOrgRestoredProjects.instance,
+    (after: Org) => ({ phase: after.phase }),
+    (_msg, from) => projectTargetForOrg(from, defaultProjectForOrg(orgOf(from)) as unknown as InstanceKey),
+  ),
   emit(emitIdentityPurgeRefundsBilling.instance, (after: Org) => ({ refunded: after.balanceRefunded }), sameOrg),
   emit(
     emitIdentitySeatsToBilling.instance,
@@ -389,18 +447,58 @@ const identityEmits = [
   ),
   emit(emitIdentityDormancyNoticeBilling.instance, () => ({}), sameOrg),
   emit(emitIdentityDormantCloseBilling.instance, () => ({}), sameOrg),
-  emit(emitIdentitySuspendKeys.instance, () => ({}), sameOrgDeal),
-  emit(emitIdentityReinstateKeys.instance, () => ({}), sameOrgDeal),
-  emit(emitIdentityStopContainers.instance, (after: Org) => ({ stopped: isStopped(after) }), sameOrgTarget("containers")),
-  emit(emitIdentityStopPool.instance, (after: Org) => ({ stopped: isStopped(after) }), sameOrgTarget("pool")),
-  emit(emitIdentityHaltChat.instance, () => ({}), sameOrgTarget("chat")),
-  emit(emitIdentityMemberLeftChat.instance, (after: Org) => ({ watched: after.watched }), sameOrgTarget("chat")),
-  emit(emitIdentitySuspendSwarm.instance, (after: Org) => ({ suspended: after.suspended }), sameOrgTarget("swarm")),
-  emit(emitIdentityStopBuilds.instance, () => ({}), sameOrgTarget("builds")),
-  emit(emitIdentityStopBuildingAgents.instance, (after: Org) => ({ watched: after.watched }), sameOrgTarget("agents")),
-  emit(emitIdentityClearCloudLoginHandoff.instance, (after: Org) => ({ watched: after.watched }), sameOrgTarget("handoff")),
-  emit(emitIdentityForgetComputerHandoff.instance, (after: Org) => ({ pairedComputers: after.pairedComputers }), sameOrgTarget("handoff")),
-  emit(emitIdentityStopChecks.instance, () => ({}), sameOrgTarget("checks")),
+  emit(emitIdentitySuspendKeys.instance, () => ({}), sameOrg),
+  emit(emitIdentityReinstateKeys.instance, () => ({}), sameOrg),
+  emit(
+    emitIdentityStopContainers.instance,
+    (after: Org) => ({ stopped: isStopped(after), halted: isStopped(after) }),
+    (_msg, from) => containerTargetForOrg(from),
+  ),
+  emit(
+    emitIdentityStopPool.instance,
+    (after: Org) => ({ stopped: isStopped(after) }),
+    (_msg, from) => projectTargetForOrg(from, defaultProjectForOrg(orgOf(from)) as unknown as InstanceKey),
+  ),
+  emit(
+    emitIdentityHaltChat.instance,
+    (after: Org) => ({ why: after.suspended ? ("Suspended" as const) : ("Deleted" as const) }),
+    (_msg, from) => threadTargetForOrg(from),
+  ),
+  emit(
+    emitIdentityMemberLeftChat.instance,
+    (after: Org) => ({ watched: after.watched }),
+    (_msg, from) => threadTargetForOrg(from),
+  ),
+  emit(
+    emitIdentitySuspendSwarm.instance,
+    (after: Org) => ({ on: after.suspended }),
+    (_msg, from) => projectTargetForOrg(from),
+  ),
+  emit(
+    emitIdentityStopBuilds.instance,
+    () => ({}),
+    (_msg, from) => projectTargetForOrg(from),
+  ),
+  emit(
+    emitIdentityStopBuildingAgents.instance,
+    (after: Org) => ({ watched: after.watched }),
+    (_msg, from) => personTargetForOrg(from),
+  ),
+  emit(
+    emitIdentityClearCloudLoginHandoff.instance,
+    (after: Org) => ({ watched: after.watched }),
+    (_msg, from) => threadTargetForOrg(from),
+  ),
+  emit(
+    emitIdentityForgetComputerHandoff.instance,
+    (after: Org) => ({ pairedComputers: after.pairedComputers }),
+    (_msg, from) => threadTargetForOrg(from),
+  ),
+  emit(
+    emitIdentityStopChecks.instance,
+    () => ({}),
+    (_msg, from) => projectTargetForOrg(from),
+  ),
 ]
 
 schema EmptyWire {}
@@ -441,16 +539,18 @@ const identityListens = [cronPurgeListener, appleS2sListener]
 const appleS2sWebhook = {
   vendor: "apple-s2s",
   verify: (headers: Headers, body: Uint8Array) => effect {
-    const auth = headers.get("x-apple-s2s-signature") ?? headers.get("authorization") ?? ""
-    if (auth === "") throw { kind: "Unsigned" as const }
-    const text = decodeUtf8(body)
-    const parsed = Effect.try(() => JSON.parse(text) as { readonly org?: string; readonly type?: string }) catch () => undefined
-    const org = parsed?.org !== undefined ? ids.parse("OrgId", parsed.org) : undefined
-    if (org === undefined || typeof parsed?.type !== "string") throw { kind: "Unsigned" as const }
+    const inputs = try Effect.serviceOption(ProviderInputs)
+    if (Option.isNone(inputs)) throw { kind: "Unsigned" as const }
+    const clockOpt = try Effect.serviceOption(Clock)
+    const nowMs = Option.isSome(clockOpt) ? (try clockOpt.value.now) : Date.now()
+    const verified = try Effect.promise(() =>
+      verifyAppleS2sJwt(headers, body, inputs.value.endpoints, inputs.value.secrets, nowMs),
+    )
+    if (verified === null) throw { kind: "Unsigned" as const }
     return [{
-      cell: { kind: "org", org } as CellRef,
+      cell: { kind: "org", org: verified.org } as CellRef,
       type: "apple.s2s",
-      body: { action: parsed.type },
+      body: { action: verified.action },
     }]
   },
 }

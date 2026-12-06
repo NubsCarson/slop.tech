@@ -526,4 +526,45 @@ describe(`Cache Gateway Worker (spec/cache/index.md, "Story: Never install twice
     expect(await d1Idx.delete("org:d1-org", "k2")).toBe(true);
     expect(await d1Idx.get("org:d1-org", "k2")).toBeNull();
   });
+
+  it(`rejects malformed URI percent-encoding with 400 and rejects bearer tokens missing finite exp (spec/cache/index.md, "Story: Keep my cache mine")`, async () => {
+    const fx = await makeFixture();
+    const runToken = await mintCacheToken(AUTH_SECRET, { kind: "run", orgId: "org-a", projectId: "proj-1", trusted: false, exp: fx.nowMs() + 60_000 });
+
+    const badTurbo = await fx.call("/v8/artifacts/%E0%A4%A?teamId=org-a", {
+      method: "GET",
+      headers: { authorization: `Bearer ${runToken}` },
+    });
+    expect(badTurbo.status).toBe(400);
+
+    const badUsage = await fx.call("/v1/usage/%E0%A4%A", {
+      method: "GET",
+      headers: { authorization: `Bearer ${runToken}` },
+    });
+    expect(badUsage.status).toBe(400);
+
+    const badEntry = await fx.call("/v1/entries/%E0%A4%A", {
+      method: "GET",
+      headers: { authorization: `Bearer ${runToken}` },
+    });
+    expect(badEntry.status).toBe(400);
+
+    const noExpPayload = Buffer.from(JSON.stringify({ kind: "platform" }), "utf8").toString("base64url");
+    const hmacKey = await crypto.subtle.importKey("raw", enc.encode(AUTH_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const rawSig = new Uint8Array(await crypto.subtle.sign("HMAC", hmacKey, enc.encode(`vcc1.${noExpPayload}`)));
+    const noExpToken = `vcc1.${noExpPayload}.${Buffer.from(rawSig).toString("base64url")}`;
+
+    const noExpRes = await fx.call("/v1/sweep", {
+      method: "POST",
+      headers: { authorization: `Bearer ${noExpToken}` },
+    });
+    expect(noExpRes.status).toBe(401);
+
+    const expiredToken = await mintCacheToken(AUTH_SECRET, { kind: "platform", exp: fx.nowMs() - 1 });
+    const expiredRes = await fx.call("/v1/sweep", {
+      method: "POST",
+      headers: { authorization: `Bearer ${expiredToken}` },
+    });
+    expect(expiredRes.status).toBe(401);
+  });
 });

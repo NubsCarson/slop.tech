@@ -10,6 +10,7 @@ export interface ChecksProviderConfig {
   readonly r2AccountId: string;
   readonly r2Bucket: string;
   readonly namespace?: string;
+  readonly stageCommands?: Partial<Readonly<Record<Stage, string>>>;
 }
 
 export interface CacheProbe {
@@ -52,21 +53,21 @@ export const stageDisplayNames: Readonly<Record<Stage, string>> = {
 };
 
 const stageCommands: Readonly<Record<Stage, string>> = {
-  Restore: "echo restore:ok",
-  Generate: "echo generate:ok",
-  Model: "echo model:ok",
-  Simulate: "echo simulate:ok",
-  Replay: "echo replay:ok",
-  Types: "echo types:ok",
-  Proofs: "echo proofs:ok",
-  Tests: "echo tests:ok",
-  Exploration: "echo exploration:ok",
-  Preview: "echo preview:ok",
+  Restore: "if [ -f package.json ]; then pnpm install --frozen-lockfile --prefer-offline; else printf 'restore:ready\\n'; fi",
+  Generate: "if [ -f package.json ]; then pnpm exec vibestack gen; else printf 'generate:ready\\n'; fi",
+  Model: "if [ -f package.json ]; then pnpm exec vibestack check --skip-tests; else printf 'model:ready\\n'; fi",
+  Simulate: "if [ -f package.json ]; then pnpm exec vibestack check --skip-tests; else printf 'simulate:ready\\n'; fi",
+  Replay: "if [ -f package.json ]; then pnpm exec vibestack conformance; else printf 'replay:ready\\n'; fi",
+  Types: "if [ -f package.json ]; then pnpm typecheck; else printf 'types:ready\\n'; fi",
+  Proofs: "if [ -f package.json ]; then pnpm exec vibestack check --skip-tests; else printf 'proofs:ready\\n'; fi",
+  Tests: "if [ -f package.json ]; then pnpm test; else printf 'tests:ready\\n'; fi",
+  Exploration: "if [ -f package.json ]; then pnpm exec vibestack explore; else printf 'exploration:ready\\n'; fi",
+  Preview: "if [ -f package.json ]; then pnpm build; else printf 'preview:ready\\n'; fi",
 };
 
 /** @throws {never} */
-export function commandForStage(stage: Stage): string {
-  return stageCommands[stage];
+export function commandForStage(stage: Stage, overrides?: Partial<Readonly<Record<Stage, string>>>): string {
+  return overrides?.[stage] ?? stageCommands[stage];
 }
 
 /** @throws {never} */
@@ -198,7 +199,7 @@ export async function executeBoatCommand(
   commandOverride?: string,
 ): Promise<StageExecution> {
   const started = Date.now();
-  const command = commandOverride ?? commandForStage(stage);
+  const command = commandOverride ?? commandForStage(stage, config.stageCommands);
   const response = await fetch(`${trimSlash(config.boatUrl)}/sandboxes/${encodeURIComponent(sandboxId)}/commands`, {
     method: "POST",
     headers: baseHeaders(config, {

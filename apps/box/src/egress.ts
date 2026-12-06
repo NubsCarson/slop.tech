@@ -13,8 +13,6 @@ export const TRIAL_EGRESS_ALLOWLIST: ReadonlyArray<string> = [
   "api.openai.com",
   "generativelanguage.googleapis.com",
   "api.x.ai",
-  "127.0.0.1",
-  "localhost",
 ];
 
 export interface EgressPolicy {
@@ -52,10 +50,21 @@ export function normalizeHost(raw: string): string {
   if (trimmed === "") return "";
   try {
     const parsed = new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`);
-    return parsed.hostname.toLowerCase();
+    return parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
   } catch {
-    return trimmed.replace(/^https?:\/\//, "").split("/")[0]?.split(":")[0] ?? "";
+    return trimmed.replace(/^https?:\/\//, "").split("/")[0]?.split(":")[0]?.replace(/^\[|\]$/g, "") ?? "";
   }
+}
+
+/** @throws {never} */
+export function isRestrictedLocalOrMetadataHost(host: string): boolean {
+  const h = host.toLowerCase();
+  if (h === "localhost" || h.endsWith(".localhost") || h === "::1" || h === "0.0.0.0") return true;
+  if (h.startsWith("127.") || h.startsWith("169.254.") || h.startsWith("10.") || h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd")) return true;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(h)) return true;
+  if (h.startsWith("192.168.")) return true;
+  if (h === "metadata.google.internal" || h === "metadata") return true;
+  return false;
 }
 
 function hostMatchesAllowlist(host: string, allowlist: ReadonlyArray<string>): boolean {
@@ -89,6 +98,20 @@ export function extractHostsFromCommand(cmd: ReadonlyArray<string>, extraTargets
     const h = normalizeHost(match[1] ?? "");
     if (h !== "") found.add(h);
     match = toolHostPattern.exec(joined);
+  }
+  const ipv4Pattern = /\b((?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3})\b/g;
+  match = ipv4Pattern.exec(joined);
+  while (match !== null) {
+    const h = normalizeHost(match[1] ?? "");
+    if (h !== "") found.add(h);
+    match = ipv4Pattern.exec(joined);
+  }
+  const localRefPattern = /\b(localhost|metadata\.google\.internal)\b/gi;
+  match = localRefPattern.exec(joined);
+  while (match !== null) {
+    const h = normalizeHost(match[1] ?? "");
+    if (h !== "") found.add(h);
+    match = localRefPattern.exec(joined);
   }
   for (const extra of extraTargets ?? []) {
     const h = normalizeHost(extra);
@@ -129,6 +152,12 @@ export function createEgressGuard(
       const decision: EgressDecision = { allowed: true, host, mode: "open", reason: "open egress policy" };
       record({ host, allowed: true, mode: "open", reason: decision.reason, at, ...(command === undefined ? {} : { command }) });
       return decision;
+    }
+    if (isRestrictedLocalOrMetadataHost(host)) {
+      const reason = `loopback, private, and link-local metadata host ${host} is forbidden under trial egress policy`;
+      const stderrLine = `[box-egress] blocked outbound connection to ${host}: ${reason}\n`;
+      record({ host, allowed: false, mode: "allowlist", reason, at, ...(command === undefined ? {} : { command }) });
+      return { allowed: false, host, mode: "allowlist", reason, stderrLine };
     }
     const allowed = hostMatchesAllowlist(host, allowlist);
     const reason = allowed
