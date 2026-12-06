@@ -182,30 +182,19 @@ export function createKvMetadataIndex(kv: KvNamespaceLike): MetadataIndex {
   };
 }
 
-const D1_SCHEMA = `
-CREATE TABLE IF NOT EXISTS cache_entries (
-  namespace TEXT NOT NULL,
-  key TEXT NOT NULL,
-  data TEXT NOT NULL,
-  PRIMARY KEY (namespace, key)
-);
-CREATE TABLE IF NOT EXISTS cache_events (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  org_id TEXT NOT NULL,
-  data TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS cache_metering (
-  id TEXT PRIMARY KEY,
-  org_id TEXT NOT NULL,
-  data TEXT NOT NULL
-);
-`;
+const D1_SCHEMA_STATEMENTS: readonly string[] = [
+  "CREATE TABLE IF NOT EXISTS cache_entries (namespace TEXT NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (namespace, key))",
+  "CREATE TABLE IF NOT EXISTS cache_events (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id TEXT NOT NULL, data TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS cache_metering (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, data TEXT NOT NULL)",
+];
 
 export function createD1MetadataIndex(db: D1DatabaseLike): MetadataIndex {
   let initialized = false;
   async function ensureInit(): Promise<void> {
     if (initialized) return;
-    await db.exec(D1_SCHEMA);
+    for (const stmt of D1_SCHEMA_STATEMENTS) {
+      await db.prepare(stmt).run();
+    }
     initialized = true;
   }
   return {
