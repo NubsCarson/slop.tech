@@ -1,14 +1,22 @@
-import { Layer } from "effect";
-import { defineArea } from "@vc/kit";
-
-export const keys = defineArea({
-  name: "keys",
-  hosts: [],
-  tools: [],
-  emits: [],
-  accepts: [],
-  listens: [],
-  webhooks: [],
-  secrets: [],
-  providers: () => Layer.empty,
-});
+export {
+  Schemas,
+  answer,
+  classifyTypedCode,
+  dealKeyPattern,
+  formatDealCode,
+  includedPerBuilder,
+  includedUsage,
+  initial,
+  keys,
+  keysHost,
+  keysMachine,
+  normalizeKeyCode,
+  planFee,
+  planPrice,
+  termsOf,
+  usagePrice,
+  type Deal,
+  type Event,
+  type Role,
+  type Typed,
+} from "./keys.vibe";

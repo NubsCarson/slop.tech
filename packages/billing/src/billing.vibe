@@ -1,0 +1,653 @@
+// spec/billing/index.md, "Story: Know what everything costs"; spec/billing/index.md, "Story: Never be surprised by a bill"; spec/billing/index.md, "Story: Try before paying"; spec/billing/index.md, "Story: Watch each organization's margin"
+import {
+  ProviderInputs,
+  accept,
+  bindTools,
+  defineArea,
+  emit,
+  host,
+  ids,
+  shown,
+  type Acting,
+  type CellRef,
+  type GenMachine,
+  type Instant,
+  type InstanceKey,
+  type Job,
+  type Listener,
+  type OrgId,
+} from "@vc/kit"
+import type { Sender } from "../gen/_machine.ts"
+import {
+  Schemas,
+  acceptBuildsChargeBilling,
+  acceptCacheChargeBilling,
+  acceptContainersChargeBilling,
+  acceptHostingAcceptFeeBilling,
+  acceptHostingChargeBilling,
+  acceptHostingDropFeeBilling,
+  acceptIdentityDormancyNoticeBilling,
+  acceptIdentityDormantCloseBilling,
+  acceptIdentityPurgeRefundsBilling,
+  acceptIdentitySeatsToBilling,
+  acceptProjectsRestoreBilling,
+  apply,
+  autoTopUpAmount,
+  autoTopUpBelow,
+  cashRevenueOf,
+  decodeEvent,
+  decodeState,
+  emitBillingChargeKeys,
+  emitBillingDeleteStoppedProjects,
+  emitBillingEmptyWalletProjects,
+  emitBillingFillWalletProjects,
+  emitBillingNewMonthKeys,
+  emitBillingPauseBuilds,
+  emitBillingPauseChat,
+  emitBillingPauseChecks,
+  emitBillingPauseHandoff,
+  emitBillingPauseHostingBuilds,
+  emitBillingPauseSwarm,
+  emitBillingRestartHostingProd,
+  emitBillingResumeHostingBuilds,
+  emitBillingStopContainers,
+  emitBillingStopHostingProd,
+  emitBillingStopPool,
+  emitBillingStopProdProjects,
+  emitBillingTrialContainers,
+  funds,
+  graceHours,
+  includedPerBuilder,
+  initial,
+  keptHours,
+  lowestMarginFirst,
+  marginOf,
+  minimumTopUp,
+  orgMargin,
+  pauseGraceSeconds,
+  planFee,
+  planPrice,
+  providerCostOf,
+  startingCap,
+  toolAcceptFee,
+  toolChangeCap,
+  toolChangeProjectCap,
+  toolChooseAutoTopUp,
+  toolDropFee,
+  toolQuoteFee,
+  toolReadInvoices,
+  toolReadStaffMargin,
+  toolReadWallet,
+  toolRefund,
+  toolReplaceCard,
+  toolRestoreProjectBilling,
+  toolTopUp,
+  trialGrant,
+  trialLength,
+  type Event,
+  type Fee,
+  type OrgMargin,
+  type Role,
+  type Wallet,
+} from "../gen/billing.effect.vibe"
+import {
+  Schemas as PriceSchemas,
+  alertLevel,
+  billLine,
+  carriedOver,
+  dayLine,
+  markup,
+  markupPercent,
+  milliPerCent,
+  price,
+  type Line,
+  type Meter,
+} from "../gen/billing__prices.effect.vibe"
+import { decodeUtf8, signStripePayload, verifyStripeSignature } from "./crypto.ts"
+import { StripeBilling, stripeBillingLayer } from "./providers.vibe"
+import { ownerSender, roleOfActing, staffSender } from "./sender.auth.ts"
+
+const hourMs = 60 * 60 * 1000
+const dayMs = 24 * hourMs
+const defaultKey = "" as InstanceKey
+const defaultWebhookSecret = "whsec_stripe_twin"
+
+export interface MillicentBucket {
+  readonly meter: Meter
+  readonly carriedMilli: number
+  readonly billedCents: number
+}
+
+export function accrueDailyMillicents(
+  carriedInMilli: number,
+  accruedMilli: number,
+): { readonly billedCents: number; readonly carriedOutMilli: number } {
+  const total = carriedInMilli + accruedMilli
+  return {
+    billedCents: dayLine(total),
+    carriedOutMilli: carriedOver(total),
+  }
+}
+
+export function sortLowestMarginFirst<T extends { readonly wallet: Wallet }>(rows: ReadonlyArray<T>): ReadonlyArray<T> {
+  return [...rows].sort((a, b) => {
+    const ma = orgMargin(a.wallet)
+    const mb = orgMargin(b.wallet)
+    if (lowestMarginFirst(ma, mb) && !lowestMarginFirst(mb, ma)) return -1
+    if (lowestMarginFirst(mb, ma) && !lowestMarginFirst(ma, mb)) return 1
+    return 0
+  })
+}
+
+export const billingMachine: GenMachine<Wallet, Event, Sender<Role>, Wallet> = {
+  module: "billing",
+  initial,
+  apply: (current, event, by) =>
+    apply(current, event, by as never).pipe(
+      Effect.mapError(() => ({ kind: "Rejected" as const })),
+    ),
+  decodeEvent,
+  decodeState,
+}
+
+function billingReads(_key: InstanceKey, viewer: Acting): string {
+  if (viewer.role === "Staff" || viewer.role === "Owner" || viewer.role === "Billing") return "Nothing"
+  return "SeeInvoices"
+}
+
+function billingClock(state: Wallet, last: Instant, now: Instant): { readonly events: ReadonlyArray<Event>; readonly next?: Instant } {
+  if (!state.made) return { events: [] }
+  const events: Array<Event> = []
+  let next: Instant | undefined = undefined
+  const pushNext = (at: Instant) => {
+    if (next === undefined || at < next) next = at
+  }
+  const elapsedHours = Math.floor((now - last) / hourMs)
+  const elapsedDays = Math.floor((now - last) / dayMs)
+
+  if (state.trialDays > 0) {
+    if (elapsedDays >= 1) {
+      const days = Math.min(elapsedDays, state.trialDays)
+      events.push({ type: "passDays", days })
+      if (state.trialDays - days > 0) pushNext((now + dayMs) as Instant)
+    } else {
+      pushNext((last + dayMs) as Instant)
+    }
+  }
+
+  if (funds(state) === 0 && !state.productionDeleted) {
+    const maxHours = graceHours + keptHours
+    if (elapsedHours >= 1) {
+      const remaining = Math.max(0, maxHours - state.emptyHours)
+      if (remaining > 0) {
+        const hours = Math.min(elapsedHours, remaining)
+        events.push({ type: "passHours", hours })
+        if (state.emptyHours + hours < maxHours) pushNext((now + hourMs) as Instant)
+      }
+    } else {
+      pushNext((last + hourMs) as Instant)
+    }
+  }
+
+  return next === undefined ? { events } : { events, next }
+}
+
+const billingJobs: ReadonlyArray<Job<Event, Wallet, StripeBilling>> = [
+  {
+    name: "autoTopUpCharge",
+    when: (accepted, event) =>
+      (event.type === "charge" || event.type === "chargeFee" || event.type === "passDays")
+      && accepted.made
+      && accepted.autoTopUp
+      && accepted.card > 0
+      && funds(accepted) < autoTopUpBelow,
+    perform: (key, accepted, idem) => effect {
+      const stripe = try StripeBilling
+      const pm = accepted.card === 9999 ? "pm_card_visa_chargeDeclined" : "pm_card_visa"
+      const result = try (stripe.chargePaymentIntent({
+        customer: `cus_${key || "org"}`,
+        amount: autoTopUpAmount,
+        paymentMethod: pm,
+        orgId: key || "org",
+        offSession: true,
+        idempotencyKey: idem,
+      }) |> Effect.result(%))
+      if (result._tag === "Failure") {
+        if (result.failure.declined) return [{ type: "declineAutomaticTopUp" as const }]
+        throw { retryable: result.failure.retryable }
+      }
+      return [{ type: "topUpAutomatically" as const }]
+    },
+  },
+  {
+    name: "refundPaidBalance",
+    when: (_accepted, event) => event.type === "refund" || event.type === "refundAtPurge" || event.type === "closeDormantAndRefund",
+    perform: (_key, _accepted, idem) => effect {
+      const stripe = try StripeBilling
+      try (stripe.createRefund({ idempotencyKey: idem }) |> Effect.mapError(%, (err) => ({ retryable: err.retryable })))
+      return []
+    },
+  },
+]
+
+export const billingHost = host(billingMachine, {
+  cell: "org",
+  self: succeed(staffSender()),
+  reads: billingReads,
+  clock: billingClock,
+  jobs: billingJobs,
+})
+
+schema OrgKeyInput {
+  readonly org: string
+  readonly key?: string
+}
+
+schema AmountInput {
+  readonly org: string
+  readonly key?: string
+  readonly cost: number
+}
+
+schema AutoTopUpInput {
+  readonly org: string
+  readonly key?: string
+  readonly wanted: boolean
+}
+
+schema ReplaceCardInput {
+  readonly org: string
+  readonly key?: string
+  readonly card: number
+}
+
+schema CapInput {
+  readonly org: string
+  readonly key?: string
+  readonly cap: number
+}
+
+export class TopUpInput extends Schema.Class<TopUpInput>("TopUpInput")({
+  org: shown(Schema.String),
+  key: Schema.optional(Schema.String),
+  amount: shown(Schema.Number),
+}) {}
+
+export class RefundInput extends Schema.Class<RefundInput>("RefundInput")({
+  org: shown(Schema.String),
+  key: Schema.optional(Schema.String),
+}) {}
+
+const keyOf = (key: string | undefined): InstanceKey => (key && key !== "" ? key : defaultKey) as InstanceKey
+const orgCell = (org: string, key?: string) => ({ cell: { kind: "org", org: org as OrgId } as CellRef, key: keyOf(key) })
+
+const billingTools = bindTools(
+  {
+    readWallet: toolReadWallet.instance,
+    readInvoices: toolReadInvoices.instance,
+    readStaffMargin: toolReadStaffMargin.instance,
+    topUp: toolTopUp.instance,
+    chooseAutoTopUp: toolChooseAutoTopUp.instance,
+    replaceCard: toolReplaceCard.instance,
+    refund: toolRefund.instance,
+    changeCap: toolChangeCap.instance,
+    changeProjectCap: toolChangeProjectCap.instance,
+    quoteFee: toolQuoteFee.instance,
+    acceptFee: toolAcceptFee.instance,
+    dropFee: toolDropFee.instance,
+    restoreProject: toolRestoreProjectBilling.instance,
+  },
+  {
+    readWallet: OrgKeyInput,
+    readInvoices: OrgKeyInput,
+    readStaffMargin: OrgKeyInput,
+    topUp: TopUpInput,
+    chooseAutoTopUp: AutoTopUpInput,
+    replaceCard: ReplaceCardInput,
+    refund: RefundInput,
+    changeCap: CapInput,
+    changeProjectCap: CapInput,
+    quoteFee: AmountInput,
+    acceptFee: OrgKeyInput,
+    dropFee: OrgKeyInput,
+    restoreProject: OrgKeyInput,
+  },
+  {
+    readWallet: {
+      at: (i) => orgCell(i.org, i.key),
+      run: (_acting, i) => succeed({ org: i.org, key: keyOf(i.key), ok: true }),
+    },
+    readInvoices: {
+      at: (i) => orgCell(i.org, i.key),
+      run: (acting, i) => effect {
+        if (acting.role !== "Owner" && acting.role !== "Billing" && acting.role !== "Staff") {
+          throw { kind: "NotPermitted" as const, needs: "SeeInvoices" }
+        }
+        return { org: i.org, key: keyOf(i.key), ok: true }
+      },
+    },
+    readStaffMargin: {
+      at: (i) => orgCell(i.org, i.key),
+      run: (acting, i, send) =>
+        send(keyOf(i.key), { type: "readStaffMargin" as const }, roleOfActing(acting)).pipe(
+          Effect.map((r) => {
+            const wallet = r.after as Wallet
+            return { wallet, margin: orgMargin(wallet), netMargin: marginOf(wallet) }
+          }),
+        ),
+    },
+    topUp: {
+      at: (i) => orgCell(i.org, i.key),
+      run: (acting, i, send) =>
+        send(keyOf(i.key), { type: "topUp" as const, amount: i.amount }, roleOfActing(acting)).pipe(
+          Effect.map((r) => r.after),
+        ),
+    },
+    chooseAutoTopUp: {
+      at: (i) => orgCell(i.org, i.key),
+      run: (acting, i, send) =>
+        send(keyOf(i.key), { type: "chooseAutoTopUp" as const, wanted: i.wanted }, roleOfActing(acting)).pipe(
+          Effect.map((r) => r.after),
+        ),
+    },
+    replaceCard: {
+      at: (i) => orgCell(i.org, i.key),
+      run: (acting, i, send) =>
+        send(keyOf(i.key), { type: "replaceCard" as const, card: i.card }, roleOfActing(acting)).pipe(
+          Effect.map((r) => r.after),
+        ),
+    },
+    refund: {
+      at: (i) => orgCell(i.org, i.key),
+      run: (acting, i, send) =>
+        send(keyOf(i.key), { type: "refund" as const }, roleOfActing(acting)).pipe(Effect.map((r) => r.after)),
+    },
+    changeCap: {
+      at: (i) => orgCell(i.org, i.key),
+      run: (acting, i, send) =>
+        send(keyOf(i.key), { type: "changeCap" as const, cap: i.cap }, roleOfActing(acting)).pipe(Effect.map((r) => r.after)),
+    },
+    changeProjectCap: {
+      at: (i) => orgCell(i.org, i.key),
+      run: (acting, i, send) =>
+        send(keyOf(i.key), { type: "changeProjectCap" as const, cap: i.cap }, roleOfActing(acting)).pipe(
+          Effect.map((r) => r.after),
+        ),
+    },
+    quoteFee: {
+      at: (i) => orgCell(i.org, i.key),
+      run: (acting, i, send) =>
+        send(keyOf(i.key), { type: "quoteFee" as const, cost: i.cost }, roleOfActing(acting)).pipe(Effect.map((r) => r.after)),
+    },
+    acceptFee: {
+      at: (i) => orgCell(i.org, i.key),
+      run: (acting, i, send) =>
+        send(keyOf(i.key), { type: "acceptFee" as const }, roleOfActing(acting)).pipe(Effect.map((r) => r.after)),
+    },
+    dropFee: {
+      at: (i) => orgCell(i.org, i.key),
+      run: (acting, i, send) =>
+        send(keyOf(i.key), { type: "dropFee" as const }, roleOfActing(acting)).pipe(Effect.map((r) => r.after)),
+    },
+    restoreProject: {
+      at: (i) => orgCell(i.org, i.key),
+      run: (acting, i, send) =>
+        send(keyOf(i.key), { type: "restoreProject" as const }, roleOfActing(acting)).pipe(Effect.map((r) => r.after)),
+    },
+  },
+)
+
+const sameOrgKey = (key: string) => (_msg: unknown, from: CellRef) => ({ cell: from, key: key as InstanceKey })
+
+function isTrialActive(w: Wallet): boolean {
+  return w.trialCredit > 0 && w.trialDays > 0 && w.balance === 0 && w.paidFor === 0
+}
+
+const billingEmits = [
+  emit(emitBillingStopContainers.instance, (after: Wallet) => ({ stopped: after.buildsPaused }), sameOrgKey("containers")),
+  emit(emitBillingTrialContainers.instance, (after: Wallet) => ({ trial: isTrialActive(after) }), sameOrgKey("containers")),
+  emit(emitBillingStopPool.instance, (after: Wallet) => ({ stopped: after.buildsPaused }), sameOrgKey("pool")),
+  emit(emitBillingPauseChecks.instance, (after: Wallet) => (after.buildsPaused ? { paused: true } : undefined), sameOrgKey("checks")),
+  emit(emitBillingPauseHostingBuilds.instance, (after: Wallet) => (after.buildsPaused ? { paused: true } : undefined), sameOrgKey("hosting")),
+  emit(emitBillingResumeHostingBuilds.instance, (after: Wallet) => (!after.buildsPaused ? { paused: false } : undefined), sameOrgKey("hosting")),
+  emit(emitBillingStopHostingProd.instance, (after: Wallet) => (!after.productionUp ? { stopped: true } : undefined), sameOrgKey("hosting")),
+  emit(emitBillingRestartHostingProd.instance, (after: Wallet) => (after.productionUp ? { stopped: false } : undefined), sameOrgKey("hosting")),
+  emit(emitBillingEmptyWalletProjects.instance, (after: Wallet) => (funds(after) === 0 ? { empty: true } : undefined), sameOrgKey("projects")),
+  emit(emitBillingFillWalletProjects.instance, (after: Wallet) => (funds(after) > 0 ? { empty: false } : undefined), sameOrgKey("projects")),
+  emit(emitBillingStopProdProjects.instance, (after: Wallet) => (!after.productionUp ? { stopped: true } : undefined), sameOrgKey("projects")),
+  emit(emitBillingDeleteStoppedProjects.instance, (after: Wallet) => (after.productionDeleted ? { deleted: true } : undefined), sameOrgKey("projects")),
+  emit(emitBillingPauseChat.instance, (after: Wallet) => ({ paused: after.buildsPaused }), sameOrgKey("chat")),
+  emit(emitBillingPauseSwarm.instance, (after: Wallet) => ({ paused: after.projectPaused }), sameOrgKey("swarm")),
+  emit(emitBillingPauseHandoff.instance, (after: Wallet) => ({ paused: after.buildsPaused }), sameOrgKey("handoff")),
+  emit(emitBillingPauseBuilds.instance, (after: Wallet) => ({ paused: after.buildsPaused }), sameOrgKey("builds")),
+  emit(
+    emitBillingChargeKeys.instance,
+    (after: Wallet, before: unknown) => {
+      const prev = before as Wallet | undefined
+      const delta = prev === undefined ? after.spent : Math.max(0, after.spent - prev.spent)
+      return delta > 0 ? { cost: delta } : undefined
+    },
+    sameOrgKey(""),
+  ),
+  emit(emitBillingNewMonthKeys.instance, () => ({}), sameOrgKey("")),
+]
+
+schema EmptyWire {}
+schema SeatsWire { readonly builders: number; readonly billers: number }
+const ChargeWire = Schema.Struct({
+  cost: Schema.Number,
+  meter: Schema.optional(PriceSchemas.Meter),
+  inProject: Schema.optional(Schema.Boolean),
+})
+
+const billingAccepts = [
+  accept(
+    acceptIdentityPurgeRefundsBilling.instance,
+    EmptyWire,
+    () => ({ event: { type: "refundAtPurge" as const }, detail: undefined }),
+    () => succeed(staffSender()),
+  ),
+  accept(
+    acceptIdentitySeatsToBilling.instance,
+    SeatsWire,
+    (msg) => ({ event: { type: "changeSeats" as const, builders: msg.builders, billers: msg.billers }, detail: undefined }),
+    () => succeed(staffSender()),
+  ),
+  accept(
+    acceptIdentityDormancyNoticeBilling.instance,
+    EmptyWire,
+    () => ({ event: { type: "noticeDormant" as const }, detail: undefined }),
+    () => succeed(staffSender()),
+  ),
+  accept(
+    acceptIdentityDormantCloseBilling.instance,
+    EmptyWire,
+    () => ({ event: { type: "closeDormantAndRefund" as const }, detail: undefined }),
+    () => succeed(staffSender()),
+  ),
+  accept(
+    acceptContainersChargeBilling.instance,
+    ChargeWire,
+    (msg) => ({ event: { type: "charge" as const, cost: msg.cost, meter: msg.meter ?? "Building", inProject: msg.inProject ?? true }, detail: undefined }),
+    () => succeed(staffSender()),
+  ),
+  accept(
+    acceptBuildsChargeBilling.instance,
+    ChargeWire,
+    (msg) => ({ event: { type: "charge" as const, cost: msg.cost, meter: msg.meter ?? "Building", inProject: msg.inProject ?? true }, detail: undefined }),
+    () => succeed(staffSender()),
+  ),
+  accept(
+    acceptCacheChargeBilling.instance,
+    ChargeWire,
+    (msg) => ({ event: { type: "charge" as const, cost: msg.cost, meter: msg.meter ?? "Building", inProject: msg.inProject ?? false }, detail: undefined }),
+    () => succeed(staffSender()),
+  ),
+  accept(
+    acceptHostingChargeBilling.instance,
+    ChargeWire,
+    (msg) => ({ event: { type: "charge" as const, cost: msg.cost, meter: msg.meter ?? "Production", inProject: msg.inProject ?? true }, detail: undefined }),
+    () => succeed(staffSender()),
+  ),
+  accept(
+    acceptHostingAcceptFeeBilling.instance,
+    EmptyWire,
+    () => ({ event: { type: "acceptFee" as const }, detail: undefined }),
+    () => succeed(staffSender()),
+  ),
+  accept(
+    acceptHostingDropFeeBilling.instance,
+    EmptyWire,
+    () => ({ event: { type: "dropFee" as const }, detail: undefined }),
+    () => succeed(staffSender()),
+  ),
+  accept(
+    acceptProjectsRestoreBilling.instance,
+    EmptyWire,
+    () => ({ event: { type: "restoreProject" as const }, detail: undefined }),
+    () => succeed(ownerSender()),
+  ),
+]
+
+schema StripeOutsideMsg {
+  readonly amount?: number
+  readonly hadTrial?: boolean
+  readonly card?: number
+}
+schema CronCycleMsg { readonly newMonth?: boolean; readonly days?: number }
+schema CronGraceMsg { readonly hours?: number }
+
+const stripeListener = (
+  type: string,
+  event: (o: StripeOutsideMsg) => ReadonlyArray<{ readonly event: Event; readonly detail: undefined }>,
+  asOwner: boolean,
+): Listener<Event, Sender<Role>, undefined, StripeOutsideMsg> => ({
+  type,
+  decode: StripeOutsideMsg,
+  event,
+  sender: () => succeed(asOwner ? ownerSender() : staffSender()),
+})
+
+const cronCycleListener: Listener<Event, Sender<Role>, undefined, CronCycleMsg> = {
+  type: "cron.billing_cycle",
+  decode: CronCycleMsg,
+  event: (o) =>
+    o.newMonth
+      ? [{ event: { type: "newMonth" as const }, detail: undefined }, { event: { type: "payPlan" as const }, detail: undefined }]
+      : [{ event: { type: "passDays" as const, days: o.days ?? 1 }, detail: undefined }],
+  sender: () => succeed(staffSender()),
+}
+
+const cronGraceListener: Listener<Event, Sender<Role>, undefined, CronGraceMsg> = {
+  type: "cron.prod_stop_grace_72h",
+  decode: CronGraceMsg,
+  event: (o) => [{ event: { type: "passHours" as const, hours: o.hours ?? 1 }, detail: undefined }],
+  sender: () => succeed(staffSender()),
+}
+
+const billingListens = [
+  stripeListener("stripe.checkout.session.completed", (o) => [{ event: { type: "topUp" as const, amount: o.amount ?? minimumTopUp }, detail: undefined }], true),
+  stripeListener("stripe.payment_intent.succeeded", (o) => [{ event: { type: "topUp" as const, amount: o.amount ?? minimumTopUp }, detail: undefined }], true),
+  stripeListener("stripe.payment_intent.payment_failed", (o) => [{ event: { type: "declineTopUp" as const, amount: o.amount ?? minimumTopUp }, detail: undefined }], true),
+  stripeListener("stripe.invoice.paid", () => [{ event: { type: "payPlan" as const }, detail: undefined }], false),
+  stripeListener("stripe.invoice.payment_failed", () => [{ event: { type: "declinePlan" as const }, detail: undefined }], false),
+  stripeListener("stripe.setup_intent.succeeded", (o) => [{ event: { type: "replaceCard" as const, card: o.card ?? 1 }, detail: undefined }], true),
+  stripeListener("billing.makeOrganization", (o) => [{ event: { type: "makeOrganization" as const, hadTrial: o.hadTrial ?? false }, detail: undefined }], false),
+  cronCycleListener,
+  cronGraceListener,
+]
+
+interface StripeWebhookPayload {
+  readonly type?: string
+  readonly data?: {
+    readonly object?: {
+      readonly amount?: number
+      readonly amount_total?: number
+      readonly metadata?: { readonly orgId?: string; readonly org?: string; readonly card?: string }
+    }
+  }
+}
+
+const stripeWebhook = {
+  vendor: "stripe",
+  verify: (headers: Headers, body: Uint8Array) => effect {
+    const signature = headers.get("stripe-signature") ?? ""
+    const inputs = try Effect.serviceOption(ProviderInputs)
+    const configured = Option.isSome(inputs) ? inputs.value.secrets.STRIPE_WEBHOOK_SECRET : undefined
+    const secret = configured !== undefined && configured !== "" && !configured.startsWith("twin-")
+      ? configured
+      : defaultWebhookSecret
+    const text = decodeUtf8(body)
+    const valid = try Effect.promise(() => verifyStripeSignature(signature, text, secret))
+    if (!valid) throw { kind: "Unsigned" as const }
+    const parsed = Effect.try(() => JSON.parse(text) as StripeWebhookPayload) catch () => undefined
+    const obj = parsed?.data?.object
+    const rawOrg = obj?.metadata?.orgId ?? obj?.metadata?.org
+    const org = rawOrg !== undefined ? ids.parse("OrgId", rawOrg) : undefined
+    if (org === undefined || typeof parsed?.type !== "string") throw { kind: "Unsigned" as const }
+    const amount = typeof obj?.amount === "number" ? obj.amount : typeof obj?.amount_total === "number" ? obj.amount_total : undefined
+    const card = obj?.metadata?.card !== undefined ? Number(obj.metadata.card) : undefined
+    return [{
+      cell: { kind: "org", org } as CellRef,
+      type: `stripe.${parsed.type}`,
+      body: {
+        ...(amount !== undefined ? { amount } : {}),
+        ...(card !== undefined && Number.isSafeInteger(card) ? { card } : {}),
+      },
+    }]
+  },
+}
+
+export const billing = defineArea({
+  name: "billing",
+  hosts: [billingHost],
+  tools: billingTools,
+  emits: billingEmits,
+  accepts: billingAccepts,
+  listens: billingListens,
+  webhooks: [stripeWebhook],
+  secrets: ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"],
+  providers: (secrets, endpoints) => stripeBillingLayer(secrets, endpoints),
+})
+
+export {
+  Schemas,
+  StripeBilling,
+  alertLevel,
+  autoTopUpAmount,
+  autoTopUpBelow,
+  billLine,
+  carriedOver,
+  cashRevenueOf,
+  dayLine,
+  funds,
+  graceHours,
+  includedPerBuilder,
+  initial,
+  keptHours,
+  lowestMarginFirst,
+  marginOf,
+  markup,
+  markupPercent,
+  milliPerCent,
+  minimumTopUp,
+  orgMargin,
+  pauseGraceSeconds,
+  planFee,
+  planPrice,
+  price,
+  providerCostOf,
+  signStripePayload,
+  startingCap,
+  stripeBillingLayer,
+  trialGrant,
+  trialLength,
+  verifyStripeSignature,
+  type Event,
+  type Fee,
+  type Line,
+  type Meter,
+  type OrgMargin,
+  type Role,
+  type Wallet,
+}

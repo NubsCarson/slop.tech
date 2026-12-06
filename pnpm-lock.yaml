@@ -654,6 +654,12 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
+      '@vc/harness':
+        specifier: workspace:*
+        version: link:../harness
+      '@vc/twins':
+        specifier: workspace:*
+        version: link:../twins
       vibelang:
         specifier: 'catalog:'
         version: 0.0.13(@babel/core@7.29.17)(effect@4.1.1)(typescript@6.0.3)
@@ -969,6 +975,12 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
+      '@vc/harness':
+        specifier: workspace:*
+        version: link:../harness
+      '@vc/twins':
+        specifier: workspace:*
+        version: link:../twins
       vibelang:
         specifier: 'catalog:'
         version: 0.0.13(@babel/core@7.29.17)(effect@4.1.1)(typescript@6.0.3)
@@ -997,6 +1009,12 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
+      '@vc/harness':
+        specifier: workspace:*
+        version: link:../harness
+      '@vc/twins':
+        specifier: workspace:*
+        version: link:../twins
       vibelang:
         specifier: 'catalog:'
         version: 0.0.13(@babel/core@7.29.17)(effect@4.1.1)(typescript@6.0.3)
