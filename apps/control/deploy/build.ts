@@ -38,7 +38,7 @@ const rolldown = async () => {
 
 /** @throws {Error} */
 export async function prebuild(entry: string): Promise<string> {
-  const out = path.resolve(import.meta.dirname, "../.cache/worker", `${path.basename(entry, ".ts")}.js`);
+  const out = path.resolve(import.meta.dirname, "../.cache/worker", entry.replace(/\.ts$/, ".js"));
   const { build } = await rolldown();
   await build({
     input: path.resolve(import.meta.dirname, entry),
