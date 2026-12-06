@@ -205,7 +205,7 @@ export function AgentsScreen({ where }: { readonly where: Where }) {
     if (swap === undefined) return
     next[at + dir] = id
     next[at] = swap
-    void run("agents_reorder", { order: next }, "Fallback order saved", () => setOrder(next))
+    void run("agents_setOrder", { order: next }, "Fallback order saved", () => setOrder(next))
   }
 
   return (
@@ -231,7 +231,7 @@ export function AgentsScreen({ where }: { readonly where: Where }) {
                 <div className="flex items-center gap-1">
                   <Button size="sm" variant="ghost" aria-label={`Move ${a.label} up`} disabled={busy || i === 0} onClick={() => move(a.id, -1)}>Up</Button>
                   <Button size="sm" variant="ghost" aria-label={`Move ${a.label} down`} disabled={busy || i === accounts.length - 1} onClick={() => move(a.id, 1)}>Down</Button>
-                  <Button size="sm" variant="ghost" aria-label={`Remove ${a.label}`} disabled={busy} onClick={() => void run("agents_remove", { account: a.id }, `Removed ${a.label}`, () => setRemoved((p) => [...p, a.id]))}>Remove</Button>
+                  <Button size="sm" variant="ghost" aria-label={`Remove ${a.label}`} disabled={busy} onClick={() => void run("agents_removeLogin", { account: a.id }, `Removed ${a.label}`, () => setRemoved((p) => [...p, a.id]))}>Remove</Button>
                 </div>
               </li>
             ))}
@@ -244,7 +244,7 @@ export function AgentsScreen({ where }: { readonly where: Where }) {
           <Label htmlFor="agents-ask-first">Ask before moving to another subscription of the same vendor</Label>
           <span className="text-xs text-muted-foreground">Other vendors take over without asking.</span>
         </div>
-        <Switch id="agents-ask-first" checked={askFirst} disabled={busy} onCheckedChange={(on) => void run("agents_setAskSameVendor", { on }, on ? "Will ask first" : "Moves without asking", () => setAskOverride(on))} />
+        <Switch id="agents-ask-first" checked={askFirst} disabled={busy} onCheckedChange={(on) => void run("agents_answer", { on }, on ? "Will ask first" : "Moves without asking", () => setAskOverride(on))} />
       </div>
 
       {(frame?.projects ?? []).length > 0 ? (
@@ -253,7 +253,7 @@ export function AgentsScreen({ where }: { readonly where: Where }) {
           {(frame?.projects ?? []).map((p) => (
             <div key={p.id} className="flex items-center justify-between gap-3">
               <Label htmlFor={`agents-pick-${p.id}`}>{p.name}</Label>
-              <Select id={`agents-pick-${p.id}`} className="w-56" value={picks[p.id] ?? p.account ?? ""} placeholder="First in the order" onValueChange={(v) => void run("agents_pickForProject", { project: p.id, account: v || undefined }, `${p.name} uses ${accounts.find((a) => a.id === v)?.label ?? "the fallback order"}`, () => setPicks((prev) => ({ ...prev, [p.id]: v })))}>
+              <Select id={`agents-pick-${p.id}`} className="w-56" value={picks[p.id] ?? p.account ?? ""} placeholder="First in the order" onValueChange={(v) => void run("agents_chooseAccount", { project: p.id, account: v || undefined }, `${p.name} uses ${accounts.find((a) => a.id === v)?.label ?? "the fallback order"}`, () => setPicks((prev) => ({ ...prev, [p.id]: v })))}>
                 {accounts.map((a) => <SelectOption key={a.id} value={a.id}>{a.label}</SelectOption>)}
               </Select>
             </div>
@@ -269,7 +269,7 @@ export function AgentsScreen({ where }: { readonly where: Where }) {
               <div key={c.id} className="flex items-center gap-3 border-t border-border px-4 py-2.5 text-sm first:border-t-0">
                 <Badge variant={c.online ? "success" : "neutral"} dot>{c.online ? "online" : `asleep ${agoText(c.lastSeenMin)}`}</Badge>
                 <span className="min-w-0 flex-1 truncate">{c.name}</span>
-                <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run("agents_unpair", { computer: c.id }, `Forgot ${c.name}`, () => setUnpaired((p) => [...p, c.id]))}>Unpair</Button>
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run("agents_forgetComputer", { computer: c.id }, `Forgot ${c.name}`, () => setUnpaired((p) => [...p, c.id]))}>Unpair</Button>
               </div>
             ))}
           </Card>
@@ -280,7 +280,7 @@ export function AgentsScreen({ where }: { readonly where: Where }) {
         open={addOpen}
         onOpenChange={setAddOpen}
         busy={busy}
-        onAdd={(input) => void run("agents_add", { vendor: input.vendor, way: input.way, apiKey: input.credential, capCents: input.capCents }, `Added ${vendors.find((v) => v.id === input.vendor)?.name ?? ""} account`, () => setAddOpen(false))}
+        onAdd={(input) => void run(input.way === "key" ? "agents_chooseKey" : "agents_signIn", { vendor: input.vendor, way: input.way, apiKey: input.credential, capCents: input.capCents }, `Added ${vendors.find((v) => v.id === input.vendor)?.name ?? ""} account`, () => setAddOpen(false))}
       />
     </div>
   )

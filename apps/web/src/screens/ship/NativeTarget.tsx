@@ -30,7 +30,7 @@ function Need({ target, need, act, canBuild }: { readonly target: TargetFrame["i
     const file = files[0]
     if (!file) return
     const contentBase64 = await toBase64(file)
-    await act.run("builds_uploadKey", { target, need: need.id, fileName: file.name, contentBase64 }, `${need.label} uploaded`)
+    await act.run("builds_addKey", { target, need: need.id, fileName: file.name, contentBase64 }, `${need.label} uploaded`)
   }
   return (
     <li className="flex flex-col gap-2 border-t border-border px-4 py-3 first:border-t-0">
@@ -47,7 +47,7 @@ function Need({ target, need, act, canBuild }: { readonly target: TargetFrame["i
       {!need.done && canBuild && !need.upload ? (
         <div className="flex flex-wrap items-center gap-2">
           {need.link ? <a href={`https://${need.link}`} target="_blank" rel="noopener noreferrer" className="text-sm">{need.link.split("/")[0]}</a> : null}
-          <Button size="sm" variant="ghost" disabled={act.busy} onClick={() => void act.run("builds_markNeedDone", { target, need: need.id }, `${need.label} marked done`)}>Mark done</Button>
+          <Button size="sm" variant="ghost" disabled={act.busy} onClick={() => void act.run("builds_completeItem", { target, need: need.id }, `${need.label} marked done`)}>Mark done</Button>
         </div>
       ) : null}
     </li>
@@ -115,11 +115,11 @@ function Primary({ frame, act, canBuild, canApprove }: { readonly frame: TargetF
   if (todo) return <Badge variant="warning" dot>Your part: {todo.label}</Badge>
   if (frame.builds.some((b) => b.state === "run")) return <Badge variant="info" dot>Building</Badge>
   const newest = frame.builds.find((b) => b.state === "ok")
-  const build = <Button variant={newest ? "outline" : "primary"} disabled={act.busy} onClick={() => void act.run("builds_build", { target: frame.id }, "Build started")}>Build</Button>
+  const build = <Button variant={newest ? "outline" : "primary"} disabled={act.busy} onClick={() => void act.run("builds_startBuild", { target: frame.id }, "Build started")}>Build</Button>
   const id = frame.id
   if (id === "macos" || id === "windows") {
     if (newest && !newest.released && canApprove) {
-      return <div className="flex gap-2">{build}<Button disabled={act.busy} onClick={() => void act.run("builds_release", { target: id, build: newest.n }, `Build ${newest.n} released`)}>Release download</Button></div>
+      return <div className="flex gap-2">{build}<Button disabled={act.busy} onClick={() => void act.run("builds_publishDownload", { target: id, build: newest.n }, `Build ${newest.n} released`)}>Release download</Button></div>
     }
     return build
   }
@@ -128,7 +128,7 @@ function Primary({ frame, act, canBuild, canApprove }: { readonly frame: TargetF
     return (
       <div className="flex gap-2">
         {build}
-        <Button disabled={act.busy} onClick={() => void act.run("builds_submit", { target: id, build: newest.n }, `Build ${newest.n} submitted to ${store}`)}>
+        <Button disabled={act.busy} onClick={() => void act.run("builds_submitForReview", { target: id, build: newest.n }, `Build ${newest.n} submitted to ${store}`)}>
           {newest.rejected ? "Submit again" : `Submit to ${store}`}
         </Button>
       </div>
@@ -177,9 +177,9 @@ export function DeviceSessions({ device, sessions, act, canBuild }: { readonly d
       <div className="flex flex-wrap items-center justify-between gap-2">
         <CardTitle>Try it on {deviceNames[device]}</CardTitle>
         {running ? (
-          <Button size="sm" variant="destructive" disabled={act.busy} onClick={() => void act.run("builds_stopSession", { session: running.id }, "Session stopped")}>Stop</Button>
+          <Button size="sm" variant="destructive" disabled={act.busy} onClick={() => void act.run("builds_endRun", { session: running.id }, "Session stopped")}>Stop</Button>
         ) : canBuild ? (
-          <Button size="sm" variant="outline" disabled={act.busy} onClick={() => void act.run("builds_startSession", { device }, `Starting ${deviceNames[device]}`)}>Start session</Button>
+          <Button size="sm" variant="outline" disabled={act.busy} onClick={() => void act.run("builds_openDevice", { device }, `Starting ${deviceNames[device]}`)}>Start session</Button>
         ) : null}
       </div>
       {running ? (

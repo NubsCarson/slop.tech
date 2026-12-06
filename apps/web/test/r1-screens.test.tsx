@@ -63,7 +63,7 @@ function makeFakeServer(options: FakeServerOptions = {}) {
   const scenes: Record<string, unknown> = {
     "org:tidewater/identity/mara": { name: "Tidewater Studio", role },
     "org:tidewater/billing/": { spentCents: 16500, capCents: 20000, month: "December" },
-    "org:tidewater/projects/deleted": { deleted: [{ id: "old-site", name: "Old Landing", daysLeft: 18 }] },
+    "project:tidewater/deleted/projects/deleted": { deleted: [{ id: "old-site", name: "Old Landing", daysLeft: 18 }] },
     "org:tidewater/billing/detail": {
       walletBalanceCents: 4200,
       planName: "Builder",
@@ -97,7 +97,7 @@ function makeFakeServer(options: FakeServerOptions = {}) {
         { id: "a2", what: "Invited sam@tidewater.example", by: "Mara Okafor", channel: "Browser", kind: "members", minutesAgo: 90 },
       ],
     },
-    "project:tidewater/harbor/chat/": {
+    "thread:tidewater/harbor/t1/chat/": {
       autoMerge: false,
       goal: { id: "g1", title: "Ship berth deposits", done: 2, total: 3, running: true },
       threads: [
@@ -288,7 +288,7 @@ const clickByText = (label: string, tag: "button" | "a" = "button") => {
 }
 
 it(`Real Transport, Lists, and Better Auth Session handle HTTP tools, step-up redirects, SSE reconnect, passkey, OAuth, magic link, and invite acceptance (spec/identity/index.md, "Story: Sign in and stay signed in"; spec/approvals/index.md, "Story: Step up for anything risky")`, async () => {
-  const server = makeFakeServer({ signedIn: false, dropFirstWatch: true, stepUpTools: new Set(["billing_requestRefund"]) })
+  const server = makeFakeServer({ signedIn: false, dropFirstWatch: true, stepUpTools: new Set(["billing_refund"]) })
   const redirects: Array<string> = []
   const stepUps: Array<string> = []
 
@@ -334,7 +334,7 @@ it(`Real Transport, Lists, and Better Auth Session handle HTTP tools, step-up re
   const inviteResult = await rt.runPromise(acceptInvite("inv-123"))
   assert.strictEqual(inviteResult.orgId, "tidewater")
 
-  const stepUpReply = await rt.runPromise(Transport.use((t) => t.tool("billing_requestRefund", { org: "tidewater" }, "idem-1" as IdemKey)))
+  const stepUpReply = await rt.runPromise(Transport.use((t) => t.tool("billing_refund", { org: "tidewater" }, "idem-1" as IdemKey)))
   assert.strictEqual(stepUpReply.kind, "refused")
   assert.deepStrictEqual(stepUps, ["/approve/ask-1"])
 
@@ -387,7 +387,7 @@ it(`Chat screen renders grouped threads, swarm goal, handoff banner, conflict re
   await page.shows("Done (1)")
 
   clickByText("Continue in the cloud")
-  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "handoff_continueInCloud")))
+  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "handoff_handOff")))
   await page.shows("Continuing in the cloud")
 
   clickByText("Rebase")
@@ -395,7 +395,7 @@ it(`Chat screen renders grouped threads, swarm goal, handoff banner, conflict re
   await page.shows("Rebase started")
 
   clickByText("Stop goal")
-  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "swarm_stop")))
+  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "swarm_stopGoal")))
   await page.shows("Swarm goal stopped")
 
   clickByText("Checks")
@@ -408,7 +408,7 @@ it(`Chat screen renders grouped threads, swarm goal, handoff banner, conflict re
   const composer = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message coordinator"]') ?? assert.fail("no composer")
   setInputValue(composer, "Draft the refund state machine")
   clickByText("Send plan")
-  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "chat_send")))
+  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "chat_steer")))
   await page.close()
 })
 
@@ -422,7 +422,7 @@ it(`Settings screen manages General, write-only Secrets, Machines, Code, and Del
   setInputValue(nameInput, "POSTMARK_TOKEN")
   setInputValue(valInput, "pm-secret-xyz")
   clickByText("Save secret")
-  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "hosting_setSecret")))
+  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "hosting_setProductionSecret")))
   await page.shows("POSTMARK_TOKEN")
   assert.notInclude(page.text(), "pm-secret-xyz")
 
@@ -430,13 +430,13 @@ it(`Settings screen manages General, write-only Secrets, Machines, Code, and Del
   await page.shows("harbor-1")
   await page.shows("1 warm spare ready")
   clickByText("Sleep now")
-  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "containers_sleep")))
+  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "containers_hibernate")))
   await page.shows("harbor-1 put to sleep")
 
   clickByText("Code")
   await page.shows("git clone https://vibecloud.example/tidewater/harbor.git")
   clickByText("Export")
-  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "projects_export")))
+  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "projects_exportProject")))
   await page.shows("harbor-export.tar.gz")
   await page.close()
 
@@ -474,7 +474,7 @@ it(`Team screen renders 4 seated roles, invites, activity log export, #closed la
   clickByText("Activity")
   await page.shows("Deployed v12 of Harbor Booking")
   clickByText("Export activity")
-  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "identity_exportActivity")))
+  await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "identity_exportRecord")))
   await page.close()
 
   const billingPage = mountApp("/tidewater/team", { role: "Billing" })

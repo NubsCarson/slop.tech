@@ -43,7 +43,7 @@ export function Shell({ runtime, viewer, route, org, href, children }: ShellProp
   const projectsLive = useFrame(runtime, member ? projectsOf(org) : undefined)
   const projects = valueOf(projectsLive)?.projects
   const meter = valueOf(useFrame(runtime, member ? meterOf(org) : undefined, "missing"))
-  const waitingLive = useFrame(runtime, waitingOf(viewer.id))
+  const waitingLive = useFrame(runtime, waitingOf(org, viewer.id))
   const where: Where = {
     runtime, viewer, route, org,
     orgFrame: valueOf(orgLive),

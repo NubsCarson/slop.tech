@@ -5,6 +5,7 @@ import {
   type ReactNode,
   type RefObject,
   use,
+  useCallback,
   useId,
   useRef,
   useState,
@@ -96,11 +97,14 @@ export function DropdownMenu({ open, defaultOpen = false, onOpenChange, children
   const [uncontrolled, setUncontrolled] = useState(defaultOpen);
   const isOpen = open ?? uncontrolled;
 
-  const setOpen = (next: boolean, focus: OpenFocus = "none") => {
-    focusTargetRef.current = next ? focus : "none";
-    if (open === undefined) setUncontrolled(next);
-    onOpenChange?.(next);
-  };
+  const setOpen = useCallback(
+    (next: boolean, focus: OpenFocus = "none") => {
+      focusTargetRef.current = next ? focus : "none";
+      if (open === undefined) setUncontrolled(next);
+      onOpenChange?.(next);
+    },
+    [open, onOpenChange],
+  );
 
   return (
     <DropdownMenuContext value={{ open: isOpen, setOpen, focusTargetRef, menuId, triggerId, containerRef, triggerRef }}>
@@ -163,26 +167,30 @@ export function DropdownMenuContent({
 }: DropdownMenuContentProps) {
   const { open, setOpen, focusTargetRef, menuId, triggerId, containerRef, triggerRef } = useDropdownMenuContext();
 
-  if (!open) return null;
-
-  const bindMenu = (node: HTMLDivElement | null) => {
-    if (!node) return;
-    const focusMode = focusTargetRef.current;
-    if (focusMode !== "none") {
-      const items = [...node.querySelectorAll<HTMLButtonElement>(menuItemSelector)];
-      const target = focusMode === "last" ? items[items.length - 1] : items[0];
-      target?.focus();
-    }
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && !containerRef.current?.contains(event.target)) {
-        setOpen(false);
+  const bindMenu = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node) return;
+      const focusMode = focusTargetRef.current;
+      if (focusMode !== "none") {
+        focusTargetRef.current = "none";
+        const items = [...node.querySelectorAll<HTMLButtonElement>(menuItemSelector)];
+        const target = focusMode === "last" ? items[items.length - 1] : items[0];
+        target?.focus();
       }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-    };
-  };
+      const onPointerDown = (event: PointerEvent) => {
+        if (event.target instanceof Node && !containerRef.current?.contains(event.target)) {
+          setOpen(false);
+        }
+      };
+      document.addEventListener("pointerdown", onPointerDown);
+      return () => {
+        document.removeEventListener("pointerdown", onPointerDown);
+      };
+    },
+    [containerRef, focusTargetRef, setOpen],
+  );
+
+  if (!open) return null;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     onKeyDown?.(event);

@@ -77,7 +77,7 @@ const forbidden = (error: unknown) => typeof error === "object" && error !== nul
 export type ListRef =
   | { readonly kind: "projects"; readonly org: OrgId }
   | { readonly kind: "running"; readonly org: OrgId; readonly project: ProjectId }
-  | { readonly kind: "waiting"; readonly person: PersonId }
+  | { readonly kind: "waiting"; readonly org: OrgId; readonly person: PersonId }
   | { readonly kind: "sections"; readonly org: OrgId; readonly project: ProjectId }
 
 export service Lists {
@@ -102,6 +102,45 @@ export const nameOf = <A>(watch: Watch<A>) => ("list" in watch ? watch.list.kind
 
 export const addressOf = <A>(watch: Watch<A>) => JSON.stringify("list" in watch ? watch.list : [watch.cell, watch.area, watch.key])
 
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null
+
+const seatedRole = (value: unknown): "Owner" | "Admin" | "Developer" | "Billing" =>
+  value === "Owner" || value === "Admin" || value === "Developer" || value === "Billing" ? value : "Owner"
+
+const currentMonthName = () => new Intl.DateTimeFormat("en-US", { month: "long" }).format(new Date())
+
+export function normalizeCellState<A>(watch: Watch<A>, raw: unknown): unknown {
+  if ("list" in watch || !isRecord(raw)) return raw
+  if (watch.area === "identity" && watch.schema === (OrgFrame as unknown)) {
+    if (typeof raw.name === "string" && typeof raw.role === "string") return raw
+    if ("watched" in raw || "owners" in raw) {
+      return {
+        name: typeof raw.name === "string" ? raw.name : "",
+        role: seatedRole(raw.role ?? raw.watched),
+      }
+    }
+  }
+  if (watch.area === "billing" && watch.schema === (MeterFrame as unknown)) {
+    if (typeof raw.spentCents === "number" && typeof raw.capCents === "number" && typeof raw.month === "string") return raw
+    if (typeof raw.spent === "number" && typeof raw.cap === "number") {
+      const emptyHours = typeof raw.emptyHours === "number" ? raw.emptyHours : 0
+      const productionUp = raw.productionUp !== false
+      const stop = !productionUp || emptyHours > 0
+        ? { stopped: !productionUp, leftMinutes: Math.max(0, (72 - emptyHours) * 60) }
+        : undefined
+      const trialDaysLeft = raw.trialGranted === true && typeof raw.trialDays === "number" ? raw.trialDays : undefined
+      return {
+        spentCents: raw.spent,
+        capCents: raw.cap,
+        month: typeof raw.month === "string" ? raw.month : currentMonthName(),
+        ...(trialDaysLeft !== undefined ? { trialDaysLeft } : {}),
+        ...(stop !== undefined ? { stop } : {}),
+      }
+    }
+  }
+  return raw
+}
+
 function framesOf<A>(watch: Watch<A>): Stream.Stream<Frame, { readonly kind: "Forbidden" }, Transport | Lists> {
   if ("list" in watch) return Stream.unwrap(Lists.use((lists) => succeed(lists.watch(watch.list))))
   return Stream.unwrap(Transport.use((transport) => succeed(transport.watch(watch.cell, watch.area, watch.key))))
@@ -111,5 +150,5 @@ export function watched<A>(watch: Watch<A>) {
   const decode = Schema.decodeUnknownEffect(watch.schema)
   return framesOf(watch)
     |> Stream.mapError(%, (error: unknown) => (forbidden(error) ? new Forbidden() : new WatchFailed({ cause: error })))
-    |> Stream.mapEffect(%, (frame) => decode(frame.state))
+    |> Stream.mapEffect(%, (frame) => decode(normalizeCellState(watch, frame.state)))
 }

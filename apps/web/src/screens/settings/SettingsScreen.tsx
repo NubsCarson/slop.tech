@@ -350,7 +350,8 @@ export function SettingsScreen({ where }: { readonly where: Where }) {
       toast({ title: "A secret needs both a name and a value", variant: "warning" })
       return false
     }
-    return runTool("hosting_setSecret", { name: clean, value: rawVal, env }, `Set ${clean} for ${env}`, () => {
+    const tool = env === "Production" ? "hosting_setProductionSecret" : "hosting_setPreviewSecret"
+    return runTool(tool, { name: clean, value: rawVal, env }, `Set ${clean} for ${env}`, () => {
       setLocalSecrets([...secrets.filter((s) => !(s.name === clean && s.env === env)), { name: clean, env, setMinutesAgo: 0 }])
     })
   }
@@ -404,7 +405,7 @@ export function SettingsScreen({ where }: { readonly where: Where }) {
                 id="settings-auto-merge"
                 checked={autoMerge && !githubSync}
                 disabled={!canBuild || githubSync || busy}
-                onCheckedChange={(checked) => void runTool("projects_setAutoMerge", { enabled: checked }, checked ? "Auto-merge turned on" : "Auto-merge turned off", () => setAutoMergeOverride(checked))}
+                onCheckedChange={(checked) => void runTool("chat_setAutoMerge", { enabled: checked }, checked ? "Auto-merge turned on" : "Auto-merge turned off", () => setAutoMergeOverride(checked))}
               />
             </div>
             <div className="flex items-center justify-between gap-4 border-t border-border pt-4">
@@ -415,7 +416,7 @@ export function SettingsScreen({ where }: { readonly where: Where }) {
                 disabled={!canBuild || busy}
                 onValueChange={(value) => {
                   const next = Number(value)
-                  void runTool("projects_setMaxParallel", { maxParallel: next }, `Max parallel threads set to ${next}`, () => setMaxParallelOverride(next))
+                  void runTool("swarm_setAutoMerge", { maxParallel: next }, `Max parallel threads set to ${next}`, () => setMaxParallelOverride(next))
                 }}
                 className="w-28"
               >
@@ -435,8 +436,8 @@ export function SettingsScreen({ where }: { readonly where: Where }) {
             sweeps={sweeps}
             cacheHitPercent={live?.cacheHitPercent ?? 92}
             canBuild={canBuild}
-            onSleep={(id) => void runTool("containers_sleep", { container: id }, `${id} put to sleep`, () => setLocalContainers(containers.map((c) => (c.id === id ? { ...c, state: "hibernated", rateCentsPerHour: 0 } : c))))}
-            onDelete={(id) => void runTool("containers_delete", { container: id }, `Deleted ${id}`, () => setLocalContainers(containers.filter((c) => c.id !== id)))}
+            onSleep={(id) => void runTool("containers_hibernate", { container: id }, `${id} put to sleep`, () => setLocalContainers(containers.map((c) => (c.id === id ? { ...c, state: "hibernated", rateCentsPerHour: 0 } : c))))}
+            onDelete={(id) => void runTool("containers_destroy", { container: id }, `Deleted ${id}`, () => setLocalContainers(containers.filter((c) => c.id !== id)))}
             onWake={(id) => void runTool("containers_wake", { container: id }, `Woke ${id}`, () => setLocalContainers(containers.map((c) => (c.id === id ? { ...c, state: "ready" } : c))))}
           />
         </TabsContent>
@@ -453,7 +454,7 @@ export function SettingsScreen({ where }: { readonly where: Where }) {
                 id="settings-github-sync"
                 checked={githubSync}
                 disabled={!canBuild || busy}
-                onCheckedChange={(checked) => void runTool("projects_setGithubSync", { enabled: checked, repo: githubRepo.trim() || undefined }, checked ? "GitHub sync enabled" : "GitHub sync paused", () => setGithubSyncOverride(checked))}
+                onCheckedChange={(checked) => void runTool(checked ? "projects_startMirror" : "projects_stopMirror", { repo: githubRepo.trim() || undefined }, checked ? "GitHub sync enabled" : "GitHub sync paused", () => setGithubSyncOverride(checked))}
               />
             </div>
             <div className="flex flex-col gap-1.5">
@@ -468,7 +469,7 @@ export function SettingsScreen({ where }: { readonly where: Where }) {
                 <span className="text-xs text-muted-foreground">Download your repository and deploy directly to your own Cloudflare account.</span>
               </div>
               {canBuild ? (
-                <Button size="sm" variant="outline" disabled={busy} onClick={() => void runTool("projects_export", {}, "Export archive ready", () => setExportArchive(`${projectId}-export.tar.gz`))}>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => void runTool("projects_exportProject", {}, "Export archive ready", () => setExportArchive(`${projectId}-export.tar.gz`))}>
                   Export
                 </Button>
               ) : null}
@@ -528,7 +529,7 @@ export function SettingsScreen({ where }: { readonly where: Where }) {
             <Button
               variant="destructive"
               disabled={busy}
-              onClick={() => void runTool("projects_delete", {}, "Project deleted. Restore within 30 days.", () => {
+              onClick={() => void runTool("projects_remove", {}, "Project deleted. Restore within 30 days.", () => {
                 setDeletedOverride(true)
                 setDeleteOpen(false)
               })}

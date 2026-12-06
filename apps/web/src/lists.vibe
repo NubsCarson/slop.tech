@@ -12,6 +12,72 @@ export interface HttpListsOptions {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null
 
+const str = (value: unknown, fallback = ""): string => (typeof value === "string" ? value : fallback)
+const num = (value: unknown, fallback = 0): number => (typeof value === "number" && Number.isFinite(value) ? value : fallback)
+
+const flattenItem = (raw: unknown): Record<string, unknown> => {
+  if (!isRecord(raw)) return {}
+  return isRecord(raw.data) ? { ...raw, ...raw.data } : raw
+}
+
+const mapListItems = (kind: ListRef["kind"], items: ReadonlyArray<unknown>): Record<string, unknown> => {
+  if (kind === "projects") {
+    return {
+      projects: items.map((entry) => {
+        const row = flattenItem(entry)
+        return {
+          id: str(row.id ?? row.project_id ?? row.slug),
+          name: str(row.name ?? row.slug ?? row.project_id),
+          running: num(row.running),
+          waiting: num(row.waiting),
+        }
+      }),
+    }
+  }
+  if (kind === "running") {
+    return {
+      running: items.map((entry) => {
+        const row = flattenItem(entry)
+        return {
+          thread: str(row.thread ?? row.container_id ?? row.id),
+          title: str(row.title ?? row.status ?? row.container_id),
+          harness: str(row.harness, "Agent"),
+          where: str(row.where, "Cloud box"),
+          minutes: num(row.minutes),
+        }
+      }),
+    }
+  }
+  if (kind === "waiting") {
+    return {
+      waiting: items.map((entry) => {
+        const row = flattenItem(entry)
+        const project = typeof row.project === "string" ? row.project : typeof row.project_id === "string" ? row.project_id : undefined
+        return {
+          id: str(row.id ?? row.ask_id),
+          title: str(row.title ?? row.ask_kind ?? "Approval requested"),
+          ...(project !== undefined ? { project } : {}),
+          minutesAgo: num(row.minutesAgo),
+        }
+      }),
+    }
+  }
+  return {
+    sections: items.map((entry) => {
+      const row = flattenItem(entry)
+      const rawLinks = Array.isArray(row.links) ? row.links : []
+      return {
+        id: str(row.id ?? row.section_id),
+        title: str(row.title ?? row.section_id),
+        links: rawLinks.filter(isRecord).map((link) => ({
+          spec: str(link.spec),
+          story: str(link.story),
+        })),
+      }
+    }),
+  }
+}
+
 export function listUrl(baseUrl: string, list: ListRef): string {
   const root = baseUrl.replace(/\/+$/, "")
   const params = new URLSearchParams()
@@ -28,16 +94,26 @@ export function listUrl(baseUrl: string, list: ListRef): string {
       params.set("project", list.project)
       break
     case "waiting":
+      params.set("org", list.org)
       params.set("person", list.person)
       break
   }
   return `${root}/api/v1/lists/${encodeURIComponent(list.kind)}?${params.toString()}`
 }
 
-const asFrame = (raw: unknown, seq: number): Frame =>
-  isRecord(raw) && typeof raw.seq === "number" && "state" in raw
-    ? { seq: raw.seq, state: raw.state, ...(Array.isArray(raw.rows) ? { rows: raw.rows } : {}) }
-    : { seq, state: raw }
+export function normalizeListEnvelope(kind: ListRef["kind"], raw: unknown, seq: number): Frame {
+  if (isRecord(raw) && typeof raw.seq === "number" && "state" in raw) {
+    const inner = raw.state
+    if (isRecord(inner) && Array.isArray(inner.items) && !Array.isArray(inner[kind])) {
+      return { seq: raw.seq, state: mapListItems(kind, inner.items) }
+    }
+    return { seq: raw.seq, state: inner, ...(Array.isArray(raw.rows) ? { rows: raw.rows } : {}) }
+  }
+  if (isRecord(raw) && Array.isArray(raw.items)) {
+    return { seq, state: mapListItems(kind, raw.items) }
+  }
+  return { seq, state: raw }
+}
 
 export function makeHttpLists(options: HttpListsOptions = {}) {
   const baseUrl = options.baseUrl ?? ""
@@ -68,7 +144,7 @@ export function makeHttpLists(options: HttpListsOptions = {}) {
           }) catch () => undefined
           if (closed || payload === undefined) return
           seq += 1
-          try Queue.offer(queue, asFrame(payload, seq))
+          try Queue.offer(queue, normalizeListEnvelope(list.kind, payload, seq))
         }
 
         const unsub = subscribeInvalidation(() => {

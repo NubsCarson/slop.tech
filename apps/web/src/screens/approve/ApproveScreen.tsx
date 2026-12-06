@@ -27,7 +27,7 @@ const gone: Loaded = { kind: "gone" }
 
 const loadAsk = (ask: string) =>
   Stream.fromEffect(
-    callTool("approvals_show", { ask }).pipe(
+    callTool("approvals_readPending", { ask }).pipe(
       Effect.flatMap((reply) =>
         reply.kind === "done"
           ? Effect.map(Schema.decodeUnknownEffect(AskSchema)(reply.value), (view): Loaded => ({ kind: "ask", ask: view }))
@@ -82,7 +82,7 @@ function AskBody({ runtime, ask, view }: { readonly runtime: AppRuntime; readonl
       setNote("No passkey was presented. Nothing was approved.")
       return
     }
-    const outcome = await attempt(runtime, callTool("approvals_answer", { ask, verdict: "approve", assertion: assertionOf(credential as PublicKeyCredential) }))
+    const outcome = await attempt(runtime, callTool("approvals_approve", { ask, verdict: "approve", assertion: assertionOf(credential as PublicKeyCredential) }))
     if (outcome.kind === "failed" || outcome.value.kind !== "done") {
       setBusy(false)
       setNote("The passkey was not accepted. Nothing was approved.")
@@ -95,7 +95,7 @@ function AskBody({ runtime, ask, view }: { readonly runtime: AppRuntime; readonl
 
   const deny = async () => {
     setBusy(true)
-    const outcome = await attempt(runtime, callTool("approvals_answer", { ask, verdict: "deny" }))
+    const outcome = await attempt(runtime, callTool("approvals_refuse", { ask, verdict: "deny" }))
     setBusy(false)
     if (outcome.kind === "ok" && outcome.value.kind === "done") setState("denied")
     else setNote("That did not go through. Try again.")

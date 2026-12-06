@@ -334,12 +334,12 @@ export function BillingScreen({ where }: { readonly where: Where }) {
     }
     if (capDialog.projectId) {
       const pid = capDialog.projectId
-      await runBilling("billing_setProjectCap", { project: pid, capCents: cents }, `${capDialog.label} cap set to ${dollars(cents)}`, () => {
+      await runBilling("billing_changeProjectCap", { project: pid, capCents: cents }, `${capDialog.label} cap set to ${dollars(cents)}`, () => {
         setProjectCapOverrides((prev) => ({ ...prev, [pid]: cents }))
         setCapDialog({ open: false, label: "" })
       })
     } else {
-      await runBilling("billing_setOrgCap", { capCents: cents }, `Organization cap set to ${dollars(cents)}`, () => {
+      await runBilling("billing_changeCap", { capCents: cents }, `Organization cap set to ${dollars(cents)}`, () => {
         setOrgCapOverride(cents)
         setCapDialog({ open: false, label: "" })
       })
@@ -408,7 +408,7 @@ export function BillingScreen({ where }: { readonly where: Where }) {
                 {detail?.cardLabel ? (
                   <Button size="sm" onClick={() => setTopUpOpen(true)}>Top up</Button>
                 ) : (
-                  <Button size="sm" onClick={() => void runBilling("billing_startCheckout", { plan: "builder" }, "Redirecting to Stripe Checkout")}>
+                  <Button size="sm" onClick={() => void runBilling("billing_topUp", { plan: "builder" }, "Redirecting to Stripe Checkout")}>
                     Add card & upgrade
                   </Button>
                 )}
@@ -426,7 +426,7 @@ export function BillingScreen({ where }: { readonly where: Where }) {
               id="billing-auto-top-up"
               checked={autoTopUpOn}
               disabled={!canTopUp || busy}
-              onCheckedChange={(checked) => void runBilling("billing_setAutoTopUp", { enabled: checked }, checked ? "Auto top-up enabled" : "Auto top-up disabled", () => setAutoTopUpOverride(checked))}
+              onCheckedChange={(checked) => void runBilling("billing_chooseAutoTopUp", { wanted: checked }, checked ? "Auto top-up enabled" : "Auto top-up disabled", () => setAutoTopUpOverride(checked))}
             />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
@@ -460,7 +460,7 @@ export function BillingScreen({ where }: { readonly where: Where }) {
           keyCode={keyCode}
           onKeyCodeChange={setKeyCode}
           onRedeem={() => void redeemKey()}
-          onRemoveKey={(code) => void runBilling("keys_remove", { code }, "Deal key removed", () => setRemovedKey(true))}
+          onRemoveKey={(code) => void runBilling("keys_giveUp", { code }, "Deal key removed", () => setRemovedKey(true))}
         />
         <ProjectCapsAndInvoices
           projectCaps={projectCaps}
@@ -519,7 +519,7 @@ export function BillingScreen({ where }: { readonly where: Where }) {
             <Button
               variant="destructive"
               disabled={busy}
-              onClick={() => void runBilling("billing_requestRefund", { amountCents: walletCents }, "Refund requested", () => {
+              onClick={() => void runBilling("billing_refund", { amountCents: walletCents }, "Refund requested", () => {
                 setAutoTopUpOverride(false)
                 setRefundOpen(false)
               })}

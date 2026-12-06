@@ -12,7 +12,7 @@ const key = (value: string) => value as InstanceKey
 export const orgOf = (org: OrgId, person: PersonId) => ({ schema: OrgFrame, cell: { kind: "org", org }, area: "identity", key: key(person) }) satisfies Watch<OrgFrame>
 export const meterOf = (org: OrgId) => ({ schema: MeterFrame, cell: { kind: "org", org }, area: "billing", key: key("") }) satisfies Watch<MeterFrame>
 export const projectsOf = (org: OrgId) => ({ schema: ProjectsFrame, list: { kind: "projects", org } }) satisfies Watch<ProjectsFrame>
-export const waitingOf = (person: PersonId) => ({ schema: WaitingFrame, list: { kind: "waiting", person } }) satisfies Watch<WaitingFrame>
+export const waitingOf = (org: OrgId, person: PersonId) => ({ schema: WaitingFrame, list: { kind: "waiting", org, person } }) satisfies Watch<WaitingFrame>
 export const runningOf = (org: OrgId, project: ProjectId) => ({ schema: RunningFrame, list: { kind: "running", org, project } }) satisfies Watch<RunningFrame>
 export const prdOf = (org: OrgId, project: ProjectId) => ({ schema: PrdFrame, list: { kind: "sections", org, project } }) satisfies Watch<PrdFrame>
 

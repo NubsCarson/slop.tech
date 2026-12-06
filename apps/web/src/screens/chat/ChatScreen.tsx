@@ -19,7 +19,7 @@ import {
   Textarea,
   useToast,
 } from "@repo/ui"
-import type { InstanceKey, OrgId, ProjectId } from "@vc/kit"
+import type { InstanceKey, OrgId, ProjectId, ThreadId } from "@vc/kit"
 import { Schema } from "effect"
 import { useState } from "react"
 import type { Watch } from "../../frames.vibe"
@@ -79,9 +79,9 @@ type Thread = Schema.Schema.Type<typeof ThreadSchema>
 type ChatMessage = Schema.Schema.Type<typeof MessageSchema>
 type ChatFrame = Schema.Schema.Type<typeof ChatFrameSchema>
 
-const chatOf = (org: OrgId, project: ProjectId): Watch<ChatFrame> => ({
+const chatOf = (org: OrgId, project: ProjectId, thread: ThreadId): Watch<ChatFrame> => ({
   schema: ChatFrameSchema,
-  cell: { kind: "project", org, project },
+  cell: { kind: "thread", org, project, thread },
   area: "chat",
   key: "" as InstanceKey,
 })
@@ -196,7 +196,8 @@ export function ChatScreen({ where }: { readonly where: Where }) {
   const project = where.project
   const projectId = (project?.id ?? where.route.params.project ?? "") as ProjectId
   const canBuild = may(where.orgFrame?.role, "build")
-  const live = valueOf(useFrame(where.runtime, projectId ? chatOf(where.org, projectId) : undefined, "missing"))
+  const threadId = (where.route.params.thread ?? "main") as ThreadId
+  const live = valueOf(useFrame(where.runtime, projectId ? chatOf(where.org, projectId, threadId) : undefined, "missing"))
 
   const [mode, setMode] = useState<"plan" | "build">("build")
   const [draft, setDraft] = useState("")
@@ -231,7 +232,8 @@ export function ChatScreen({ where }: { readonly where: Where }) {
     const text = draft.trim()
     if (!text || !canBuild) return
     setBusy(true)
-    const outcome = await attempt(where.runtime, callTool("chat_send", {
+    const tool = active.id === "root" ? "chat_startThread" : "chat_steer"
+    const outcome = await attempt(where.runtime, callTool(tool, {
       org: where.org,
       project: projectId,
       thread: active.id,
@@ -288,7 +290,7 @@ export function ChatScreen({ where }: { readonly where: Where }) {
                   size="sm"
                   variant="destructive"
                   disabled={busy}
-                  onClick={() => void runAction("swarm_stop", { goal: live.goal?.id }, "Swarm goal stopped", () => setGoalStopped(true))}
+                  onClick={() => void runAction("swarm_stopGoal", { goal: live.goal?.id }, "Swarm goal stopped", () => setGoalStopped(true))}
                 >
                   Stop goal
                 </Button>
@@ -306,7 +308,7 @@ export function ChatScreen({ where }: { readonly where: Where }) {
                 <Button
                   size="sm"
                   disabled={busy}
-                  onClick={() => void runAction("handoff_continueInCloud", { thread: active.id }, "Continuing in the cloud", () => setHandedOffIds((prev) => [...prev, active.id]))}
+                  onClick={() => void runAction("handoff_handOff", { thread: active.id }, "Continuing in the cloud", () => setHandedOffIds((prev) => [...prev, active.id]))}
                 >
                   Continue in the cloud
                 </Button>
@@ -364,7 +366,7 @@ export function ChatScreen({ where }: { readonly where: Where }) {
                 id="chat-auto-merge"
                 checked={autoMerge}
                 disabled={!canBuild || busy}
-                onCheckedChange={(checked) => void runAction("projects_setAutoMerge", { enabled: checked }, checked ? "Auto-merge enabled" : "Auto-merge disabled", () => setAutoMergeOverride(checked))}
+                onCheckedChange={(checked) => void runAction("chat_setAutoMerge", { enabled: checked }, checked ? "Auto-merge enabled" : "Auto-merge disabled", () => setAutoMergeOverride(checked))}
               />
               <Label htmlFor="chat-auto-merge" className="text-xs text-muted-foreground">Auto-merge when checks pass</Label>
             </div>
@@ -375,7 +377,7 @@ export function ChatScreen({ where }: { readonly where: Where }) {
                     size="sm"
                     variant="outline"
                     disabled={busy}
-                    onClick={() => void runAction("chat_mergeAllReady", {}, `Merged ${readyThreads.length} ready threads`)}
+                    onClick={() => void runAction("chat_mergeReady", {}, `Merged ${readyThreads.length} ready threads`)}
                   >
                     Merge all ready ({readyThreads.length})
                   </Button>
@@ -384,7 +386,7 @@ export function ChatScreen({ where }: { readonly where: Where }) {
                   <Button
                     size="sm"
                     disabled={busy}
-                    onClick={() => void runAction("chat_merge", { thread: active.id }, `Merged ${active.title}`)}
+                    onClick={() => void runAction("chat_mergeThread", { thread: active.id }, `Merged ${active.title}`)}
                   >
                     Merge
                   </Button>

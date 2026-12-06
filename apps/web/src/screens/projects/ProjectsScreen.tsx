@@ -19,7 +19,7 @@ import {
   Textarea,
   useToast,
 } from "@repo/ui"
-import type { InstanceKey, OrgId } from "@vc/kit"
+import type { InstanceKey, OrgId, ProjectId } from "@vc/kit"
 import { Schema } from "effect"
 import { useState } from "react"
 import type { ProjectRow, Watch } from "../../frames.vibe"
@@ -46,7 +46,7 @@ type DeletedProjects = Schema.Schema.Type<typeof DeletedProjectsFrame>
 
 const deletedOf = (org: OrgId): Watch<DeletedProjects> => ({
   schema: DeletedProjectsFrame,
-  cell: { kind: "org", org },
+  cell: { kind: "project", org, project: "deleted" as ProjectId },
   area: "projects",
   key: "deleted" as InstanceKey,
 })
@@ -179,7 +179,7 @@ export function ProjectsScreen({ where }: { readonly where: Where }) {
   const canBuild = may(role, "build")
   const canManage = may(role, "manage")
   const meter = valueOf(useFrame(where.runtime, meterOf(where.org), "missing"))
-  const waiting = valueOf(useFrame(where.runtime, waitingOf(where.viewer.id)))?.waiting ?? []
+  const waiting = valueOf(useFrame(where.runtime, waitingOf(where.org, where.viewer.id)))?.waiting ?? []
   const deleted = valueOf(useFrame(where.runtime, canManage ? deletedOf(where.org) : undefined, "missing"))?.deleted ?? []
   const [quickPrompt, setQuickPrompt] = useState("")
   const [quickBusy, setQuickBusy] = useState(false)

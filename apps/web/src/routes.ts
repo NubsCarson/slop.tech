@@ -28,7 +28,7 @@ export const routes = {
   "/start": { place: "start", shell: "public", who: "anyone", title: "Connect your agent", watches: [] },
   "/signin": { place: "signin", shell: "public", who: "anyone", title: "Sign in", watches: [] },
   "/r/:link": { place: "review", shell: "bare", who: "reviewer", title: "Review", watches: ["project › review"] },
-  "/approve/:ask": { place: "approve", shell: "bare", who: "person", title: "Approve", watches: ["person › approvals"] },
+  "/approve/:ask": { place: "approve", shell: "bare", who: "person", title: "Approve", watches: ["org › approvals"] },
   "/:org": { place: "projects", shell: "org", who: "person", title: "Projects", watches: ["org › billing", "D1 projects of the org"] },
   "/:org/:project/chat/:thread?": { place: "chat", shell: "project", who: "person", title: "Chat", watches: ["project › projects, pool", "thread › chat, checks, handoff"] },
   "/:org/:project/prd/:section?": { place: "prd", shell: "project", who: "person", title: "PRD", watches: ["project › prd"] },
@@ -39,8 +39,8 @@ export const routes = {
   "/:org/billing": { place: "billing", shell: "org", who: "person", title: "Billing", watches: ["org › billing, keys"] },
   "/:org/team/:section?": { place: "team", shell: "org", who: "person", title: "Team", watches: ["org › identity"] },
   "/account/closed": { place: "closed", shell: "bare", who: "person", title: "Your organizations are closed", watches: [] },
-  "/account/:section?": { place: "account", shell: "person", who: "person", title: "Your account", watches: ["person › approvals"] },
-  "/staff/:section?": { place: "staff", shell: "person", who: "person", title: "Staff console", watches: ["platform › keys", "D1 margins, sweeps"] },
+  "/account/:section?": { place: "account", shell: "person", who: "person", title: "Your account", watches: ["org › approvals"] },
+  "/staff/:section?": { place: "staff", shell: "person", who: "person", title: "Staff console", watches: ["org › keys", "D1 margins, sweeps"] },
 } as const satisfies Partial<Record<RoutePattern, RouteDef>>
 
 export type Pattern = keyof typeof routes

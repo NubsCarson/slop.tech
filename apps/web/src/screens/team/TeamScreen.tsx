@@ -266,7 +266,7 @@ export function TeamScreen({ where }: { readonly where: Where }) {
   const sendInvite = () => {
     const email = inviteEmail.trim()
     if (!email) return
-    void runTeam("identity_inviteMember", { email, role: inviteRole }, `Invited ${email} as ${inviteRole}`, () => {
+    void runTeam("identity_invite", { email, role: inviteRole }, `Invited ${email} as ${inviteRole}`, () => {
       setLocalMembers([...members, { id: `invite-${email}`, name: email, email, role: inviteRole, pending: true, expiresDays: 7 }])
       setInviteEmail("")
       setInviteOpen(false)
@@ -291,7 +291,7 @@ export function TeamScreen({ where }: { readonly where: Where }) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span>This organization is closed. Data is retained for {live?.restoreDaysLeft ?? 30} days.</span>
             {isOwner ? (
-              <Button size="sm" disabled={busy} onClick={() => void runTeam("identity_restoreOrganization", {}, `${orgName} restored`, () => setClosedOverride(false))}>
+              <Button size="sm" disabled={busy} onClick={() => void runTeam("identity_restore", {}, `${orgName} restored`, () => setClosedOverride(false))}>
                 Restore
               </Button>
             ) : null}
@@ -342,7 +342,7 @@ export function TeamScreen({ where }: { readonly where: Where }) {
               entries={activity}
               kind={auditKind}
               onKindChange={setAuditKind}
-              onExport={() => void runTeam("identity_exportActivity", { kind: auditKind }, "Activity export ready")}
+              onExport={() => void runTeam("identity_exportRecord", { kind: auditKind }, "Activity export ready")}
             />
           </TabsContent>
         ) : null}
@@ -412,7 +412,7 @@ export function TeamScreen({ where }: { readonly where: Where }) {
               onClick={() => {
                 if (!removeTarget) return
                 const target = removeTarget
-                const tool = target.pending ? "identity_cancelInvite" : "identity_removeMember"
+                const tool = target.pending ? "identity_cancelInvite" : "identity_remove"
                 const msg = target.pending ? `Cancelled invite for ${target.email}` : `Removed ${target.name}`
                 void runTeam(tool, { member: target.id, email: target.email }, msg, () => {
                   setLocalMembers(members.filter((m) => m.id !== target.id))

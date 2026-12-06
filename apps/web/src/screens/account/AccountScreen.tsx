@@ -21,7 +21,7 @@ import {
   TabsTrigger,
   useToast,
 } from "@repo/ui"
-import type { InstanceKey, PersonId } from "@vc/kit"
+import type { InstanceKey, OrgId, PersonId } from "@vc/kit"
 import { Schema } from "effect"
 import { useState } from "react"
 import type { Watch } from "../../frames.vibe"
@@ -50,11 +50,11 @@ const PrefsFrameSchema = Schema.Struct({
 
 type PrefsFrame = Schema.Schema.Type<typeof PrefsFrameSchema>
 
-const prefsOf = (person: PersonId): Watch<PrefsFrame> => ({
+const prefsOf = (org: OrgId, person: PersonId): Watch<PrefsFrame> => ({
   schema: PrefsFrameSchema,
-  cell: { kind: "person", person },
+  cell: { kind: "org", org },
   area: "approvals",
-  key: "prefs" as InstanceKey,
+  key: person as unknown as InstanceKey,
 })
 
 const fallback: PrefsFrame = {
@@ -111,7 +111,7 @@ function SignInSection({ prefs, run, busy }: { readonly prefs: PrefsFrame; reado
               {s.here ? <Badge variant="success" dot>This device</Badge> : (
                 <>
                   <span className="text-xs text-muted-foreground">{agoText(s.lastMinutes)} ago</span>
-                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run("identity_signOutSession", { session: s.id }, `Signed out ${s.device}`, () => setGone((g) => [...g, s.id]))}>Sign out</Button>
+                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run("identity_signOutOthers", { session: s.id }, `Signed out ${s.device}`, () => setGone((g) => [...g, s.id]))}>Sign out</Button>
                 </>
               )}
             </div>
@@ -128,12 +128,12 @@ function NotificationsSection({ prefs, run, busy }: { readonly prefs: PrefsFrame
   const [push, setPush] = useState(prefs.push)
   const [email, setEmail] = useState(prefs.emailReplies)
   const [quiet, setQuiet] = useState(prefs.quiet)
-  const saveQuiet = (next: PrefsFrame["quiet"]) => void run("approvals_setQuietHours", next, next.on ? `Quiet from ${next.from} to ${next.to}` : "Quiet hours off", () => setQuiet(next))
+  const saveQuiet = (next: PrefsFrame["quiet"]) => void run(next.on ? "approvals_startQuietHours" : "approvals_endQuietHours", next, next.on ? `Quiet from ${next.from} to ${next.to}` : "Quiet hours off", () => setQuiet(next))
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3">
         <Label htmlFor="prefs-push">Web Push on this device</Label>
-        <Switch id="prefs-push" checked={push} disabled={busy} onCheckedChange={(on) => void run(on ? "approvals_subscribePush" : "approvals_unsubscribePush", {}, on ? "Push notifications on" : "Push notifications off", () => setPush(on))} />
+        <Switch id="prefs-push" checked={push} disabled={busy} onCheckedChange={(on) => void run(on ? "approvals_pairChannel" : "approvals_unpairChannel", { channel: "push" }, on ? "Push notifications on" : "Push notifications off", () => setPush(on))} />
       </div>
       <Card className="gap-2 p-4">
         <span className="text-sm font-medium">Telegram</span>
@@ -146,7 +146,7 @@ function NotificationsSection({ prefs, run, busy }: { readonly prefs: PrefsFrame
       </Card>
       <div className="flex items-center justify-between gap-3">
         <Label htmlFor="prefs-email">Answer by replying to email</Label>
-        <Switch id="prefs-email" checked={email} disabled={busy} onCheckedChange={(on) => void run("approvals_setEmailReplies", { on }, on ? "Email replies on" : "Email replies off", () => setEmail(on))} />
+        <Switch id="prefs-email" checked={email} disabled={busy} onCheckedChange={(on) => void run(on ? "approvals_pairChannel" : "approvals_unpairChannel", { channel: "email", on }, on ? "Email replies on" : "Email replies off", () => setEmail(on))} />
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Label htmlFor="prefs-quiet">Quiet hours</Label>
@@ -178,7 +178,7 @@ function ApprovalsSection({ prefs, run, busy }: { readonly prefs: PrefsFrame; re
         onSubmit={(e) => {
           e.preventDefault()
           const cents = Math.round(Number(threshold) * 100)
-          if (Number.isFinite(cents) && cents >= 0) void run("approvals_setPolicy", { spendThresholdCents: cents }, `Spending over ${dollars(cents)} needs a passkey`)
+          if (Number.isFinite(cents) && cents >= 0) void run("approvals_setSpendLimit", { spendThresholdCents: cents }, `Spending over ${dollars(cents)} needs a passkey`)
         }}
       >
         <div className="flex flex-col gap-1.5">
@@ -191,7 +191,7 @@ function ApprovalsSection({ prefs, run, busy }: { readonly prefs: PrefsFrame; re
         <Label htmlFor="prefs-rest">Everything else</Label>
         <Select id="prefs-rest" className="w-64" value={rest} onValueChange={(v) => {
           const next = v === "web" ? "web" : "any"
-          void run("approvals_setPolicy", { everythingElse: next }, "Approval policy saved", () => setRest(next))
+          void run("approvals_requireApproval", { everythingElse: next }, "Approval policy saved", () => setRest(next))
         }}>
           <SelectOption value="any">Any channel: push, Telegram, email</SelectOption>
           <SelectOption value="web">Only in the browser</SelectOption>
@@ -203,7 +203,8 @@ function ApprovalsSection({ prefs, run, busy }: { readonly prefs: PrefsFrame; re
 
 export function AccountScreen({ self }: { readonly self: Self }) {
   const { toast } = useToast()
-  const live = useFrame(self.runtime, prefsOf(self.viewer.id), "missing")
+  const accountOrg = self.viewer.orgs[0]?.id
+  const live = useFrame(self.runtime, accountOrg ? prefsOf(accountOrg, self.viewer.id) : undefined, "missing")
   const prefs = valueOf(live) ?? fallback
   const loaded = live.kind === "value" ? "loaded" : "fallback"
   const [theme, setTheme] = useState<ThemeKind | undefined>(undefined)
@@ -240,7 +241,8 @@ export function AccountScreen({ self }: { readonly self: Self }) {
             <Select id="prefs-theme" className="w-40" value={theme ?? prefs.theme} onValueChange={(v) => {
               const next = parseTheme(v)
               applyTheme(next)
-              void run("approvals_setTheme", { theme: next }, `Theme set to ${next}`, () => setTheme(next))
+              setTheme(next)
+              toast({ title: `Theme set to ${next}`, variant: "success" })
             }}>
               <SelectOption value="system">System</SelectOption>
               <SelectOption value="light">Light</SelectOption>
