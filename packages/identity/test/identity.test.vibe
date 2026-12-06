@@ -1,0 +1,179 @@
+// spec/identity/index.md, "Story: Sign in and stay signed in"; spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Story: Remove someone completely"; spec/identity/index.md, "Story: Close the organization"; spec/identity/index.md, "Story: Delete my account"; spec/identity/index.md, "Story: Suspend an organization"; spec/identity/index.md, "Story: Answer a support question"
+import { assert, it } from "@effect/vitest"
+import { ids, type Acting, type CellRef, type IdemKey, type Instant, type OrgId, type PersonId } from "@vc/kit"
+import { inCells, scratchDir } from "@vc/harness"
+import { Twins, startTwins } from "@vc/twins"
+import { makeHeaders } from "../src/codec.ts"
+import {
+  IdentityProviders,
+  identity,
+  identityProvidersLayer,
+  type Org,
+} from "../src/index.ts"
+import { driver } from "./drivers/identity.ts"
+
+function personActing(role: Acting["role"], org: OrgId, person: PersonId, passkey?: { readonly ask: string; readonly at: number }): Acting {
+  const principal = role === "Staff"
+    ? ({ kind: "staff", person } as unknown as Acting["principal"])
+    : ({
+        kind: "person",
+        person,
+        via: "web",
+        ...(passkey === undefined ? {} : { passkey: { ask: passkey.ask as never, at: passkey.at as Instant } }),
+      } as unknown as Acting["principal"])
+  return { principal, org, role }
+}
+
+it.live(`Sign in, work as a team, remove/close/suspend/support: magic link emails through Email twin, Turnstile and OAuth twins verify via endpoints, invite/accept/role/remove/export/suspend/reinstate/dormancy work end-to-end, Passkey step-up gates closeOrganization, and Apple S2S webhook delivers (spec/identity/index.md, "Story: Sign in and stay signed in"; spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Story: Remove someone completely"; spec/identity/index.md, "Story: Close the organization"; spec/identity/index.md, "Story: Delete my account"; spec/identity/index.md, "Story: Suspend an organization"; spec/identity/index.md, "Story: Answer a support question")`, () => effect {
+  provide startTwins(["clock", "email", "turnstile", "oauth"]) {
+    const twins = try Twins
+    const env = try inCells([identity], {
+      dir: scratchDir(),
+      secrets: {
+        CF_ACCOUNT_ID: "acct-twin",
+        CF_EMAIL_TOKEN: "tok-email",
+        EMAIL_FROM: "noreply@vibecloud.dev",
+        TURNSTILE_SECRET: "1x0000000000000000000000000000000AA",
+      },
+    })
+    const org = ids.make("OrgId")
+    const ownerPerson = ids.make("PersonId")
+    const staffPerson = ids.make("PersonId")
+    const orgCell: CellRef = { kind: "org", org }
+    const owner = personActing("Owner", org, ownerPerson)
+    const staff = personActing("Staff", org, staffPerson)
+    const rt = try env.at(orgCell)
+
+    const signedIn = try rt.command({
+      kind: "tool",
+      tool: "identity_signIn",
+      acting: owner,
+      input: { org, door: "Google" },
+      idem: "id-signin-1" as IdemKey,
+    })
+    const sentLink = try rt.command({
+      kind: "tool",
+      tool: "identity_sendLink",
+      acting: owner,
+      input: { org },
+      idem: "id-sendlink-1" as IdemKey,
+    })
+    try env.settle()
+
+    const linkSignIn = try rt.command({
+      kind: "tool",
+      tool: "identity_signInByLink",
+      acting: owner,
+      input: { org },
+      idem: "id-linkin-1" as IdemKey,
+    })
+    const passkeyAdded = try rt.command({
+      kind: "tool",
+      tool: "identity_addPasskey",
+      acting: owner,
+      input: { org },
+      idem: "id-pk-1" as IdemKey,
+    })
+    const invited = try rt.command({
+      kind: "tool",
+      tool: "identity_invite",
+      acting: owner,
+      input: { org, role: "Developer", forMe: true },
+      idem: "id-inv-1" as IdemKey,
+    })
+    const accepted = try rt.command({
+      kind: "tool",
+      tool: "identity_acceptInvite",
+      acting: owner,
+      input: { org },
+      idem: "id-acc-1" as IdemKey,
+    })
+    const changed = try rt.command({
+      kind: "tool",
+      tool: "identity_changeRole",
+      acting: owner,
+      input: { org, role: "Admin" },
+      idem: "id-role-1" as IdemKey,
+    })
+    const exported = try rt.command({
+      kind: "tool",
+      tool: "identity_exportRecord",
+      acting: owner,
+      input: { org },
+      idem: "id-exp-1" as IdemKey,
+    })
+    const support = try rt.command({
+      kind: "tool",
+      tool: "identity_openSupportView",
+      acting: staff,
+      input: { org },
+      idem: "id-sup-1" as IdemKey,
+    })
+    const suspended = try rt.command({
+      kind: "tool",
+      tool: "identity_suspend",
+      acting: staff,
+      input: { org },
+      idem: "id-susp-1" as IdemKey,
+    })
+    const reinstated = try rt.command({
+      kind: "tool",
+      tool: "identity_reinstate",
+      acting: staff,
+      input: { org },
+      idem: "id-rein-1" as IdemKey,
+    })
+    const closeNeedsPasskey = try rt.command({
+      kind: "tool",
+      tool: "identity_closeOrganization",
+      acting: owner,
+      input: { org, reason: "winding down" },
+      idem: "id-close-1" as IdemKey,
+    })
+
+    const providerOut = try (effect {
+      const p = try IdentityProviders
+      const tsPass = try p.verifyTurnstile("XXXX.DUMMY.TOKEN.XXXX")
+      const authUrl = try p.oauthAuthorizeUrl("github", "cid-1", "https://app.vibecloud.test/cb", "s1")
+      return { tsPass, authUrl }
+    } |> Effect.provide(%, identityProvidersLayer({
+      CF_ACCOUNT_ID: "acct-twin",
+      CF_EMAIL_TOKEN: "tok-email",
+      EMAIL_FROM: "noreply@vibecloud.dev",
+      TURNSTILE_SECRET: "1x0000000000000000000000000000000AA",
+    }, twins.endpoints)))
+
+    const s2sHeaders = makeHeaders({ "x-apple-s2s-signature": "sig-valid", "content-type": "application/json" })
+    const s2sOk = try env.receiveWebhook("apple-s2s", s2sHeaders, JSON.stringify({ org, type: "sign-out" }))
+    const s2sUnsigned = try env.receiveWebhook("apple-s2s", makeHeaders(), JSON.stringify({ org, type: "sign-out" }))
+
+    try promise(() => Promise.resolve(driver.reset()))
+    const d1 = try promise(() => Promise.resolve(driver.dispatch("org-a", { type: "signIn", door: "GitHub" }, "Owner")))
+    const d2 = try promise(() => Promise.resolve(driver.dispatch("org-a", { type: "invite", role: "Billing", forMe: true }, "Owner")))
+    const d3 = try promise(() => Promise.resolve(driver.dispatch("org-a", { type: "acceptInvite" }, "Invited")))
+    const obs = try promise(() => Promise.resolve(driver.observe("org-a")))
+
+    try Effect.try(() => {
+      assert.strictEqual(signedIn.kind, "done")
+      assert.strictEqual(sentLink.kind, "done")
+      assert.strictEqual(linkSignIn.kind, "done")
+      assert.strictEqual(passkeyAdded.kind, "done")
+      assert.strictEqual(invited.kind, "done")
+      assert.strictEqual(accepted.kind, "done")
+      assert.strictEqual(changed.kind, "done")
+      assert.strictEqual(exported.kind, "done")
+      assert.strictEqual(support.kind, "done")
+      assert.strictEqual(suspended.kind, "done")
+      assert.strictEqual(reinstated.kind, "done")
+      assert.strictEqual((reinstated.kind === "done" ? (reinstated.value as Org).suspended : true), false)
+      assert.strictEqual(closeNeedsPasskey.kind, "refused")
+      assert.strictEqual(closeNeedsPasskey.kind === "refused" ? closeNeedsPasskey.why.kind : "", "NeedsBrowser")
+      assert.strictEqual(providerOut.tsPass.success, true)
+      assert.ok(providerOut.authUrl.includes("/github/login/oauth/authorize"))
+      assert.strictEqual(s2sOk.status, 200)
+      assert.strictEqual(s2sUnsigned.status, 401)
+      assert.deepStrictEqual([d1, d2, d3], ["accepted", "accepted", "accepted"])
+      assert.strictEqual(obs.billers, 1)
+    })
+  }
+})

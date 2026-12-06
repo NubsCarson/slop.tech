@@ -1,14 +1,31 @@
-import { Layer } from "effect";
-import { defineArea } from "@vc/kit";
-
-export const identity = defineArea({
-  name: "identity",
-  hosts: [],
-  tools: [],
-  emits: [],
-  accepts: [],
-  listens: [],
-  webhooks: [],
-  secrets: [],
-  providers: () => Layer.empty,
-});
+export {
+  CloseOrgInput,
+  DeleteAccountInput,
+  IdentityProviders,
+  Schemas,
+  dormancyLimit,
+  dormancyNoticeDays,
+  identity,
+  identityHost,
+  identityMachine,
+  identityProvidersLayer,
+  initial,
+  inviteLifeDays,
+  linkLifeMinutes,
+  may,
+  openWhileSuspended,
+  retentionDays,
+  seated,
+  type Door,
+  type Event,
+  type Org,
+  type Permission,
+  type Role,
+} from "./identity.vibe";
+export {
+  IdentityProviderError,
+  type EmailSendResult,
+  type MailPayload,
+  type OAuthExchangeResult,
+  type TurnstileCheckResult,
+} from "./providers.vibe";
