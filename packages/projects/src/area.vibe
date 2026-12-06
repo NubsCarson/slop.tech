@@ -1,0 +1,460 @@
+import { accept, bindTools, defineArea, emit, host, shown } from "@vc/kit"
+import type { Acting, CellRef, ContainerId, GenMachine, InstanceKey, Instant, Job, OrgId, ProjectId, ToolError } from "@vc/kit"
+import * as gen from "../gen/projects.effect.vibe"
+import type { Actor, Event, Project } from "../gen/projects.effect.vibe"
+import {
+  ProjectsProvider,
+  makeProjectsProviderLayer,
+  mirrorRefusalMessage,
+  verifyArtifactsWebhook,
+  verifyGitHubWebhook,
+} from "./providers.ts"
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+export function projectsMachine(): GenMachine<Project, Event, Actor, Project> {
+  return {
+    module: "projects",
+    initial: gen.initial,
+    apply: (current, event, by) =>
+      gen.apply(current, event, by as never)
+        |> Effect.mapError(%, () => ({ kind: "Rejected" as const })),
+    decodeEvent: gen.decodeEvent,
+    decodeState: gen.decodeState,
+  }
+}
+
+function projectCellOf(input: { readonly org: string; readonly project: string }): CellRef {
+  return { kind: "project", org: input.org as OrgId, project: input.project as ProjectId }
+}
+
+function actorFromActing(acting: Acting): Actor {
+  if (acting.principal.kind === "service") return "Sweeper"
+  if (acting.principal.kind === "staff") return "Owner"
+  if (acting.principal.kind === "reviewer") return "Reviewer"
+  if (acting.role === "Owner") return "Owner"
+  if (acting.role === "Admin") return "Admin"
+  if (acting.role === "Developer") return "Developer"
+  if (acting.role === "Billing") return "Billing"
+  if (acting.role === "Reviewer") return "Reviewer"
+  return "Outsider"
+}
+
+function requireBuilder(acting: Acting): Actor {
+  const actor = actorFromActing(acting)
+  return gen.builds(actor) ? actor : ("Outsider" as Actor)
+}
+
+function requireDeleteRole(acting: Acting): Actor | undefined {
+  const actor = actorFromActing(acting)
+  return actor === "Owner" || actor === "Admin" ? actor : undefined
+}
+
+schema ProjectRefInput {
+  org: string
+  project: string
+}
+
+const CreateProjectInput = Schema.Struct({
+  org: Schema.String,
+  project: Schema.String,
+  origin: gen.Schemas.Origin,
+  name: Schema.optional(Schema.String),
+  prompt: Schema.optional(Schema.String),
+  importRepo: Schema.optional(Schema.String),
+})
+
+schema RenameProjectInput {
+  org: string
+  project: string
+  newName: string
+}
+
+const StartMirrorInput = Schema.Struct({
+  org: Schema.String,
+  project: Schema.String,
+  target: gen.Schemas.Target,
+  repo: Schema.optional(Schema.String),
+})
+
+const RemoveProjectInput = Schema.Struct({
+  org: shown(Schema.String),
+  project: shown(Schema.String),
+})
+
+schema EmptyWireMsg {
+  reason?: string
+}
+
+schema RepoPushedPayload {
+  repo: string
+  ref: string
+  after: string
+}
+
+schema GitHubOutsidePayload {
+  repo: string
+  action?: string
+  ref?: string
+}
+
+schema PurgeCronPayload {
+  sweep: string
+  now: number
+  bucket: number
+  target: string
+  days?: number
+}
+
+function projectClock(state: Project, last: Instant, now: Instant): { readonly events: ReadonlyArray<Event>; readonly next?: Instant } {
+  if (state.phase !== "Deleted") return { events: [] }
+  const elapsedDays = Math.floor(Math.max(0, now - last) / DAY_MS)
+  const events: Array<Event> = []
+  if (elapsedDays > 0) {
+    events.push({ type: "elapse", days: elapsedDays })
+  }
+  if (state.daysDeleted + elapsedDays >= gen.retentionDays) {
+    events.push({ type: "purge" })
+    return { events }
+  }
+  const remainDays = Math.max(1, gen.retentionDays - (state.daysDeleted + elapsedDays))
+  return { events, next: (now + remainDays * DAY_MS) as Instant }
+}
+
+const projectJobs: ReadonlyArray<Job<Event, Project, ProjectsProvider>> = [
+  {
+    name: "provision_step_1_repo",
+    when: (accepted, event) => event.type === "create" && accepted.phase === "Provisioning" && accepted.provisioned === 0,
+    perform: (key) => effect {
+      const provider = try ProjectsProvider
+      try provider.createArtifactsRepo(key as string)
+      return [{ type: "provision" as const }]
+    },
+  },
+  {
+    name: "provision_step_2_cache",
+    when: (accepted, event) => event.type === "provision" && accepted.phase === "Provisioning" && accepted.provisioned === 1,
+    perform: (key) => effect {
+      const provider = try ProjectsProvider
+      try provider.ensureCacheNamespace(key as string)
+      return [{ type: "provision" as const }]
+    },
+  },
+  {
+    name: "provision_step_3_preview",
+    when: (accepted, event) => event.type === "provision" && accepted.phase === "Provisioning" && accepted.provisioned === 2,
+    perform: (key) => effect {
+      const provider = try ProjectsProvider
+      try provider.preparePreviewEnvironment(key as string)
+      return [{ type: "provision" as const }]
+    },
+  },
+  {
+    name: "provision_step_4_container",
+    when: (accepted, event) => event.type === "provision" && accepted.phase === "Provisioning" && accepted.provisioned === 3,
+    perform: (key) => effect {
+      const provider = try ProjectsProvider
+      try provider.prepareFirstContainer(key as string)
+      return [{ type: "provision" as const }]
+    },
+  },
+  {
+    name: "export_project_archive",
+    when: (_accepted, event) => event.type === "exportProject",
+    perform: (key) => effect {
+      const provider = try ProjectsProvider
+      try provider.uploadExportArchive(key as string)
+      return []
+    },
+  },
+  {
+    name: "purge_project_resources",
+    when: (_accepted, event) => event.type === "purge",
+    perform: (key) => effect {
+      const provider = try ProjectsProvider
+      try provider.deleteArtifactsRepo(key as string)
+      try provider.deleteExportArchive(key as string)
+      return []
+    },
+  },
+]
+
+const projectTools = bindTools(
+  {
+    readProject: gen.toolReadProject.instance,
+    create: gen.toolCreateProject.instance,
+    rename: gen.toolRenameProject.instance,
+    cloneRepository: gen.toolCloneRepository.instance,
+    startMirror: gen.toolStartMirror.instance,
+    stopMirror: gen.toolStopMirror.instance,
+    exportProject: gen.toolExportProject.instance,
+    remove: gen.toolRemoveProject.instance,
+    restore: gen.toolRestoreProject.instance,
+  },
+  {
+    readProject: ProjectRefInput,
+    create: CreateProjectInput,
+    rename: RenameProjectInput,
+    cloneRepository: ProjectRefInput,
+    startMirror: StartMirrorInput,
+    stopMirror: ProjectRefInput,
+    exportProject: ProjectRefInput,
+    remove: RemoveProjectInput,
+    restore: ProjectRefInput,
+  },
+  {
+    readProject: {
+      at: (input) => ({ cell: projectCellOf(input), key: input.project as InstanceKey }),
+      run: (_acting, input) => succeed({
+        org: input.org,
+        project: input.project,
+        partsNeeded: gen.partsNeeded,
+        retentionDays: gen.retentionDays,
+      }),
+    },
+    create: {
+      at: (input) => ({ cell: projectCellOf(input), key: input.project as InstanceKey }),
+      run: (acting, input, send) => effect {
+        const actor = requireBuilder(acting)
+        if (!gen.builds(actor)) throw { kind: "NotPermitted", needs: "Build" } satisfies ToolError
+        const stepped = try send(input.project as InstanceKey, { type: "create", origin: input.origin } satisfies Event, actor)
+        return stepped.after
+      },
+    },
+    rename: {
+      at: (input) => ({ cell: projectCellOf(input), key: input.project as InstanceKey }),
+      run: (acting, input, send) => effect {
+        const actor = requireBuilder(acting)
+        if (!gen.builds(actor)) throw { kind: "NotPermitted", needs: "Build" } satisfies ToolError
+        const stepped = try send(input.project as InstanceKey, { type: "rename", newName: input.newName } satisfies Event, actor)
+        return stepped.after
+      },
+    },
+    cloneRepository: {
+      at: (input) => ({ cell: projectCellOf(input), key: input.project as InstanceKey }),
+      run: (acting, input, send) => effect {
+        const actor = actorFromActing(acting)
+        if (!gen.mayClone(actor)) throw { kind: "NotPermitted", needs: "Clone" } satisfies ToolError
+        const stepped = try send(input.project as InstanceKey, { type: "cloneRepository" } satisfies Event, actor)
+        return stepped.after
+      },
+    },
+    startMirror: {
+      at: (input) => ({ cell: projectCellOf(input), key: input.project as InstanceKey }),
+      run: (acting, input, send) => effect {
+        const actor = requireBuilder(acting)
+        if (!gen.builds(actor)) throw { kind: "NotPermitted", needs: "Build" } satisfies ToolError
+        if (!gen.takesMirror(input.target)) {
+          const reason = mirrorRefusalMessage(input.repo ?? input.project, input.target)
+          void reason
+        }
+        const stepped = try send(input.project as InstanceKey, { type: "startMirror", target: input.target } satisfies Event, actor)
+        return stepped.after
+      },
+    },
+    stopMirror: {
+      at: (input) => ({ cell: projectCellOf(input), key: input.project as InstanceKey }),
+      run: (acting, input, send) => effect {
+        const actor = requireBuilder(acting)
+        if (!gen.builds(actor)) throw { kind: "NotPermitted", needs: "Build" } satisfies ToolError
+        const stepped = try send(input.project as InstanceKey, { type: "stopMirror" } satisfies Event, actor)
+        return stepped.after
+      },
+    },
+    exportProject: {
+      at: (input) => ({ cell: projectCellOf(input), key: input.project as InstanceKey }),
+      run: (acting, input, send) => effect {
+        const actor = requireBuilder(acting)
+        if (!gen.builds(actor)) throw { kind: "NotPermitted", needs: "Build" } satisfies ToolError
+        const stepped = try send(input.project as InstanceKey, { type: "exportProject" } satisfies Event, actor)
+        return stepped.after
+      },
+    },
+    remove: {
+      at: (input) => ({ cell: projectCellOf(input), key: input.project as InstanceKey }),
+      run: (acting, input, send) => effect {
+        const actor = requireDeleteRole(acting)
+        if (actor === undefined) throw { kind: "NotPermitted", needs: "DeleteProject" } satisfies ToolError
+        const stepped = try send(input.project as InstanceKey, { type: "remove" } satisfies Event, actor)
+        return stepped.after
+      },
+    },
+    restore: {
+      at: (input) => ({ cell: projectCellOf(input), key: input.project as InstanceKey }),
+      run: (acting, input, send) => effect {
+        const actor = requireDeleteRole(acting)
+        if (actor === undefined) throw { kind: "NotPermitted", needs: "DeleteProject" } satisfies ToolError
+        const stepped = try send(input.project as InstanceKey, { type: "restore" } satisfies Event, actor)
+        return stepped.after
+      },
+    },
+  },
+)
+
+function sameProjectTarget(from: CellRef, key: InstanceKey): { readonly cell: CellRef; readonly key: InstanceKey } {
+  return { cell: from, key }
+}
+
+export const projects = defineArea({
+  name: "projects",
+  hosts: [
+    host(projectsMachine(), {
+      cell: "project",
+      self: succeed("Sweeper" as Actor),
+      reads: () => "Nothing",
+      clock: projectClock,
+      jobs: projectJobs,
+    }),
+  ],
+  tools: projectTools,
+  emits: [
+    emit(
+      gen.emitProjectsStopContainers.instance,
+      (accepted: Project) => ({ stopped: accepted.phase === "Deleted", halted: accepted.phase === "Deleted" }),
+      (_msg, from) => {
+        if (from.kind !== "project") return { cell: { kind: "platform" } as CellRef, key: "" as InstanceKey }
+        return {
+          cell: { kind: "container", org: from.org, project: from.project, container: from.project as unknown as ContainerId },
+          key: from.project as unknown as InstanceKey,
+        }
+      },
+    ),
+    emit(
+      gen.emitProjectsStopPool.instance,
+      (accepted: Project) => ({ stopped: accepted.phase === "Deleted" }),
+      (_msg, from) => sameProjectTarget(from, (from.kind === "project" ? from.project : "") as InstanceKey),
+    ),
+    emit(
+      gen.emitProjectsStopChecks.instance,
+      (_accepted: Project, _before: unknown, _detail: unknown, key: InstanceKey) => ({ project: key as string }),
+      (_msg, from) => sameProjectTarget(from, (from.kind === "project" ? from.project : "") as InstanceKey),
+    ),
+    emit(
+      gen.emitProjectsHaltChat.instance,
+      (_accepted: Project, _before: unknown, _detail: unknown, key: InstanceKey) => ({ project: key as string, reason: "Stopped: project deleted" }),
+      (_msg, from) => sameProjectTarget(from, (from.kind === "project" ? from.project : "") as InstanceKey),
+    ),
+    emit(
+      gen.emitProjectsMirrorChat.instance,
+      (accepted: Project) => ({ mirrored: accepted.mirrored }),
+      (_msg, from) => sameProjectTarget(from, (from.kind === "project" ? from.project : "") as InstanceKey),
+    ),
+    emit(
+      gen.emitProjectsMirrorSwarm.instance,
+      (accepted: Project) => ({ mirrored: accepted.mirrored }),
+      (_msg, from) => sameProjectTarget(from, (from.kind === "project" ? from.project : "") as InstanceKey),
+    ),
+    emit(
+      gen.emitProjectsMirrorHosting.instance,
+      (accepted: Project) => ({ mirrored: accepted.mirrored }),
+      (_msg, from) => sameProjectTarget(from, (from.kind === "project" ? from.project : "") as InstanceKey),
+    ),
+    emit(
+      gen.emitProjectsRestoreBilling.instance,
+      (_accepted: Project, _before: unknown, _detail: unknown, key: InstanceKey) => ({ project: key as string }),
+      (_msg, from) => {
+        if (from.kind !== "project") return { cell: { kind: "platform" } as CellRef, key: "" as InstanceKey }
+        return { cell: { kind: "org", org: from.org }, key: from.project as unknown as InstanceKey }
+      },
+    ),
+  ],
+  accepts: [
+    accept(
+      gen.acceptIdentityOrgClosedProjects.instance,
+      EmptyWireMsg,
+      () => ({ event: { type: "removeWithOrganization" as const } satisfies Event, detail: undefined }),
+      () => succeed("Owner" as Actor),
+    ),
+    accept(
+      gen.acceptIdentityOrgRestoredProjects.instance,
+      EmptyWireMsg,
+      () => ({ event: { type: "restoreWithOrganization" as const } satisfies Event, detail: undefined }),
+      () => succeed("Owner" as Actor),
+    ),
+    accept(
+      gen.acceptBillingEmptyWalletProjects.instance,
+      EmptyWireMsg,
+      () => ({ event: { type: "emptyWallet" as const } satisfies Event, detail: undefined }),
+      () => succeed("Sweeper" as Actor),
+    ),
+    accept(
+      gen.acceptBillingFillWalletProjects.instance,
+      EmptyWireMsg,
+      () => ({ event: { type: "fillWallet" as const } satisfies Event, detail: undefined }),
+      () => succeed("Sweeper" as Actor),
+    ),
+    accept(
+      gen.acceptBillingStopProdProjects.instance,
+      EmptyWireMsg,
+      () => ({ event: { type: "stopProduction" as const } satisfies Event, detail: undefined }),
+      () => succeed("Sweeper" as Actor),
+    ),
+    accept(
+      gen.acceptBillingDeleteStoppedProjects.instance,
+      EmptyWireMsg,
+      () => ({ event: { type: "deleteStoppedProduction" as const } satisfies Event, detail: undefined }),
+      () => succeed("Sweeper" as Actor),
+    ),
+    accept(
+      gen.acceptHostingPromoteProjects.instance,
+      EmptyWireMsg,
+      () => ({ event: { type: "deploy" as const } satisfies Event, detail: undefined }),
+      () => succeed("Owner" as Actor),
+    ),
+  ],
+  listens: [
+    {
+      type: "projects.repo.pushed",
+      decode: RepoPushedPayload,
+      event: () => [],
+      sender: () => succeed("Sweeper" as Actor),
+    },
+    {
+      type: "projects.github.push",
+      decode: GitHubOutsidePayload,
+      event: () => [],
+      sender: () => succeed("Sweeper" as Actor),
+    },
+    {
+      type: "projects.github.pull_request",
+      decode: GitHubOutsidePayload,
+      event: () => [],
+      sender: () => succeed("Sweeper" as Actor),
+    },
+    {
+      type: "cron.projects_purge_30d",
+      decode: PurgeCronPayload,
+      event: (outside) => {
+        const events: Array<{ readonly event: Event; readonly detail: undefined }> = []
+        if (outside.days !== undefined && outside.days > 0) {
+          events.push({ event: { type: "elapse", days: outside.days }, detail: undefined })
+        }
+        events.push({ event: { type: "purge" }, detail: undefined })
+        return events
+      },
+      sender: () => succeed("Sweeper" as Actor),
+    },
+  ],
+  webhooks: [
+    {
+      vendor: "artifacts",
+      verify: verifyArtifactsWebhook,
+    },
+    {
+      vendor: "github",
+      verify: verifyGitHubWebhook,
+    },
+  ],
+  secrets: [
+    "CLOUDFLARE_ACCOUNT_ID",
+    "CLOUDFLARE_API_TOKEN",
+    "ARTIFACTS_API_TOKEN",
+    "ARTIFACTS_NAMESPACE",
+    "ARTIFACTS_WEBHOOK_SECRET",
+    "GITHUB_INSTALLATION_TOKEN",
+    "GITHUB_WEBHOOK_SECRET",
+    "EXPORT_BUCKET",
+    "CACHE_BUCKET",
+  ],
+  providers: (secrets, endpoints) => makeProjectsProviderLayer(secrets, endpoints),
+})

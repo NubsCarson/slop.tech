@@ -1,22 +1,22 @@
-import { Layer, Stream } from "effect";
-import { defineArea } from "@vc/kit";
-
-export const containers = defineArea({
-  name: "containers",
-  hosts: [],
-  tools: [],
-  emits: [],
-  accepts: [],
-  listens: [],
-  webhooks: [],
-  secrets: [],
-  providers: () => Layer.empty,
-});
-
-export const box = {
-  heartbeat: Stream.die(new Error("not implemented")),
-  exec: (_cmd: ReadonlyArray<string>) => Stream.die(new Error("not implemented")),
-} satisfies {
-  readonly heartbeat: Stream.Stream<void>
-  readonly exec: (cmd: ReadonlyArray<string>) => Stream.Stream<Uint8Array>
-}
+export { containers, containersMachine, poolMachine, sweepOrphanProviders } from "./area.vibe";
+export { box, createBoxRunner, type BoxRunnerConfig } from "./box.ts";
+export {
+  BoatProvider,
+  TRIAL_OUTBOUND_ALLOWLIST,
+  hmacSha256Hex,
+  makeBoatProviderLayer,
+  networkPolicyForTrial,
+  snapshotNameOf,
+  verifyBoatSignature,
+  type BoatCommandResult,
+  type BoatEgressDecision,
+  type BoatEgressLogEntry,
+  type BoatNetworkPolicy,
+  type BoatProviderShape,
+  type BoatSandboxInfo,
+  type BoatSavedSnapshotInfo,
+  type BoatUsageResult,
+  type CreateSandboxInput,
+  type ExecCommandInput,
+  type ForkSandboxInput,
+} from "./providers.ts";

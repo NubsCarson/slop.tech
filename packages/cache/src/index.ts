@@ -1,19 +1,13 @@
-import { Effect, Layer } from "effect";
-import { defineArea } from "@vc/kit";
-
-export const cache = defineArea({
-  name: "cache",
-  hosts: [],
-  tools: [],
-  emits: [],
-  accepts: [],
-  listens: [],
-  webhooks: [],
-  secrets: [],
-  providers: () => Layer.empty,
-});
-
-export const box = {
-  restore: Effect.die(new Error("not implemented")),
-  save: Effect.die(new Error("not implemented")),
-} satisfies { readonly restore: Effect.Effect<void>; readonly save: Effect.Effect<void> }
+export { cache, cacheMachine, hourlyCacheMillicents } from "./area.vibe";
+export { box, createBoxCache, restoreFromGateway, saveToGateway, type BoxCacheConfig, type BoxCacheResult } from "./box.ts";
+export {
+  base64UrlDecode,
+  bytesToHex,
+  canonicalManifestPayload,
+  hashToInt,
+  hexToBytes,
+  sha256Hex,
+  verifyTrustedManifest,
+  type TrustedManifestPayload,
+} from "./crypto.ts";
+export { CacheR2, makeCacheR2Layer, type CacheR2Shape, type PutCacheObjectInput, type StoredCacheObject } from "./providers.ts";
