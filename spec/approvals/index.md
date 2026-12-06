@@ -42,7 +42,8 @@ type Ask = {
   kind: Kind, change: Change, cents: int, status: Status, answeredOn: Channel, paired: Set[Channel],
   delivered: Set[Channel], passkey: bool, waited: int, quiet: bool, spent: bool,
   raisedBy: Actor, bySelf: bool, recorded: int, pairing: Channel, codeMinutes: int,
-  urgentKinds: Set[Kind], needing: Set[Change], limit: int
+  urgentKinds: Set[Kind], needing: Set[Change], limit: int,
+  channelStarts: int, channelStops: int
 }
 
 pure val spendLimit = 500
@@ -52,7 +53,8 @@ pure val initial: Ask = {
   delivered: Set(), passkey: false, waited: 0, quiet: false, spent: false,
   raisedBy: Agent, bySelf: false, recorded: 0, pairing: NoChannel, codeMinutes: 0,
   urgentKinds: Set(), limit: spendLimit,
-  needing: Set(ProductionDeploy, StoreSubmission, DesktopRelease, Deletion, DatabaseRestore, EditSecrets)
+  needing: Set(ProductionDeploy, StoreSubmission, DesktopRelease, Deletion, DatabaseRestore, EditSecrets),
+  channelStarts: 0, channelStops: 0
 }
 ```
 
@@ -179,9 +181,14 @@ pure def raiseQuestion(a: Ask, by: Actor): Ask =
   val asked = { ...a, kind: Question, change: Routine, cents: 0, status: Pending, waited: 0, raisedBy: by }
   { ...asked, delivered: sent(asked) }
 pure def canRaiseApproval(a: Ask, by: Actor, change: Change, cents: int): bool =
-  ((by == Agent and not(buildersOwn.contains(change))) or (by == Person and memberAsks.contains(change))) and
-  a.status == Unasked and cents >= 0
+  by == Agent and not(buildersOwn.contains(change)) and a.status == Unasked and cents >= 0
 pure def raiseApproval(a: Ask, by: Actor, change: Change, cents: int): Ask =
+  val asked = { ...a, kind: Approval, change: change, cents: cents, status: Pending, waited: 0, raisedBy: by }
+  { ...asked, delivered: sent(asked) }
+
+pure def canRequestApproval(a: Ask, by: Actor, change: Change, cents: int): bool =
+  by == Person and memberAsks.contains(change) and a.status == Unasked and cents >= 0
+pure def requestApproval(a: Ask, by: Actor, change: Change, cents: int): Ask =
   val asked = { ...a, kind: Approval, change: change, cents: cents, status: Pending, waited: 0, raisedBy: by }
   { ...asked, delivered: sent(asked) }
 
@@ -215,12 +222,12 @@ pure def sometimesAMemberAsksForProduction(a: Ask): bool =
   a.status == Pending and a.raisedBy == Person and a.change == ProductionDeploy
 pure val eval_witness_sometimesAMemberAsksForProduction = (
   ("sendPairingCode", Person, Session, Push), ("pairChannel", Person, Session, Push),
-  ("raiseApproval", Person, ProductionDeploy, 0))
+  ("requestApproval", Person, ProductionDeploy, 0))
 pure def sometimesAMemberIsGivenAHigherCap(a: Ask): bool =
   a.status == Approved and a.raisedBy == Person and not(a.bySelf) and a.change == CapRaise
 pure val eval_witness_sometimesAMemberIsGivenAHigherCap = (
   ("sendPairingCode", Person, Session, Push), ("pairChannel", Person, Session, Push),
-  ("raiseApproval", Person, CapRaise, 1000), ("presentPasskey", Person, Session), ("approve", Person, Session))
+  ("requestApproval", Person, CapRaise, 1000), ("presentPasskey", Person, Session), ("approve", Person, Session))
 ```
 
 ### Nothing is sent to a channel that is not paired, and a pending request is sent as soon as it may be
@@ -588,4 +595,176 @@ pure val eval_witness_sometimesRiskyActionDone = (("raiseApproval", Agent, Produ
 pure val eval_witness_sometimesApprovedByAReply = (
   ("sendPairingCode", Person, Session, Email), ("pairChannel", Person, Session, Email),
   ("raiseApproval", Agent, Routine, 499), ("approve", Person, Email))
+```
+
+### A builder can start or stop a thread from a paired channel
+
+From any paired remote channel (push, Telegram or email), a member whose role
+holds `Build` in [Identity](../identity/index.md) may start or stop a thread.
+An unpaired channel or a role without `Build` (such as a Billing member or a
+Reviewer) is refused. Starting or stopping a thread from a channel settles no
+pending request and changes no approval setting.
+
+```quint
+pure def canStartThreadFromChannel(a: Ask, by: Actor, channel: Channel, role: I::Role): bool =
+  by == Person and remote(channel) and a.paired.contains(channel) and I::may(role, I::Build)
+pure def startThreadFromChannel(a: Ask, by: Actor, channel: Channel, role: I::Role): Ask =
+  { ...a, channelStarts: a.channelStarts + 1 }
+
+pure def canStopThreadFromChannel(a: Ask, by: Actor, channel: Channel, role: I::Role): bool =
+  by == Person and remote(channel) and a.paired.contains(channel) and I::may(role, I::Build)
+pure def stopThreadFromChannel(a: Ask, by: Actor, channel: Channel, role: I::Role): Ask =
+  { ...a, channelStops: a.channelStops + 1 }
+
+pure def alwaysChannelThreadCountsNotNegative(a: Ask): bool =
+  a.channelStarts >= 0 and a.channelStops >= 0
+
+pure def stepChannelThreadActionsRequirePairedChannel(before: Ask, via: str, after: Ask): bool =
+  (via == "startThreadFromChannel" or via == "stopThreadFromChannel") implies
+    (before.paired.size() > 0 and after.status == before.status and after.recorded == before.recorded)
+
+pure def lawOnlyBuildersStartOrStopFromChannel(a: Ask, channel: Channel, role: I::Role): bool =
+  (canStartThreadFromChannel(a, Person, channel, role) or canStopThreadFromChannel(a, Person, channel, role)) implies
+    (I::may(role, I::Build) and remote(channel) and a.paired.contains(channel))
+
+pure def sometimesThreadStartedAndStoppedFromChannel(a: Ask): bool =
+  a.channelStarts > 0 and a.channelStops > 0
+
+pure val eval_witness_sometimesThreadStartedAndStoppedFromChannel = (
+  ("sendPairingCode", Person, Session, Telegram), ("pairChannel", Person, Session, Telegram),
+  ("startThreadFromChannel", Person, Telegram, I::Developer),
+  ("stopThreadFromChannel", Person, Telegram, I::Developer))
+```
+
+## Story: Wire and tool bindings for messaging and approvals
+
+> As the control plane, I want approvals' cross-area wires and external tools
+> declared beside its ask machine, so that channel pairing, passkey step-up,
+> approval decisions and channel replies coordinate cleanly across every area.
+
+### Approvals declares its cross-area wires and external tools
+
+```quint
+import wire as W from "../kinds/wire"
+import tool as T from "../kinds/tool"
+
+pure val emitApprovalsAnswerChat: W::Wire = {
+  name: "approvalsAnswerChat", side: W::Emit, from: "approvals",
+  after: Set("answer"), to: "chat",
+  does: "answer", as: "Person", onRefused: W::Drop, machine: reflected
+}
+pure val emitApprovalsStartChat: W::Wire = {
+  name: "approvalsStartChat", side: W::Emit, from: "approvals",
+  after: Set("startThreadFromChannel"), to: "chat",
+  does: "startThread", as: "Person", onRefused: W::Drop, machine: reflected
+}
+pure val emitApprovalsStopChat: W::Wire = {
+  name: "approvalsStopChat", side: W::Emit, from: "approvals",
+  after: Set("stopThreadFromChannel"), to: "chat",
+  does: "discard", as: "Person", onRefused: W::Drop, machine: reflected
+}
+pure val emitApprovalsApproveHosting: W::Wire = {
+  name: "approvalsApproveHosting", side: W::Emit, from: "approvals",
+  after: Set("approve"), to: "hosting",
+  does: "approve", as: "Owner", onRefused: W::Alert, machine: reflected
+}
+pure val emitApprovalsRefuseHosting: W::Wire = {
+  name: "approvalsRefuseHosting", side: W::Emit, from: "approvals",
+  after: Set("refuse"), to: "hosting",
+  does: "refuseApproval", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+
+pure val acceptChatAskApprovals: W::Wire = {
+  name: "chatAskApprovals", side: W::Accept, from: "chat",
+  after: Set("ask"), to: "approvals",
+  does: "raiseQuestion", as: "Agent", onRefused: W::Drop, machine: reflected
+}
+pure val acceptHostingRequestApprovals: W::Wire = {
+  name: "hostingRequestApprovals", side: W::Accept, from: "hosting",
+  after: Set("requestApproval"), to: "approvals",
+  does: "requestApproval", as: "Person", onRefused: W::Alert, machine: reflected
+}
+pure val acceptHandoffQuietApprovals: W::Wire = {
+  name: "handoffQuietApprovals", side: W::Accept, from: "handoff",
+  after: Set("leaveMachine"), to: "approvals",
+  does: "raiseQuestion", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+pure val acceptAgentsSecondApprovals: W::Wire = {
+  name: "agentsSecondApprovals", side: W::Accept, from: "agents",
+  after: Set("askForSecond"), to: "approvals",
+  does: "raiseQuestion", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+
+pure val toolReadPending: T::Tool = {
+  name: "readPending", fullName: "approvals_readPending", does: T::Reads, as: Set(),
+  needs: "Nothing", surfaces: Set(T::Web, T::Reply), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolReadStatus: T::Tool = {
+  name: "readStatus", fullName: "approvals_readStatus", does: T::Sends("readStatus"),
+  as: Set("Person"), needs: "Nothing", surfaces: Set(T::Reply), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSendPairingCode: T::Tool = {
+  name: "sendPairingCode", fullName: "approvals_sendPairingCode", does: T::Sends("sendPairingCode"),
+  as: Set("Person"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolPairChannel: T::Tool = {
+  name: "pairChannel", fullName: "approvals_pairChannel", does: T::Sends("pairChannel"),
+  as: Set("Person"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolUnpairChannel: T::Tool = {
+  name: "unpairChannel", fullName: "approvals_unpairChannel", does: T::Sends("unpairChannel"),
+  as: Set("Person"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolMarkUrgent: T::Tool = {
+  name: "markUrgent", fullName: "approvals_markUrgent", does: T::Sends("markUrgent"),
+  as: Set("Person"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolStartQuietHours: T::Tool = {
+  name: "startQuietHours", fullName: "approvals_startQuietHours", does: T::Sends("startQuietHours"),
+  as: Set("Person"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolEndQuietHours: T::Tool = {
+  name: "endQuietHours", fullName: "approvals_endQuietHours", does: T::Sends("endQuietHours"),
+  as: Set("Person"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRequireApproval: T::Tool = {
+  name: "requireApproval", fullName: "approvals_requireApproval", does: T::Sends("requireApproval"),
+  as: Set("Person"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSetSpendLimit: T::Tool = {
+  name: "setSpendLimit", fullName: "approvals_setSpendLimit", does: T::Sends("setSpendLimit"),
+  as: Set("Person"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRequestApprovalAsk: T::Tool = {
+  name: "requestApproval", fullName: "approvals_requestApproval", does: T::Sends("requestApproval"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web, T::Agent), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolPresentPasskey: T::Tool = {
+  name: "presentPasskey", fullName: "approvals_presentPasskey", does: T::Sends("presentPasskey"),
+  as: Set("Person"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::Passkey, machine: reflected
+}
+pure val toolApproveAsk: T::Tool = {
+  name: "approve", fullName: "approvals_approve", does: T::Sends("approve"),
+  as: Set("Person"), needs: "Nothing", surfaces: Set(T::Web, T::Reply), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRefuseAsk: T::Tool = {
+  name: "refuse", fullName: "approvals_refuse", does: T::Sends("refuse"),
+  as: Set("Person"), needs: "Nothing", surfaces: Set(T::Web, T::Reply), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolActOwn: T::Tool = {
+  name: "actOwn", fullName: "approvals_actOwn", does: T::Sends("actOwn"),
+  as: Set("Person"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::Passkey, machine: reflected
+}
+pure val toolAnswerAsk: T::Tool = {
+  name: "answer", fullName: "approvals_answer", does: T::Sends("answer"),
+  as: Set("Person"), needs: "Nothing", surfaces: Set(T::Web, T::Reply), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolStartThreadFromChannel: T::Tool = {
+  name: "startThreadFromChannel", fullName: "approvals_startThreadFromChannel", does: T::Sends("startThreadFromChannel"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Reply), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolStopThreadFromChannel: T::Tool = {
+  name: "stopThreadFromChannel", fullName: "approvals_stopThreadFromChannel", does: T::Sends("stopThreadFromChannel"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Reply), stepUp: T::NoStepUp, machine: reflected
+}
 ```

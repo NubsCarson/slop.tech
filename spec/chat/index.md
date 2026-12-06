@@ -169,10 +169,12 @@ place of the composer, and nothing starts until they connect one.
 
 ```quint
 pure def canStartThread(t: Thread, by: Actor): bool =
-  t.stage == Unstarted and mayStartWork(t) and t.room and
-    (by == Person or (by == ProjectChat and projectChatMayStart(t) and not(t.setAside)))
+  by == Person and t.stage == Unstarted and mayStartWork(t) and t.room
 pure def startThread(t: Thread, by: Actor): Thread =
   { ...t, stage: Working, agents: 1, stopped: false, starterLeft: false, setAside: false }
+pure def canChatStartThread(t: Thread, by: Actor): bool =
+  by == ProjectChat and t.stage == Unstarted and mayStartWork(t) and t.room and projectChatMayStart(t) and not(t.setAside)
+pure def chatStartThread(t: Thread, by: Actor): Thread = startThread(t, by)
 ```
 
 ### A thread goes to work only while its project has a free place under its parallel limit
@@ -413,7 +415,7 @@ pure def alwaysCountsAreNotNegative(t: Thread): bool =
 pure def sometimesAllKindsRun(t: Thread): bool = t.agents == 1 and t.subagents >= 1 and t.commands >= 1
 
 pure val eval_witness_sometimesAllKindsRun =
-  (("startThread", ProjectChat), ("spawnSubagent", Agent), ("runCommand", Agent))
+  (("chatStartThread", ProjectChat), ("spawnSubagent", Agent), ("runCommand", Agent))
 ```
 
 ### Everything under a working thread can be stopped while the thread stays open
@@ -464,7 +466,7 @@ pure def canAnswer(t: Thread, by: Actor): bool =
 pure def answer(t: Thread, by: Actor): Thread = { ...t, stage: Working, need: NoNeed, agents: 1, stopped: false }
 
 pure val eval_witness_canAnswer =
-  (("startThread", ProjectChat), ("ask", Question, Agent), ("answer", Person))
+  (("chatStartThread", ProjectChat), ("ask", Question, Agent), ("answer", Person))
 ```
 
 ### A waiting thread leaves waiting only by the person's answer or by being closed
@@ -606,7 +608,7 @@ pure val eval_witness_canReopen =
 pure def sometimesPassedAfterFailing(t: Thread): bool = t.failures > 0 and t.checksPassed
 
 pure val eval_witness_sometimesPassedAfterFailing =
-  (("startThread", ProjectChat), ("handIn", Agent), ("recordChecks", false, Checks),
+  (("chatStartThread", ProjectChat), ("handIn", Agent), ("recordChecks", false, Checks),
    ("handIn", Agent), ("recordChecks", true, Checks))
 ```
 
@@ -678,11 +680,13 @@ merged until its agent has rebased it
 
 ```quint
 pure def canMergeThread(t: Thread, by: Actor): bool =
-  t.stage == Review and not(t.cantMerge) and
-    (by == Person or
-      (by == ProjectChat and t.autoMerge and t.checksPassed and mayStartWork(t) and not(t.mirrored)))
+  by == Person and t.stage == Review and not(t.cantMerge)
 pure def mergeThread(t: Thread, by: Actor): Thread =
-  { ...t, stage: Done, merged: true, unattended: by != Person, checksFailed: false, setAside: false }
+  { ...t, stage: Done, merged: true, unattended: false, checksFailed: false, setAside: false }
+pure def canAutoMergeThread(t: Thread, by: Actor): bool =
+  by == ProjectChat and t.stage == Review and not(t.cantMerge) and t.autoMerge and t.checksPassed and mayStartWork(t) and not(t.mirrored)
+pure def autoMergeThread(t: Thread, by: Actor): Thread =
+  { ...t, stage: Done, merged: true, unattended: true, checksFailed: false, setAside: false }
 ```
 
 ### The person may merge a thread marked Checks failed
@@ -747,6 +751,8 @@ any other; only the rebase clears the mark.
 ```quint
 pure def canConflictWithMain(t: Thread, by: Actor): bool = canMergeThread(t, by)
 pure def conflictWithMain(t: Thread, by: Actor): Thread = { ...t, cantMerge: true }
+pure def canAutoConflictWithMain(t: Thread, by: Actor): bool = canAutoMergeThread(t, by)
+pure def autoConflictWithMain(t: Thread, by: Actor): Thread = { ...t, cantMerge: true }
 
 pure def canRebase(t: Thread, by: Actor): bool =
   by == Person and t.stage == Review and t.cantMerge and t.room and mayStartWork(t) and hasAStarter(t)
@@ -756,7 +762,7 @@ pure def rebase(t: Thread, by: Actor): Thread =
 
 pure def stepCantMergeOnlyByAConflictUntilRebased(before: Thread, via: str, after: Thread): bool =
   ((after.cantMerge and not(before.cantMerge)) implies
-    (via == "conflictWithMain" and after.stage == Review and not(after.merged))) and
+    ((via == "conflictWithMain" or via == "autoConflictWithMain") and after.stage == Review and not(after.merged))) and
   ((before.cantMerge and not(after.cantMerge)) implies (via == "rebase" and after.stage == Working))
 
 pure def alwaysCantMergeIsNeverMerged(t: Thread): bool = t.cantMerge implies not(t.merged)
@@ -797,8 +803,8 @@ pure def sometimesWaitingForApproval(t: Thread): bool = t.stage == Waiting and t
 pure def sometimesMergedWithoutThePerson(t: Thread): bool = t.unattended
 
 pure val eval_witness_sometimesMergedWithoutThePerson =
-  (("setAutoMerge", true, Person), ("startThread", ProjectChat), ("handIn", Agent),
-   ("recordChecks", true, Checks), ("mergeThread", ProjectChat))
+  (("setAutoMerge", true, Person), ("chatStartThread", ProjectChat), ("handIn", Agent),
+   ("recordChecks", true, Checks), ("autoMergeThread", ProjectChat))
 ```
 
 ### Merging all ready threads merges each ready, passed thread in order and stops at the first that cannot merge
@@ -856,5 +862,195 @@ pure val restValues = Set(
 )
 
 pure val eval_witness_canMergeReady =
-  (("startThread", ProjectChat), ("handIn", Agent), ("recordChecks", true, Checks), ("mergeReady", Person))
+  (("chatStartThread", ProjectChat), ("handIn", Agent), ("recordChecks", true, Checks), ("mergeReady", Person))
+```
+
+## Story: Wire and tool bindings for chat
+
+> As the control plane, I want chat's cross-area wires and external tools
+> declared beside its thread machine, so that thread starts, merges, discards,
+> checks, reviews and approvals stay synchronized across every area.
+
+### Chat declares its cross-area wires and external tools
+
+```quint
+import wire as W from "../kinds/wire"
+import tool as T from "../kinds/tool"
+
+pure val emitChatStartThreadPool: W::Wire = {
+  name: "chatStartThreadPool", side: W::Emit, from: "chat",
+  after: Set("startThread", "chatStartThread"),
+  to: "containers__pool", does: "startThread", as: "", onRefused: W::Drop, machine: reflected
+}
+pure val emitChatDiscardChecks: W::Wire = {
+  name: "chatDiscardChecks", side: W::Emit, from: "chat",
+  after: Set("discard", "halt"), to: "checks",
+  does: "stopWithItsWork", as: "", onRefused: W::Drop, machine: reflected
+}
+pure val emitChatHandInChecks: W::Wire = {
+  name: "chatHandInChecks", side: W::Emit, from: "chat",
+  after: Set("handIn", "mergeThread", "autoMergeThread", "mergeReady"), to: "checks",
+  does: "arrive", as: "", onRefused: W::Drop, machine: reflected
+}
+pure val emitChatDiscardReview: W::Wire = {
+  name: "chatDiscardReview", side: W::Emit, from: "chat",
+  after: Set("discard", "halt"), to: "review",
+  does: "returnToOpen", as: "Platform", onRefused: W::Drop, machine: reflected
+}
+pure val emitChatMergeReview: W::Wire = {
+  name: "chatMergeReview", side: W::Emit, from: "chat",
+  after: Set("mergeThread", "autoMergeThread", "mergeReady"), to: "review",
+  does: "publish", as: "Agent", onRefused: W::Drop, machine: reflected
+}
+pure val emitChatReadyHosting: W::Wire = {
+  name: "chatReadyHosting", side: W::Emit, from: "chat",
+  after: Set("handIn", "steer", "discard", "rebase"), to: "hosting",
+  does: "setReady", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val emitChatMergeHosting: W::Wire = {
+  name: "chatMergeHosting", side: W::Emit, from: "chat",
+  after: Set("mergeThread", "autoMergeThread", "mergeReady"), to: "hosting",
+  does: "merge", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val emitChatMergePrd: W::Wire = {
+  name: "chatMergePrd", side: W::Emit, from: "chat",
+  after: Set("mergeThread", "autoMergeThread", "mergeReady"), to: "prd",
+  does: "catchUpStory", as: "", onRefused: W::Drop, machine: reflected
+}
+pure val emitChatAskApprovals: W::Wire = {
+  name: "chatAskApprovals", side: W::Emit, from: "chat",
+  after: Set("ask"), to: "approvals",
+  does: "raiseQuestion", as: "Agent", onRefused: W::Drop, machine: reflected
+}
+
+pure val acceptIdentityHaltChat: W::Wire = {
+  name: "identityHaltChat", side: W::Accept, from: "identity",
+  after: Set("suspend", "closeOrganization", "closeDormant"),
+  to: "chat", does: "halt", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+pure val acceptIdentityMemberLeftChat: W::Wire = {
+  name: "identityMemberLeftChat", side: W::Accept, from: "identity",
+  after: Set("remove", "adminRemove", "leave", "dismiss", "adminDismiss", "changeRole", "adminChangeRole", "deleteAccount"),
+  to: "chat", does: "loseStarter", as: "Person", onRefused: W::Drop, machine: reflected
+}
+pure val acceptBillingPauseChat: W::Wire = {
+  name: "billingPauseChat", side: W::Accept, from: "billing",
+  after: Set("charge", "chargeFee", "declinePlan", "topUp", "topUpAutomatically", "payPlan", "changeCap", "changeProjectCap", "newMonth", "passDays", "refund", "closeDormantAndRefund"),
+  to: "chat", does: "setPaused", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+pure val acceptProjectsHaltChat: W::Wire = {
+  name: "projectsHaltChat", side: W::Accept, from: "projects",
+  after: Set("remove", "removeWithOrganization", "deleteStoppedProduction"),
+  to: "chat", does: "halt", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+pure val acceptProjectsMirrorChat: W::Wire = {
+  name: "projectsMirrorChat", side: W::Accept, from: "projects",
+  after: Set("startMirror", "stopMirror"), to: "chat",
+  does: "setMirrored", as: "Person", onRefused: W::Drop, machine: reflected
+}
+pure val acceptChecksResultChat: W::Wire = {
+  name: "checksResultChat", side: W::Accept, from: "checks",
+  after: Set("runStage", "reuseStage", "failStage", "openInThread"), to: "chat",
+  does: "recordChecks", as: "Checks", onRefused: W::Drop, machine: reflected
+}
+pure val acceptSwarmDispatchChat: W::Wire = {
+  name: "swarmDispatchChat", side: W::Accept, from: "swarm",
+  after: Set("dispatch"), to: "chat",
+  does: "chatStartThread", as: "ProjectChat", onRefused: W::Drop, machine: reflected
+}
+pure val acceptSwarmFinishChat: W::Wire = {
+  name: "swarmFinishChat", side: W::Accept, from: "swarm",
+  after: Set("finishGoal"), to: "chat",
+  does: "finishGoal", as: "ProjectChat", onRefused: W::Drop, machine: reflected
+}
+pure val acceptPrdSendChat: W::Wire = {
+  name: "prdSendChat", side: W::Accept, from: "prd",
+  after: Set("sendToAgent"), to: "chat",
+  does: "startThread", as: "Person", onRefused: W::Drop, machine: reflected
+}
+pure val acceptReviewSendChat: W::Wire = {
+  name: "reviewSendChat", side: W::Accept, from: "review",
+  after: Set("sendToAgent"), to: "chat",
+  does: "startThread", as: "Person", onRefused: W::Drop, machine: reflected
+}
+pure val acceptApprovalsAnswerChat: W::Wire = {
+  name: "approvalsAnswerChat", side: W::Accept, from: "approvals",
+  after: Set("answer"), to: "chat",
+  does: "answer", as: "Person", onRefused: W::Drop, machine: reflected
+}
+pure val acceptApprovalsStartChat: W::Wire = {
+  name: "approvalsStartChat", side: W::Accept, from: "approvals",
+  after: Set("startThreadFromChannel"), to: "chat",
+  does: "startThread", as: "Person", onRefused: W::Drop, machine: reflected
+}
+pure val acceptApprovalsStopChat: W::Wire = {
+  name: "approvalsStopChat", side: W::Accept, from: "approvals",
+  after: Set("stopThreadFromChannel"), to: "chat",
+  does: "discard", as: "Person", onRefused: W::Drop, machine: reflected
+}
+
+pure val toolReadThread: T::Tool = {
+  name: "readThread", fullName: "chat_readThread", does: T::Reads, as: Set(),
+  needs: "Nothing", surfaces: Set(T::Web, T::Agent, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSetMode: T::Tool = {
+  name: "setMode", fullName: "chat_setMode", does: T::Sends("setMode"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolStartThread: T::Tool = {
+  name: "startThread", fullName: "chat_startThread", does: T::Sends("startThread"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web, T::Agent, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSteer: T::Tool = {
+  name: "steer", fullName: "chat_steer", does: T::Sends("steer"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web, T::Agent), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolDiscardThread: T::Tool = {
+  name: "discard", fullName: "chat_discard", does: T::Sends("discard"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web, T::Agent, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolStopAgent: T::Tool = {
+  name: "stopAgent", fullName: "chat_stopAgent", does: T::Sends("stopAgent"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web, T::Agent, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolStopSubagent: T::Tool = {
+  name: "stopSubagent", fullName: "chat_stopSubagent", does: T::Sends("stopSubagent"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolStopCommand: T::Tool = {
+  name: "stopCommand", fullName: "chat_stopCommand", does: T::Sends("stopCommand"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolAnswerThread: T::Tool = {
+  name: "answer", fullName: "chat_answer", does: T::Sends("answer"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web, T::Reply), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolContinueThread: T::Tool = {
+  name: "continueThread", fullName: "chat_continueThread", does: T::Sends("continueThread"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSetAutoMerge: T::Tool = {
+  name: "setAutoMerge", fullName: "chat_setAutoMerge", does: T::Sends("setAutoMerge"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolMergeThread: T::Tool = {
+  name: "mergeThread", fullName: "chat_mergeThread", does: T::Sends("mergeThread"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolMergeReady: T::Tool = {
+  name: "mergeReady", fullName: "chat_mergeReady", does: T::Sends("mergeReady"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRebaseThread: T::Tool = {
+  name: "rebase", fullName: "chat_rebase", does: T::Sends("rebase"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolStopChatGoal: T::Tool = {
+  name: "stopGoal", fullName: "chat_stopGoal", does: T::Sends("stopGoal"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolAddToGoal: T::Tool = {
+  name: "addToGoal", fullName: "chat_addToGoal", does: T::Sends("addToGoal"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
 ```

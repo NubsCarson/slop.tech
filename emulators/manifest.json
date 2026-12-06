@@ -251,7 +251,8 @@
     }
   ],
   "ignoreHosts": [
-    "cell"
+    "cell",
+    "vibecloud.dev"
   ],
   "ignoreDirs": [
     "packages/twins/src"

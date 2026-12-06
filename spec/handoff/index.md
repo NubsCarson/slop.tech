@@ -187,7 +187,7 @@ sends nothing, so the thread keeps its changes as of its last turn.
 
 ```quint
 pure def canRemoveVendorLogin(w: Work, place: Driver, by: Actor): bool =
-  signedInAt(place, w) and (by == Person or (by == VibeCloud and place == Cloud and not(w.turn)))
+  by == Person and signedInAt(place, w)
 pure def leftWith(left: Driver, w: Work): Work =
   { ...w, driver: left, machineAway: w.machineAway and left == Local,
     turn: w.turn and left != Nobody, pending: if (left == Nobody) Nobody else w.pending }
@@ -197,6 +197,9 @@ pure def removeVendorLogin(w: Work, place: Driver, by: Actor): Work =
   val left = if (w.driver == place and not(w.vendorCloud) and not(mayDriveAt(place, removed))) Nobody
              else w.driver
   leftWith(left, removed)
+pure def canClearCloudLogin(w: Work, by: Actor): bool =
+  by == VibeCloud and w.cloudLogin and not(w.turn)
+pure def clearCloudLogin(w: Work, by: Actor): Work = removeVendorLogin(w, Cloud, by)
 ```
 
 ### The person forgets their own computer only when no turn runs on it, and its harness stops driving there
@@ -253,10 +256,13 @@ pure def seatOf(who: Actor): Driver =
   if (who == LocalHarness) Local else if (who == CloudHarness) Cloud else Nobody
 
 pure def canRunHeavyCommand(w: Work, by: Actor): bool =
-  w.driver != Nobody and seatOf(by) == w.driver and not(w.machineAway) and not(w.paused)
+  by == LocalHarness and w.driver == Local and not(w.machineAway) and not(w.paused)
 pure def runHeavyCommand(w: Work, by: Actor): Work =
   { ...w, containerRuns: w.containerRuns + 1,
     machineRuns: if (w.driver == Local) w.machineRuns + 1 else w.machineRuns }
+pure def canRunCloudHeavyCommand(w: Work, by: Actor): bool =
+  by == CloudHarness and w.driver == Cloud and not(w.machineAway) and not(w.paused)
+pure def runCloudHeavyCommand(w: Work, by: Actor): Work = runHeavyCommand(w, by)
 
 pure def alwaysMachineRunsAreContainerRuns(w: Work): bool =
   0 <= w.machineRuns and w.machineRuns <= w.containerRuns
@@ -312,13 +318,17 @@ pure def ownerDoes(w: Work, ask: Ask, answer: Answer): bool =
   answer == Done and not(w.paused and startsSpending(ask))
 
 pure def canAskFromAgent(w: Work, ask: Ask, role: I::Role, answer: Answer, by: Actor): bool =
-  (by == LocalHarness and w.access == SignedIn) or (by == CloudHarness and w.everPaired)
+  by == LocalHarness and w.access == SignedIn
 pure def askFromAgent(w: Work, ask: Ask, role: I::Role, answer: Answer, by: Actor): Work =
   if (not(fromTheAgent(ask))) { ...w, browserOpens: w.browserOpens + 1 }
   else if (not(roleAllows(role, ask))) { ...w, roleRefusals: w.roleRefusals + 1 }
   else if (not(ownerDoes(w, ask, answer))) { ...w, ownerRefusals: w.ownerRefusals + 1 }
   else { ...w, agentAsks: w.agentAsks + 1,
          agentStarts: if (startsSpending(ask)) w.agentStarts + 1 else w.agentStarts }
+pure def canAskFromCloudAgent(w: Work, ask: Ask, role: I::Role, answer: Answer, by: Actor): bool =
+  by == CloudHarness and w.everPaired
+pure def askFromCloudAgent(w: Work, ask: Ask, role: I::Role, answer: Answer, by: Actor): Work =
+  askFromAgent(w, ask, role, answer, by)
 
 pure def sometimesTheAgentAsks(w: Work): bool = w.agentAsks > 0
 
@@ -433,15 +443,20 @@ went quiet ends there and sends nothing.
 
 ```quint
 pure def canStartTurn(w: Work, by: Actor): bool =
-  w.driver != Nobody and seatOf(by) == w.driver and not(w.machineAway) and not(w.turn) and
-  w.pending == Nobody
+  by == LocalHarness and w.driver == Local and not(w.machineAway) and not(w.turn) and w.pending == Nobody
 pure def startTurn(w: Work, by: Actor): Work = { ...w, turn: true }
+pure def canStartCloudTurn(w: Work, by: Actor): bool =
+  by == CloudHarness and w.driver == Cloud and not(w.machineAway) and not(w.turn) and w.pending == Nobody
+pure def startCloudTurn(w: Work, by: Actor): Work = { ...w, turn: true }
 
 pure def canEndTurn(w: Work, edits: int, by: Actor): bool =
-  w.turn and seatOf(by) == w.driver and edits >= 0 and not(w.machineAway)
+  by == LocalHarness and w.turn and w.driver == Local and edits >= 0 and not(w.machineAway)
 pure def endTurn(w: Work, edits: int, by: Actor): Work =
   { ...w, turn: false, uncommitted: w.uncommitted + edits, entries: w.entries + 1,
     turns: w.turns + 1, note: w.turns + 1 }
+pure def canEndCloudTurn(w: Work, edits: int, by: Actor): bool =
+  by == CloudHarness and w.turn and w.driver == Cloud and edits >= 0 and not(w.machineAway)
+pure def endCloudTurn(w: Work, edits: int, by: Actor): Work = endTurn(w, edits, by)
 
 pure def alwaysVibeCloudKeepsTheLatestNote(w: Work): bool =
   w.note == w.turns and 0 <= w.handedNote and w.handedNote <= w.note
@@ -449,9 +464,12 @@ pure def alwaysVibeCloudKeepsTheLatestNote(w: Work): bool =
 pure def alwaysATurnRunsOnlyUnderADriver(w: Work): bool = w.turn implies w.driver != Nobody
 
 pure def canCommitChanges(w: Work, by: Actor): bool =
-  w.driver != Nobody and seatOf(by) == w.driver and w.uncommitted > 0 and not(w.machineAway)
+  by == LocalHarness and w.driver == Local and w.uncommitted > 0 and not(w.machineAway)
 pure def commitChanges(w: Work, by: Actor): Work =
   { ...w, commits: w.commits + 1, uncommitted: 0, carried: 0 }
+pure def canCommitCloudChanges(w: Work, by: Actor): bool =
+  by == CloudHarness and w.driver == Cloud and w.uncommitted > 0 and not(w.machineAway)
+pure def commitCloudChanges(w: Work, by: Actor): Work = commitChanges(w, by)
 ```
 
 ### The harness on my computer, while signed in, says when its vendor has its own handoff to its own cloud
@@ -702,4 +720,95 @@ pure val eval_witness_sometimesBackOnMyMachine =
    ("offerBox", VibeCloud), ("signInVendor", Cloud, Person), ("startDriving", Local, Person),
    ("startTurn", LocalHarness), ("endTurn", 2, LocalHarness), ("handOff", Cloud, Person),
    ("handOff", Local, Person))
+```
+
+## Story: Wire and tool bindings for handoff
+
+> As the control plane, I want handoff's cross-area wires and external tools
+> declared beside its work machine, so that device pairing, computer unpairing,
+> local-to-cloud handoff and heavy container runs stay synchronized.
+
+### Handoff declares its cross-area wires and external tools
+
+```quint
+import wire as W from "../kinds/wire"
+import tool as T from "../kinds/tool"
+
+pure val emitHandoffPairIdentity: W::Wire = {
+  name: "handoffPairIdentity", side: W::Emit, from: "handoff",
+  after: Set("confirmCode"), to: "identity",
+  does: "pairComputer", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val emitHandoffForgetIdentity: W::Wire = {
+  name: "handoffForgetIdentity", side: W::Emit, from: "handoff",
+  after: Set("forgetComputer"), to: "identity",
+  does: "forgetComputer", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val emitHandoffForgetAgents: W::Wire = {
+  name: "handoffForgetAgents", side: W::Emit, from: "handoff",
+  after: Set("forgetComputer"), to: "agents",
+  does: "forgetComputer", as: "Me", onRefused: W::Drop, machine: reflected
+}
+pure val emitHandoffQuietApprovals: W::Wire = {
+  name: "handoffQuietApprovals", side: W::Emit, from: "handoff",
+  after: Set("leaveMachine"), to: "approvals",
+  does: "raiseQuestion", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+
+pure val acceptIdentityClearCloudLoginHandoff: W::Wire = {
+  name: "identityClearCloudLoginHandoff", side: W::Accept, from: "identity",
+  after: Set("remove", "adminRemove", "leave", "dismiss", "adminDismiss", "changeRole", "adminChangeRole", "deleteAccount"),
+  to: "handoff", does: "clearCloudLogin", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+pure val acceptIdentityForgetComputerHandoff: W::Wire = {
+  name: "identityForgetComputerHandoff", side: W::Accept, from: "identity",
+  after: Set("forgetComputer", "deleteAccount"), to: "handoff",
+  does: "forgetComputer", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+pure val acceptBillingPauseHandoff: W::Wire = {
+  name: "billingPauseHandoff", side: W::Accept, from: "billing",
+  after: Set("charge", "chargeFee", "declinePlan", "topUp", "topUpAutomatically", "payPlan", "changeCap", "changeProjectCap", "newMonth", "passDays", "refund", "closeDormantAndRefund"),
+  to: "handoff", does: "setPaused", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+
+pure val toolReadHandoff: T::Tool = {
+  name: "readHandoff", fullName: "handoff_readHandoff", does: T::Reads, as: Set(),
+  needs: "Nothing", surfaces: Set(T::Web, T::Agent, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRequestCode: T::Tool = {
+  name: "requestCode", fullName: "handoff_requestCode", does: T::Sends("requestCode"),
+  as: Set("LocalHarness"), needs: "Nothing", surfaces: Set(T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolConfirmCode: T::Tool = {
+  name: "confirmCode", fullName: "handoff_confirmCode", does: T::Sends("confirmCode"),
+  as: Set("Person"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSignInVendor: T::Tool = {
+  name: "signInVendor", fullName: "handoff_signInVendor", does: T::Sends("signInVendor"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolAddCloudKey: T::Tool = {
+  name: "addCloudKey", fullName: "handoff_addCloudKey", does: T::Sends("addCloudKey"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolStartDriving: T::Tool = {
+  name: "startDriving", fullName: "handoff_startDriving", does: T::Sends("startDriving"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRemoveVendorLogin: T::Tool = {
+  name: "removeVendorLogin", fullName: "handoff_removeVendorLogin", does: T::Sends("removeVendorLogin"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolForgetComputerHandoff: T::Tool = {
+  name: "forgetComputer", fullName: "handoff_forgetComputer", does: T::Sends("forgetComputer"),
+  as: Set("Person"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolHandOff: T::Tool = {
+  name: "handOff", fullName: "handoff_handOff", does: T::Sends("handOff"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web, T::Reply), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRunHeavyCommand: T::Tool = {
+  name: "runHeavyCommand", fullName: "handoff_runHeavyCommand", does: T::Sends("runHeavyCommand"),
+  as: Set("LocalHarness"), needs: "Build", surfaces: Set(T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
 ```

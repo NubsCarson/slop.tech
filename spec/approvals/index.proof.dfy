@@ -35,6 +35,7 @@ lemma unpairChannel_ensures(a: Ask, by_: Actor, origin: Channel, channel: Channe
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysEachKindIsSettledItsOwnWay(unpairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysALiveApprovalIsUnderADayOld(unpairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysOnlyAGivenApprovalIsSpent(unpairChannel(a, by_, origin, channel)))
+  ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> alwaysChannelThreadCountsNotNegative(unpairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> stepAChannelIsPairedOnlyByItsFreshCodeWhichIsThenUsedUp(a, unpairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> stepReadingStatusChangesNothing(a, "unpairChannel", unpairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> stepQuietHoursHoldBackWhatIsNotUrgent(a, unpairChannel(a, by_, origin, channel)))
@@ -42,6 +43,7 @@ lemma unpairChannel_ensures(a: Ask, by_: Actor, origin: Channel, channel: Channe
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> stepOnlyTheUsersSettingChangesWhatNeedsApproval(a, "unpairChannel", unpairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> stepSettledStaysSettled(a, unpairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> stepASpentApprovalStaysSpent(a, unpairChannel(a, by_, origin, channel)))
+  ensures (inv(a) ==> canUnpairChannel(a, by_, origin, channel) ==> stepChannelThreadActionsRequirePairedChannel(a, "unpairChannel", unpairChannel(a, by_, origin, channel)))
 {
   UnpairChannelDropsOne(a, by_, origin, channel);
 }
@@ -69,6 +71,7 @@ lemma requireApproval_ensures(a: Ask, by_: Actor, origin: Channel, change: Chang
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysEachKindIsSettledItsOwnWay(requireApproval(a, by_, origin, change, required)))
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysALiveApprovalIsUnderADayOld(requireApproval(a, by_, origin, change, required)))
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysOnlyAGivenApprovalIsSpent(requireApproval(a, by_, origin, change, required)))
+  ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> alwaysChannelThreadCountsNotNegative(requireApproval(a, by_, origin, change, required)))
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> stepAChannelIsPairedOnlyByItsFreshCodeWhichIsThenUsedUp(a, requireApproval(a, by_, origin, change, required)))
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> stepReadingStatusChangesNothing(a, "requireApproval", requireApproval(a, by_, origin, change, required)))
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> stepQuietHoursHoldBackWhatIsNotUrgent(a, requireApproval(a, by_, origin, change, required)))
@@ -76,6 +79,7 @@ lemma requireApproval_ensures(a: Ask, by_: Actor, origin: Channel, change: Chang
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> stepOnlyTheUsersSettingChangesWhatNeedsApproval(a, "requireApproval", requireApproval(a, by_, origin, change, required)))
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> stepSettledStaysSettled(a, requireApproval(a, by_, origin, change, required)))
   ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> stepASpentApprovalStaysSpent(a, requireApproval(a, by_, origin, change, required)))
+  ensures (inv(a) ==> canRequireApproval(a, by_, origin, change, required) ==> stepChannelThreadActionsRequirePairedChannel(a, "requireApproval", requireApproval(a, by_, origin, change, required)))
 {
   RequireApprovalIs(a, by_, origin, change, required);
   if !required {
@@ -110,6 +114,7 @@ lemma pairChannel_ensures(a: Ask, by_: Actor, origin: Channel, channel: Channel)
   ensures (inv(a) ==> canPairChannel(a, by_, origin, channel) ==> alwaysEachKindIsSettledItsOwnWay(pairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canPairChannel(a, by_, origin, channel) ==> alwaysALiveApprovalIsUnderADayOld(pairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canPairChannel(a, by_, origin, channel) ==> alwaysOnlyAGivenApprovalIsSpent(pairChannel(a, by_, origin, channel)))
+  ensures (inv(a) ==> canPairChannel(a, by_, origin, channel) ==> alwaysChannelThreadCountsNotNegative(pairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canPairChannel(a, by_, origin, channel) ==> stepAChannelIsPairedOnlyByItsFreshCodeWhichIsThenUsedUp(a, pairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canPairChannel(a, by_, origin, channel) ==> stepReadingStatusChangesNothing(a, "pairChannel", pairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canPairChannel(a, by_, origin, channel) ==> stepQuietHoursHoldBackWhatIsNotUrgent(a, pairChannel(a, by_, origin, channel)))
@@ -117,6 +122,7 @@ lemma pairChannel_ensures(a: Ask, by_: Actor, origin: Channel, channel: Channel)
   ensures (inv(a) ==> canPairChannel(a, by_, origin, channel) ==> stepOnlyTheUsersSettingChangesWhatNeedsApproval(a, "pairChannel", pairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canPairChannel(a, by_, origin, channel) ==> stepSettledStaysSettled(a, pairChannel(a, by_, origin, channel)))
   ensures (inv(a) ==> canPairChannel(a, by_, origin, channel) ==> stepASpentApprovalStaysSpent(a, pairChannel(a, by_, origin, channel)))
+  ensures (inv(a) ==> canPairChannel(a, by_, origin, channel) ==> stepChannelThreadActionsRequirePairedChannel(a, "pairChannel", pairChannel(a, by_, origin, channel)))
 {
   PairChannelAddsOne(a, by_, origin, channel);
 }

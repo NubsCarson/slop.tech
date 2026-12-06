@@ -520,6 +520,28 @@ lemma removeLogin_ensures(w: Work, by_: Actor, account: Account)
   RemoveLoginFacts(w, by_, account);
 }
 
+lemma clearBoxLogin_ensures(w: Work, by_: Actor, account: Account)
+  ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> alwaysWorkIsOnASignedInAccount(clearBoxLogin(w, by_, account)))
+  ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> alwaysHarnessRunsWhereTheLoginIs(clearBoxLogin(w, by_, account)))
+  ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> alwaysCloudBoxOnlyWhereOffered(clearBoxLogin(w, by_, account)))
+  ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> alwaysPayAsYouGoOnlyWhereOffered(clearBoxLogin(w, by_, account)))
+  ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> alwaysKeySpendIsWithinItsCap(clearBoxLogin(w, by_, account)))
+  ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> alwaysNoKeyOrCloudBoxLoginOnceIStopBuilding(clearBoxLogin(w, by_, account)))
+  ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> alwaysEachWindowIsWithinItsBounds(clearBoxLogin(w, by_, account)))
+  ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> alwaysWaitingWorkIsIdle(clearBoxLogin(w, by_, account)))
+  ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> alwaysQuestionIsOpenOnlyAtTheLimit(clearBoxLogin(w, by_, account)))
+  ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> stepALoginIsNeverMoved(w, "clearBoxLogin", clearBoxLogin(w, by_, account)))
+  ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> stepOnlyTheHarnessMovesTheReset(w, "clearBoxLogin", clearBoxLogin(w, by_, account)))
+  ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> stepOnlyMyTurnsAddUsage(w, "clearBoxLogin", clearBoxLogin(w, by_, account)))
+  ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> stepWaitsOnlyWhenNothingHasRoom(w, clearBoxLogin(w, by_, account)))
+  ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> stepEachMoveSaysWhy(w, "clearBoxLogin", clearBoxLogin(w, by_, account)))
+  ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> stepRunningTurnIsNotMoved(w, clearBoxLogin(w, by_, account)))
+  ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> stepSecondAccountOnlyAfterAYes(w, "clearBoxLogin", clearBoxLogin(w, by_, account)))
+  ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> stepWaitingEndsOnlyWithRoom(w, clearBoxLogin(w, by_, account)))
+{
+  RemoveLoginFacts(w, by_, account);
+}
+
 // spec/agents/index.md, "A cloud box holds a vendor's login only while VibeCloud offers it under that vendor's terms"
 lemma offerBox_ensures(w: Work, by_: Actor, vendor: Vendor, offered: bool)
   ensures (inv(w) ==> canOfferBox(w, by_, vendor, offered) ==> alwaysWorkIsOnASignedInAccount(offerBox(w, by_, vendor, offered)))

@@ -224,15 +224,17 @@ changes another reviewer's verdict.
 ```quint
 pure def gaveVerdict(r: Review, who: int): bool = r.approvedBy.contains(who) or r.changesBy.contains(who)
 
-pure def mayGiveVerdict(r: Review, who: int, onVersion: int, by: Actor): bool =
-  by == Reviewer and linkOpens(r) and gaveName(r, who) and onVersion == r.version and
+pure def mayGiveVerdict(r: Review, who: int, onVersion: int): bool =
+  linkOpens(r) and gaveName(r, who) and onVersion == r.version and
   not(gaveVerdict(r, who))
 
-pure def canApprove(r: Review, who: int, onVersion: int, by: Actor): bool = mayGiveVerdict(r, who, onVersion, by)
+pure def canApprove(r: Review, who: int, onVersion: int, by: Actor): bool =
+  by == Reviewer and mayGiveVerdict(r, who, onVersion)
 pure def approve(r: Review, who: int, onVersion: int, by: Actor): Outcome =
   { state: { ...r, approvedBy: r.approvedBy.union(Set(who)) }, out: List(TellBuilder({ what: Approved, version: r.version })) }
 
-pure def canWantChanges(r: Review, who: int, onVersion: int, by: Actor): bool = mayGiveVerdict(r, who, onVersion, by)
+pure def canWantChanges(r: Review, who: int, onVersion: int, by: Actor): bool =
+  by == Reviewer and mayGiveVerdict(r, who, onVersion)
 pure def wantChanges(r: Review, who: int, onVersion: int, by: Actor): Outcome =
   { state: { ...r, changesBy: r.changesBy.union(Set(who)) }, out: List(TellBuilder({ what: ChangesWanted, version: r.version })) }
 
@@ -398,4 +400,95 @@ pure val eval_witness_sometimesApprovedWithNoChange =
 ```quint
 pure def sometimesSubscriberHasNewVersions(r: Review): bool =
   r.subscribers.exists(w => newSince(r, w) > 0)
+```
+
+## Story: Wire and tool bindings for prototype and client review
+
+> As the control plane, I want review's cross-area wires and external tools
+> declared beside its machine, so that share links, client comments, verdicts
+> and agent threads are checked against the spec.
+
+### Review declares its cross-area wires and external tools
+
+```quint
+import wire as W from "../kinds/wire"
+import tool as T from "../kinds/tool"
+
+pure val emitReviewSendChat: W::Wire = {
+  name: "reviewSendChat", side: W::Emit, from: "review",
+  after: Set("sendToAgent"), to: "chat",
+  does: "startThread", as: "Person", onRefused: W::Drop, machine: reflected
+}
+
+pure val acceptChatDiscardReview: W::Wire = {
+  name: "chatDiscardReview", side: W::Accept, from: "chat",
+  after: Set("discard", "halt"), to: "review",
+  does: "returnToOpen", as: "Platform", onRefused: W::Drop, machine: reflected
+}
+pure val acceptChatMergeReview: W::Wire = {
+  name: "chatMergeReview", side: W::Accept, from: "chat",
+  after: Set("mergeThread", "autoMergeThread", "mergeReady"), to: "review",
+  does: "publish", as: "Agent", onRefused: W::Drop, machine: reflected
+}
+
+pure val toolReadReview: T::Tool = {
+  name: "readReview", fullName: "review_readReview", does: T::Reads, as: Set(),
+  needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolShareReview: T::Tool = {
+  name: "share", fullName: "review_share", does: T::Sends("share"),
+  as: Set("Builder"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolStopSharingReview: T::Tool = {
+  name: "stopSharing", fullName: "review_stopSharing", does: T::Sends("stopSharing"),
+  as: Set("Builder"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSetReviewExpiry: T::Tool = {
+  name: "setExpiry", fullName: "review_setExpiry", does: T::Sends("setExpiry"),
+  as: Set("Builder"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolClearReviewExpiry: T::Tool = {
+  name: "clearExpiry", fullName: "review_clearExpiry", does: T::Sends("clearExpiry"),
+  as: Set("Builder"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSendCommentToAgent: T::Tool = {
+  name: "sendToAgent", fullName: "review_sendToAgent", does: T::Sends("sendToAgent"),
+  as: Set("Builder"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolMarkNoChangeNeeded: T::Tool = {
+  name: "markNoChangeNeeded", fullName: "review_markNoChangeNeeded", does: T::Sends("markNoChangeNeeded"),
+  as: Set("Builder"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolOpenReviewLink: T::Tool = {
+  name: "openLink", fullName: "review_openLink", does: T::Sends("openLink"),
+  as: Set("Reviewer"), needs: "Comment", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolJoinReview: T::Tool = {
+  name: "joinReview", fullName: "review_joinReview", does: T::Sends("joinReview"),
+  as: Set("Reviewer"), needs: "Comment", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolAddReviewEmail: T::Tool = {
+  name: "addEmail", fullName: "review_addEmail", does: T::Sends("addEmail"),
+  as: Set("Reviewer"), needs: "Comment", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolCommentReview: T::Tool = {
+  name: "comment", fullName: "review_comment", does: T::Sends("comment"),
+  as: Set("Reviewer"), needs: "Comment", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolReplyReview: T::Tool = {
+  name: "reply", fullName: "review_reply", does: T::Sends("reply"),
+  as: Set("Reviewer"), needs: "Comment", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolApproveReview: T::Tool = {
+  name: "approve", fullName: "review_approve", does: T::Sends("approve"),
+  as: Set("Reviewer"), needs: "Comment", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolWantChangesReview: T::Tool = {
+  name: "wantChanges", fullName: "review_wantChanges", does: T::Sends("wantChanges"),
+  as: Set("Reviewer"), needs: "Comment", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolChangeVerdictReview: T::Tool = {
+  name: "changeVerdict", fullName: "review_changeVerdict", does: T::Sends("changeVerdict"),
+  as: Set("Reviewer"), needs: "Comment", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
 ```

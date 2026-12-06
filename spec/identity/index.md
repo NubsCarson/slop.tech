@@ -107,7 +107,7 @@ pure def stepSigningOutEndsOnlyThoseSignIns(before: Org, via: str, after: Org): 
   (via == "signOutOthers" implies (before.devices > 1 and after == { ...before, devices: 1 }))
 
 pure def stepNobodyElseSignsThePersonOut(before: Org, via: str, after: Org): bool =
-  (via == "remove" or via == "changeRole" or via == "suspend") implies after.devices == before.devices
+  (via == "remove" or via == "adminRemove" or via == "changeRole" or via == "adminChangeRole" or via == "suspend") implies after.devices == before.devices
 
 pure val eval_witness_canSignOutOthers = (("signIn", GitHub, Owner), ("signIn", Google, Owner), ("signOutOthers", Owner))
 ```
@@ -239,6 +239,7 @@ type Org = {
   owners: int, admins: int, developers: int, billers: int,
   watched: Role, invitedAs: Role, inviteDays: int, inviteForMe: bool, sessions: int, containers: int, boxes: int,
   phase: Phase, daysDeleted: int, finalInvoice: bool, balanceRefunded: bool, suspended: bool, recorded: int,
+  recordExports: int, dormantDays: int, dormancyNoticed: bool, noticeDays: int, closedDormant: bool,
   hasAccount: bool, devices: int, linkSent: bool, linkMinutes: int,
   passkeys: int, pairedComputers: int, boxLogins: int, accountDeleted: bool
 }
@@ -247,6 +248,7 @@ pure val initial: Org = {
   owners: 1, admins: 0, developers: 0, billers: 0,
   watched: Outsider, invitedAs: Outsider, inviteDays: 0, inviteForMe: false, sessions: 0, containers: 0, boxes: 0,
   phase: Active, daysDeleted: 0, finalInvoice: false, balanceRefunded: false, suspended: false, recorded: 0,
+  recordExports: 0, dormantDays: 0, dormancyNoticed: false, noticeDays: 0, closedDormant: false,
   hasAccount: false, devices: 0, linkSent: false, linkMinutes: 0,
   passkeys: 0, pairedComputers: 0, boxLogins: 0, accountDeleted: false
 }
@@ -420,15 +422,27 @@ pure def adjust(role: Role, change: int, o: Org): Org =
   else o
 
 pure def canAdmit(o: Org, role: Role, by: Role): bool =
-  o.phase == Active and not(o.suspended) and seated(role) and entitled(by, role, o)
+  by == Owner and o.owners > 0 and o.phase == Active and not(o.suspended) and seated(role)
 pure def admit(o: Org, role: Role, by: Role): Org =
   val joined = adjust(role, 1, o)
   { ...joined, recorded: o.recorded + 1 }
 
+pure def canAdminAdmit(o: Org, role: Role, by: Role): bool =
+  by == Admin and o.admins > 0 and o.phase == Active and not(o.suspended) and seated(role) and role != Owner
+pure def adminAdmit(o: Org, role: Role, by: Role): Org =
+  val joined = adjust(role, 1, o)
+  { ...joined, recorded: o.recorded + 1 }
+
 pure def canInvite(o: Org, role: Role, forMe: bool, by: Role): bool =
-  o.phase == Active and not(o.suspended) and not(o.accountDeleted) and
-  (o.watched == Outsider or o.watched == Removed) and seated(role) and entitled(by, role, o)
+  by == Owner and o.owners > 0 and o.phase == Active and not(o.suspended) and not(o.accountDeleted) and
+  (o.watched == Outsider or o.watched == Removed) and seated(role)
 pure def invite(o: Org, role: Role, forMe: bool, by: Role): Org =
+  { ...o, watched: Invited, invitedAs: role, inviteDays: 0, inviteForMe: forMe, recorded: o.recorded + 1 }
+
+pure def canAdminInvite(o: Org, role: Role, forMe: bool, by: Role): bool =
+  by == Admin and o.admins > 0 and o.phase == Active and not(o.suspended) and not(o.accountDeleted) and
+  (o.watched == Outsider or o.watched == Removed) and seated(role) and role != Owner
+pure def adminInvite(o: Org, role: Role, forMe: bool, by: Role): Org =
   { ...o, watched: Invited, invitedAs: role, inviteDays: 0, inviteForMe: forMe, recorded: o.recorded + 1 }
 
 pure def canAcceptInvite(o: Org, by: Role): bool =
@@ -462,7 +476,7 @@ pure def alwaysAPendingInviteIsForASeat(o: Org): bool =
   (o.watched != Invited implies (o.inviteDays == 0 and not(o.inviteForMe)))
 
 pure def stepAnInviteHoldsNoSeatUntilAccepted(before: Org, via: str, after: Org): bool =
-  (via == "invite" or via == "cancelInvite" or via == "ageInvite" or via == "expireInvite") implies
+  (via == "invite" or via == "adminInvite" or via == "cancelInvite" or via == "adminCancelInvite" or via == "ageInvite" or via == "expireInvite") implies
     sameSeats(before, after)
 
 pure def sometimesInvitePending(o: Org): bool = o.watched == Invited
@@ -480,11 +494,17 @@ while it is suspended. The invited person is an outsider again.
 
 ```quint
 pure def canCancelInvite(o: Org, by: Role): bool =
-  o.watched == Invited and not(o.suspended) and runsTheTeam(by) and headcount(by, o) > 0
+  by == Owner and o.owners > 0 and o.watched == Invited and not(o.suspended)
 pure def cancelInvite(o: Org, by: Role): Org =
   { ...o, watched: Outsider, invitedAs: Outsider, inviteDays: 0, inviteForMe: false, recorded: o.recorded + 1 }
 
-pure val eval_witness_canCancelInvite = (("invite", Developer, true, Owner), ("cancelInvite", Admin))
+pure def canAdminCancelInvite(o: Org, by: Role): bool =
+  by == Admin and o.admins > 0 and o.watched == Invited and not(o.suspended)
+pure def adminCancelInvite(o: Org, by: Role): Org =
+  { ...o, watched: Outsider, invitedAs: Outsider, inviteDays: 0, inviteForMe: false, recorded: o.recorded + 1 }
+
+pure val eval_witness_canCancelInvite = (("invite", Developer, true, Owner), ("cancelInvite", Owner))
+pure val eval_witness_canAdminCancelInvite = (("admit", Admin, Owner), ("invite", Developer, true, Owner), ("adminCancelInvite", Admin))
 ```
 
 ### An invite not accepted within 7 days expires
@@ -519,9 +539,18 @@ and pay as you go.
 pure def soleOwner(o: Org): bool = o.phase == Active and o.watched == Owner and o.owners == 1
 
 pure def canChangeRole(o: Org, role: Role, by: Role): bool =
-  o.phase == Active and not(o.suspended) and seated(o.watched) and seated(role) and role != o.watched and
-  not(soleOwner(o)) and entitled(by, role, o) and entitled(by, o.watched, o)
+  by == Owner and o.owners > 0 and o.phase == Active and not(o.suspended) and seated(o.watched) and seated(role) and
+  role != o.watched and not(soleOwner(o))
 pure def changeRole(o: Org, role: Role, by: Role): Org =
+  val vacated = adjust(o.watched, -1, o)
+  val filled = adjust(role, 1, vacated)
+  if (builds(role)) { ...filled, watched: role, recorded: o.recorded + 1 }
+  else { ...filled, watched: role, recorded: o.recorded + 1, sessions: 0, containers: 0, boxes: 0, boxLogins: 0 }
+
+pure def canAdminChangeRole(o: Org, role: Role, by: Role): bool =
+  by == Admin and o.admins > 0 and o.phase == Active and not(o.suspended) and seated(o.watched) and seated(role) and
+  role != o.watched and role != Owner and o.watched != Owner
+pure def adminChangeRole(o: Org, role: Role, by: Role): Org =
   val vacated = adjust(o.watched, -1, o)
   val filled = adjust(role, 1, vacated)
   if (builds(role)) { ...filled, watched: role, recorded: o.recorded + 1 }
@@ -552,7 +581,7 @@ organization that is not open or is suspended.
 
 ```quint
 pure def canRenameOrganization(o: Org, by: Role): bool =
-  may(by, RenameOrganization) and headcount(by, o) > 0 and o.phase == Active and not(o.suspended)
+  by == Owner and o.owners > 0 and o.phase == Active and not(o.suspended)
 pure def renameOrganization(o: Org, by: Role): Org = { ...o, recorded: o.recorded + 1 }
 
 pure def lawOnlyAnOwnerRenamesTheOrganization(role: Role): bool =
@@ -590,8 +619,9 @@ entry, and nothing else adds one. Nothing ever takes an entry away.
 
 ```quint
 pure def recordedEvent(via: str): bool =
-  via == "admit" or via == "invite" or via == "acceptInvite" or via == "cancelInvite" or
-  via == "changeRole" or via == "remove" or via == "leave" or via == "dismiss" or
+  via == "admit" or via == "adminAdmit" or via == "invite" or via == "adminInvite" or via == "acceptInvite" or
+  via == "cancelInvite" or via == "adminCancelInvite" or via == "changeRole" or via == "adminChangeRole" or
+  via == "remove" or via == "adminRemove" or via == "leave" or via == "dismiss" or via == "adminDismiss" or
   via == "suspend" or via == "reinstate" or via == "openSupportView" or via == "renameOrganization"
 
 pure def addsToTheRecord(before: Org, via: str): bool =
@@ -609,7 +639,7 @@ pure def lawOnlyOwnersAndAdminsReadTheRecord(role: Role): bool = may(role, ReadR
 pure def sometimesEveryRoleFilled(o: Org): bool = o.admins > 0 and o.developers > 0 and o.billers > 0
 
 pure val eval_witness_sometimesEveryRoleFilled =
-  (("admit", Admin, Owner), ("admit", Developer, Admin), ("admit", Billing, Admin))
+  (("admit", Admin, Owner), ("adminAdmit", Developer, Admin), ("adminAdmit", Billing, Admin))
 ```
 
 ## Story: Remove someone completely
@@ -666,9 +696,12 @@ pure def cleared(role: Role, o: Org): Org =
   { ...vacated, watched: Removed, sessions: 0, containers: 0, boxes: 0, boxLogins: 0, recorded: o.recorded + 1 }
 
 pure def canRemove(o: Org, by: Role): bool =
-  o.phase == Active and not(o.suspended) and seated(o.watched) and not(soleOwner(o)) and
-  entitled(by, o.watched, o)
+  by == Owner and o.owners > 0 and o.phase == Active and not(o.suspended) and seated(o.watched) and not(soleOwner(o))
 pure def remove(o: Org, by: Role): Org = cleared(o.watched, o)
+
+pure def canAdminRemove(o: Org, by: Role): bool =
+  by == Admin and o.admins > 0 and o.phase == Active and not(o.suspended) and seated(o.watched) and o.watched != Owner
+pure def adminRemove(o: Org, by: Role): Org = cleared(o.watched, o)
 
 pure def canLeave(o: Org): bool = o.phase == Active and seated(o.watched) and not(soleOwner(o))
 pure def leave(o: Org): Org = cleared(o.watched, o)
@@ -676,9 +709,14 @@ pure def leave(o: Org): Org = cleared(o.watched, o)
 pure def others(role: Role, o: Org): int = headcount(role, o) - (if (o.watched == role) 1 else 0)
 
 pure def canDismiss(o: Org, role: Role, by: Role): bool =
-  o.phase == Active and not(o.suspended) and others(role, o) > 0 and (role != Owner or o.owners > 1) and
-  entitled(by, role, o)
+  by == Owner and o.owners > 0 and o.phase == Active and not(o.suspended) and others(role, o) > 0 and (role != Owner or o.owners > 1)
 pure def dismiss(o: Org, role: Role, by: Role): Org =
+  val vacated = adjust(role, -1, o)
+  { ...vacated, recorded: o.recorded + 1 }
+
+pure def canAdminDismiss(o: Org, role: Role, by: Role): bool =
+  by == Admin and o.admins > 0 and o.phase == Active and not(o.suspended) and others(role, o) > 0 and role != Owner
+pure def adminDismiss(o: Org, role: Role, by: Role): Org =
   val vacated = adjust(role, -1, o)
   { ...vacated, recorded: o.recorded + 1 }
 ```
@@ -741,7 +779,7 @@ the record, and restoring brings none back.
 
 ```quint
 pure def canCloseOrganization(o: Org, by: Role): bool =
-  may(by, DeleteOrganization) and headcount(by, o) > 0 and o.phase == Active and not(o.suspended)
+  by == Owner and o.owners > 0 and o.phase == Active and not(o.suspended)
 pure def closeOrganization(o: Org, by: Role): Org =
   val closed = { ...o, phase: Deleted, daysDeleted: 0, sessions: 0, containers: 0, boxes: 0 }
   if (o.watched == Invited) { ...closed, watched: Outsider, invitedAs: Outsider, inviteDays: 0, inviteForMe: false }
@@ -751,8 +789,7 @@ pure def stepClosingEndsAPendingInvite(before: Org, via: str, after: Org): bool 
   via == "closeOrganization" implies after.watched != Invited
 
 pure def canRestore(o: Org, by: Role): bool =
-  may(by, DeleteOrganization) and headcount(by, o) > 0 and o.phase == Deleted and not(o.suspended) and
-  o.daysDeleted < retentionDays
+  by == Owner and o.owners > 0 and o.phase == Deleted and not(o.suspended) and o.daysDeleted < retentionDays
 pure def restore(o: Org, by: Role): Org = { ...o, phase: Active }
 ```
 
@@ -775,7 +812,7 @@ balance. A purged organization stays purged.
 
 ```quint
 pure val retentionDays = 30
-pure val daysValues = Set(1, 10, 30)
+pure val daysValues = Set(1, 10, 30, 365)
 
 pure def canElapse(o: Org, days: int): bool = o.phase == Deleted and days > 0
 pure def elapse(o: Org, days: int): Org = { ...o, daysDeleted: o.daysDeleted + days }
@@ -947,9 +984,10 @@ pure def openWhileSuspended(permission: Permission): bool =
   permission == Clone
 
 pure def changesTheOrganization(via: str): bool =
-  via == "admit" or via == "invite" or via == "acceptInvite" or via == "cancelInvite" or
-  via == "changeRole" or via == "remove" or via == "dismiss" or via == "renameOrganization" or
-  via == "closeOrganization" or via == "restore"
+  via == "admit" or via == "adminAdmit" or via == "invite" or via == "adminInvite" or via == "acceptInvite" or
+  via == "cancelInvite" or via == "adminCancelInvite" or via == "changeRole" or via == "adminChangeRole" or
+  via == "remove" or via == "adminRemove" or via == "dismiss" or via == "adminDismiss" or
+  via == "renameOrganization" or via == "closeOrganization" or via == "restore"
 
 pure def stepASuspendedOrganizationOnlyReadsAndPays(before: Org, via: str, after: Org): bool =
   before.suspended implies not(changesTheOrganization(via))
@@ -998,4 +1036,326 @@ pure def sometimesStaffLooked(o: Org): bool =
   o.owners == 1 and o.admins == 0 and o.developers == 0 and o.billers == 0
 
 pure val eval_witness_sometimesStaffLooked = ("openSupportView", Staff)
+```
+
+### Only an Owner or an Admin exports the activity record, and exporting changes nothing else
+
+An Owner or Admin exports the organization's Activity record (including while
+the organization is suspended, since reading the record stays open) until the
+organization is purged. Exporting adds no entry to the record and changes
+nothing else.
+
+```quint
+pure def canExportRecord(o: Org, by: Role): bool = runsTheTeam(by) and o.phase != Purged
+pure def exportRecord(o: Org, by: Role): Org = { ...o, recordExports: o.recordExports + 1 }
+
+pure def alwaysRecordExportsNotNegative(o: Org): bool = o.recordExports >= 0
+
+pure def stepExportingRecordChangesNothingElse(before: Org, via: str, after: Org): bool =
+  via == "exportRecord" implies after == { ...before, recordExports: before.recordExports + 1 }
+
+pure def lawOnlyOwnersAndAdminsExportTheRecord(o: Org, by: Role): bool =
+  canExportRecord(o, by) implies (may(by, ReadRecord) and o.phase != Purged)
+
+pure def sometimesRecordExported(o: Org): bool = o.recordExports > 0 and o.recorded > 0
+
+pure val eval_witness_sometimesRecordExported = (("openSupportView", Staff), ("exportRecord", Owner))
+```
+
+### A dormant organization is closed only after 365 days of inactivity and 30 days of prior notice, then purged with its paid balance refunded
+
+An active organization with nothing running accumulates dormant days up to
+365 (`dormancyLimit`). Once it reaches 365 days dormant, VibeCloud sends
+dormancy notice and waits 30 more days (`dormancyNoticeDays`). Activity clears
+dormancy before closure; if the 30-day notice period passes without activity,
+VibeCloud closes the organization (into `Deleted` for 30 days before purge and
+paid-balance refund in [Billing](../billing/index.md)).
+
+```quint
+pure val dormancyLimit = 365
+pure val dormancyNoticeDays = 30
+
+pure def atMost(a: int, b: int): int = if (a < b) a else b
+
+pure def canAgeDormant(o: Org, days: int): bool =
+  o.phase == Active and not(o.suspended) and days > 0 and o.sessions == 0 and o.containers == 0 and o.boxes == 0
+pure def ageDormant(o: Org, days: int): Org = {
+  ...o,
+  dormantDays: atMost(o.dormantDays + days, dormancyLimit),
+  noticeDays: if (o.dormancyNoticed) atMost(o.noticeDays + days, dormancyNoticeDays) else 0
+}
+
+pure def canSendDormancyNotice(o: Org): bool =
+  o.phase == Active and not(o.suspended) and not(o.dormancyNoticed) and o.dormantDays >= dormancyLimit
+pure def sendDormancyNotice(o: Org): Org = { ...o, dormancyNoticed: true, noticeDays: 0 }
+
+pure def canClearDormancy(o: Org): bool = o.phase == Active and (o.dormantDays > 0 or o.dormancyNoticed)
+pure def clearDormancy(o: Org): Org = { ...o, dormantDays: 0, dormancyNoticed: false, noticeDays: 0 }
+
+pure def canCloseDormant(o: Org): bool =
+  o.phase == Active and not(o.suspended) and o.dormancyNoticed and o.noticeDays >= dormancyNoticeDays
+pure def closeDormant(o: Org): Org =
+  val closed = {
+    ...o, phase: Deleted, daysDeleted: 0, sessions: 0, containers: 0, boxes: 0,
+    closedDormant: true, dormantDays: 0, dormancyNoticed: false, noticeDays: 0
+  }
+  if (o.watched == Invited) { ...closed, watched: Outsider, invitedAs: Outsider, inviteDays: 0, inviteForMe: false }
+  else closed
+
+pure def alwaysDormancyWithinBounds(o: Org): bool =
+  0 <= o.dormantDays and o.dormantDays <= dormancyLimit and
+  0 <= o.noticeDays and o.noticeDays <= dormancyNoticeDays and
+  (not(o.dormancyNoticed) implies o.noticeDays == 0) and
+  (o.dormancyNoticed implies o.dormantDays >= dormancyLimit)
+
+pure def stepDormantCloseNeedsPriorNotice(before: Org, via: str, after: Org): bool =
+  via == "closeDormant" implies
+    (before.dormancyNoticed and before.noticeDays >= dormancyNoticeDays and after.phase == Deleted)
+
+pure def sometimesClosedAfterDormancyNotice(o: Org): bool =
+  o.closedDormant and o.phase == Purged and o.balanceRefunded
+
+pure val eval_witness_sometimesClosedAfterDormancyNotice = (
+  ("ageDormant", 365, Owner), ("sendDormancyNotice", Owner), ("ageDormant", 30, Owner),
+  ("closeDormant", Owner), ("elapse", 30, Owner), ("purge", Owner)
+)
+```
+
+## Story: Wire and tool bindings for identity
+
+> As the control plane, I want identity's cross-area wires and external tools
+> declared beside its machine, so that membership, suspension, closure and
+> account actions propagate reliably across every area.
+
+### Identity declares its cross-area wires and external tools
+
+```quint
+import wire as W from "../kinds/wire"
+import tool as T from "../kinds/tool"
+
+pure val emitIdentityOrgClosedProjects: W::Wire = {
+  name: "identityOrgClosedProjects", side: W::Emit, from: "identity",
+  after: Set("closeOrganization", "closeDormant"), to: "projects",
+  does: "removeWithOrganization", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val emitIdentityOrgRestoredProjects: W::Wire = {
+  name: "identityOrgRestoredProjects", side: W::Emit, from: "identity",
+  after: Set("restore"), to: "projects",
+  does: "restoreWithOrganization", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val emitIdentityPurgeRefundsBilling: W::Wire = {
+  name: "identityPurgeRefundsBilling", side: W::Emit, from: "identity",
+  after: Set("purge"), to: "billing",
+  does: "refundAtPurge", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+pure val emitIdentitySeatsToBilling: W::Wire = {
+  name: "identitySeatsToBilling", side: W::Emit, from: "identity",
+  after: Set("admit", "adminAdmit", "acceptInvite", "changeRole", "adminChangeRole", "remove", "adminRemove", "leave", "dismiss", "adminDismiss", "deleteAccount"),
+  to: "billing", does: "changeSeats", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+pure val emitIdentityDormancyNoticeBilling: W::Wire = {
+  name: "identityDormancyNoticeBilling", side: W::Emit, from: "identity",
+  after: Set("sendDormancyNotice"), to: "billing",
+  does: "noticeDormant", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+pure val emitIdentityDormantCloseBilling: W::Wire = {
+  name: "identityDormantCloseBilling", side: W::Emit, from: "identity",
+  after: Set("closeDormant"), to: "billing",
+  does: "closeDormantAndRefund", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+pure val emitIdentitySuspendKeys: W::Wire = {
+  name: "identitySuspendKeys", side: W::Emit, from: "identity",
+  after: Set("suspend"), to: "keys",
+  does: "suspend", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+pure val emitIdentityReinstateKeys: W::Wire = {
+  name: "identityReinstateKeys", side: W::Emit, from: "identity",
+  after: Set("reinstate"), to: "keys",
+  does: "reinstate", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+pure val emitIdentityStopContainers: W::Wire = {
+  name: "identityStopContainers", side: W::Emit, from: "identity",
+  after: Set("suspend", "reinstate", "closeOrganization", "closeDormant", "restore"),
+  to: "containers", does: "setStopped", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val emitIdentityStopPool: W::Wire = {
+  name: "identityStopPool", side: W::Emit, from: "identity",
+  after: Set("suspend", "reinstate", "closeOrganization", "closeDormant", "restore"),
+  to: "containers__pool", does: "setStopped", as: "", onRefused: W::Drop, machine: reflected
+}
+pure val emitIdentityHaltChat: W::Wire = {
+  name: "identityHaltChat", side: W::Emit, from: "identity",
+  after: Set("suspend", "closeOrganization", "closeDormant"),
+  to: "chat", does: "halt", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+pure val emitIdentityMemberLeftChat: W::Wire = {
+  name: "identityMemberLeftChat", side: W::Emit, from: "identity",
+  after: Set("remove", "adminRemove", "leave", "dismiss", "adminDismiss", "changeRole", "adminChangeRole", "deleteAccount"),
+  to: "chat", does: "loseStarter", as: "Person", onRefused: W::Drop, machine: reflected
+}
+pure val emitIdentitySuspendSwarm: W::Wire = {
+  name: "identitySuspendSwarm", side: W::Emit, from: "identity",
+  after: Set("suspend", "reinstate"), to: "swarm",
+  does: "setSuspended", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+pure val emitIdentityStopBuilds: W::Wire = {
+  name: "identityStopBuilds", side: W::Emit, from: "identity",
+  after: Set("suspend", "closeOrganization", "closeDormant"),
+  to: "builds", does: "stopBuild", as: "Staff", onRefused: W::Drop, machine: reflected
+}
+pure val emitIdentityStopBuildingAgents: W::Wire = {
+  name: "identityStopBuildingAgents", side: W::Emit, from: "identity",
+  after: Set("remove", "adminRemove", "leave", "dismiss", "adminDismiss", "changeRole", "adminChangeRole", "deleteAccount"),
+  to: "agents", does: "stopBuilding", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+pure val emitIdentityClearCloudLoginHandoff: W::Wire = {
+  name: "identityClearCloudLoginHandoff", side: W::Emit, from: "identity",
+  after: Set("remove", "adminRemove", "leave", "dismiss", "adminDismiss", "changeRole", "adminChangeRole", "deleteAccount"),
+  to: "handoff", does: "clearCloudLogin", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+pure val emitIdentityForgetComputerHandoff: W::Wire = {
+  name: "identityForgetComputerHandoff", side: W::Emit, from: "identity",
+  after: Set("forgetComputer", "deleteAccount"), to: "handoff",
+  does: "forgetComputer", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+pure val emitIdentityStopChecks: W::Wire = {
+  name: "identityStopChecks", side: W::Emit, from: "identity",
+  after: Set("suspend", "closeOrganization", "closeDormant"), to: "checks",
+  does: "stopWithItsWork", as: "", onRefused: W::Drop, machine: reflected
+}
+
+pure val acceptHandoffPairIdentity: W::Wire = {
+  name: "handoffPairIdentity", side: W::Accept, from: "handoff",
+  after: Set("confirmCode"), to: "identity",
+  does: "pairComputer", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+pure val acceptHandoffForgetIdentity: W::Wire = {
+  name: "handoffForgetIdentity", side: W::Accept, from: "handoff",
+  after: Set("forgetComputer"), to: "identity",
+  does: "forgetComputer", as: "Owner", onRefused: W::Drop, machine: reflected
+}
+
+pure val toolReadOrg: T::Tool = {
+  name: "readOrg", fullName: "identity_readOrg", does: T::Reads, as: Set(),
+  needs: "Nothing", surfaces: Set(T::Web, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSignIn: T::Tool = {
+  name: "signIn", fullName: "identity_signIn", does: T::Sends("signIn"),
+  as: Set("Owner", "Admin", "Developer", "Billing", "Reviewer", "Invited", "Outsider"),
+  needs: "Nothing", surfaces: Set(T::Web, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSendLink: T::Tool = {
+  name: "sendLink", fullName: "identity_sendLink", does: T::Sends("sendLink"),
+  as: Set("Owner", "Admin", "Developer", "Billing", "Reviewer", "Invited", "Outsider"),
+  needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSignInByLink: T::Tool = {
+  name: "signInByLink", fullName: "identity_signInByLink", does: T::Sends("signInByLink"),
+  as: Set("Owner", "Admin", "Developer", "Billing", "Reviewer", "Invited", "Outsider"),
+  needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSignOut: T::Tool = {
+  name: "signOut", fullName: "identity_signOut", does: T::Sends("signOut"),
+  as: Set("Owner", "Admin", "Developer", "Billing", "Reviewer", "Invited", "Outsider"),
+  needs: "Nothing", surfaces: Set(T::Web, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSignOutOthers: T::Tool = {
+  name: "signOutOthers", fullName: "identity_signOutOthers", does: T::Sends("signOutOthers"),
+  as: Set("Owner", "Admin", "Developer", "Billing", "Reviewer", "Invited", "Outsider"),
+  needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolPairComputer: T::Tool = {
+  name: "pairComputer", fullName: "identity_pairComputer", does: T::Sends("pairComputer"),
+  as: Set("Owner", "Admin", "Developer", "Billing"),
+  needs: "Nothing", surfaces: Set(T::Web, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolForgetComputer: T::Tool = {
+  name: "forgetComputer", fullName: "identity_forgetComputer", does: T::Sends("forgetComputer"),
+  as: Set("Owner", "Admin", "Developer", "Billing"),
+  needs: "Nothing", surfaces: Set(T::Web, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolAddPasskey: T::Tool = {
+  name: "addPasskey", fullName: "identity_addPasskey", does: T::Sends("addPasskey"),
+  as: Set("Owner", "Admin", "Developer", "Billing"),
+  needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRemovePasskey: T::Tool = {
+  name: "removePasskey", fullName: "identity_removePasskey", does: T::Sends("removePasskey"),
+  as: Set("Owner", "Admin", "Developer", "Billing"),
+  needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolInvite: T::Tool = {
+  name: "invite", fullName: "identity_invite", does: T::Sends("invite"),
+  as: Set("Owner"), needs: "ManageMembers", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolAdminInvite: T::Tool = {
+  name: "adminInvite", fullName: "identity_adminInvite", does: T::Sends("adminInvite"),
+  as: Set("Admin"), needs: "ManageMembers", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolAcceptInvite: T::Tool = {
+  name: "acceptInvite", fullName: "identity_acceptInvite", does: T::Sends("acceptInvite"),
+  as: Set("Invited"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolCancelInvite: T::Tool = {
+  name: "cancelInvite", fullName: "identity_cancelInvite", does: T::Sends("cancelInvite"),
+  as: Set("Owner"), needs: "ManageMembers", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolAdminCancelInvite: T::Tool = {
+  name: "adminCancelInvite", fullName: "identity_adminCancelInvite", does: T::Sends("adminCancelInvite"),
+  as: Set("Admin"), needs: "ManageMembers", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolChangeRole: T::Tool = {
+  name: "changeRole", fullName: "identity_changeRole", does: T::Sends("changeRole"),
+  as: Set("Owner"), needs: "ManageMembers", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolAdminChangeRole: T::Tool = {
+  name: "adminChangeRole", fullName: "identity_adminChangeRole", does: T::Sends("adminChangeRole"),
+  as: Set("Admin"), needs: "ManageMembers", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRemoveMember: T::Tool = {
+  name: "remove", fullName: "identity_remove", does: T::Sends("remove"),
+  as: Set("Owner"), needs: "ManageMembers", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolAdminRemoveMember: T::Tool = {
+  name: "adminRemove", fullName: "identity_adminRemove", does: T::Sends("adminRemove"),
+  as: Set("Admin"), needs: "ManageMembers", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolLeave: T::Tool = {
+  name: "leave", fullName: "identity_leave", does: T::Sends("leave"),
+  as: Set("Owner", "Admin", "Developer", "Billing"),
+  needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRenameOrganization: T::Tool = {
+  name: "renameOrganization", fullName: "identity_renameOrganization", does: T::Sends("renameOrganization"),
+  as: Set("Owner"), needs: "RenameOrganization", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolCloseOrganization: T::Tool = {
+  name: "closeOrganization", fullName: "identity_closeOrganization", does: T::Sends("closeOrganization"),
+  as: Set("Owner"), needs: "DeleteOrganization", surfaces: Set(T::Web), stepUp: T::Passkey, machine: reflected
+}
+pure val toolRestoreOrganization: T::Tool = {
+  name: "restore", fullName: "identity_restore", does: T::Sends("restore"),
+  as: Set("Owner"), needs: "DeleteOrganization", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolDeleteAccount: T::Tool = {
+  name: "deleteAccount", fullName: "identity_deleteAccount", does: T::Sends("deleteAccount"),
+  as: Set("Owner", "Admin", "Developer", "Billing", "Outsider"),
+  needs: "Nothing", surfaces: Set(T::Web), stepUp: T::Passkey, machine: reflected
+}
+pure val toolSuspend: T::Tool = {
+  name: "suspend", fullName: "identity_suspend", does: T::Sends("suspend"),
+  as: Set("Staff"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolReinstate: T::Tool = {
+  name: "reinstate", fullName: "identity_reinstate", does: T::Sends("reinstate"),
+  as: Set("Staff"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolOpenSupportView: T::Tool = {
+  name: "openSupportView", fullName: "identity_openSupportView", does: T::Sends("openSupportView"),
+  as: Set("Staff"), needs: "Nothing", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolExportRecord: T::Tool = {
+  name: "exportRecord", fullName: "identity_exportRecord", does: T::Sends("exportRecord"),
+  as: Set("Owner", "Admin"), needs: "ReadRecord", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
 ```

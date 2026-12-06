@@ -185,17 +185,24 @@ pure def canPassTask(g: Goal, by: Actor): bool =
   g.phase == Running and unjudged(g) > 0 and by == Checks and not(g.paused)
 pure def passTask(g: Goal, by: Actor): Goal = { ...g, reviewPassed: g.reviewPassed + 1 }
 
-pure def mayMerge(g: Goal, which: Mine, by: Actor): bool =
-  (g.phase == Running or (g.phase == Stopped and by == Person)) and not(g.suspended) and
-  readyForReview(which) and which != Conflicted and mineOf(which, g) > 0 and
-  (by == Person or
-    (by == Chat and g.autoMerge and which == Passed and not(g.paused) and not(g.mirrored)))
+pure def mayPersonMerge(g: Goal, which: Mine): bool =
+  (g.phase == Running or g.phase == Stopped) and not(g.suspended) and
+  readyForReview(which) and which != Conflicted and mineOf(which, g) > 0
+
+pure def mayChatMerge(g: Goal, which: Mine): bool =
+  g.phase == Running and not(g.suspended) and g.autoMerge and which == Passed and
+  not(g.paused) and not(g.mirrored) and mineOf(which, g) > 0
 
 pure def canMergeTask(g: Goal, unblocks: int, which: Mine, by: Actor): bool =
-  mayMerge(g, which, by) and releases(unblocks, g)
+  by == Person and mayPersonMerge(g, which) and releases(unblocks, g)
 pure def mergeTask(g: Goal, unblocks: int, which: Mine, by: Actor): Goal =
   val taken = takeOne(which, g)
   { ...taken, merged: g.merged + 1, blocked: g.blocked - unblocks, ready: g.ready + unblocks }
+
+pure def canAutoMergeTask(g: Goal, unblocks: int, which: Mine, by: Actor): bool =
+  by == Chat and mayChatMerge(g, which) and releases(unblocks, g)
+pure def autoMergeTask(g: Goal, unblocks: int, which: Mine, by: Actor): Goal =
+  mergeTask(g, unblocks, which, by)
 
 pure def alwaysPassedAreReadyForReview(g: Goal): bool =
   0 <= g.reviewPassed and g.reviewPassed <= g.review
@@ -244,9 +251,11 @@ puts an agent to work, so it needs a free place, a project that is not
 paused and a goal that still runs.
 
 ```quint
-pure def canConflictWithMain(g: Goal, which: Mine, by: Actor): bool = mayMerge(g, which, by)
+pure def canConflictWithMain(g: Goal, which: Mine, by: Actor): bool = by == Person and mayPersonMerge(g, which)
 pure def conflictWithMain(g: Goal, which: Mine, by: Actor): Goal =
   { ...takeOne(which, g), review: g.review, cantMerge: g.cantMerge + 1 }
+pure def canAutoConflictWithMain(g: Goal, which: Mine, by: Actor): bool = by == Chat and mayChatMerge(g, which)
+pure def autoConflictWithMain(g: Goal, which: Mine, by: Actor): Goal = conflictWithMain(g, which, by)
 
 pure def canRebase(g: Goal, by: Actor): bool =
   g.phase == Running and g.cantMerge > 0 and by == Person and room(g) > 0 and not(g.paused)
@@ -428,8 +437,8 @@ pure def sometimesChainFinished(g: Goal): bool =
 
 pure val eval_witness_sometimesChainFinished =
   (("planGoal", 3, 1, 8, Chat), ("setAutoMerge", true, Person),
-   ("dispatch", Chat), ("handIn", First, Chat), ("passTask", Checks), ("mergeTask", 1, Passed, Chat),
-   ("dispatch", Chat), ("handIn", First, Chat), ("passTask", Checks), ("mergeTask", 1, Passed, Chat),
+   ("dispatch", Chat), ("handIn", First, Chat), ("passTask", Checks), ("autoMergeTask", 1, Passed, Chat),
+   ("dispatch", Chat), ("handIn", First, Chat), ("passTask", Checks), ("autoMergeTask", 1, Passed, Chat),
    ("dispatch", Chat), ("handIn", First, Chat), ("mergeTask", 0, Unchecked, Person),
    ("recordChecks", true, Checks), ("finishGoal", Chat))
 ```
@@ -655,4 +664,92 @@ pure def sometimesMergedAfterStop(g: Goal): bool = g.phase == Stopped and g.merg
 pure val eval_witness_sometimesMergedAfterStop =
   (("planGoal", 2, 2, 8, Chat), ("dispatch", Chat), ("handIn", First, Chat),
    ("stopGoal", Person), ("mergeTask", 0, Unchecked, Person))
+```
+
+## Story: Wire and tool bindings for goals and swarm
+
+> As the control plane, I want swarm's cross-area wires and external tools
+> declared beside its goal machine, so that dispatching, task merges, retries,
+> pauses and suspension stay synchronized with chat and checks.
+
+### Swarm declares its cross-area wires and external tools
+
+```quint
+import wire as W from "../kinds/wire"
+import tool as T from "../kinds/tool"
+
+pure val emitSwarmDispatchChat: W::Wire = {
+  name: "swarmDispatchChat", side: W::Emit, from: "swarm",
+  after: Set("dispatch"), to: "chat",
+  does: "chatStartThread", as: "ProjectChat", onRefused: W::Drop, machine: reflected
+}
+pure val emitSwarmFinishChat: W::Wire = {
+  name: "swarmFinishChat", side: W::Emit, from: "swarm",
+  after: Set("finishGoal"), to: "chat",
+  does: "finishGoal", as: "ProjectChat", onRefused: W::Drop, machine: reflected
+}
+
+pure val acceptIdentitySuspendSwarm: W::Wire = {
+  name: "identitySuspendSwarm", side: W::Accept, from: "identity",
+  after: Set("suspend", "reinstate"), to: "swarm",
+  does: "setSuspended", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+pure val acceptBillingPauseSwarm: W::Wire = {
+  name: "billingPauseSwarm", side: W::Accept, from: "billing",
+  after: Set("charge", "chargeFee", "declinePlan", "topUp", "topUpAutomatically", "payPlan", "changeCap", "changeProjectCap", "newMonth", "passDays", "refund", "closeDormantAndRefund"),
+  to: "swarm", does: "pauseProject", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+pure val acceptProjectsMirrorSwarm: W::Wire = {
+  name: "projectsMirrorSwarm", side: W::Accept, from: "projects",
+  after: Set("startMirror", "stopMirror"), to: "swarm",
+  does: "setMirrored", as: "Person", onRefused: W::Drop, machine: reflected
+}
+pure val acceptChecksPassSwarm: W::Wire = {
+  name: "checksPassSwarm", side: W::Accept, from: "checks",
+  after: Set("runStage", "reuseStage"), to: "swarm",
+  does: "passTask", as: "Checks", onRefused: W::Drop, machine: reflected
+}
+pure val acceptChecksFailSwarm: W::Wire = {
+  name: "checksFailSwarm", side: W::Accept, from: "checks",
+  after: Set("failStage", "openInThread"), to: "swarm",
+  does: "failChecks", as: "Checks", onRefused: W::Drop, machine: reflected
+}
+pure val acceptChecksFinalSwarm: W::Wire = {
+  name: "checksFinalSwarm", side: W::Accept, from: "checks",
+  after: Set("runStage", "reuseStage", "failStage"), to: "swarm",
+  does: "recordChecks", as: "Checks", onRefused: W::Drop, machine: reflected
+}
+
+pure val toolReadGoal: T::Tool = {
+  name: "readGoal", fullName: "swarm_readGoal", does: T::Reads, as: Set(),
+  needs: "Nothing", surfaces: Set(T::Web, T::Agent, T::Cli), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRetryTask: T::Tool = {
+  name: "retryTask", fullName: "swarm_retryTask", does: T::Sends("retryTask"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolMergeTask: T::Tool = {
+  name: "mergeTask", fullName: "swarm_mergeTask", does: T::Sends("mergeTask"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolDropTask: T::Tool = {
+  name: "dropTask", fullName: "swarm_dropTask", does: T::Sends("dropTask"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSteerTask: T::Tool = {
+  name: "steerTask", fullName: "swarm_steerTask", does: T::Sends("steerTask"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRebaseTask: T::Tool = {
+  name: "rebase", fullName: "swarm_rebase", does: T::Sends("rebase"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolStopSwarmGoal: T::Tool = {
+  name: "stopGoal", fullName: "swarm_stopGoal", does: T::Sends("stopGoal"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSetSwarmAutoMerge: T::Tool = {
+  name: "setAutoMerge", fullName: "swarm_setAutoMerge", does: T::Sends("setAutoMerge"),
+  as: Set("Person"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
 ```

@@ -106,6 +106,7 @@ lemma passChecks_ensures(a: App, thread: int)
   ensures (inv(a) ==> canPassChecks(a, thread) ==> alwaysShippedBeforeData(passChecks(a, thread)))
   ensures (inv(a) ==> canPassChecks(a, thread) ==> alwaysFixedFeesAcceptedFirst(passChecks(a, thread)))
   ensures (inv(a) ==> canPassChecks(a, thread) ==> alwaysDomainHasItsName(passChecks(a, thread)))
+  ensures (inv(a) ==> canPassChecks(a, thread) ==> alwaysLogsAndObservabilityAreSound(passChecks(a, thread)))
   ensures (inv(a) ==> canPassChecks(a, thread) ==> stepAPassClosesOnlyItsOwnRequest(a, "passChecks", passChecks(a, thread)))
   ensures (inv(a) ==> canPassChecks(a, thread) ==> stepOnlyARebaseClearsCantMerge(a, "passChecks", passChecks(a, thread)))
   ensures (inv(a) ==> canPassChecks(a, thread) ==> stepPreviewExpiresOnlyWhenStale(a, passChecks(a, thread)))
@@ -132,6 +133,7 @@ lemma passChecks_ensures(a: App, thread: int)
   ensures (inv(a) ==> canPassChecks(a, thread) ==> stepARemovedDomainStopsAndEndsItsFee(a, "passChecks", passChecks(a, thread)))
   ensures (inv(a) ==> canPassChecks(a, thread) ==> stepOnlyARemovedDomainEndsItsFee(a, "passChecks", passChecks(a, thread)))
   ensures (inv(a) ==> canPassChecks(a, thread) ==> stepDomainServesAfterItsRecord(a, "passChecks", passChecks(a, thread)))
+  ensures (inv(a) ==> canPassChecks(a, thread) ==> stepLogsKeptSevenDays(a, passChecks(a, thread)))
 {
   if inv(a) && canPassChecks(a, thread) {
     PassChecksRequests(a, thread);
@@ -160,6 +162,7 @@ lemma passMainChecks_ensures(a: App)
   ensures (inv(a) ==> canPassMainChecks(a) ==> alwaysShippedBeforeData(passMainChecks(a)))
   ensures (inv(a) ==> canPassMainChecks(a) ==> alwaysFixedFeesAcceptedFirst(passMainChecks(a)))
   ensures (inv(a) ==> canPassMainChecks(a) ==> alwaysDomainHasItsName(passMainChecks(a)))
+  ensures (inv(a) ==> canPassMainChecks(a) ==> alwaysLogsAndObservabilityAreSound(passMainChecks(a)))
   ensures (inv(a) ==> canPassMainChecks(a) ==> stepAPassClosesOnlyItsOwnRequest(a, "passMainChecks", passMainChecks(a)))
   ensures (inv(a) ==> canPassMainChecks(a) ==> stepOnlyARebaseClearsCantMerge(a, "passMainChecks", passMainChecks(a)))
   ensures (inv(a) ==> canPassMainChecks(a) ==> stepPreviewExpiresOnlyWhenStale(a, passMainChecks(a)))
@@ -186,6 +189,7 @@ lemma passMainChecks_ensures(a: App)
   ensures (inv(a) ==> canPassMainChecks(a) ==> stepARemovedDomainStopsAndEndsItsFee(a, "passMainChecks", passMainChecks(a)))
   ensures (inv(a) ==> canPassMainChecks(a) ==> stepOnlyARemovedDomainEndsItsFee(a, "passMainChecks", passMainChecks(a)))
   ensures (inv(a) ==> canPassMainChecks(a) ==> stepDomainServesAfterItsRecord(a, "passMainChecks", passMainChecks(a)))
+  ensures (inv(a) ==> canPassMainChecks(a) ==> stepLogsKeptSevenDays(a, passMainChecks(a)))
 {
   if inv(a) && canPassMainChecks(a) {
     PassMainChecksRequests(a);
@@ -213,6 +217,7 @@ lemma rebase_ensures(a: App, thread: int)
   ensures (inv(a) ==> canRebase(a, thread) ==> alwaysShippedBeforeData(rebase(a, thread)))
   ensures (inv(a) ==> canRebase(a, thread) ==> alwaysFixedFeesAcceptedFirst(rebase(a, thread)))
   ensures (inv(a) ==> canRebase(a, thread) ==> alwaysDomainHasItsName(rebase(a, thread)))
+  ensures (inv(a) ==> canRebase(a, thread) ==> alwaysLogsAndObservabilityAreSound(rebase(a, thread)))
   ensures (inv(a) ==> canRebase(a, thread) ==> stepAPassClosesOnlyItsOwnRequest(a, "rebase", rebase(a, thread)))
   ensures (inv(a) ==> canRebase(a, thread) ==> stepOnlyARebaseClearsCantMerge(a, "rebase", rebase(a, thread)))
   ensures (inv(a) ==> canRebase(a, thread) ==> stepPreviewExpiresOnlyWhenStale(a, rebase(a, thread)))
@@ -239,6 +244,7 @@ lemma rebase_ensures(a: App, thread: int)
   ensures (inv(a) ==> canRebase(a, thread) ==> stepARemovedDomainStopsAndEndsItsFee(a, "rebase", rebase(a, thread)))
   ensures (inv(a) ==> canRebase(a, thread) ==> stepOnlyARemovedDomainEndsItsFee(a, "rebase", rebase(a, thread)))
   ensures (inv(a) ==> canRebase(a, thread) ==> stepDomainServesAfterItsRecord(a, "rebase", rebase(a, thread)))
+  ensures (inv(a) ==> canRebase(a, thread) ==> stepLogsKeptSevenDays(a, rebase(a, thread)))
 {
   if inv(a) && canRebase(a, thread) {
     RebaseClearsItsThreadsMark(a, thread);
@@ -269,6 +275,7 @@ lemma refuseApproval_ensures(a: App, branch: int, by_: Role)
   ensures (inv(a) ==> canRefuseApproval(a, branch, by_) ==> alwaysShippedBeforeData(refuseApproval(a, branch, by_)))
   ensures (inv(a) ==> canRefuseApproval(a, branch, by_) ==> alwaysFixedFeesAcceptedFirst(refuseApproval(a, branch, by_)))
   ensures (inv(a) ==> canRefuseApproval(a, branch, by_) ==> alwaysDomainHasItsName(refuseApproval(a, branch, by_)))
+  ensures (inv(a) ==> canRefuseApproval(a, branch, by_) ==> alwaysLogsAndObservabilityAreSound(refuseApproval(a, branch, by_)))
   ensures (inv(a) ==> canRefuseApproval(a, branch, by_) ==> stepAPassClosesOnlyItsOwnRequest(a, "refuseApproval", refuseApproval(a, branch, by_)))
   ensures (inv(a) ==> canRefuseApproval(a, branch, by_) ==> stepOnlyARebaseClearsCantMerge(a, "refuseApproval", refuseApproval(a, branch, by_)))
   ensures (inv(a) ==> canRefuseApproval(a, branch, by_) ==> stepPreviewExpiresOnlyWhenStale(a, refuseApproval(a, branch, by_)))
@@ -295,6 +302,7 @@ lemma refuseApproval_ensures(a: App, branch: int, by_: Role)
   ensures (inv(a) ==> canRefuseApproval(a, branch, by_) ==> stepARemovedDomainStopsAndEndsItsFee(a, "refuseApproval", refuseApproval(a, branch, by_)))
   ensures (inv(a) ==> canRefuseApproval(a, branch, by_) ==> stepOnlyARemovedDomainEndsItsFee(a, "refuseApproval", refuseApproval(a, branch, by_)))
   ensures (inv(a) ==> canRefuseApproval(a, branch, by_) ==> stepDomainServesAfterItsRecord(a, "refuseApproval", refuseApproval(a, branch, by_)))
+  ensures (inv(a) ==> canRefuseApproval(a, branch, by_) ==> stepLogsKeptSevenDays(a, refuseApproval(a, branch, by_)))
 {
   if inv(a) && canRefuseApproval(a, branch, by_) {
     RefuseApprovalRequests(a, branch, by_);
@@ -322,6 +330,7 @@ lemma failPromote_ensures(a: App, branch: int)
   ensures (inv(a) ==> canFailPromote(a, branch) ==> alwaysShippedBeforeData(failPromote(a, branch)))
   ensures (inv(a) ==> canFailPromote(a, branch) ==> alwaysFixedFeesAcceptedFirst(failPromote(a, branch)))
   ensures (inv(a) ==> canFailPromote(a, branch) ==> alwaysDomainHasItsName(failPromote(a, branch)))
+  ensures (inv(a) ==> canFailPromote(a, branch) ==> alwaysLogsAndObservabilityAreSound(failPromote(a, branch)))
   ensures (inv(a) ==> canFailPromote(a, branch) ==> stepAPassClosesOnlyItsOwnRequest(a, "failPromote", failPromote(a, branch)))
   ensures (inv(a) ==> canFailPromote(a, branch) ==> stepOnlyARebaseClearsCantMerge(a, "failPromote", failPromote(a, branch)))
   ensures (inv(a) ==> canFailPromote(a, branch) ==> stepPreviewExpiresOnlyWhenStale(a, failPromote(a, branch)))
@@ -348,6 +357,7 @@ lemma failPromote_ensures(a: App, branch: int)
   ensures (inv(a) ==> canFailPromote(a, branch) ==> stepARemovedDomainStopsAndEndsItsFee(a, "failPromote", failPromote(a, branch)))
   ensures (inv(a) ==> canFailPromote(a, branch) ==> stepOnlyARemovedDomainEndsItsFee(a, "failPromote", failPromote(a, branch)))
   ensures (inv(a) ==> canFailPromote(a, branch) ==> stepDomainServesAfterItsRecord(a, "failPromote", failPromote(a, branch)))
+  ensures (inv(a) ==> canFailPromote(a, branch) ==> stepLogsKeptSevenDays(a, failPromote(a, branch)))
 {
   if inv(a) && canFailPromote(a, branch) {
     FailPromoteRequests(a, branch);
@@ -377,6 +387,7 @@ lemma setReady_ensures(a: App, thread: int, on: bool)
   ensures (inv(a) ==> canSetReady(a, thread, on) ==> alwaysShippedBeforeData(setReady(a, thread, on)))
   ensures (inv(a) ==> canSetReady(a, thread, on) ==> alwaysFixedFeesAcceptedFirst(setReady(a, thread, on)))
   ensures (inv(a) ==> canSetReady(a, thread, on) ==> alwaysDomainHasItsName(setReady(a, thread, on)))
+  ensures (inv(a) ==> canSetReady(a, thread, on) ==> alwaysLogsAndObservabilityAreSound(setReady(a, thread, on)))
   ensures (inv(a) ==> canSetReady(a, thread, on) ==> stepAPassClosesOnlyItsOwnRequest(a, "setReady", setReady(a, thread, on)))
   ensures (inv(a) ==> canSetReady(a, thread, on) ==> stepOnlyARebaseClearsCantMerge(a, "setReady", setReady(a, thread, on)))
   ensures (inv(a) ==> canSetReady(a, thread, on) ==> stepPreviewExpiresOnlyWhenStale(a, setReady(a, thread, on)))
@@ -403,6 +414,7 @@ lemma setReady_ensures(a: App, thread: int, on: bool)
   ensures (inv(a) ==> canSetReady(a, thread, on) ==> stepARemovedDomainStopsAndEndsItsFee(a, "setReady", setReady(a, thread, on)))
   ensures (inv(a) ==> canSetReady(a, thread, on) ==> stepOnlyARemovedDomainEndsItsFee(a, "setReady", setReady(a, thread, on)))
   ensures (inv(a) ==> canSetReady(a, thread, on) ==> stepDomainServesAfterItsRecord(a, "setReady", setReady(a, thread, on)))
+  ensures (inv(a) ==> canSetReady(a, thread, on) ==> stepLogsKeptSevenDays(a, setReady(a, thread, on)))
 {
   if inv(a) && canSetReady(a, thread, on) {
     var l := a.(ready := a.ready[thread := on]);
@@ -425,6 +437,7 @@ lemma setMirrored_ensures(a: App, on: bool, by_: Role)
   ensures (inv(a) ==> canSetMirrored(a, on, by_) ==> alwaysShippedBeforeData(setMirrored(a, on, by_)))
   ensures (inv(a) ==> canSetMirrored(a, on, by_) ==> alwaysFixedFeesAcceptedFirst(setMirrored(a, on, by_)))
   ensures (inv(a) ==> canSetMirrored(a, on, by_) ==> alwaysDomainHasItsName(setMirrored(a, on, by_)))
+  ensures (inv(a) ==> canSetMirrored(a, on, by_) ==> alwaysLogsAndObservabilityAreSound(setMirrored(a, on, by_)))
   ensures (inv(a) ==> canSetMirrored(a, on, by_) ==> stepAPassClosesOnlyItsOwnRequest(a, "setMirrored", setMirrored(a, on, by_)))
   ensures (inv(a) ==> canSetMirrored(a, on, by_) ==> stepOnlyARebaseClearsCantMerge(a, "setMirrored", setMirrored(a, on, by_)))
   ensures (inv(a) ==> canSetMirrored(a, on, by_) ==> stepPreviewExpiresOnlyWhenStale(a, setMirrored(a, on, by_)))
@@ -451,6 +464,7 @@ lemma setMirrored_ensures(a: App, on: bool, by_: Role)
   ensures (inv(a) ==> canSetMirrored(a, on, by_) ==> stepARemovedDomainStopsAndEndsItsFee(a, "setMirrored", setMirrored(a, on, by_)))
   ensures (inv(a) ==> canSetMirrored(a, on, by_) ==> stepOnlyARemovedDomainEndsItsFee(a, "setMirrored", setMirrored(a, on, by_)))
   ensures (inv(a) ==> canSetMirrored(a, on, by_) ==> stepDomainServesAfterItsRecord(a, "setMirrored", setMirrored(a, on, by_)))
+  ensures (inv(a) ==> canSetMirrored(a, on, by_) ==> stepLogsKeptSevenDays(a, setMirrored(a, on, by_)))
 {
   if inv(a) && canSetMirrored(a, on, by_) {
     var l := a.(mirrored := on);
@@ -473,6 +487,7 @@ lemma merge_ensures(a: App, thread: int)
   ensures (inv(a) ==> canMerge(a, thread) ==> alwaysShippedBeforeData(merge(a, thread)))
   ensures (inv(a) ==> canMerge(a, thread) ==> alwaysFixedFeesAcceptedFirst(merge(a, thread)))
   ensures (inv(a) ==> canMerge(a, thread) ==> alwaysDomainHasItsName(merge(a, thread)))
+  ensures (inv(a) ==> canMerge(a, thread) ==> alwaysLogsAndObservabilityAreSound(merge(a, thread)))
   ensures (inv(a) ==> canMerge(a, thread) ==> stepAPassClosesOnlyItsOwnRequest(a, "merge", merge(a, thread)))
   ensures (inv(a) ==> canMerge(a, thread) ==> stepOnlyARebaseClearsCantMerge(a, "merge", merge(a, thread)))
   ensures (inv(a) ==> canMerge(a, thread) ==> stepPreviewExpiresOnlyWhenStale(a, merge(a, thread)))
@@ -499,6 +514,7 @@ lemma merge_ensures(a: App, thread: int)
   ensures (inv(a) ==> canMerge(a, thread) ==> stepARemovedDomainStopsAndEndsItsFee(a, "merge", merge(a, thread)))
   ensures (inv(a) ==> canMerge(a, thread) ==> stepOnlyARemovedDomainEndsItsFee(a, "merge", merge(a, thread)))
   ensures (inv(a) ==> canMerge(a, thread) ==> stepDomainServesAfterItsRecord(a, "merge", merge(a, thread)))
+  ensures (inv(a) ==> canMerge(a, thread) ==> stepLogsKeptSevenDays(a, merge(a, thread)))
 {
   if inv(a) && canMerge(a, thread) {
     var l := a.(merged := (a.merged + [thread]), pushed := (a.pushed + 1), newest := a.newest[0 := (a.pushed + 1)]);
@@ -521,6 +537,7 @@ lemma rollBack_ensures(a: App, version: int, by_: Role)
   ensures (inv(a) ==> canRollBack(a, version, by_) ==> alwaysShippedBeforeData(rollBack(a, version, by_)))
   ensures (inv(a) ==> canRollBack(a, version, by_) ==> alwaysFixedFeesAcceptedFirst(rollBack(a, version, by_)))
   ensures (inv(a) ==> canRollBack(a, version, by_) ==> alwaysDomainHasItsName(rollBack(a, version, by_)))
+  ensures (inv(a) ==> canRollBack(a, version, by_) ==> alwaysLogsAndObservabilityAreSound(rollBack(a, version, by_)))
   ensures (inv(a) ==> canRollBack(a, version, by_) ==> stepAPassClosesOnlyItsOwnRequest(a, "rollBack", rollBack(a, version, by_)))
   ensures (inv(a) ==> canRollBack(a, version, by_) ==> stepOnlyARebaseClearsCantMerge(a, "rollBack", rollBack(a, version, by_)))
   ensures (inv(a) ==> canRollBack(a, version, by_) ==> stepPreviewExpiresOnlyWhenStale(a, rollBack(a, version, by_)))
@@ -547,6 +564,7 @@ lemma rollBack_ensures(a: App, version: int, by_: Role)
   ensures (inv(a) ==> canRollBack(a, version, by_) ==> stepARemovedDomainStopsAndEndsItsFee(a, "rollBack", rollBack(a, version, by_)))
   ensures (inv(a) ==> canRollBack(a, version, by_) ==> stepOnlyARemovedDomainEndsItsFee(a, "rollBack", rollBack(a, version, by_)))
   ensures (inv(a) ==> canRollBack(a, version, by_) ==> stepDomainServesAfterItsRecord(a, "rollBack", rollBack(a, version, by_)))
+  ensures (inv(a) ==> canRollBack(a, version, by_) ==> stepLogsKeptSevenDays(a, rollBack(a, version, by_)))
 {
   if inv(a) && canRollBack(a, version, by_) {
     var l := a.(production := version, rollbacks := (a.rollbacks + 1), recorded := (a.recorded + 1));
@@ -569,6 +587,7 @@ lemma promote_ensures(a: App, branch: int)
   ensures (inv(a) ==> canPromote(a, branch) ==> alwaysShippedBeforeData(promote(a, branch)))
   ensures (inv(a) ==> canPromote(a, branch) ==> alwaysFixedFeesAcceptedFirst(promote(a, branch)))
   ensures (inv(a) ==> canPromote(a, branch) ==> alwaysDomainHasItsName(promote(a, branch)))
+  ensures (inv(a) ==> canPromote(a, branch) ==> alwaysLogsAndObservabilityAreSound(promote(a, branch)))
   ensures (inv(a) ==> canPromote(a, branch) ==> stepAPassClosesOnlyItsOwnRequest(a, "promote", promote(a, branch)))
   ensures (inv(a) ==> canPromote(a, branch) ==> stepOnlyARebaseClearsCantMerge(a, "promote", promote(a, branch)))
   ensures (inv(a) ==> canPromote(a, branch) ==> stepPreviewExpiresOnlyWhenStale(a, promote(a, branch)))
@@ -595,6 +614,7 @@ lemma promote_ensures(a: App, branch: int)
   ensures (inv(a) ==> canPromote(a, branch) ==> stepARemovedDomainStopsAndEndsItsFee(a, "promote", promote(a, branch)))
   ensures (inv(a) ==> canPromote(a, branch) ==> stepOnlyARemovedDomainEndsItsFee(a, "promote", promote(a, branch)))
   ensures (inv(a) ==> canPromote(a, branch) ==> stepDomainServesAfterItsRecord(a, "promote", promote(a, branch)))
+  ensures (inv(a) ==> canPromote(a, branch) ==> stepLogsKeptSevenDays(a, promote(a, branch)))
 {
   if inv(a) && canPromote(a, branch) {
     var l := released(branch, a);
@@ -617,6 +637,7 @@ lemma failMerge_ensures(a: App, branch: int)
   ensures (inv(a) ==> canFailMerge(a, branch) ==> alwaysShippedBeforeData(failMerge(a, branch)))
   ensures (inv(a) ==> canFailMerge(a, branch) ==> alwaysFixedFeesAcceptedFirst(failMerge(a, branch)))
   ensures (inv(a) ==> canFailMerge(a, branch) ==> alwaysDomainHasItsName(failMerge(a, branch)))
+  ensures (inv(a) ==> canFailMerge(a, branch) ==> alwaysLogsAndObservabilityAreSound(failMerge(a, branch)))
   ensures (inv(a) ==> canFailMerge(a, branch) ==> stepAPassClosesOnlyItsOwnRequest(a, "failMerge", failMerge(a, branch)))
   ensures (inv(a) ==> canFailMerge(a, branch) ==> stepOnlyARebaseClearsCantMerge(a, "failMerge", failMerge(a, branch)))
   ensures (inv(a) ==> canFailMerge(a, branch) ==> stepPreviewExpiresOnlyWhenStale(a, failMerge(a, branch)))
@@ -643,6 +664,7 @@ lemma failMerge_ensures(a: App, branch: int)
   ensures (inv(a) ==> canFailMerge(a, branch) ==> stepARemovedDomainStopsAndEndsItsFee(a, "failMerge", failMerge(a, branch)))
   ensures (inv(a) ==> canFailMerge(a, branch) ==> stepOnlyARemovedDomainEndsItsFee(a, "failMerge", failMerge(a, branch)))
   ensures (inv(a) ==> canFailMerge(a, branch) ==> stepDomainServesAfterItsRecord(a, "failMerge", failMerge(a, branch)))
+  ensures (inv(a) ==> canFailMerge(a, branch) ==> stepLogsKeptSevenDays(a, failMerge(a, branch)))
 {
   if inv(a) && canFailMerge(a, branch) {
     var l := a.(failedDeploys := (a.failedDeploys + 1), recorded := (a.recorded + 1), cantMerge := (if (branch in a.cantMerge) then a.cantMerge else (a.cantMerge + [branch])));
@@ -670,6 +692,7 @@ lemma removeSecret_ensures(a: App, name: string, place: Place, by_: Role)
   ensures (inv(a) ==> canRemoveSecret(a, name, place, by_) ==> alwaysShippedBeforeData(removeSecret(a, name, place, by_)))
   ensures (inv(a) ==> canRemoveSecret(a, name, place, by_) ==> alwaysFixedFeesAcceptedFirst(removeSecret(a, name, place, by_)))
   ensures (inv(a) ==> canRemoveSecret(a, name, place, by_) ==> alwaysDomainHasItsName(removeSecret(a, name, place, by_)))
+  ensures (inv(a) ==> canRemoveSecret(a, name, place, by_) ==> alwaysLogsAndObservabilityAreSound(removeSecret(a, name, place, by_)))
   ensures (inv(a) ==> canRemoveSecret(a, name, place, by_) ==> stepAPassClosesOnlyItsOwnRequest(a, "removeSecret", removeSecret(a, name, place, by_)))
   ensures (inv(a) ==> canRemoveSecret(a, name, place, by_) ==> stepOnlyARebaseClearsCantMerge(a, "removeSecret", removeSecret(a, name, place, by_)))
   ensures (inv(a) ==> canRemoveSecret(a, name, place, by_) ==> stepPreviewExpiresOnlyWhenStale(a, removeSecret(a, name, place, by_)))
@@ -696,6 +719,7 @@ lemma removeSecret_ensures(a: App, name: string, place: Place, by_: Role)
   ensures (inv(a) ==> canRemoveSecret(a, name, place, by_) ==> stepARemovedDomainStopsAndEndsItsFee(a, "removeSecret", removeSecret(a, name, place, by_)))
   ensures (inv(a) ==> canRemoveSecret(a, name, place, by_) ==> stepOnlyARemovedDomainEndsItsFee(a, "removeSecret", removeSecret(a, name, place, by_)))
   ensures (inv(a) ==> canRemoveSecret(a, name, place, by_) ==> stepDomainServesAfterItsRecord(a, "removeSecret", removeSecret(a, name, place, by_)))
+  ensures (inv(a) ==> canRemoveSecret(a, name, place, by_) ==> stepLogsKeptSevenDays(a, removeSecret(a, name, place, by_)))
 {
   RemoveSecretDropsItsName(a, name, place, by_);
 }
@@ -713,6 +737,7 @@ lemma removeDomain_ensures(a: App, by_: Role)
   ensures (inv(a) ==> canRemoveDomain(a, by_) ==> alwaysShippedBeforeData(removeDomain(a, by_)))
   ensures (inv(a) ==> canRemoveDomain(a, by_) ==> alwaysFixedFeesAcceptedFirst(removeDomain(a, by_)))
   ensures (inv(a) ==> canRemoveDomain(a, by_) ==> alwaysDomainHasItsName(removeDomain(a, by_)))
+  ensures (inv(a) ==> canRemoveDomain(a, by_) ==> alwaysLogsAndObservabilityAreSound(removeDomain(a, by_)))
   ensures (inv(a) ==> canRemoveDomain(a, by_) ==> stepAPassClosesOnlyItsOwnRequest(a, "removeDomain", removeDomain(a, by_)))
   ensures (inv(a) ==> canRemoveDomain(a, by_) ==> stepOnlyARebaseClearsCantMerge(a, "removeDomain", removeDomain(a, by_)))
   ensures (inv(a) ==> canRemoveDomain(a, by_) ==> stepPreviewExpiresOnlyWhenStale(a, removeDomain(a, by_)))
@@ -739,6 +764,63 @@ lemma removeDomain_ensures(a: App, by_: Role)
   ensures (inv(a) ==> canRemoveDomain(a, by_) ==> stepARemovedDomainStopsAndEndsItsFee(a, "removeDomain", removeDomain(a, by_)))
   ensures (inv(a) ==> canRemoveDomain(a, by_) ==> stepOnlyARemovedDomainEndsItsFee(a, "removeDomain", removeDomain(a, by_)))
   ensures (inv(a) ==> canRemoveDomain(a, by_) ==> stepDomainServesAfterItsRecord(a, "removeDomain", removeDomain(a, by_)))
+  ensures (inv(a) ==> canRemoveDomain(a, by_) ==> stepLogsKeptSevenDays(a, removeDomain(a, by_)))
 {
   RemoveDomainDropsOnlyItsFee(a, by_);
+}
+
+// spec/hosting/index.md, "Logs are kept for 7 days and purged once older, while observability exposes requests, errors and cost under SeeUsage"
+lemma purgeExpiredLogs_ensures(a: App)
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> alwaysDeploysAreInThePast(purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> alwaysEachThreadKeepsItsPreview(purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> alwaysFailedDeploysAreCounted(purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> alwaysCantMergeIsUnmerged(purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> alwaysApprovalIsSound(purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> alwaysVersionsAreOrdered(purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> alwaysShippedPassedChecks(purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> alwaysStoppedProductionIsPausedWithNothingToApprove(purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> alwaysShippedBeforeData(purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> alwaysFixedFeesAcceptedFirst(purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> alwaysDomainHasItsName(purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> alwaysLogsAndObservabilityAreSound(purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepAPassClosesOnlyItsOwnRequest(a, "purgeExpiredLogs", purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepOnlyARebaseClearsCantMerge(a, "purgeExpiredLogs", purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepPreviewExpiresOnlyWhenStale(a, purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepDeployRevives(a, purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepPreviewsStay(a, purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepADeployLeavesOtherThreadsAlone(a, "purgeExpiredLogs", purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepApprovalLastsADay(a, "purgeExpiredLogs", purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepAFailedDeployChangesNothingButSpendsItsApproval(a, "purgeExpiredLogs", purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepAConflictMarksItsThread(a, "purgeExpiredLogs", purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepDeployMergesItsThread(a, "purgeExpiredLogs", purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepProductionNeedsApproval(a, purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepOnlyAReleaseJoinsTheVersionsRun(a, purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepVersionsOnlyGrow(a, purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepDeploysRollbacksAndSecretsAreRecorded(a, "purgeExpiredLogs", purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepRestoresAndDomainsAreRecorded(a, "purgeExpiredLogs", purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepOnlyRecordedChangesAddAnEntry(a, "purgeExpiredLogs", purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepNothingStartsWhileStoppedOrPaused(a, "purgeExpiredLogs", purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepShippedIsKept(a, purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepRestorePointBeforeEveryChange(a, "purgeExpiredLogs", purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepOnlyASwapTakesTheDatabaseBack(a, "purgeExpiredLogs", purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepRollbackKeepsTheDatabase(a, purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepPostgresOnlyWhenAsked(a, "purgeExpiredLogs", purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepSecretsStayInTheirEnvironment(a, "purgeExpiredLogs", purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepARemovedDomainStopsAndEndsItsFee(a, "purgeExpiredLogs", purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepOnlyARemovedDomainEndsItsFee(a, "purgeExpiredLogs", purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepDomainServesAfterItsRecord(a, "purgeExpiredLogs", purgeExpiredLogs(a)))
+  ensures (inv(a) ==> canPurgeExpiredLogs(a) ==> stepLogsKeptSevenDays(a, purgeExpiredLogs(a)))
+{
+  if inv(a) && canPurgeExpiredLogs(a) {
+    forall d | d in a.logs {
+      ProofLib.FilterMember((x: int) => ((a.day - x) < logRetentionDays), a.logs, d);
+    }
+    ProofLib.FilterSubset((x: int) => ((a.day - x) < logRetentionDays), a.logs);
+    var after := purgeExpiredLogs(a);
+    forall d | d in after.logs
+      ensures d in a.logs
+    {
+      ProofLib.FilterMember((x: int) => ((a.day - x) < logRetentionDays), a.logs, d);
+    }
+  }
 }

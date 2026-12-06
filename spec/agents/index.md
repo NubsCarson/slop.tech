@@ -95,8 +95,10 @@ pure def canSignIn(w: Work, by: Actor, vendor: Vendor, home: Login): bool =
   (home == InBoxVolume implies (boxOffered(vendor, w) and w.builds))
 pure def signIn(w: Work, by: Actor, vendor: Vendor, home: Login): Work =
   val signed = if (vendor == VendorB) { ...w, loginB: home } else { ...w, loginA: home }
-  if (signedIn(w.account, w)) signed
-  else { ...signed, account: if (vendor == VendorB) OnlyB else FirstA, way: wayFor(home), reason: SignedIn }
+  val target = if (vendor == VendorB) OnlyB else FirstA
+  if (not(signedIn(w.account, w)) or (w.way == Waiting and vendor != vendorOf(w.account) and usedOf(target, signed) < windowFull))
+    { ...signed, account: target, way: wayFor(home), reason: SignedIn }
+  else signed
 pure def canAddSecondAccount(w: Work, by: Actor, home: Login): bool =
   by == Me and home != SignedOut and w.loginA != SignedOut and not(hasSecond(w)) and not(w.turn) and
   (home == InBoxVolume implies (w.boxA and w.builds))
@@ -143,8 +145,7 @@ which starts no turn while the key has no room.
 
 ```quint
 pure def canRemoveLogin(w: Work, by: Actor, account: Account): bool =
-  (by == Me or (by == VibeCloud and loginOn(account, w) == InBoxVolume)) and
-  loginOn(account, w) != SignedOut and not(w.turn)
+  by == Me and loginOn(account, w) != SignedOut and not(w.turn)
 pure def removeLogin(w: Work, by: Actor, account: Account): Work =
   val gone = if (account == OnlyB) { ...w, loginB: SignedOut }
     else if (account == SecondA) { ...w, loginSecond: SignedOut, consent: NotAsked }
@@ -156,6 +157,9 @@ pure def removeLogin(w: Work, by: Actor, account: Account): Work =
     ...gone, way: ByKey, reason: LoginGone }
   else if (usedOf(elsewhere, gone) < windowFull) there
   else { ...reroute(there, by), reason: LoginGone }
+pure def canClearBoxLogin(w: Work, by: Actor, account: Account): bool =
+  by == VibeCloud and loginOn(account, w) == InBoxVolume and not(w.turn)
+pure def clearBoxLogin(w: Work, by: Actor, account: Account): Work = removeLogin(w, by, account)
 ```
 
 ### When I forget my computer, its logins end here as when I sign out, never under a running turn
@@ -483,7 +487,7 @@ withdrawn, a limit, the move to my second account, or the window's room again.
 ```quint
 pure def reasonFor(via: str): Reason =
   if (via == "chooseAccount") Chosen else if (via == "signIn") SignedIn
-  else if (via == "removeLogin" or via == "offerBox" or via == "forgetComputer") LoginGone else if (via == "offerMetered") PayAsYouGoGone
+  else if (via == "removeLogin" or via == "clearBoxLogin" or via == "offerBox" or via == "forgetComputer") LoginGone else if (via == "offerMetered") PayAsYouGoGone
   else if (via == "reroute") AtLimit
   else if (via == "moveToSecond") SecondAccount else if (via == "resume") Resumed else Started
 pure def stepEachMoveSaysWhy(before: Work, via: str, after: Work): bool =
@@ -585,4 +589,75 @@ pure val eval_witness_sometimesOnMySecondAccount = (
   ("signIn", Me, VendorB, OnDevice), ("addSecondAccount", Me, InBoxVolume), ("startTurn", Me, 100), ("endTurn", VibeCloud), ("reroute", VibeCloud),
   ("startTurn", Me, 100), ("endTurn", VibeCloud), ("reroute", VibeCloud), ("askForSecond", VibeCloud),
   ("answer", Me, true), ("moveToSecond", VibeCloud), ("startTurn", Me, 40))
+```
+
+## Story: Wire and tool bindings for agents and subscriptions
+
+> As the control plane, I want agents' cross-area wires and external tools
+> declared beside its work machine, so that vendor logins, key caps, fallback
+> ordering and second-account prompts are checked against the spec.
+
+### Agents declares its cross-area wires and external tools
+
+```quint
+import wire as W from "../kinds/wire"
+import tool as T from "../kinds/tool"
+
+pure val emitAgentsSecondApprovals: W::Wire = {
+  name: "agentsSecondApprovals", side: W::Emit, from: "agents",
+  after: Set("askForSecond"), to: "approvals",
+  does: "raiseQuestion", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+
+pure val acceptIdentityStopBuildingAgents: W::Wire = {
+  name: "identityStopBuildingAgents", side: W::Accept, from: "identity",
+  after: Set("remove", "adminRemove", "leave", "dismiss", "adminDismiss", "changeRole", "adminChangeRole", "deleteAccount"),
+  to: "agents", does: "stopBuilding", as: "VibeCloud", onRefused: W::Drop, machine: reflected
+}
+pure val acceptHandoffForgetAgents: W::Wire = {
+  name: "handoffForgetAgents", side: W::Accept, from: "handoff",
+  after: Set("forgetComputer"), to: "agents",
+  does: "forgetComputer", as: "Me", onRefused: W::Drop, machine: reflected
+}
+
+pure val toolReadAgents: T::Tool = {
+  name: "readAgents", fullName: "agents_readAgents", does: T::Reads, as: Set(),
+  needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSignInAgent: T::Tool = {
+  name: "signIn", fullName: "agents_signIn", does: T::Sends("signIn"),
+  as: Set("Me"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolAddSecondAccount: T::Tool = {
+  name: "addSecondAccount", fullName: "agents_addSecondAccount", does: T::Sends("addSecondAccount"),
+  as: Set("Me"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolRemoveLogin: T::Tool = {
+  name: "removeLogin", fullName: "agents_removeLogin", does: T::Sends("removeLogin"),
+  as: Set("Me"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolForgetComputerAgents: T::Tool = {
+  name: "forgetComputer", fullName: "agents_forgetComputer", does: T::Sends("forgetComputer"),
+  as: Set("Me"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolChooseKey: T::Tool = {
+  name: "chooseKey", fullName: "agents_chooseKey", does: T::Sends("chooseKey"),
+  as: Set("Me"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSetKeyCap: T::Tool = {
+  name: "setKeyCap", fullName: "agents_setKeyCap", does: T::Sends("setKeyCap"),
+  as: Set("Me"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolChooseAccount: T::Tool = {
+  name: "chooseAccount", fullName: "agents_chooseAccount", does: T::Sends("chooseAccount"),
+  as: Set("Me"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolSetOrder: T::Tool = {
+  name: "setOrder", fullName: "agents_setOrder", does: T::Sends("setOrder"),
+  as: Set("Me"), needs: "Build", surfaces: Set(T::Web), stepUp: T::NoStepUp, machine: reflected
+}
+pure val toolAnswerSecondAccount: T::Tool = {
+  name: "answer", fullName: "agents_answer", does: T::Sends("answer"),
+  as: Set("Me"), needs: "Build", surfaces: Set(T::Web, T::Reply), stepUp: T::NoStepUp, machine: reflected
+}
 ```
