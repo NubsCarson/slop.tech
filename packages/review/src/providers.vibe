@@ -1,5 +1,5 @@
 // spec/review/index.md, "Story: Share a prototype with a client"
-import type { Endpoints } from "@vc/kit"
+import { CloudflareEmailReply, cloudflareEmailAddress, cloudflareEmailOutcome, cloudflareEmailUrl, type Endpoints } from "@vc/kit"
 
 export interface SentEmail {
   readonly id: string
@@ -10,22 +10,8 @@ export service ReviewProviders {
   sendNotice(to: ReadonlyArray<string>, subject: string, text: string, html: string): SentEmail!{ readonly retryable: boolean }
 }
 
-schema EmailResult {
-  id?: string
-  status?: string
-}
-
-schema EmailResponse {
-  success?: boolean
-  result?: EmailResult
-}
-
 const retryable = { retryable: true } as const
 const terminal = { retryable: false } as const
-
-function trimSlash(url: string): string {
-  return url.endsWith("/") ? url.slice(0, -1) : url
-}
 
 effect function postJson(url: string, headers: Readonly<Record<string, string>>, body: unknown): unknown!{ readonly retryable: boolean }!HttpClient.HttpClient {
   let req = HttpClientRequest.bodyText(HttpClientRequest.post(url), JSON.stringify(body), "application/json")
@@ -37,24 +23,20 @@ effect function postJson(url: string, headers: Readonly<Record<string, string>>,
 }
 
 export function makeReviewProviders(secrets: Readonly<Record<string, string>>, endpoints: Endpoints) {
-  const emailBase = trimSlash(endpoints.email)
-  const emailAccount = secrets.CLOUDFLARE_ACCOUNT_ID ?? "acct_vibecloud"
-  const emailToken = secrets.EMAIL_API_TOKEN ?? "cf_twin_token"
+  const emailAccount = secrets.CF_ACCOUNT_ID ?? secrets.CLOUDFLARE_ACCOUNT_ID ?? "acct_vibecloud"
+  const emailToken = secrets.CF_EMAIL_TOKEN ?? secrets.EMAIL_API_TOKEN ?? "cf_twin_token"
   const emailFrom = secrets.EMAIL_FROM ?? "reviews@slop.tech"
 
   return Layer.succeed(ReviewProviders, {
     sendNotice: (to, subject, text, html) => Effect.provide(effect {
       if (to.length === 0) return { id: "none", status: "skipped" }
       const raw = try postJson(
-        `${emailBase}/client/v4/accounts/${encodeURIComponent(emailAccount)}/email/send`,
+        cloudflareEmailUrl(endpoints.email, emailAccount),
         { authorization: `Bearer ${emailToken}` },
-        { from: emailFrom, to, subject, text, html },
+        { from: cloudflareEmailAddress(emailFrom), to, subject, text, html },
       )
-      const parsed = Schema.decodeUnknownEffect(EmailResponse)(raw) catch effect () => { throw retryable }
-      return {
-        id: parsed.result?.id ?? "sent",
-        status: parsed.result?.status ?? "sent",
-      }
+      const parsed = Schema.decodeUnknownEffect(CloudflareEmailReply)(raw) catch effect () => { throw retryable }
+      return cloudflareEmailOutcome(parsed.result)
     }, FetchHttpClient.layer),
   })
 }

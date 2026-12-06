@@ -38,7 +38,7 @@ const smokeProbes: Readonly<Record<TwinName, SmokeProbe>> = {
   clock: { method: "GET", subPath: "/now" },
   cloudflare: { method: "GET", subPath: "/client/v4/accounts/acc_1/workers/dispatch/namespaces" },
   devices: { method: "GET", subPath: "/v1/sessions/missing" },
-  email: { method: "POST", subPath: "/client/v4/accounts/acc_1/email/send", body: {} },
+  email: { method: "POST", subPath: "/client/v4/accounts/acc_1/email/sending/send", body: {} },
   github: { method: "GET", subPath: "/repos/acme/app" },
   harness: { method: "GET", subPath: "/claude/api/oauth/usage" },
   llm: { method: "GET", subPath: "/openai/v1/models" },

@@ -646,9 +646,13 @@ const setSelect = (el: HTMLSelectElement, value: string) => {
   })
 }
 
-const clickButton = (label: string) => {
-  const el = [...document.querySelectorAll<HTMLElement>("button")].find((node) => node.textContent?.trim() === label)
-  if (!el) assert.fail(`no button "${label}"`)
+const clickButton = async (label: string) => {
+  const el = await vi.waitFor(() => {
+    const button = [...document.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.trim() === label)
+    if (!button) assert.fail(`no button "${label}"`)
+    assert.isFalse(button.disabled, `button "${label}" is disabled`)
+    return button
+  })
   act(() => el.click())
 }
 
@@ -669,13 +673,13 @@ it(`Journey 1 — First app from my agent: connect Claude, confirm device code o
   await page.lands("/signin?device=1&back=%2Fconnect")
   const codeField = await vi.waitFor(() => document.querySelector<HTMLInputElement>("#device-code") ?? assert.fail("no device code field"))
   setInput(codeField, "hbrk-4471")
-  clickButton("Continue")
+  await clickButton("Continue")
   await page.lands("/signin?code=HBRK-4471&back=%2Fconnect")
   await page.shows("Claude Code on MacBook Air")
 
-  clickButton("Sign in with passkey")
+  await clickButton("Sign in with passkey")
   await page.shows("Approve")
-  clickButton("Approve")
+  await clickButton("Approve")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "handoff_confirmCode")))
   const confirmCall = page.srv.toolCalls.find((c) => c.tool === "handoff_confirmCode")
   assert.isString(confirmCall?.input.org)
@@ -685,7 +689,7 @@ it(`Journey 1 — First app from my agent: connect Claude, confirm device code o
 
   act(() => navigate("/tidewater/harbor/chat/t1"))
   await page.shows("Deposit refund flow")
-  clickButton("Preview")
+  await clickButton("Preview")
   await page.shows("t1.harbor.slop.example")
   await page.close()
 }, journeyTimeout)
@@ -695,7 +699,7 @@ it(`Journey 2 — First app in the browser: home prompt preserved through sign-u
   await page.shows("What do you want to build?")
   const homePrompt = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="What do you want to build?"]') ?? assert.fail("no home prompt")
   setInput(homePrompt, "A kayak rental with deposits and a waiver")
-  clickButton("Start")
+  await clickButton("Start")
 
   await page.lands("/signin?mode=join")
   await page.shows("Start free")
@@ -705,7 +709,7 @@ it(`Journey 2 — First app in the browser: home prompt preserved through sign-u
 
   const emailField = document.querySelector<HTMLInputElement>('input[aria-label="Email"]') ?? assert.fail("no email field")
   setInput(emailField, "sam@kayaks.example")
-  clickButton("Email me a link")
+  await clickButton("Email me a link")
   await page.shows("Check your email")
   await page.shows("sam@kayaks.example")
   await page.close()
@@ -714,12 +718,12 @@ it(`Journey 2 — First app in the browser: home prompt preserved through sign-u
   await authed.shows("Harbor Booking")
   const promptInput = document.querySelector<HTMLInputElement>('input[aria-label="What do you want to build?"]') ?? assert.fail("no project prompt")
   setInput(promptInput, "Kayak Rental")
-  clickButton("Start")
+  await clickButton("Start")
   await vi.waitFor(() => assert.isTrue(authed.srv.toolCalls.some((c) => c.tool === "projects_create")))
 
-  act(() => navigate("/tidewater/kayak-rental/chat"))
+  await authed.lands("/tidewater/kayak-rental/chat")
   await authed.shows("Booking deposits")
-  clickButton("Merge all ready (2)")
+  await clickButton("Merge all ready (2)")
   await vi.waitFor(() => assert.isTrue(authed.srv.toolCalls.some((c) => c.tool === "chat_mergeReady")))
 
   act(() => navigate("/staff/organizations"))
@@ -744,13 +748,13 @@ it(`Journey 3 — Start local, continue in the cloud: live SSE sleep update, Run
   })
   await page.shows("MacBook Air went to sleep")
 
-  const runningBtn = document.querySelector<HTMLButtonElement>('button[aria-label="2 running"]') ?? assert.fail("no running button")
+  const runningBtn = await vi.waitFor(() => document.querySelector<HTMLButtonElement>('button[aria-label="2 running"]') ?? assert.fail("no running button"))
   act(() => runningBtn.click())
-  await page.shows("Berth calendar")
-  const closeDialog = document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')
-  if (closeDialog) act(() => closeDialog.click())
+  await vi.waitFor(() => assert.include(document.querySelector('[role="dialog"]')?.textContent ?? "", "Berth calendar"))
+  const closeDialog = document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close"]') ?? assert.fail("no drawer close button")
+  act(() => closeDialog.click())
 
-  clickButton("Continue in the cloud")
+  await clickButton("Continue in the cloud")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "handoff_handOff")))
   await page.shows("Continuing in the cloud")
 
@@ -764,7 +768,7 @@ it(`Journey 3 — Start local, continue in the cloud: live SSE sleep update, Run
 
   const composer = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message coordinator"]') ?? assert.fail("no composer")
   setInput(composer, "Show the berth length too")
-  clickButton("Send")
+  await clickButton("Send")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "chat_steer")))
   await page.close()
 }, journeyTimeout)
@@ -776,12 +780,12 @@ it(`Journey 4 — Client review: share link, client opens bare /r/:link, posts p
   setInput(nameField, "Ines Ortega")
   const emailField = document.querySelector<HTMLInputElement>("#review-email") ?? assert.fail("no review email")
   setInput(emailField, "ines@portofastoria.example")
-  clickButton("Continue")
+  await clickButton("Continue")
   await vi.waitFor(() => assert.isTrue(client.srv.toolCalls.some((c) => c.tool === "review_joinReview")))
 
   const commentBox = await vi.waitFor(() => document.querySelector<HTMLTextAreaElement>("#review-comment") ?? assert.fail("no comment box"))
   setInput(commentBox, "Show tide times beside arrivals")
-  clickButton("Post")
+  await clickButton("Post")
   await vi.waitFor(() => assert.isTrue(client.srv.toolCalls.some((c) => c.tool === "review_comment")))
   await client.shows("Comment 2 posted")
   await client.close()
@@ -790,8 +794,9 @@ it(`Journey 4 — Client review: share link, client opens bare /r/:link, posts p
   await builder.shows("https://slop.example/r/harbor-abc")
   const pin = document.querySelector<HTMLButtonElement>('button[aria-label="Comment 1"]') ?? assert.fail("no pin 1")
   act(() => pin.click())
-  clickButton("Send to agent")
+  await clickButton("Send to agent")
   await vi.waitFor(() => assert.isTrue(builder.srv.toolCalls.some((c) => c.tool === "review_sendToAgent")))
+  await builder.lands("/tidewater/harbor/chat/t-rev")
 
   builder.srv.reviewState.versions.unshift({ n: 3, minutesAgo: 0, url: "https://proto.slop.example/harbor/v3" })
   builder.srv.reviewState.since = { versions: [3], fixed: [1] }
@@ -800,9 +805,9 @@ it(`Journey 4 — Client review: share link, client opens bare /r/:link, posts p
   await builder.shows("What changed since your last visit: v3 · fixed comment 1")
   const clientName = document.querySelector<HTMLInputElement>("#review-name") ?? assert.fail("no review name on revisit")
   setInput(clientName, "Ines Ortega")
-  clickButton("Continue")
+  await clickButton("Continue")
   await builder.shows("Looks good")
-  clickButton("Looks good")
+  await clickButton("Looks good")
   await vi.waitFor(() => assert.isTrue(builder.srv.toolCalls.some((c) => c.tool === "review_approve")))
   await builder.shows("You approved v3")
   await builder.close()
@@ -826,7 +831,7 @@ it(`Journey 5 — A limit hits: live SSE window fills to 100%, Vendor Terms matr
   })
   await page.shows("5-hour 100%")
 
-  clickButton("Add an account")
+  await clickButton("Add an account")
   const vendorSelect = await vi.waitFor(() => document.querySelector<HTMLSelectElement>("#agent-vendor") ?? assert.fail("no vendor select"))
   setSelect(vendorSelect, "grok")
   const waySelect = document.querySelector<HTMLSelectElement>("#agent-way") ?? assert.fail("no way select")
@@ -846,24 +851,24 @@ it(`Journey 6 — Ship to the stores: iOS/Android/macOS/Windows/PWA targets, che
   await page.shows("Demo account missing (Guideline 2.1)")
   await page.shows("Idle 8m of 10m")
   await page.shows("Recording rec-1")
-  clickButton("Stop")
+  await clickButton("Stop")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "builds_endRun")))
 
-  clickButton("Android")
+  await clickButton("Android")
   await page.shows("Submit to Google Play")
-  clickButton("Submit to Google Play")
+  await clickButton("Submit to Google Play")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "builds_submitForReview")))
 
-  clickButton("macOS")
+  await clickButton("macOS")
   await page.shows("https://releases.slop.example/harbor/macos/latest.json")
-  clickButton("Release download")
+  await clickButton("Release download")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "builds_publishDownload")))
 
-  clickButton("Windows")
+  await clickButton("Windows")
   await page.shows("https://releases.slop.example/harbor/windows/latest.json")
 
-  clickButton("PWA")
-  clickButton("Make it installable")
+  await clickButton("PWA")
+  await clickButton("Make it installable")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "builds_addTarget")))
   await page.close()
 }, journeyTimeout)
@@ -877,12 +882,12 @@ it(`Journey 7 — Out and about: notification channels, approval policy, HTTP 40
   try {
     const page = await mountLoopback("/account/notifications", { stepUpTools: new Set(["billing_replaceCard"]) })
     await page.shows("K7M-4QD")
-    clickButton("Approvals")
+    await clickButton("Approvals")
     await page.shows("Production deploys")
 
     act(() => navigate("/tidewater/billing"))
     await page.shows("Card ending 4242")
-    clickButton("Replace card")
+    await clickButton("Replace card")
     await vi.waitFor(() => assert.deepStrictEqual(page.stepUps, ["/approve/ask-cap"]))
     await page.lands("/approve/ask-cap")
     await page.shows("Raise the Fieldnotes cap from $5 to $20")
@@ -890,7 +895,7 @@ it(`Journey 7 — Out and about: notification channels, approval policy, HTTP 40
     await page.shows("$20.00")
     await page.shows("Hard to undo")
 
-    clickButton("Approve with passkey")
+    await clickButton("Approve with passkey")
     await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "approvals_approve")))
     await page.shows("Approved. You can close this page.")
 
@@ -936,7 +941,7 @@ it(`Journey 9 — A deal key: redeem VC-LAUNCH-50 over loopback HTTP and see liv
   await page.shows("Redeem key")
   const keyInput = document.querySelector<HTMLInputElement>('input[aria-label="Deal key"]') ?? assert.fail("no deal key input")
   setInput(keyInput, "VC-LAUNCH-50")
-  clickButton("Redeem key")
+  await clickButton("Redeem key")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "keys_redeem")))
   await page.shows("VC-LAUNCH-50")
   await page.close()
@@ -945,13 +950,13 @@ it(`Journey 9 — A deal key: redeem VC-LAUNCH-50 over loopback HTTP and see liv
 it(`Journey 10 — Leaving: GitHub sync, Export archive, Delete & Restore project, #closed org recovery, and ?invite= acceptance (spec/projects/index.md, "Story: Keep my work mine"; spec/identity/index.md, "Story: Close the organization"; spec/identity/index.md, "Story: Work as a team")`, async () => {
   const page = await mountLoopback("/tidewater/harbor/settings/code")
   await page.shows("git clone https://slop.example/tidewater/harbor.git")
-  clickButton("Export")
+  await clickButton("Export")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "projects_exportProject")))
   await page.shows("harbor-export.tar.gz")
 
   act(() => navigate("/tidewater/harbor/settings/delete"))
   await page.shows("Delete Harbor Booking")
-  clickButton("Delete project")
+  await clickButton("Delete project")
   await page.shows("Delete Harbor Booking?")
   const dialogButtons = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].filter((b) => b.textContent?.trim() === "Delete project")
   act(() => dialogButtons[0]?.click())
@@ -962,13 +967,13 @@ it(`Journey 10 — Leaving: GitHub sync, Export archive, Delete & Restore projec
 
   act(() => navigate("/#closed"))
   await page.shows("Your organizations are closed")
-  clickButton("Restore organization")
+  await clickButton("Restore organization")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "identity_restore")))
   await page.lands("/tidewater")
 
   act(() => navigate("/signin?invite=inv-99"))
   await page.shows("Accept invitation")
-  clickButton("Accept invite")
+  await clickButton("Accept invite")
   await page.lands("/tidewater")
   await page.close()
 }, journeyTimeout)
@@ -978,10 +983,10 @@ it(`Journey 11 — Change the requirements: edit PRD section in place, live SSE 
   await page.shows("Deposits and refunds")
   await page.shows("1 failing")
 
-  clickButton("Edit")
+  await clickButton("Edit")
   const area = document.querySelector<HTMLTextAreaElement>("#prd-edit-deposits") ?? assert.fail("no prd textarea")
   setInput(area, "Guests pay a 30% deposit and may extend by one night when free.")
-  clickButton("Save")
+  await clickButton("Save")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "prd_editPrd")))
 
   act(() => {
@@ -1010,10 +1015,11 @@ it(`Journey 11 — Change the requirements: edit PRD section in place, live SSE 
   })
   await page.shows("PRD ahead")
   await page.shows("2 proved")
-  clickButton("Quint")
+  await clickButton("Quint")
   await page.shows("noOverRefund")
-  clickButton("Write the story")
+  await clickButton("Write the story")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "prd_writeStory")))
+  await page.lands("/tidewater/harbor/chat/t-rev")
   await page.close()
 }, journeyTimeout)
 
@@ -1021,11 +1027,11 @@ it(`Journey 12 — Ship and take it back: deploy v13, 1-click rollback to v11, c
   const page = await mountLoopback("/tidewater/harbor/ship/web")
   await page.shows("harbor.slop.example")
   await page.shows("book.tidewater.example")
-  clickButton("Deploy v13 to production")
+  await clickButton("Deploy v13 to production")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "hosting_promote")))
   await page.shows("Deploying v13 to production")
 
-  clickButton("Roll back")
+  await clickButton("Roll back")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "hosting_rollBack")))
   await page.shows("Rolled back to v11")
 
@@ -1035,7 +1041,7 @@ it(`Journey 12 — Ship and take it back: deploy v13, 1-click rollback to v11, c
   const valInput = document.querySelector<HTMLInputElement>("#secret-value") ?? assert.fail("no secret value")
   setInput(nameInput, "STRIPE_WEBHOOK_SECRET")
   setInput(valInput, "whsec_never_shown_in_dom")
-  clickButton("Save secret")
+  await clickButton("Save secret")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "hosting_setProductionSecret")))
   await page.shows("STRIPE_WEBHOOK_SECRET")
   assert.notInclude(page.text(), "whsec_never_shown_in_dom")
@@ -1053,25 +1059,25 @@ it(`Journey 13 — Staff and Team: lowest-margin-first sorting, read-only suppor
   const readOnlyButtons = [...document.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent?.trim() === "Open read-only")
   act(() => readOnlyButtons[0]?.click())
   await page.shows("Support view · read-only for Trial Heavy")
-  clickButton("Close support view")
+  await clickButton("Close support view")
 
-  clickButton("Keys")
+  await clickButton("Keys")
   await page.shows("VC-LAUNCH-2026")
-  clickButton("New deal key")
+  await clickButton("New deal key")
   await page.shows("Issue deal key")
-  clickButton("Issue key")
+  await clickButton("Issue key")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "keys_issuePercent")))
 
-  clickButton("Cleanup")
+  await clickButton("Cleanup")
   await page.shows("boat-7f3a91")
-  clickButton("Delete")
+  await clickButton("Delete")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "containers_destroy")))
 
   act(() => navigate("/tidewater/team"))
   await page.shows("Mara Okafor")
-  clickButton("Activity")
+  await clickButton("Activity")
   await page.shows("Deployed v12 of Harbor Booking")
-  clickButton("Export activity")
+  await clickButton("Export activity")
   await vi.waitFor(() => assert.isTrue(page.srv.toolCalls.some((c) => c.tool === "identity_exportRecord")))
   await page.close()
 }, journeyTimeout)

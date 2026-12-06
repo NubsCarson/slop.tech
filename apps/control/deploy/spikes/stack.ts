@@ -1,13 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import path from "node:path";
 import * as D1 from "@alchemy.run/cloudflare/D1";
 import * as Workers from "@alchemy.run/cloudflare/Workers";
 import * as WorkersForPlatforms from "@alchemy.run/cloudflare/WorkersForPlatforms";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import ts from "typescript";
-import { emitModule } from "vibelang/emit";
+import { prebuild } from "../build.ts";
 import type { PermitWindow } from "./rest.ts";
 import type * as Spike from "./worker.ts";
 
@@ -53,27 +50,9 @@ export const liveTargets = (env: Readonly<Record<string, string | undefined>>, s
   };
 };
 
-const controlRoot = path.resolve(import.meta.dirname, "../..");
-const compiledRoot = path.join(controlRoot, ".cache/spikes");
-const compiledPath = (file: string) => path.join(compiledRoot, path.relative(controlRoot, file)).replace(/\.(ts|vibe)$/, ".js");
-
-const compileForWorkerd = (entry: string) => {
-  const seen = new Set<string>();
-  const visit = (file: string) => {
-    if (seen.has(file)) return;
-    seen.add(file);
-    const code = file.endsWith(".vibe") ? emitModule(file).code : ts.transpileModule(readFileSync(file, "utf8"), { fileName: file, compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2024, verbatimModuleSyntax: true } }).outputText;
-    for (const [, specifier] of code.matchAll(/from\s+"(\.{1,2}\/[^"]+)"/g)) visit(path.resolve(path.dirname(file), specifier!));
-    mkdirSync(path.dirname(compiledPath(file)), { recursive: true });
-    writeFileSync(compiledPath(file), code.replace(/(from\s+"\.{1,2}\/[^"]+)\.(ts|vibe)"/g, '$1.js"'));
-  };
-  visit(entry);
-  return compiledPath(entry);
-};
-
-const spikeWorker = (db: D1.Database, targets: SpikeTargets, secrets: SpikeSecrets) =>
+const spikeWorker = (main: string, db: D1.Database, targets: SpikeTargets, secrets: SpikeSecrets) =>
   Workers.Worker("Spike", {
-    main: compileForWorkerd(path.resolve(import.meta.dirname, "worker.ts")),
+    main,
     workersDev: true,
     dev: { port: 14200 },
     env: {
@@ -100,7 +79,8 @@ export const spikeStack = (targets: SpikeTargets, secrets: SpikeSecrets, live: b
   Effect.gen(function* () {
     const db = yield* D1.Database("SpikeAuth");
     if (live) yield* WorkersForPlatforms.DispatchNamespace("Previews", { name: targets.previewsNamespace });
-    const worker = yield* spikeWorker(db, targets, secrets);
+    const main = yield* Effect.promise(() => prebuild("spikes/worker.ts"));
+    const worker = yield* spikeWorker(main, db, targets, secrets);
     return { url: worker.url };
   });
 

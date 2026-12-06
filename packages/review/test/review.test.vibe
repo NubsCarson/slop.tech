@@ -44,7 +44,7 @@ function wireSignal(from: CellRef, to: CellRef, key: InstanceKey, wire: string, 
 it.live(`Share a prototype and comment/approve as a client: share link, anonymous views, comments, sendToAgent, publish wire emailing subscribers via endpoints.email, verdict, and clock expiry (${storyShare}; ${storyComment}; ${storyWires})`, () => effect {
   provide startTwins(["clock", "email"]) {
     const { endpoints } = try Twins
-    const cells = try inCells([review], { secrets: { EMAIL_API_TOKEN: "cf_twin_token", CLOUDFLARE_ACCOUNT_ID: "acct_vibecloud", EMAIL_FROM: "reviews@slop.tech" } })
+    const cells = try inCells([review], { secrets: { CF_EMAIL_TOKEN: "cf_twin_token", CF_ACCOUNT_ID: "acct_vibecloud", EMAIL_FROM: "reviews@slop.tech" } })
     const org = ids.make("OrgId")
     const project = ids.make("ProjectId")
     const base = { org, project, review: "review" }

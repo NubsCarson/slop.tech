@@ -869,7 +869,9 @@ it.live(`Step up for anything risky & Sign in and stay signed in: passkey step-u
       body: JSON.stringify({ cell: cellName({ kind: "platform" }), text: "forged" }),
     }))
 
-    const noStaffSecretBundle = productionAuthBundle({ db: mem.db, clock, endpoints, secrets: { AUTH_SECRET: authSecret } })
+    const noStaffSecretBundle = productionAuthBundle({ db: mem.db, clock, endpoints, secrets: { AUTH_SECRET: authSecret, VC_ORIGIN: base } })
+    const wrongAuthOrigin = try promise(() => authHandleGet(noStaffSecretBundle.auth.handle, "https://other.vibecloud.test/auth/get-session"))
+    const canonicalAuthOrigin = try promise(() => authHandleGet(noStaffSecretBundle.auth.handle, `${base}/auth/get-session`))
     const staffSignedWithAuthSecret = try promise(() => mintStaffToken({ person: ids.make("PersonId"), exp: now + 60_000 }, authSecret))
     const staffNoFallbackHandler = try serveLocal(stubAreas, {
       at: cells.at,
@@ -905,6 +907,8 @@ it.live(`Step up for anything risky & Sign in and stay signed in: passkey step-u
       assert.strictEqual(receiptWrongAsk, undefined)
       assert.strictEqual(receiptRightAsk, receiptAt)
       assert.strictEqual(unconfiguredAuthRes.status, 503)
+      assert.strictEqual(wrongAuthOrigin.status, 421)
+      assert.strictEqual(canonicalAuthOrigin.status, 200)
       assert.strictEqual(forgedStaffRes.status, 401)
       assert.strictEqual(staffFallbackDenied.status, 401)
       assert.strictEqual(badPersonClaims, undefined)
