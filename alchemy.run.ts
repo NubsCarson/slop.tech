@@ -1,5 +1,6 @@
 import path from "node:path";
-import type { Providers } from "@alchemy.run/cloudflare/Providers";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import { providers } from "@alchemy.run/cloudflare/Providers";
 import * as Alchemy from "alchemy";
 import type { State } from "alchemy/State/State";
 import * as Effect from "effect/Effect";
@@ -9,43 +10,109 @@ import {
   resolveAlchemyStateLayer,
   resolveStage,
   verifyDeploymentEndpoints,
-  workerOnlyProviders,
 } from "vibestack/alchemy";
+import { cacheGateway } from "./apps/cache-gateway/deploy/cache-gateway.ts";
 import { control } from "./apps/control/deploy/control.ts";
+import { dispatch } from "./apps/dispatch/deploy/dispatch.ts";
 
 const webDist = path.resolve(import.meta.dirname, "apps/web/dist");
 
-const VerifyControl = Alchemy.Action(
-  "VerifyControl",
-  (input: { readonly url: string; readonly assetHash: string }) =>
-    Effect.tryPromise(() =>
-      verifyDeploymentEndpoints(
-        input.url,
-        [
-          { path: "/api/v1/health", expectedStatus: 200 },
-          { path: "/", expectedStatus: 200, bodyIncludes: ['id="root"'] },
-        ],
-        { assetHash: input.assetHash },
-      ),
-    ),
+const VerifyVibeCloud = Alchemy.Action(
+  "VerifyVibeCloud",
+  (input: {
+    readonly controlUrl: string;
+    readonly dispatchUrl: string;
+    readonly cacheGatewayUrl: string;
+    readonly assetHash: string;
+  }) =>
+    Effect.tryPromise(async () => {
+      const [controlReceipt, dispatchReceipt, cacheReceipt] = await Promise.all([
+        verifyDeploymentEndpoints(
+          input.controlUrl,
+          [
+            { path: "/api/v1/health", expectedStatus: 200 },
+            { path: "/", expectedStatus: 200, bodyIncludes: ['id="root"'] },
+          ],
+          { assetHash: input.assetHash },
+        ),
+        verifyDeploymentEndpoints(input.dispatchUrl, [{ path: "/", expectedStatus: [400, 404] }]),
+        verifyDeploymentEndpoints(input.cacheGatewayUrl, [
+          { path: "/health", expectedStatus: 200 },
+          { path: "/v8/artifacts/status", expectedStatus: 200 },
+        ]),
+      ]);
+      return {
+        ok: controlReceipt.ok && dispatchReceipt.ok && cacheReceipt.ok,
+        control: controlReceipt,
+        dispatch: dispatchReceipt,
+        cacheGateway: cacheReceipt,
+      };
+    }),
 );
-
-const providers = await workerOnlyProviders<Providers>({ from: import.meta.url, includeCommands: true });
 
 const state = await resolveAlchemyStateLayer<State>({ from: import.meta.url, defaultPrefix: "alchemy/vibecloud/" });
 
 export default Alchemy.Stack(
   "VibeCloud",
-  { providers, state },
+  { providers: providers(), state },
   Effect.gen(function* () {
     const ctx = yield* Alchemy.AlchemyContext;
     const stageTarget = resolveStage({ stage: yield* Alchemy.Stage, cwd: import.meta.dirname });
     assertStageGuard(stageTarget, {});
     const assets = hashAssetDirectory(webDist);
-    const worker = yield* control(assets).pipe(Alchemy.AdoptPolicy.adopt(true));
-    const url = worker.url.as<string>();
-    if (ctx.dev) return { url, stage: stageTarget.stage };
-    const receipt = yield* VerifyControl({ url, assetHash: assets.hash });
-    return { url, stage: stageTarget.stage, assetHash: assets.hash, receipt };
+
+    const retainStateful = <A, R>(resource: Effect.Effect<A, never, R>) =>
+      ctx.dev
+        ? resource.pipe(Alchemy.AdoptPolicy.adopt(true))
+        : resource.pipe(Alchemy.AdoptPolicy.adopt(true), Alchemy.RemovalPolicy.retain());
+
+    const controlDb = yield* retainStateful(Cloudflare.D1.Database("ControlDb", {}));
+    const controlStorage = yield* retainStateful(Cloudflare.R2.Bucket("ControlStorage", {}));
+    const controlQueue = yield* Cloudflare.Queues.Queue("ControlQueue", {}).pipe(Alchemy.AdoptPolicy.adopt(true));
+    const controlWorker = yield* control(assets, {
+      db: controlDb,
+      env: {
+        STORAGE: controlStorage,
+        CONTROL_QUEUE: controlQueue,
+      },
+    }).pipe(Alchemy.AdoptPolicy.adopt(true));
+
+    const dispatchRoutes = yield* retainStateful(Cloudflare.KV.Namespace("DispatchRoutes", {}));
+    const dispatchRoutesDb = yield* retainStateful(Cloudflare.D1.Database("DispatchRoutesDb", {}));
+    const dispatchNamespace = ctx.dev
+      ? undefined
+      : yield* retainStateful(
+          Cloudflare.WorkersForPlatforms.DispatchNamespace("Tenants", {
+            name: `vibecloud-tenants-${stageTarget.stage}`,
+          }),
+        );
+    const dispatchWorker = yield* dispatch({
+      dispatcher: dispatchNamespace,
+      routes: dispatchRoutes,
+      routesDb: dispatchRoutesDb,
+      meteringUrl: controlWorker.url.as<string>(),
+    }).pipe(Alchemy.AdoptPolicy.adopt(true));
+
+    const cacheBucket = yield* retainStateful(Cloudflare.R2.Bucket("CacheBucket", {}));
+    const cacheDb = yield* retainStateful(Cloudflare.D1.Database("CacheDb", {}));
+    const cacheKv = yield* retainStateful(Cloudflare.KV.Namespace("CacheKv", {}));
+    const cacheGatewayWorker = yield* cacheGateway({
+      bucket: cacheBucket,
+      db: cacheDb,
+      kv: cacheKv,
+    }).pipe(Alchemy.AdoptPolicy.adopt(true));
+
+    const url = controlWorker.url.as<string>();
+    const dispatchUrl = dispatchWorker.url.as<string>();
+    const cacheGatewayUrl = cacheGatewayWorker.url.as<string>();
+    if (ctx.dev) return { url, dispatchUrl, cacheGatewayUrl, stage: stageTarget.stage };
+
+    const receipt = yield* VerifyVibeCloud({
+      controlUrl: url,
+      dispatchUrl,
+      cacheGatewayUrl,
+      assetHash: assets.hash,
+    });
+    return { url, dispatchUrl, cacheGatewayUrl, stage: stageTarget.stage, assetHash: assets.hash, receipt };
   }),
 );
