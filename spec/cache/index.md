@@ -256,6 +256,15 @@ pure def alwaysWithinQuota(e: Entry): bool =
   0 <= e.others and (e.phase == Cached implies e.gb > 0) and held(e) <= quotaGb
 ```
 
+### An entry of the project is never larger than the whole quota
+
+An own cached entry fits within the organization's quota on its own.
+
+```quint
+pure def alwaysOwnEntryFitsTheQuota(e: Entry): bool =
+  (e.phase == Cached and not(shared(e))) implies e.gb <= quotaGb
+```
+
 ### The organization is billed for the gigabytes its quota counts, and a shared entry for nothing
 
 Once an hour each project's Cache meter reads the gigabytes of its own

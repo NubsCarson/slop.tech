@@ -82,6 +82,16 @@ pure def canEndRun(c: Container): bool = c.phase == Busy
 pure def endRun(c: Container): Container = { ...c, phase: Ready, idle: 0, pausedBusy: 0 }
 ```
 
+### A container that is cold or being provisioned has never been ready
+
+It has taken no run, idled and saved nothing, so it starts new.
+
+```quint
+pure def alwaysNotYetReadyIsNew(c: Container): bool =
+  (c.phase == Cold or c.phase == Provisioning) implies
+    (not(c.restored) and c.runs == 0 and c.idle == 0 and c.saved == 0)
+```
+
 ### A container that can work has its cache restored
 
 ```quint

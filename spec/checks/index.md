@@ -185,6 +185,74 @@ pure def alwaysOpenedWithWhatItsStageFound(r: Run): bool =
   else r.shows == NoEvidence and r.openedIn == NotOpened
 ```
 
+### A run finds each rule broken, held on traces or held by proof, and a rule it did not reach keeps its last finished state
+
+A run that passed or failed finds a rule broken when its model, simulate
+or replay stage failed on a trace that breaks that rule; held by proof when
+its proofs stage ran and proved the rule; and held on traces when its
+simulate and replay stages passed but the rule was not proved: it has no
+proof, the run stopped before its proofs, or its proofs failed on that rule.
+A rule the run did not reach keeps its last finished state: the run
+stopped before its replay passed, at an error or on a trace that broke
+another rule. So does every rule of a run that was cancelled or is still
+running, as a stage result that arrives after a cancel is not recorded. The
+[PRD](../prd/index.md#story-see-whether-each-rule-holds) shows these as
+failing, proved and tested.
+
+```quint
+type Finding = KeepsItsLastState | FoundBroken | FoundHeldOnTraces | FoundHeldByProof
+
+pure def finished(r: Run): bool = r.result == Passed or r.result == Failed
+pure def failedAt(r: Run, s: Stage): bool = r.result == Failed and upNext(r) == s
+pure def breaksOnATrace(s: Stage): bool = s == Model or s == Simulate or s == Replay
+pure def heldOnTraces(r: Run): bool = r.position >= 5
+pure def proofsRan(r: Run): bool = r.position >= 7 or failedAt(r, Proofs)
+
+pure def findingFor(r: Run, named: bool, hasProof: bool): Finding =
+  if (not(finished(r))) KeepsItsLastState
+  else if (named and r.result == Failed and breaksOnATrace(upNext(r))) FoundBroken
+  else if (not(heldOnTraces(r))) KeepsItsLastState
+  else if (hasProof and proofsRan(r) and not(named and failedAt(r, Proofs))) FoundHeldByProof
+  else FoundHeldOnTraces
+
+pure def lawOnlyATraceBreaksARule(r: Run, named: bool, hasProof: bool): bool =
+  findingFor(r, named, hasProof) == FoundBroken iff (named and r.result == Failed and breaksOnATrace(upNext(r)))
+pure def lawOnlyItsProofsProveARule(r: Run, named: bool, hasProof: bool): bool =
+  findingFor(r, named, hasProof) == FoundHeldByProof implies
+    (hasProof and proofsRan(r) and not(named and failedAt(r, Proofs)))
+pure def lawARuleNotReachedKeepsItsLastState(r: Run, named: bool, hasProof: bool): bool =
+  (not(finished(r)) or (r.position < 5 and not(named and r.result == Failed and breaksOnATrace(upNext(r))))) implies
+    findingFor(r, named, hasProof) == KeepsItsLastState
+```
+
+### The PRD shows each rule as main's latest finished run found it, and a run on a thread's branch shows only in its thread
+
+What a run on a thread's branch finds shows only in that thread's Checks
+and Changes, beside the stories and rules the thread has not merged; it
+never sets the state the PRD shows. The PRD shows each section's stories
+and rules as they stand on main, each with what the latest run on main that
+passed or failed found of it.
+
+```quint
+pure def setsThePrd(r: Run): bool = r.trigger == Merge and finished(r)
+pure def prdFindingFor(r: Run, named: bool, hasProof: bool): Finding =
+  if (setsThePrd(r)) findingFor(r, named, hasProof) else KeepsItsLastState
+
+pure def lawABranchRunLeavesThePrd(r: Run, named: bool, hasProof: bool): bool =
+  r.trigger == Push implies prdFindingFor(r, named, hasProof) == KeepsItsLastState
+```
+
+### A run on main can prove a rule on the PRD, and can find one broken
+
+```quint
+pure def sometimesMainProvesARule(r: Run): bool = prdFindingFor(r, false, true) == FoundHeldByProof
+pure def sometimesMainBreaksARule(r: Run): bool = prdFindingFor(r, true, false) == FoundBroken
+
+pure val eval_witness_sometimesMainBreaksARule = (
+  ("arrive", Merge), ("runStage", 30), ("runStage", 30), ("failStage", 30)
+)
+```
+
 ### Every failed run is opened
 
 The runner does not leave a failure unreported: opening it is the next thing

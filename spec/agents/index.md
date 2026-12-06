@@ -13,7 +13,9 @@ the person's own. Two vendors stand for all of them, and the person may hold a
 second account with the first; one key stands for their keys. Usage is a
 percent of a window; key spend is in cents. A cloud box is one person's in one
 organization and billed there, and its logins are that person's agent logins
-there. When they stop building in an
+there; it lasts from their first sign-in in it until its last login ends
+([below](#my-cloud-box-is-made-when-i-first-sign-in-in-it-and-goes-with-its-last-login)).
+When they stop building in an
 organization (moved to Billing, removed, leaving, or deleting their account),
 VibeCloud deletes their agent logins and their keys there, after the running
 turn ends. A login on their computer stays theirs: VibeCloud never removes it,
@@ -35,16 +37,20 @@ does signed in
 > twice and my logins stay mine.
 
 On screen the ways are named your computer (the vendor's harness on a computer
-I paired), your cloud box, and, for the key, your API key or pay as you go; a
-key's cap is shown as its monthly limit. Each key, my own API key or pay as you
-go, has a monthly limit of its own, and pay as you go is offered only for a
+I paired), your cloud box, and, for the key, your API key or pay as you go.
+Each key, my own API key or pay as you go, has a monthly limit of its own,
+which is not one of the organization's caps, and pay as you go is offered only for a
 vendor that confirmed it in writing. On Agents I see each of my keys' spend
 this month and its monthly limit, pay as you go included, and set that limit,
 whether or not I hold SeeUsage: my own keys are the one place beside a fee
 quoted before I accept it where a builder sees money figures without it. The
 Meter and the organization's other figures still need SeeUsage. A key, my own or pay as you go, is added
 in one organization and is used only for my work there; pay as you go draws on
-that organization's wallet under its caps. Pairing a computer is the your-computer
+that organization's wallet under its caps. A key that goes, which I remove or
+VibeCloud deletes when I stop building there, takes only new work off it: a
+thread already open on it goes on as
+[Handoff](../handoff/index.md#story-connect-the-agent-i-already-use) says.
+Pairing a computer is the your-computer
 path: the computer shows a device code, good for 15 minutes, and I confirm it
 on the same VibeCloud page that confirms an agent's sign-in.
 
@@ -73,7 +79,10 @@ pure val initial: Work = { way: ByKey, account: FirstA, reason: Started, loginA:
 ### Only I sign in, on my computer or in my cloud box, and only I add a second account of the same vendor
 
 I sign in with each vendor separately, and in a cloud box only where VibeCloud
-offers it for that vendor and only while I build in the organization. If the
+offers it for that vendor and only while I build in the organization. An
+account is signed in in one place at a time, on my computer or in my cloud
+box: to have one vendor in both, I sign in my second account of it in the
+other place. If the
 account new work uses is signed out, new work moves to the vendor I just signed
 in with. My second account of a vendor has a login of its own, added only while
 my first is signed in, and it may be on my computer or in my cloud box whichever
@@ -207,6 +216,25 @@ pure def offerBox(w: Work, by: Actor, vendor: Vendor, offered: bool): Work =
 pure def alwaysCloudBoxOnlyWhereOffered(w: Work): bool =
   (w.loginA == InBoxVolume implies w.boxA) and (w.loginB == InBoxVolume implies w.boxB) and
   (w.loginSecond == InBoxVolume implies w.boxA)
+```
+
+### My cloud box is made when I first sign in in it, and goes with its last login
+
+The box is a container that only I sign in to. VibeCloud makes my box in an
+organization when I sign in in it there and have none, and deletes it, with
+its volume, when its last login ends: when I sign out of it, VibeCloud
+withdraws that vendor's box, I stop building there or the organization is
+purged. It holds no login of anyone else and is never swept while it holds
+one of mine: it sleeps after the idle limit and wakes for my work like any
+container ([Containers](../containers/index.md)), and its awake seconds are
+billed to the organization and count toward its cap. Agents lists it with its
+logins.
+
+```quint
+pure def hasBox(w: Work): bool = boxHoldsLogin(VendorA, w) or boxHoldsLogin(VendorB, w)
+pure def stepABoxIsMadeOnlyWhenISignInInIt(before: Work, via: str, after: Work): bool =
+  (hasBox(after) and not(hasBox(before))) implies (via == "signIn" or via == "addSecondAccount")
+pure def alwaysABoxOnlyWhileIBuild(w: Work): bool = hasBox(w) implies w.builds
 ```
 
 ### Pay as you go is offered for a vendor only while VibeCloud's switch for it is on

@@ -502,6 +502,7 @@ lemma removeLogin_ensures(w: Work, by_: Actor, account: Account)
   ensures (inv(w) ==> canRemoveLogin(w, by_, account) ==> alwaysWorkIsOnASignedInAccount(removeLogin(w, by_, account)))
   ensures (inv(w) ==> canRemoveLogin(w, by_, account) ==> alwaysHarnessRunsWhereTheLoginIs(removeLogin(w, by_, account)))
   ensures (inv(w) ==> canRemoveLogin(w, by_, account) ==> alwaysCloudBoxOnlyWhereOffered(removeLogin(w, by_, account)))
+  ensures (inv(w) ==> canRemoveLogin(w, by_, account) ==> alwaysABoxOnlyWhileIBuild(removeLogin(w, by_, account)))
   ensures (inv(w) ==> canRemoveLogin(w, by_, account) ==> alwaysPayAsYouGoOnlyWhereOffered(removeLogin(w, by_, account)))
   ensures (inv(w) ==> canRemoveLogin(w, by_, account) ==> alwaysKeySpendIsWithinItsCap(removeLogin(w, by_, account)))
   ensures (inv(w) ==> canRemoveLogin(w, by_, account) ==> alwaysNoKeyOrCloudBoxLoginOnceIStopBuilding(removeLogin(w, by_, account)))
@@ -509,6 +510,7 @@ lemma removeLogin_ensures(w: Work, by_: Actor, account: Account)
   ensures (inv(w) ==> canRemoveLogin(w, by_, account) ==> alwaysWaitingWorkIsIdle(removeLogin(w, by_, account)))
   ensures (inv(w) ==> canRemoveLogin(w, by_, account) ==> alwaysQuestionIsOpenOnlyAtTheLimit(removeLogin(w, by_, account)))
   ensures (inv(w) ==> canRemoveLogin(w, by_, account) ==> stepALoginIsNeverMoved(w, "removeLogin", removeLogin(w, by_, account)))
+  ensures (inv(w) ==> canRemoveLogin(w, by_, account) ==> stepABoxIsMadeOnlyWhenISignInInIt(w, "removeLogin", removeLogin(w, by_, account)))
   ensures (inv(w) ==> canRemoveLogin(w, by_, account) ==> stepOnlyTheHarnessMovesTheReset(w, "removeLogin", removeLogin(w, by_, account)))
   ensures (inv(w) ==> canRemoveLogin(w, by_, account) ==> stepOnlyMyTurnsAddUsage(w, "removeLogin", removeLogin(w, by_, account)))
   ensures (inv(w) ==> canRemoveLogin(w, by_, account) ==> stepWaitsOnlyWhenNothingHasRoom(w, removeLogin(w, by_, account)))
@@ -524,6 +526,7 @@ lemma clearBoxLogin_ensures(w: Work, by_: Actor, account: Account)
   ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> alwaysWorkIsOnASignedInAccount(clearBoxLogin(w, by_, account)))
   ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> alwaysHarnessRunsWhereTheLoginIs(clearBoxLogin(w, by_, account)))
   ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> alwaysCloudBoxOnlyWhereOffered(clearBoxLogin(w, by_, account)))
+  ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> alwaysABoxOnlyWhileIBuild(clearBoxLogin(w, by_, account)))
   ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> alwaysPayAsYouGoOnlyWhereOffered(clearBoxLogin(w, by_, account)))
   ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> alwaysKeySpendIsWithinItsCap(clearBoxLogin(w, by_, account)))
   ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> alwaysNoKeyOrCloudBoxLoginOnceIStopBuilding(clearBoxLogin(w, by_, account)))
@@ -531,6 +534,7 @@ lemma clearBoxLogin_ensures(w: Work, by_: Actor, account: Account)
   ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> alwaysWaitingWorkIsIdle(clearBoxLogin(w, by_, account)))
   ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> alwaysQuestionIsOpenOnlyAtTheLimit(clearBoxLogin(w, by_, account)))
   ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> stepALoginIsNeverMoved(w, "clearBoxLogin", clearBoxLogin(w, by_, account)))
+  ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> stepABoxIsMadeOnlyWhenISignInInIt(w, "clearBoxLogin", clearBoxLogin(w, by_, account)))
   ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> stepOnlyTheHarnessMovesTheReset(w, "clearBoxLogin", clearBoxLogin(w, by_, account)))
   ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> stepOnlyMyTurnsAddUsage(w, "clearBoxLogin", clearBoxLogin(w, by_, account)))
   ensures (inv(w) ==> canClearBoxLogin(w, by_, account) ==> stepWaitsOnlyWhenNothingHasRoom(w, clearBoxLogin(w, by_, account)))
@@ -547,6 +551,7 @@ lemma offerBox_ensures(w: Work, by_: Actor, vendor: Vendor, offered: bool)
   ensures (inv(w) ==> canOfferBox(w, by_, vendor, offered) ==> alwaysWorkIsOnASignedInAccount(offerBox(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferBox(w, by_, vendor, offered) ==> alwaysHarnessRunsWhereTheLoginIs(offerBox(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferBox(w, by_, vendor, offered) ==> alwaysCloudBoxOnlyWhereOffered(offerBox(w, by_, vendor, offered)))
+  ensures (inv(w) ==> canOfferBox(w, by_, vendor, offered) ==> alwaysABoxOnlyWhileIBuild(offerBox(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferBox(w, by_, vendor, offered) ==> alwaysPayAsYouGoOnlyWhereOffered(offerBox(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferBox(w, by_, vendor, offered) ==> alwaysKeySpendIsWithinItsCap(offerBox(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferBox(w, by_, vendor, offered) ==> alwaysNoKeyOrCloudBoxLoginOnceIStopBuilding(offerBox(w, by_, vendor, offered)))
@@ -554,6 +559,7 @@ lemma offerBox_ensures(w: Work, by_: Actor, vendor: Vendor, offered: bool)
   ensures (inv(w) ==> canOfferBox(w, by_, vendor, offered) ==> alwaysWaitingWorkIsIdle(offerBox(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferBox(w, by_, vendor, offered) ==> alwaysQuestionIsOpenOnlyAtTheLimit(offerBox(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferBox(w, by_, vendor, offered) ==> stepALoginIsNeverMoved(w, "offerBox", offerBox(w, by_, vendor, offered)))
+  ensures (inv(w) ==> canOfferBox(w, by_, vendor, offered) ==> stepABoxIsMadeOnlyWhenISignInInIt(w, "offerBox", offerBox(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferBox(w, by_, vendor, offered) ==> stepOnlyTheHarnessMovesTheReset(w, "offerBox", offerBox(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferBox(w, by_, vendor, offered) ==> stepOnlyMyTurnsAddUsage(w, "offerBox", offerBox(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferBox(w, by_, vendor, offered) ==> stepWaitsOnlyWhenNothingHasRoom(w, offerBox(w, by_, vendor, offered)))
@@ -576,6 +582,8 @@ lemma offerBox_ensures(w: Work, by_: Actor, vendor: Vendor, offered: bool)
     var after := offerBox(w, by_, vendor, offered);
     assert after == if vendor.VendorB? then kept.(boxB := offered) else kept.(boxA := offered);
     assert after.resetFirst == w.resetFirst && after.resetSecond == w.resetSecond && after.resetOther == w.resetOther;
+    assert after.keySpend == w.keySpend && after.keyCap == w.keyCap && after.builds == w.builds;
+    assert !hasBox(w) ==> !hasBox(after);
     assert !offered ==> !inBox(first, after) && (vendor.VendorA? ==> !inBox(Account.SecondA, after));
   }
 }
@@ -585,6 +593,7 @@ lemma offerMetered_ensures(w: Work, by_: Actor, vendor: Vendor, offered: bool)
   ensures (inv(w) ==> canOfferMetered(w, by_, vendor, offered) ==> alwaysWorkIsOnASignedInAccount(offerMetered(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferMetered(w, by_, vendor, offered) ==> alwaysHarnessRunsWhereTheLoginIs(offerMetered(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferMetered(w, by_, vendor, offered) ==> alwaysCloudBoxOnlyWhereOffered(offerMetered(w, by_, vendor, offered)))
+  ensures (inv(w) ==> canOfferMetered(w, by_, vendor, offered) ==> alwaysABoxOnlyWhileIBuild(offerMetered(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferMetered(w, by_, vendor, offered) ==> alwaysPayAsYouGoOnlyWhereOffered(offerMetered(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferMetered(w, by_, vendor, offered) ==> alwaysKeySpendIsWithinItsCap(offerMetered(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferMetered(w, by_, vendor, offered) ==> alwaysNoKeyOrCloudBoxLoginOnceIStopBuilding(offerMetered(w, by_, vendor, offered)))
@@ -592,6 +601,7 @@ lemma offerMetered_ensures(w: Work, by_: Actor, vendor: Vendor, offered: bool)
   ensures (inv(w) ==> canOfferMetered(w, by_, vendor, offered) ==> alwaysWaitingWorkIsIdle(offerMetered(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferMetered(w, by_, vendor, offered) ==> alwaysQuestionIsOpenOnlyAtTheLimit(offerMetered(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferMetered(w, by_, vendor, offered) ==> stepALoginIsNeverMoved(w, "offerMetered", offerMetered(w, by_, vendor, offered)))
+  ensures (inv(w) ==> canOfferMetered(w, by_, vendor, offered) ==> stepABoxIsMadeOnlyWhenISignInInIt(w, "offerMetered", offerMetered(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferMetered(w, by_, vendor, offered) ==> stepOnlyTheHarnessMovesTheReset(w, "offerMetered", offerMetered(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferMetered(w, by_, vendor, offered) ==> stepOnlyMyTurnsAddUsage(w, "offerMetered", offerMetered(w, by_, vendor, offered)))
   ensures (inv(w) ==> canOfferMetered(w, by_, vendor, offered) ==> stepWaitsOnlyWhenNothingHasRoom(w, offerMetered(w, by_, vendor, offered)))
@@ -602,16 +612,18 @@ lemma offerMetered_ensures(w: Work, by_: Actor, vendor: Vendor, offered: bool)
 {
   if inv(w) && canOfferMetered(w, by_, vendor, offered) {
     var switched := if vendor.VendorB? then w.(meteredB := offered) else w.(meteredA := offered);
+    var after := offerMetered(w, by_, vendor, offered);
     if offered || !onPayAsYouGo(vendor, w) {
-      assert offerMetered(w, by_, vendor, offered) == switched;
+      assert after == switched;
     } else if offRoute(switched) {
       RerouteMovesOnlyTheWork(switched, by_);
-      assert offerMetered(w, by_, vendor, offered) == reroute(switched, by_).(reason := Reason.PayAsYouGoGone);
+      assert after == reroute(switched, by_).(reason := Reason.PayAsYouGoGone);
     } else if offSubscription(switched) && !atLimit(switched) {
-      assert offerMetered(w, by_, vendor, offered) == resume(switched, by_).(reason := Reason.PayAsYouGoGone);
+      assert after == resume(switched, by_).(reason := Reason.PayAsYouGoGone);
     } else {
-      assert offerMetered(w, by_, vendor, offered) == switched;
+      assert after == switched;
     }
+    assert after.loginA == w.loginA && after.loginB == w.loginB && after.loginSecond == w.loginSecond && after.builds == w.builds;
   }
 }
 
@@ -620,6 +632,7 @@ lemma forgetComputer_ensures(w: Work, by_: Actor)
   ensures (inv(w) ==> canForgetComputer(w, by_) ==> alwaysWorkIsOnASignedInAccount(forgetComputer(w, by_)))
   ensures (inv(w) ==> canForgetComputer(w, by_) ==> alwaysHarnessRunsWhereTheLoginIs(forgetComputer(w, by_)))
   ensures (inv(w) ==> canForgetComputer(w, by_) ==> alwaysCloudBoxOnlyWhereOffered(forgetComputer(w, by_)))
+  ensures (inv(w) ==> canForgetComputer(w, by_) ==> alwaysABoxOnlyWhileIBuild(forgetComputer(w, by_)))
   ensures (inv(w) ==> canForgetComputer(w, by_) ==> alwaysPayAsYouGoOnlyWhereOffered(forgetComputer(w, by_)))
   ensures (inv(w) ==> canForgetComputer(w, by_) ==> alwaysKeySpendIsWithinItsCap(forgetComputer(w, by_)))
   ensures (inv(w) ==> canForgetComputer(w, by_) ==> alwaysNoKeyOrCloudBoxLoginOnceIStopBuilding(forgetComputer(w, by_)))
@@ -627,6 +640,7 @@ lemma forgetComputer_ensures(w: Work, by_: Actor)
   ensures (inv(w) ==> canForgetComputer(w, by_) ==> alwaysWaitingWorkIsIdle(forgetComputer(w, by_)))
   ensures (inv(w) ==> canForgetComputer(w, by_) ==> alwaysQuestionIsOpenOnlyAtTheLimit(forgetComputer(w, by_)))
   ensures (inv(w) ==> canForgetComputer(w, by_) ==> stepALoginIsNeverMoved(w, "forgetComputer", forgetComputer(w, by_)))
+  ensures (inv(w) ==> canForgetComputer(w, by_) ==> stepABoxIsMadeOnlyWhenISignInInIt(w, "forgetComputer", forgetComputer(w, by_)))
   ensures (inv(w) ==> canForgetComputer(w, by_) ==> stepOnlyTheHarnessMovesTheReset(w, "forgetComputer", forgetComputer(w, by_)))
   ensures (inv(w) ==> canForgetComputer(w, by_) ==> stepOnlyMyTurnsAddUsage(w, "forgetComputer", forgetComputer(w, by_)))
   ensures (inv(w) ==> canForgetComputer(w, by_) ==> stepWaitsOnlyWhenNothingHasRoom(w, forgetComputer(w, by_)))

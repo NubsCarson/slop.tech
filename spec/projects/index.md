@@ -395,9 +395,17 @@ Everything it runs is its work, its goal and what waits on an answer.
 Deleting closes each working thread as Close without merging does and keeps
 its branch; the thread shows "Stopped: project deleted" in Done. The
 project's goal stops, and its open questions and approval requests end
-unanswered for everyone they were sent to.
+unanswered for everyone they were sent to. Deleting stops serving the site
+and ends the charging of the project's monthly fees, for its domains, its
+Postgres and its services, at once ([Billing](../billing/)); the delete
+dialog says "Monthly fees stop." Its domains, data and secrets are kept,
+unserved, until the purge ([Hosting](../hosting/)). Its client share link
+stops opening and shows "This link has ended", letting nothing in
+([Review](../review/)).
 
 ```quint
+pure def chargesMonthlyFees(p: Project): bool = p.phase == Active and not(productionStopped(p))
+
 pure def canRemove(p: Project, by: Actor): bool = (by == Owner or by == Admin) and p.phase == Active
 pure def remove(p: Project, by: Actor): Project =
   { ...p, phase: Deleted, running: 0, goal: false, waiting: 0, serving: false, daysDeleted: 0, byOrganization: false }
@@ -405,7 +413,7 @@ pure def remove(p: Project, by: Actor): Project =
 pure def stepDeletingStopsEverything(before: Project, after: Project): bool =
   (before.phase == Active and after.phase == Deleted) implies
     (after.running == 0 and not(after.goal) and after.waiting == 0 and not(after.serving) and whole(after) and
-     after.mirrored == before.mirrored and after.daysDeleted == 0)
+     after.mirrored == before.mirrored and after.daysDeleted == 0 and not(chargesMonthlyFees(after)))
 ```
 
 ### Closing the organization deletes each of its projects at once, and each is kept 30 days as any deleted project is
@@ -475,6 +483,9 @@ served again at once if the organization's wallet holds money, else with the
 next top-up
 ([Billing](../billing/index.md#stopped-production-is-kept-for-30-days-a-top-up-in-that-time-brings-it-back-and-after-that-the-project-is-deleted)).
 A container that ended in the meantime is made again when work arrives.
+Its monthly fees are charged again from the restore, as long as its
+production is not stopped, and its client share link opens again if it is
+on and has not expired.
 Restoring starts nothing: the threads deleting closed come back in Done with
 their branches, and no goal runs and nothing waits on an answer until a
 builder starts it. A project that closing the organization deleted comes
@@ -490,7 +501,8 @@ pure def stepRestoredWhole(before: Project, after: Project): bool =
   (before.phase == Deleted and after.phase == Active) implies
     (before.daysDeleted < retentionDays and whole(after) and after.mirrored == before.mirrored and
      after.serving == (before.deployed and before.funded) and
-     after.running == 0 and not(after.goal) and after.waiting == 0 and not(after.byOrganization))
+     after.running == 0 and not(after.goal) and after.waiting == 0 and not(after.byOrganization) and
+     chargesMonthlyFees(after) == not(productionStopped(after)))
 ```
 
 ### Restoring the organization restores each project its closing deleted, whole, and no other

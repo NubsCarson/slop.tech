@@ -99,17 +99,17 @@
     },
     "spec/agents/index.md": {
       "@document": [
-        "7597034f4df4"
+        "c2e57f0c2aac"
       ],
       "## Story: Bring my own subscriptions": [
-        "c83429d0530f"
+        "59f2462d1b44"
       ],
       "Story: Bring my own subscriptions / New work runs on my computer, in my cloud box or by a key, or it waits": [
         "e3b0c44298fc",
         "bcdee74d528b"
       ],
       "Story: Bring my own subscriptions / Only I sign in, on my computer or in my cloud box, and only I add a second account of the same vendor": [
-        "ab0ece1406ca",
+        "9fe271efedea",
         "d9c3ba0bb032",
         "572ae314134a"
       ],
@@ -137,6 +137,11 @@
         "4cd5c2ade664",
         "7cb0c81b181d",
         "a7fe8f8215d7"
+      ],
+      "Story: Bring my own subscriptions / My cloud box is made when I first sign in in it, and goes with its last login": [
+        "f476f307171f",
+        "256c79d4f4e3",
+        "98bba6a6f872"
       ],
       "Story: Bring my own subscriptions / Pay as you go is offered for a vendor only while VibeCloud's switch for it is on": [
         "9283f63fc99a",
@@ -1155,6 +1160,11 @@
         "b4255c47b765",
         "857b14f62e75"
       ],
+      "Story: Forget what nobody uses / An entry of the project is never larger than the whole quota": [
+        "54c725c4f1ad",
+        "e0e7174dd4ea",
+        "ddefdb752078"
+      ],
       "Story: Forget what nobody uses / The organization is billed for the gigabytes its quota counts, and a shared entry for nothing": [
         "c7f4ddde4929",
         "4fd39895c6f4",
@@ -1534,6 +1544,21 @@
         "0a50ec56e0af",
         "3b64713cfc1d"
       ],
+      "Story: Check every change / A run finds each rule broken, held on traces or held by proof, and a rule it did not reach keeps its last finished state": [
+        "e418125f0f01",
+        "88f18649333c",
+        "e37408147c63"
+      ],
+      "Story: Check every change / The PRD shows each rule as main's latest finished run found it, and a run on a thread's branch shows only in its thread": [
+        "d96d90d20fc7",
+        "a0b45a25607a",
+        "9fe23587a5df"
+      ],
+      "Story: Check every change / A run on main can prove a rule on the PRD, and can find one broken": [
+        "e3b0c44298fc",
+        "363ed85f091f",
+        "313ad5c7e42f"
+      ],
       "Story: Check every change / Every failed run is opened": [
         "c1ccfb9aabd6",
         "a13ffb8dcfe3",
@@ -1565,7 +1590,7 @@
       "Story: Stop paying for stale runs / At a pause, a stage already running finishes within 10 minutes and nothing new starts": [
         "f4898034df06",
         "e5b8983cf347",
-        "e37408147c63"
+        "9fe23587a5df"
       ],
       "Story: Stop paying for stale runs / Only a cancelled run has a stage cut off": [
         "e3b0c44298fc",
@@ -1595,7 +1620,7 @@
       "Story: Stop paying for stale runs / Nothing happens to a passed or cancelled run": [
         "b072a16fcf22",
         "58b3b6807860",
-        "fa75cd0a4553"
+        "5e16976c5383"
       ],
       "Story: Stop paying for stale runs / A run can be cancelled part way, with stages still to run": [
         "e3b0c44298fc",
@@ -1650,6 +1675,11 @@
       "Story: Start working in seconds / Only a ready container of a project that is not stopped takes a run, and gives it back when the run ends": [
         "69820f800340",
         "ae9d526646a2",
+        "fa795a03025f"
+      ],
+      "Story: Start working in seconds / A container that is cold or being provisioned has never been ready": [
+        "c42656b941e9",
+        "8030d61a9de0",
         "fa795a03025f"
       ],
       "Story: Start working in seconds / A container that can work has its cache restored": [
@@ -1877,7 +1907,7 @@
     },
     "spec/containers/pool.md": {
       "@document": [
-        "04a3f8ea5180"
+        "c07f7e864b9f"
       ],
       "## Story: Start the next thread on a warm spare": [
         "743abf455919"
@@ -2597,7 +2627,7 @@
     },
     "spec/keys/index.md": {
       "@document": [
-        "1b1c53faf1b4"
+        "cb49a27e6501"
       ],
       "## Story: Redeem a key": [
         "890c7fc17f6b"
@@ -2626,6 +2656,11 @@
         "78114a2dda40",
         "9b041bda087f",
         "b59d84f287a8"
+      ],
+      "Story: Redeem a key / A free-usage key's allowance pays for usage first, before trial credit, included usage and the balance": [
+        "487506263352",
+        "2610080740e8",
+        "510f5291bf27"
       ],
       "Story: Redeem a key / Redeeming needs an active key with uses left and an organization that holds no other key": [
         "4df7f5fb3ec0",
@@ -2734,7 +2769,7 @@
         "b5f60a17fc9b"
       ],
       "## Story: Edit the PRD and keep the specs in step": [
-        "1426568685d1"
+        "0542f5c7a117"
       ],
       "Story: Edit the PRD and keep the specs in step / A section links to each story that implements it, and each link remembers the versions at which its two ends last agreed": [
         "0e0148187008",
@@ -2829,26 +2864,26 @@
         "949af2394a34"
       ],
       "## Story: See whether each rule holds": [
-        "719b40d05efa"
+        "0ffb548a6d75"
       ],
       "Story: See whether each rule holds / Each rule shows one state: proved, tested, failing or not checked": [
-        "fa3bc576153e",
-        "45c8c8c219f7"
+        "819ab01a8f61",
+        "0121664649a3"
       ],
       "Story: See whether each rule holds / A new or edited rule is not yet checked, and a check shows what it found of the rule as it now reads": [
         "28f3679e630e",
         "54ca1cc6db4c",
-        "e72c21958941"
+        "80dec337b06b"
       ],
       "Story: See whether each rule holds / While a check runs, a rule keeps its last finished state with a running dot labelled Checking, and a rule not yet checked shows Checking in place of not checked": [
         "7d25abd39947",
         "da52d345548a",
-        "e79a95907aee"
+        "03bd7fc4e6e7"
       ],
       "Story: See whether each rule holds / A section counts its story's rules failing and proved out of all of them, leads with the failing when any fail, and reads Checking while any is being checked": [
         "573639daf709",
         "ee74dd957d85",
-        "828feb1d9c57"
+        "cee524901564"
       ],
       "## Story: Wire and tool bindings for PRD and specs": [
         "0938affcd04c"
@@ -2970,19 +3005,19 @@
         "8b9daeea433d"
       ],
       "Story: Keep my work mine / An Owner or Admin deletes an active project, which stops everything it runs at once and keeps its repository, its data and its mirror setting": [
-        "042984c824ad",
-        "98cd3480c6fb",
-        "d6303863ad69"
+        "5c7bab91cd27",
+        "08ad6df943e3",
+        "691e1bf46957"
       ],
       "Story: Keep my work mine / Closing the organization deletes each of its projects at once, and each is kept 30 days as any deleted project is": [
         "21e7ede04fe8",
         "e844a106ce2f",
-        "0082e96eaf62"
+        "5ad77259b7e0"
       ],
       "Story: Keep my work mine / VibeCloud deletes a project whose production stayed stopped for an empty wallet for 30 days, and keeps it 30 days as any deleted project": [
         "e4a9a21ddb20",
         "b849fdfc038d",
-        "05712ee69b32"
+        "5ad77259b7e0"
       ],
       "Story: Keep my work mine / A deleted project's repository, data and mirror setting are kept for 30 days, unchanged until the purge": [
         "e9c41e2888b2",
@@ -2990,14 +3025,14 @@
         "8b9daeea433d"
       ],
       "Story: Keep my work mine / An Owner or an Admin restores a deleted project within 30 days, and it comes back whole": [
-        "9c568d698510",
-        "af3b44354aa5",
-        "405c1794802e"
+        "7c930ac7d1f0",
+        "1fb9670d8d24",
+        "1d149e9f768a"
       ],
       "Story: Keep my work mine / Restoring the organization restores each project its closing deleted, whole, and no other": [
         "ac24136ee1e5",
         "ec590ec1a5c4",
-        "5be3961822f5"
+        "dccaeebda9d8"
       ],
       "Story: Keep my work mine / After 30 days the sweeper purges a deleted project, and a purged project is gone for ever": [
         "e3b0c44298fc",
@@ -3179,7 +3214,7 @@
         "e10f95d3f79e"
       ],
       "Story: Give a goal and let it run / A failed task is retried once, then waits on me until I send it back for another try": [
-        "22a01388c778",
+        "2c5d1126c8ce",
         "aa6c1d7a7816",
         "e10f95d3f79e"
       ],
@@ -3209,7 +3244,7 @@
         "70d6ac23ad31"
       ],
       "Story: Give a goal and let it run / A task whose merge conflicts with main stays ready for review, marked Can't merge, until I have it rebased": [
-        "eae32d68b0f4",
+        "51e210123761",
         "6227d15126e2",
         "6aefbf70317f"
       ],
@@ -3224,8 +3259,8 @@
         "70d6ac23ad31"
       ],
       "Story: Give a goal and let it run / I can steer a task that is ready for review back to running when a place is free": [
-        "31c62a5bc961",
-        "785809a3c07a",
+        "0919d2359a5a",
+        "7b758c51b00f",
         "70d6ac23ad31"
       ],
       "Story: Give a goal and let it run / A goal is done only when no task is left and the checks pass on the result": [
@@ -3307,7 +3342,7 @@
         "70d6ac23ad31"
       ],
       "Story: Work in parallel, always / I stop a goal, and its running tasks stop and keep their branches": [
-        "2781c9d94886",
+        "6d33e0b2fb98",
         "a43b954fbd7b",
         "e10f95d3f79e"
       ],

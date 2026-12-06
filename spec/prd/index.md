@@ -19,7 +19,7 @@ a Billing member only reads; a Reviewer reaches only the share link
 ([Review](../review/)).
 
 On screen, a section whose text is ahead of a story says "Story out of date"
-("Stories out of date" for several), and "Send to an agent" starts the work
+("2 stories out of date", with the count, for several), and "Send to an agent" starts the work
 that rewrites the story; a section a story has moved ahead of says "PRD out
 of date", and "Add to the PRD" brings the incoming rules into its text. A
 section where both moved shows both notes with both actions, and either one
@@ -320,6 +320,11 @@ pure def sometimesOneStoryGoneAnotherKept(s: Section): bool = linked(s, 2) and n
 > rule without reading the log of a check.
 
 Rules are checked on every push; there is no action to check them by hand.
+The PRD shows each section's stories and rules as they stand on main, each
+with the state from main's latest check
+([Checks](../checks/)). A thread's unwritten or unmerged story or rule, and
+its branch check, show only in that thread (Changes and Checks) until it is
+merged.
 
 ### Each rule shows one state: proved, tested, failing or not checked
 
@@ -329,10 +334,27 @@ proof. A new rule is at its first edit, unchecked, so it is not checked.
 Tested means held on simulated runs, not proved; the model names that state
 Simulated, and the state of a rule not checked NotYetChecked.
 
+A run finds a rule broken when model, simulate or replay found a trace
+breaking it; held by proof when proofs proved it; held on traces when it held
+on traces but was not proved, including the rule a proofs failure names. A
+rule the run did not reach, because it stopped earlier, keeps its last
+finished state.
+
 ```quint
 type RuleState = Proved | Simulated | Failing | NotYetChecked
 type Found = Broken | HeldOnTraces | HeldByProof
 type Rule = { edits: int, checkedAt: int, found: Found }
+type RunFinding = BrokenOnATrace | HeldNotProved | ProvedByProofs | NotReached
+
+pure def afterRun(rule: Rule, finding: RunFinding): Rule =
+  if (finding == NotReached) rule
+  else { ...rule, checkedAt: rule.edits,
+    found: if (finding == BrokenOnATrace) Broken else if (finding == ProvedByProofs) HeldByProof else HeldOnTraces }
+
+pure def lawARuleTheRunDidNotReachKeepsItsState(rule: Rule): bool = afterRun(rule, NotReached) == rule
+pure def lawARunShowsWhatItFoundOfTheRule(rule: Rule, finding: RunFinding): bool =
+  finding != NotReached implies
+    ruleState(afterRun(rule, finding)) == (if (finding == BrokenOnATrace) Failing else if (finding == ProvedByProofs) Proved else Simulated)
 
 pure val ruleValues = Set({ edits: 1, checkedAt: 0, found: HeldByProof }, { edits: 1, checkedAt: 1, found: HeldByProof },
   { edits: 2, checkedAt: 2, found: Broken }, { edits: 3, checkedAt: 3, found: HeldOnTraces })

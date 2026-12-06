@@ -2,7 +2,8 @@
 
 One deal key and what it does to one organization's prices: a percent key or
 a free-usage key, issued by staff and redeemed by the organization. Money is
-whole cents and time is whole days. Why: [PRD, Deal keys](../product/prd.md#deal-keys).
+whole cents and time is whole days. [Billing](../billing/index.md) charges
+the plan and usage at the prices this spec sets. Why: [PRD, Deal keys](../product/prd.md#deal-keys).
 
 ## Story: Redeem a key
 
@@ -149,6 +150,27 @@ pure def includedUsage(terms: Terms): int = if (terms == Waived) 0 else included
 pure def lawTheAllowanceTakesThePlaceOfIncludedUsage(terms: Terms): bool =
   includedUsage(ListPrice) == 500 and includedUsage(PercentOff) == includedUsage(ListPrice) and
   includedUsage(Waived) == 0 and includedUsage(terms) >= 0
+```
+
+### A free-usage key's allowance pays for usage first, before trial credit, included usage and the balance
+
+Under a free-usage key held now, the allowance pays all of a charge it has
+room for; only what it leaves is paid, from trial credit, then included
+usage, then the balance, in the order [Billing](../billing/index.md) takes
+them. Under any other terms the allowance pays nothing. So in the month a
+free-usage key is applied, included usage the plan already brought is spent
+only once the allowance is used up.
+
+```quint
+pure def fromAllowance(cost: int, terms: Terms, room: int): int =
+  if (terms == Waived and cost > 0) covered(cost, room) else 0
+
+pure def lawTheAllowancePaysFirst(cost: int, terms: Terms, percent: int, room: int): bool =
+  val left = usagePrice(cost, terms, percent, room)
+  val fromIt = fromAllowance(cost, terms, room)
+  val waivedPaysFirst = (terms == Waived and cost > 0) implies
+    (left + fromIt == cost and (left > 0 implies fromIt == atLeast(0, room)))
+  fromIt >= 0 and (terms != Waived implies fromIt == 0) and waivedPaysFirst
 ```
 
 ### Redeeming needs an active key with uses left and an organization that holds no other key
