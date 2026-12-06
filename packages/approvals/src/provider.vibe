@@ -1,0 +1,250 @@
+import type { CellRef, Endpoints, OrgId } from "@vc/kit"
+import { ids } from "@vc/kit"
+
+export interface ChannelTarget {
+  readonly telegramChatId?: number | string
+  readonly webpushEndpoint?: string
+  readonly emailAddress?: string
+  readonly replyToAddress?: string
+}
+
+export interface DispatchOutcome {
+  readonly channel: "Telegram" | "Push" | "Email"
+  readonly ok: boolean
+  readonly status: number
+}
+
+export service NotifyProvider {
+  sendTelegram(chatId: number | string, text: string, buttons?: ReadonlyArray<ReadonlyArray<{ readonly text: string; readonly callback_data?: string; readonly url?: string }>>): DispatchOutcome!{ readonly retryable: boolean }
+  sendWebPush(endpoint: string, payload: string, urgency?: "high" | "normal"): DispatchOutcome!{ readonly retryable: boolean }
+  sendEmail(to: string, subject: string, text: string, replyTo?: string): DispatchOutcome!{ readonly retryable: boolean }
+}
+
+const channelTargets = new Map<string, ChannelTarget>()
+const webhookConfig = { telegramSecret: "vc-telegram-webhook-secret" }
+
+export function configureChannelTarget(org: string, target: ChannelTarget): void {
+  const existing = channelTargets.get(org) ?? {}
+  channelTargets.set(org, { ...existing, ...target })
+}
+
+export function channelTargetOf(org: string): ChannelTarget | undefined {
+  return channelTargets.get(org)
+}
+
+export function clearChannelTargets(): void {
+  channelTargets.clear()
+}
+
+export function setTelegramWebhookSecret(secret: string): void {
+  webhookConfig.telegramSecret = secret
+}
+
+export function getTelegramWebhookSecret(): string {
+  return webhookConfig.telegramSecret
+}
+
+module webcrypto {
+  function toBase64url(bytes: Uint8Array): string {
+    let binary = ""
+    for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i] ?? 0)
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "")
+  }
+
+  function fromBase64url(text: string): Uint8Array {
+    const padded = text.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (text.length % 4)) % 4)
+    const raw = atob(padded)
+    const out = new Uint8Array(raw.length)
+    for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i)
+    return out
+  }
+
+  let cachedVapid: Promise<{ readonly privateKey: CryptoKey; readonly publicKeyBase64url: string }> | undefined
+
+  async function vapidKeys() {
+    if (cachedVapid === undefined) {
+      cachedVapid = (async () => {
+        const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])
+        const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey)
+        const x = fromBase64url(jwk.x ?? "")
+        const y = fromBase64url(jwk.y ?? "")
+        const uncompressed = new Uint8Array(65)
+        uncompressed[0] = 0x04
+        uncompressed.set(x, 1)
+        uncompressed.set(y, 33)
+        return { privateKey: pair.privateKey, publicKeyBase64url: toBase64url(uncompressed) }
+      })()
+    }
+    return cachedVapid
+  }
+
+  export async function buildVapidHeader(targetEndpoint: string, subject: string): Promise<string> {
+    const { privateKey, publicKeyBase64url } = await vapidKeys()
+    const aud = new URL(targetEndpoint).origin
+    const exp = Math.floor(Date.now() / 1000) + 3600
+    const enc = new TextEncoder()
+    const head = toBase64url(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })))
+    const body = toBase64url(enc.encode(JSON.stringify({ aud, exp, sub: subject })))
+    const sigBuf = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, privateKey, enc.encode(`${head}.${body}`))
+    const sig = toBase64url(new Uint8Array(sigBuf))
+    return `vapid t=${head}.${body}.${sig}, k=${publicKeyBase64url}`
+  }
+
+  export async function postJson(url: string, headers: Readonly<Record<string, string>>, body: unknown): Promise<{ readonly ok: boolean; readonly status: number }> {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    })
+    await response.text()
+    return { ok: response.ok, status: response.status }
+  }
+
+  export async function postPush(url: string, authHeader: string, payload: string, urgency: "high" | "normal"): Promise<{ readonly ok: boolean; readonly status: number }> {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        authorization: authHeader,
+        ttl: "300",
+        urgency,
+        "content-type": "text/plain",
+      },
+      body: payload,
+    })
+    await response.text()
+    return { ok: response.ok, status: response.status }
+  }
+
+  /** @throws {never} */
+  export function decodeUtf8(bytes: Uint8Array): string {
+    return new TextDecoder().decode(bytes)
+  }
+
+  /** @throws {never} */
+  export function parseJsonSafe(raw: string): Record<string, unknown> | undefined {
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined
+    } catch {
+      return undefined
+    }
+  }
+}
+import { buildVapidHeader, decodeUtf8, parseJsonSafe, postJson, postPush } from webcrypto
+
+export function makeNotifyProviderLayer(secrets: Readonly<Record<string, string>>, endpoints: Endpoints) {
+  const botToken = secrets.TELEGRAM_BOT_TOKEN ?? ""
+  const rawCfToken = secrets.CLOUDFLARE_API_TOKEN ?? ""
+  const cfToken = rawCfToken !== "" && !rawCfToken.startsWith("twin-") ? rawCfToken : "cf_twin_token"
+  const rawAccount = secrets.CLOUDFLARE_ACCOUNT_ID ?? ""
+  const cfAccount = /^[0-9a-f]{32}$/i.test(rawAccount) ? rawAccount : "00000000000000000000000000000001"
+  const rawSub = secrets.VAPID_SUBJECT ?? ""
+  const vapidSubject = rawSub.startsWith("mailto:") || rawSub.startsWith("https://") ? rawSub : "mailto:approvals@vibecloud.test"
+  if (secrets.TELEGRAM_WEBHOOK_SECRET !== undefined && secrets.TELEGRAM_WEBHOOK_SECRET !== "" && !secrets.TELEGRAM_WEBHOOK_SECRET.startsWith("twin-")) {
+    setTelegramWebhookSecret(secrets.TELEGRAM_WEBHOOK_SECRET)
+  }
+
+  return Layer.succeed(NotifyProvider, {
+    sendTelegram: (chatId, text, buttons) => effect {
+      if (endpoints.telegram === "") return { channel: "Telegram" as const, ok: true, status: 200 }
+      const url = `${endpoints.telegram.replace(/\/+$/, "")}/bot${botToken}/sendMessage`
+      const payload = {
+        chat_id: chatId,
+        text,
+        ...(buttons === undefined ? {} : { reply_markup: { inline_keyboard: buttons } }),
+      }
+      const res = tryPromise(() => postJson(url, {}, payload)) catch effect () => {
+        throw { retryable: true }
+      }
+      if (!res.ok && (res.status === 429 || res.status >= 500)) throw { retryable: true }
+      return { channel: "Telegram" as const, ok: res.ok, status: res.status }
+    },
+    sendWebPush: (endpoint, payload, urgency = "normal") => effect {
+      const target = endpoint.startsWith("http") ? endpoint : `${endpoints.webpush.replace(/\/+$/, "")}/${endpoint.replace(/^\/+/, "")}`
+      if (target === "" || !target.startsWith("http")) return { channel: "Push" as const, ok: true, status: 201 }
+      const authHeader = tryPromise(() => buildVapidHeader(target, vapidSubject)) catch effect () => {
+        throw { retryable: true }
+      }
+      const res = tryPromise(() => postPush(target, authHeader, payload, urgency)) catch effect () => {
+        throw { retryable: true }
+      }
+      if (!res.ok && (res.status === 429 || res.status >= 500)) throw { retryable: true }
+      return { channel: "Push" as const, ok: res.ok, status: res.status }
+    },
+    sendEmail: (to, subject, text, replyTo) => effect {
+      if (endpoints.email === "") return { channel: "Email" as const, ok: true, status: 200 }
+      const url = `${endpoints.email.replace(/\/+$/, "")}/client/v4/accounts/${cfAccount}/email/send`
+      const payload = {
+        from: "notifications@vibecloud.test",
+        to,
+        subject,
+        text,
+        ...(replyTo === undefined ? {} : { replyTo }),
+      }
+      const res = tryPromise(() => postJson(url, { authorization: `Bearer ${cfToken}` }, payload)) catch effect () => {
+        throw { retryable: true }
+      }
+      if (!res.ok && (res.status === 429 || res.status >= 500)) throw { retryable: true }
+      return { channel: "Email" as const, ok: res.ok, status: res.status }
+    },
+  })
+}
+
+function orgFromText(candidate: string | undefined): OrgId | undefined {
+  if (candidate === undefined) return undefined
+  const match = /org_[0-9A-HJKMNP-TV-Z]{26}/.exec(candidate)
+  return match === null ? undefined : ids.parse("OrgId", match[0])
+}
+
+function classifyInboundText(raw: string): { readonly action: "answer" | "approve" | "refuse" | "status" | "startThread" | "stopThread"; readonly text: string } {
+  const trimmed = raw.trim()
+  const lower = trimmed.toLowerCase()
+  if (lower === "/status" || lower === "status") return { action: "status", text: trimmed }
+  if (lower.startsWith("/start_thread") || lower.startsWith("start thread")) return { action: "startThread", text: trimmed }
+  if (lower.startsWith("/stop_thread") || lower.startsWith("stop thread")) return { action: "stopThread", text: trimmed }
+  if (lower === "approve" || lower === "yes" || lower.startsWith("approve:")) return { action: "approve", text: trimmed }
+  if (lower === "decline" || lower === "refuse" || lower === "no" || lower.startsWith("decline:") || lower.startsWith("refuse:")) return { action: "refuse", text: trimmed }
+  return { action: "answer", text: trimmed }
+}
+
+export effect function verifyTelegramWebhook(headers: Headers, body: Uint8Array): ReadonlyArray<{ readonly cell: CellRef; readonly type: string; readonly body: unknown }>!{ readonly kind: "Unsigned" } {
+  const token = headers.get("x-telegram-bot-api-secret-token")
+  if (token === null || token !== webhookConfig.telegramSecret) {
+    throw { kind: "Unsigned" as const }
+  }
+  const parsed = parseJsonSafe(decodeUtf8(body))
+  if (parsed === undefined) throw { kind: "Unsigned" as const }
+  const msg = typeof parsed.message === "object" && parsed.message !== null ? (parsed.message as Record<string, unknown>) : undefined
+  const cb = typeof parsed.callback_query === "object" && parsed.callback_query !== null ? (parsed.callback_query as Record<string, unknown>) : undefined
+  const text = typeof cb?.data === "string" ? cb.data : (typeof msg?.text === "string" ? msg.text : "")
+  const org = orgFromText(text) ?? orgFromText(headers.get("x-vc-org") ?? undefined)
+  if (org === undefined) return []
+  const classified = classifyInboundText(text)
+  return [{
+    cell: { kind: "org" as const, org },
+    type: "telegram.inbound",
+    body: { channel: "Telegram", action: classified.action, text: classified.text, role: "Developer" },
+  }]
+}
+
+export effect function verifyEmailWebhook(headers: Headers, body: Uint8Array): ReadonlyArray<{ readonly cell: CellRef; readonly type: string; readonly body: unknown }>!{ readonly kind: "Unsigned" } {
+  const dmarcHeader = headers.get("x-cloudflare-email-dmarc")
+  const parsed = parseJsonSafe(decodeUtf8(body))
+  if (parsed === undefined) throw { kind: "Unsigned" as const }
+  const auth = typeof parsed.auth === "object" && parsed.auth !== null ? (parsed.auth as Record<string, unknown>) : undefined
+  const dmarc = dmarcHeader ?? (typeof auth?.dmarc === "string" ? auth.dmarc : undefined)
+  if (dmarc !== "pass") {
+    throw { kind: "Unsigned" as const }
+  }
+  const to = typeof parsed.to === "string" ? parsed.to : ""
+  const replyTo = typeof parsed.replyTo === "string" ? parsed.replyTo : ""
+  const text = typeof parsed.text === "string" ? parsed.text : ""
+  const org = orgFromText(to) ?? orgFromText(replyTo) ?? orgFromText(headers.get("x-vc-org") ?? undefined)
+  if (org === undefined) throw { kind: "Unsigned" as const }
+  const classified = classifyInboundText(text)
+  return [{
+    cell: { kind: "org" as const, org },
+    type: "email.inbound",
+    body: { channel: "Email", action: classified.action, text: classified.text, role: "Developer" },
+  }]
+}

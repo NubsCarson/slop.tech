@@ -1,0 +1,23 @@
+import { ids, verifiedFrom, type Acting, type AskId, type Instant, type OrgId, type PersonId } from "@vc/kit"
+
+export function personActing(
+  org: OrgId,
+  role: Acting["role"] = "Owner",
+  passkey?: { readonly ask: AskId; readonly at: Instant },
+): Acting {
+  const person: PersonId = ids.make("PersonId")
+  return {
+    principal: verifiedFrom({ kind: "session", person, via: "web", ...(passkey === undefined ? {} : { passkey }) }),
+    org,
+    role,
+  }
+}
+
+export function agentActing(org: OrgId): Acting {
+  const person: PersonId = ids.make("PersonId")
+  return {
+    principal: verifiedFrom({ kind: "oauth", person, client: "claude-code", scopes: new Set(["build"]) }),
+    org,
+    role: "Developer",
+  }
+}

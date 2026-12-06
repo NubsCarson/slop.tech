@@ -1,14 +1,14 @@
-import { Layer } from "effect";
-import { defineArea } from "@vc/kit";
-
-export const approvals = defineArea({
-  name: "approvals",
-  hosts: [],
-  tools: [],
-  emits: [],
-  accepts: [],
-  listens: [],
-  webhooks: [],
-  secrets: [],
-  providers: () => Layer.empty,
-});
+export { approvals, askMachine, ActOwnInput, PresentPasskeyInput } from "./area.vibe";
+export type { Actor, Ask, Change, Channel, Event, Kind } from "./area.vibe";
+export {
+  NotifyProvider,
+  channelTargetOf,
+  clearChannelTargets,
+  configureChannelTarget,
+  getTelegramWebhookSecret,
+  makeNotifyProviderLayer,
+  setTelegramWebhookSecret,
+  verifyEmailWebhook,
+  verifyTelegramWebhook,
+} from "./provider.vibe";
+export type { ChannelTarget, DispatchOutcome } from "./provider.vibe";
