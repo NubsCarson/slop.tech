@@ -1713,6 +1713,91 @@
         "10e9d61b4c17"
       ]
     },
+    "spec/delivery/index.md": {
+      "@document": [
+        "2b9f4dfb3bf9"
+      ],
+      "## Story: A message between cells is applied once": [
+        "dedf8612e056"
+      ],
+      "Story: A message between cells is applied once / Delivery is the outbox, the network, the inbox and the replies in flight": [
+        "1dfeaef7c700",
+        "8583537d7401"
+      ],
+      "Story: A message between cells is applied once / A step commits with its outbox row": [
+        "b77658045fbf",
+        "9f013c619f70",
+        "7a01f4f18f86"
+      ],
+      "Story: A message between cells is applied once / An outbox row is sent again until it is acknowledged": [
+        "ba71c827141e",
+        "9ee0960de72d",
+        "7a01f4f18f86"
+      ],
+      "Story: A message between cells is applied once / A message is applied only if the inbox has not seen it, and is always acknowledged": [
+        "07d36351a555",
+        "30276889f24a",
+        "7a01f4f18f86"
+      ],
+      "Story: A message between cells is applied once / A message the receiver cannot apply yet is refused, and stays in the outbox": [
+        "581897182107",
+        "4053689ccb64",
+        "7a01f4f18f86"
+      ],
+      "Story: A message between cells is applied once / An acknowledgement removes the outbox row": [
+        "e3b0c44298fc",
+        "354ad45c6b22",
+        "7a01f4f18f86"
+      ],
+      "Story: A message between cells is applied once / The network repeats any message in flight": [
+        "e3b0c44298fc",
+        "2fc862c86a46",
+        "7a01f4f18f86"
+      ],
+      "Story: A message between cells is applied once / A crash loses what a cell held in memory, never its tables": [
+        "bebd845b2ffa",
+        "780834c043dd",
+        "7a01f4f18f86"
+      ],
+      "## Story: Nothing is lost and nothing is taken twice": [
+        "74083d772dc9"
+      ],
+      "Story: Nothing is lost and nothing is taken twice / A message is applied at most once, however often it arrives": [
+        "e3b0c44298fc",
+        "d1dd55f24c49",
+        "7a01f4f18f86"
+      ],
+      "Story: Nothing is lost and nothing is taken twice / Only messages that were emitted are kept, sent, applied or acknowledged": [
+        "e3b0c44298fc",
+        "af22293ba031",
+        "7a01f4f18f86"
+      ],
+      "Story: Nothing is lost and nothing is taken twice / An outbox row goes only after the receiver applied it": [
+        "406059895917",
+        "4fb2c1fef4f1",
+        "7a01f4f18f86"
+      ],
+      "Story: Nothing is lost and nothing is taken twice / Sometimes a repeated message is dropped by the inbox": [
+        "e3b0c44298fc",
+        "0e0dd8fd324b",
+        "7a01f4f18f86"
+      ],
+      "Story: Nothing is lost and nothing is taken twice / Sometimes a cell crashes with a message unsent, and the message is still applied once": [
+        "e3b0c44298fc",
+        "5acfb6175c41",
+        "7a01f4f18f86"
+      ],
+      "Story: Nothing is lost and nothing is taken twice / Sometimes the receiver applies a message while the sender is down": [
+        "e3b0c44298fc",
+        "492d65de7625",
+        "7a01f4f18f86"
+      ],
+      "Story: Nothing is lost and nothing is taken twice / Sometimes a refused message is sent again and applied once": [
+        "e3b0c44298fc",
+        "88cd71977761",
+        "7a01f4f18f86"
+      ]
+    },
     "spec/handoff/index.md": {
       "@document": [
         "6254e5380e96"
@@ -2942,6 +3027,122 @@
         "e3b0c44298fc",
         "c472dd60a0cc",
         "70d6ac23ad31"
+      ]
+    },
+    "spec/system/index.md": {
+      "@document": [
+        "08aad6eb63e1"
+      ],
+      "## Story: Work runs only while the organization may pay for it": [
+        "4376a414124a"
+      ],
+      "Story: Work runs only while the organization may pay for it / A box asks its organization for a lease, and the organization answers each ask": [
+        "490a70ca6367",
+        "86d64eb05a55",
+        "73fafb754fb0"
+      ],
+      "Story: Work runs only while the organization may pay for it / A grant only ever extends a lease, and a refusal leaves it to run out": [
+        "e3b0c44298fc",
+        "6bff7f262bb2",
+        "1331474f6edc"
+      ],
+      "Story: Work runs only while the organization may pay for it / A box starts, wakes or takes a run only on a live lease": [
+        "15f4af3f5c54",
+        "7c4ae0e614e9",
+        "4e371e8c42f9"
+      ],
+      "Story: Work runs only while the organization may pay for it / A box's container hears late whether its project is stopped, and a suspension puts it to sleep at once": [
+        "46dcdfe8a56b",
+        "4bbc0257dc7f",
+        "6308b0e23616"
+      ],
+      "Story: Work runs only while the organization may pay for it / Time passes a minute at a time, never past a lease a box is still awake on": [
+        "52613df97af0",
+        "20ce4ed4d10d",
+        "1331474f6edc"
+      ],
+      "Story: Work runs only while the organization may pay for it / The world: the organization made, a card added, a top-up, a cap changed, another project spending, the plan paid or declined, a suspension": [
+        "6162a399b046",
+        "c9daefc1e94e",
+        "d2bd6c8323cc"
+      ],
+      "Story: Work runs only while the organization may pay for it / The network repeats any message and delivers in any order": [
+        "e3b0c44298fc",
+        "8183a658f844",
+        "1331474f6edc"
+      ],
+      "Story: Work runs only while the organization may pay for it / Every awake box holds a live lease": [
+        "e3b0c44298fc",
+        "67ce6db9643f",
+        "6df076cf4202"
+      ],
+      "Story: Work runs only while the organization may pay for it / No lease reaches more than one quantum past now": [
+        "3fec10d673e0",
+        "d2766f3fa9fb",
+        "1331474f6edc"
+      ],
+      "Story: Work runs only while the organization may pay for it / The organization has stopped exactly when it may not work, since a minute that has passed": [
+        "2cdf7cb047dd",
+        "d301ef169518",
+        "1331474f6edc"
+      ],
+      "Story: Work runs only while the organization may pay for it / Once the organization may not work, every lease and every grant in flight ends within one quantum": [
+        "e3b0c44298fc",
+        "e3d2b867f1bc",
+        "1331474f6edc"
+      ],
+      "Story: Work runs only while the organization may pay for it / A quantum after a stop, no box is awake": [
+        "e3b0c44298fc",
+        "9738f599d4b2",
+        "6df076cf4202"
+      ],
+      "## Story: Pay once for what was used": [
+        "4b0f056bdde4"
+      ],
+      "Story: Pay once for what was used / A box reports its work since its last report under a new number, one report at a time": [
+        "760a396d63f3",
+        "d7bb0700dc94",
+        "1331474f6edc"
+      ],
+      "Story: Pay once for what was used / A reading is taken once; a repeat changes nothing; a reading the wallet refuses is absorbed": [
+        "44e1993ee5c0",
+        "004b19883407",
+        "112b1b09771a"
+      ],
+      "Story: Pay once for what was used / Each reading is charged or absorbed once, and what was read is all charged, absorbed or still in flight": [
+        "e3b0c44298fc",
+        "a1e25398068c",
+        "b68f5368c846"
+      ],
+      "Story: Pay once for what was used / A reading reports some work, and no box reports more than it did": [
+        "e3b0c44298fc",
+        "088aca0256de",
+        "b68f5368c846"
+      ],
+      "Story: Pay once for what was used / An ask names a minute that has come and a reading that covers all the box's work before it": [
+        "6468f694549c",
+        "9e4910aea822",
+        "1331474f6edc"
+      ],
+      "Story: Pay once for what was used / What a box may still cost during a stop is at most one quantum of work": [
+        "df476ca3291b",
+        "fe38d26b3718",
+        "b68f5368c846"
+      ],
+      "Story: Pay once for what was used / What the platform absorbs during one stop is at most one quantum of work a box": [
+        "58df3d365095",
+        "cf70062ec7b4",
+        "1331474f6edc"
+      ],
+      "Story: Pay once for what was used / Each part keeps its own rules": [
+        "1dcfebae2a98",
+        "7a772d48e3a3",
+        "51b11bb83d77"
+      ],
+      "Story: Pay once for what was used / Sometimes: work paused and slept, a repeated reading was ignored, a reading was absorbed, work resumed after a stop, an ask waited for its reading, a stop absorbed most of a quantum of one box's work, a declined plan stopped work, a suspension put a box that had worked to sleep at once": [
+        "e3b0c44298fc",
+        "5ce8a996daff",
+        "1331474f6edc"
       ]
     }
   },

@@ -1,0 +1,3 @@
+import { notYet } from "./twin.vibe"
+
+export const webpush = notYet("webpush")

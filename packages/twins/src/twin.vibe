@@ -1,0 +1,22 @@
+export interface Controls {
+  readonly now: number!!
+  readonly webhookUrl: (twin: string) => (string | undefined)!!
+}
+
+export interface Running {
+  readonly answer: (request: HttpServerRequest.HttpServerRequest, path: string) => HttpServerResponse.HttpServerResponse!unknown
+}
+
+export interface Twin {
+  readonly name: string
+  readonly start: (controls: Controls) => Running!!
+}
+
+export function notYet(name: string): Twin {
+  return {
+    name,
+    start: () => succeed({
+      answer: () => HttpServerResponse.json({ error: `the ${name} twin is not built yet` }, { status: 501 }),
+    }),
+  }
+}

@@ -1,0 +1,7 @@
+// spec/handoff/index.md, "Sign-in from a terminal shows a device code, and only the person confirms it"
+import { type IdemKey, Transport } from "@vc/kit"
+
+export effect function confirmCode(code: string, idem: IdemKey) {
+  const transport = try Transport
+  return try transport.tool("handoff_confirmCode", { code }, idem)
+}

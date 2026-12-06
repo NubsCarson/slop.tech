@@ -1,0 +1,617 @@
+import type { Controls, Twin } from "./twin.vibe"
+import { type FormPart, type Json, bearer, bodyBytes, bodyJson, formParts, fromBase64, header, iso, parseJson, query, randomToken, refusals, reply, scratchDir, segments, sha256Hex, utf8, writeTree, lifetimeOf } from "./boat.vibe"
+
+module node {
+  import { spawn } from "node:child_process"
+  import { realpathSync } from "node:fs"
+  import { createRequire } from "node:module"
+  import { join } from "node:path"
+  import { createServer, connect } from "node:net"
+
+  export interface Workerd {
+    readonly binary: string
+    readonly newestDate: string
+  }
+
+  export function workerd(): Workerd {
+    const workspace = createRequire(join(process.cwd(), "workspace.js"))
+    const toolchain = createRequire(realpathSync(workspace.resolve("@alchemy.run/cloudflare/package.json")))
+    const runtime = createRequire(realpathSync(toolchain.resolve("@alchemy.run/cloudflare-runtime/package.json")))
+    const found = runtime("workerd") as { readonly default: string; readonly compatibilityDate: string }
+    return { binary: found.default, newestDate: found.compatibilityDate }
+  }
+
+  export function freePort(): Promise<number> {
+    return new Promise((resolve) => {
+      const server = createServer()
+      server.listen(0, "127.0.0.1", () => {
+        const address = server.address()
+        const port = typeof address === "object" && address !== null ? address.port : 0
+        server.close(() => resolve(port))
+      })
+    })
+  }
+
+  export function answers(port: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const socket = connect(port, "127.0.0.1")
+      socket.once("connect", () => {
+        socket.destroy()
+        resolve(true)
+      })
+      socket.once("error", () => resolve(false))
+    })
+  }
+
+  export interface Runtime {
+    readonly port: number
+    readonly state: { log: string; exited: boolean }
+    readonly kill: () => void
+  }
+
+  const watchdog = `"$0" "$@" & w=$!; trap 'kill -9 $w 2>/dev/null' EXIT; while kill -0 $w 2>/dev/null && kill -0 ${process.pid} 2>/dev/null; do sleep 1; done; kill -9 $w 2>/dev/null; wait $w`
+
+  /** @throws {never} */
+  export function serve(binary: string, dir: string, port: number): Runtime {
+    const child = spawn("sh", ["-c", watchdog, binary, "serve", "config.capnp", "--experimental"], { cwd: dir, stdio: ["ignore", "pipe", "pipe"], detached: true })
+    const state = { log: "", exited: false }
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => { state.log += chunk })
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => { state.log += chunk })
+    child.on("exit", () => { state.exited = true })
+    child.on("error", (error) => {
+      state.log += String(error)
+      state.exited = true
+    })
+    const kill = () => {
+      if (child.pid === undefined || state.exited) return
+      try {
+        process.kill(-child.pid, "SIGKILL")
+      } catch {
+        child.kill("SIGKILL")
+      }
+    }
+    return { port, state, kill }
+  }
+
+  /** @throws {never} */
+  export function unstarted(log: string): Runtime {
+    return { port: 0, state: { log, exited: true }, kill: () => {} }
+  }
+
+  /** @throws {never} */
+  export function halt(runtime: Runtime | undefined): void {
+    runtime?.kill()
+  }
+
+  export interface Forwarded {
+    readonly status: number
+    readonly headers: ReadonlyArray<readonly [string, string]>
+    readonly body: Uint8Array
+  }
+
+  export async function forward(url: string, method: string, headers: Readonly<Record<string, string>>, body: Uint8Array): Promise<Forwarded> {
+    const response = await fetch(url, { method, headers, body: method === "GET" || method === "HEAD" ? undefined : body, redirect: "manual" })
+    return { status: response.status, headers: [...response.headers.entries()].filter(([name]) => name !== "content-encoding" && name !== "content-length" && name !== "transfer-encoding"), body: new Uint8Array(await response.arrayBuffer()) }
+  }
+}
+import { answers, forward, freePort, halt, serve, unstarted, workerd } from node
+import type { Runtime, Workerd } from node
+
+const workerName = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}$/
+export const identifier = /^[A-Za-z0-9_-]{1,64}$/
+
+export const cloudflareRateLimit = { requests: 1200, windowMs: 5 * 60 * 1000 } as const
+
+interface Module {
+  readonly name: string
+  readonly type: string
+  readonly bytes: Uint8Array
+}
+
+interface Asset {
+  readonly hash: string
+  readonly size: number
+}
+
+interface Stored {
+  readonly bytes: Uint8Array
+  readonly type: string
+}
+
+interface Script {
+  readonly account: string
+  readonly namespace: string
+  readonly name: string
+  readonly modules: ReadonlyArray<Module>
+  readonly main: string
+  readonly compatibilityDate: string
+  readonly compatibilityFlags: ReadonlyArray<string>
+  readonly bindings: ReadonlyArray<Json>
+  readonly keyValueClasses: ReadonlyArray<string>
+  readonly assets: Readonly<Record<string, Asset>>
+  readonly assetConfig: Json
+  readonly tags: ReadonlyArray<string>
+  readonly etag: string
+  readonly createdOn: number
+  modifiedOn: number
+  runtime: Runtime | undefined
+  ready: Deferred.Deferred<Runtime> | undefined
+}
+
+interface Session {
+  readonly account: string
+  readonly manifest: Readonly<Record<string, Asset>>
+  readonly pending: Set<string>
+}
+
+interface Hostname {
+  readonly id: string
+  readonly zone: string
+  readonly hostname: string
+  readonly createdAt: number
+  readonly ssl: Json
+  customOrigin: string | null
+  metadata: Json
+  active: boolean
+}
+
+interface Invocation {
+  readonly account: string
+  readonly namespace: string
+  readonly script: string
+  readonly at: number
+  readonly status: number
+  readonly wallMs: number
+}
+
+const moduleKinds: Readonly<Record<string, string>> = {
+  "application/javascript+module": "esModule",
+  "text/javascript+module": "esModule",
+  "application/javascript": "commonJsModule",
+  "text/javascript": "commonJsModule",
+  "text/plain": "text",
+  "application/octet-stream": "data",
+  "application/wasm": "wasm",
+  "application/json": "json",
+}
+
+const capnp = (value: string) => JSON.stringify(value)
+
+function kindOf(module: Module): string {
+  return moduleKinds[module.type.split(";")[0].trim()] ?? (/\.(m?js)$/.test(module.name) ? "esModule" : "data")
+}
+
+function keyValueClassesOf(migrations: unknown): ReadonlyArray<string> {
+  if (typeof migrations !== "object" || migrations === null) return []
+  const record = migrations as Json
+  const steps = Array.isArray(record.steps) ? record.steps as ReadonlyArray<Json> : [record]
+  return steps.flatMap((step) => Array.isArray(step.new_classes) ? step.new_classes.map(String) : [])
+}
+
+function configOf(script: Script, port: number, newest: string, dir: string): string {
+  const classes = [...new Set(script.bindings.filter((b) => b.type === "durable_object_namespace" && (b.script_name === undefined || b.script_name === script.name)).map((b) => String(b.class_name)))]
+  const bindings = script.bindings.flatMap((b) => {
+    const name = capnp(String(b.name))
+    if (b.type === "plain_text" || b.type === "secret_text") return [`(name = ${name}, text = ${capnp(String(b.text ?? ""))})`]
+    if (b.type === "json") return [`(name = ${name}, json = ${capnp(JSON.stringify(b.json ?? null))})`]
+    if (b.type === "durable_object_namespace" && classes.includes(String(b.class_name))) return [`(name = ${name}, durableObjectNamespace = (className = ${capnp(String(b.class_name))}))`]
+    return []
+  })
+  const modules = [script.main, ...script.modules.map((m) => m.name).filter((n) => n !== script.main)].map((name) => {
+    const module = script.modules.find((m) => m.name === name)
+    return module === undefined ? "" : `(name = ${capnp(name)}, ${kindOf(module)} = embed ${capnp(`modules/${name}`)})`
+  }).filter((line) => line !== "")
+  const date = script.compatibilityDate > newest ? newest : script.compatibilityDate
+  return [
+    `using Workerd = import "/workerd/workerd.capnp";`,
+    `const config :Workerd.Config = (`,
+    `  services = [ (name = "main", worker = .main), (name = "durable", disk = (path = ${capnp(`${dir}/durable`)}, writable = true)) ],`,
+    `  sockets = [ (name = "http", address = ${capnp(`127.0.0.1:${port}`)}, http = (), service = "main") ],`,
+    `);`,
+    `const main :Workerd.Worker = (`,
+    `  modules = [ ${modules.join(", ")} ],`,
+    `  compatibilityDate = ${capnp(date)},`,
+    `  compatibilityFlags = [ ${script.compatibilityFlags.map(capnp).join(", ")} ],`,
+    `  bindings = [ ${bindings.join(", ")} ],`,
+    `  durableObjectNamespaces = [ ${classes.map((c) => `(className = ${capnp(c)}, uniqueKey = ${capnp(`${script.account}-${script.namespace}-${script.name}-${c}`)}, enableSql = ${script.keyValueClasses.includes(c) ? "false" : "true"})`).join(", ")} ],`,
+    `  durableObjectStorage = (localDisk = "durable"),`,
+    `);`,
+    ``,
+  ].join("\n")
+}
+
+function assetPath(script: Script, path: string): string | undefined {
+  const clean = path.split("?")[0]
+  const candidates = clean.endsWith("/") ? [`${clean}index.html`] : [clean, `${clean}.html`, `${clean}/index.html`]
+  const found = candidates.find((c) => script.assets[c] !== undefined)
+  if (found !== undefined) return found
+  if (script.assetConfig.not_found_handling === "single-page-application" && script.assets["/index.html"] !== undefined) return "/index.html"
+  if (script.assetConfig.not_found_handling === "404-page" && script.assets["/404.html"] !== undefined) return "/404.html"
+  return undefined
+}
+
+effect function graphql(request: HttpServerRequest.HttpServerRequest, invocations: ReadonlyArray<Invocation>, may: (account: string) => boolean) {
+  const input = try bodyJson(request)
+  const text = typeof input.query === "string" ? input.query : ""
+  if (!text.includes("workersInvocationsAdaptive")) return try reply({ data: null, errors: [{ message: "the cloudflare twin answers workersInvocationsAdaptive only", path: null, extensions: { code: "unsupported" } }] })
+  const variables = (input.variables ?? {}) as Json
+  const filter = (variables.filter ?? {}) as Json
+  const inline = (field: string) => text.match(new RegExp(`${field}\\s*:\\s*"([^"]+)"`))?.[1]
+  const accountVariable = text.match(/accountTag\s*:\s*\$(\w+)/)?.[1]
+  const account = accountVariable === undefined ? inline("accountTag") : typeof variables[accountVariable] === "string" ? variables[accountVariable] as string : undefined
+  if (account === undefined) return try reply({ data: null, errors: [{ message: "accounts needs a filter on accountTag", path: ["viewer", "accounts"], extensions: { code: "invalid_filter" } }] })
+  if (!may(account)) return try reply({ data: null, errors: [{ message: "not authorized for that account", path: ["viewer", "accounts"], extensions: { code: "authz", timestamp: new Date().toISOString() } }] })
+  const scriptName = typeof filter.scriptName === "string" ? filter.scriptName : inline("scriptName")
+  const dispatch = typeof filter.dispatchNamespaceName === "string" ? filter.dispatchNamespaceName : inline("dispatchNamespaceName")
+  const from = Date.parse(String(filter.datetime_geq ?? inline("datetime_geq") ?? "1970-01-01T00:00:00Z"))
+  const to = Date.parse(String(filter.datetime_leq ?? filter.datetime_lt ?? inline("datetime_leq") ?? "2999-01-01T00:00:00Z"))
+  const chosen = invocations.filter((i) => i.account === account && (scriptName === undefined || i.script === scriptName) && (dispatch === undefined || i.namespace === dispatch) && i.at >= from && i.at <= to)
+  const groups = new Map<string, Array<Invocation>>()
+  for (const i of chosen) groups.set(`${i.namespace}/${i.script}`, [...(groups.get(`${i.namespace}/${i.script}`) ?? []), i])
+  const rows = [...groups.values()].map((group) => {
+    const walls = group.map((i) => i.wallMs * 1000).sort((a, b) => a - b)
+    const at = (q: number) => walls[Math.min(walls.length - 1, Math.floor(q * walls.length))] ?? 0
+    return {
+      dimensions: { scriptName: group[0].script, dispatchNamespaceName: group[0].namespace, date: iso(group[0].at).slice(0, 10) },
+      sum: { requests: group.length, errors: group.filter((i) => i.status >= 500).length, subrequests: 0, duration: walls.reduce((a, b) => a + b, 0) / 1e6, wallTime: walls.reduce((a, b) => a + b, 0) },
+      quantiles: { cpuTimeP50: at(0.5), cpuTimeP99: at(0.99), wallTimeP50: at(0.5), wallTimeP99: at(0.99) },
+    }
+  })
+  return try reply({ data: { viewer: { accounts: [{ workersInvocationsAdaptive: rows }] } }, errors: null })
+}
+
+export const cloudflareTwinToken = "cf_twin_token"
+
+export interface Grant {
+  readonly accounts: ReadonlyArray<string> | "*"
+  readonly zones: ReadonlyArray<string> | "*"
+}
+
+schema TokenGrant { token: string; accounts?: Array<string>; zones?: Array<string> }
+
+export effect function apiTokens() {
+  const known = new Map<string, Grant>([[cloudflareTwinToken, { accounts: "*", zones: "*" }]])
+  effect function add(request: HttpServerRequest.HttpServerRequest) {
+    const input = try Schema.decodeUnknownEffect(TokenGrant)(try bodyJson(request))
+    const grant: Grant = { accounts: input.accounts ?? "*", zones: input.zones ?? "*" }
+    known.set(input.token, grant)
+    return { token: input.token, ...grant }
+  }
+  function grantOf(request: HttpServerRequest.HttpServerRequest): Grant | undefined {
+    const presented = bearer(request) ?? header(request, "x-auth-key")
+    return presented === undefined ? undefined : known.get(presented)
+  }
+  function allows(list: ReadonlyArray<string> | "*", id: string): boolean {
+    return list === "*" || list.includes(id)
+  }
+  return { add, grantOf, allows }
+}
+
+effect function cloudflareWorld(controls: Controls) {
+  const root = try scratchDir("cloudflare")
+  const namespaces = new Map<string, { readonly id: string; readonly createdAt: number }>()
+  const scripts = new Map<string, Script>()
+  const sessions = new Map<string, Session>()
+  const completions = new Map<string, { readonly account: string; readonly manifest: Readonly<Record<string, Asset>> }>()
+  const stored = new Map<string, Stored>()
+  const hostnames = new Map<string, Hostname>()
+  const invocations: Array<Invocation> = []
+  const calls = new Map<string, Array<number>>()
+  const settings = { hostnameActivationMs: 60_000 }
+  const refused = try refusals()
+  const tokens = try apiTokens()
+  try addFinalizer(() => sync(() => {
+    for (const script of scripts.values()) halt(script.runtime)
+  }))
+
+  function ok(result: unknown, status = 200, extra: Json = {}) {
+    return reply({ success: true, errors: [], messages: [], result, ...extra }, status)
+  }
+
+  function fail(status: number, code: number, message: string, headers: Readonly<Record<string, string>> = {}) {
+    return reply({ success: false, errors: [{ code, message }], messages: [], result: null }, status, headers)
+  }
+
+  effect function limited(token: string) {
+    const now = try controls.now
+    const made = calls.get(token) ?? []
+    calls.set(token, made)
+    while (made.length > 0 && made[0] <= now - cloudflareRateLimit.windowMs) made.shift()
+    if (made.length >= cloudflareRateLimit.requests) {
+      const retry = Math.max(1, Math.ceil((made[0] + cloudflareRateLimit.windowMs - now) / 1000))
+      return try fail(429, 971, "Please wait and consider throttling your request speed", { "retry-after": String(retry) })
+    }
+    made.push(now)
+    return undefined
+  }
+
+  function key(account: string, namespace: string, name: string) {
+    return `${account}/${namespace}/${name}`
+  }
+
+  function scriptView(script: Script) {
+    return {
+      id: script.name, tag: sha256Hex(key(script.account, script.namespace, script.name)).slice(0, 32), etag: script.etag, handlers: ["fetch"], compatibility_date: script.compatibilityDate,
+      compatibility_flags: script.compatibilityFlags, usage_model: "standard", has_assets: Object.keys(script.assets).length > 0, has_modules: true,
+      created_on: iso(script.createdOn), modified_on: iso(script.modifiedOn), startup_time_ms: 1, tags: script.tags, placement_mode: null,
+    }
+  }
+
+  function stop(script: Script | undefined) {
+    halt(script?.runtime)
+  }
+  return { root, namespaces, scripts, sessions, completions, stored, hostnames, invocations, settings, refused, tokens, ok, fail, limited, key, scriptView, stop }
+}
+
+export const cloudflare: Twin = {
+  name: "cloudflare",
+  start: (controls: Controls) => effect {
+    const lifetime = try lifetimeOf("cloudflare")
+    return try Scope.provide(cloudflareRunning(controls), lifetime)
+  },
+}
+
+effect function cloudflareRunning(controls: Controls) {
+    const { root, namespaces, scripts, sessions, completions, stored, hostnames, invocations, settings, refused, tokens, ok, fail, limited, key, scriptView, stop } = try cloudflareWorld(controls)
+
+    effect function upload(request: HttpServerRequest.HttpServerRequest, account: string, namespace: string, name: string) {
+      const type = header(request, "content-type") ?? ""
+      if (!workerName.test(name)) return try fail(400, 10021, `Invalid Worker name: ${name}`)
+      if (!type.startsWith("multipart/form-data")) return try fail(400, 10021, "Uploads must be multipart/form-data with a metadata part")
+      const body = try bodyBytes(request)
+      const parts = (tryPromise(() => formParts(body.buffer as ArrayBuffer, type)) catch () => [] as ReadonlyArray<FormPart>)
+      const metaPart = parts.find((p) => p.name === "metadata")
+      const meta = metaPart === undefined ? undefined : parseJson(utf8(metaPart.bytes))
+      if (typeof meta !== "object" || meta === null) return try fail(400, 10021, "Missing metadata part")
+      const metadata = meta as Json
+      const modules = parts.filter((p) => p.name !== "metadata").map((p) => ({ name: p.filename ?? p.name, type: p.type, bytes: p.bytes }))
+      const main = typeof metadata.main_module === "string" ? metadata.main_module : typeof metadata.body_part === "string" ? metadata.body_part : undefined
+      const previous = scripts.get(key(account, namespace, name))
+      const assetsInput = (metadata.assets ?? {}) as Json
+      const completion = typeof assetsInput.jwt === "string" ? completions.get(assetsInput.jwt) : undefined
+      if (typeof assetsInput.jwt === "string" && (completion === undefined || completion.account !== account)) return try fail(400, 10237, "Invalid or expired assets completion token")
+      const assets = completion?.manifest ?? (metadata.keep_assets === true ? previous?.assets ?? {} : {})
+      if (main === undefined && Object.keys(assets).length === 0) return try fail(400, 10021, "metadata.main_module is required")
+      if (main !== undefined && !modules.some((m) => m.name === main)) return try fail(400, 10021, `No such module "${main}"`)
+      if (modules.some((m) => m.name.startsWith("/") || m.name.split("/").includes(".."))) return try fail(400, 10021, "Module names are relative paths without ..")
+      const now = try controls.now
+      stop(previous)
+      const unsupported = (Array.isArray(metadata.bindings) ? metadata.bindings as ReadonlyArray<Json> : []).filter((b) => !["plain_text", "secret_text", "json", "durable_object_namespace", "assets"].includes(String(b.type)))
+      const script: Script = {
+        account, namespace, name, modules, main: main ?? "", compatibilityDate: typeof metadata.compatibility_date === "string" ? metadata.compatibility_date : "2026-01-01",
+        compatibilityFlags: Array.isArray(metadata.compatibility_flags) ? metadata.compatibility_flags.map(String) : [],
+        bindings: Array.isArray(metadata.bindings) ? metadata.bindings as ReadonlyArray<Json> : [], keyValueClasses: keyValueClassesOf(metadata.migrations), assets, assetConfig: (assetsInput.config ?? previous?.assetConfig ?? {}) as Json,
+        tags: Array.isArray(metadata.tags) ? metadata.tags.map(String) : [], etag: sha256Hex(modules.map((m) => `${m.name}:${sha256Hex(m.bytes)}`).join(",")),
+        createdOn: previous?.createdOn ?? now, modifiedOn: now, runtime: undefined, ready: undefined,
+      }
+      scripts.set(key(account, namespace, name), script)
+      return try ok(scriptView(script), 200, { messages: unsupported.map((b) => ({ code: 10000, message: `binding ${String(b.name)} of type ${String(b.type)} is accepted but not run by the cloudflare twin` })) })
+    }
+
+    effect function uploadSession(request: HttpServerRequest.HttpServerRequest, account: string) {
+      const input = try bodyJson(request)
+      const manifest = (input.manifest ?? {}) as Readonly<Record<string, Asset>>
+      const entries = Object.entries(manifest)
+      if (entries.some(([path, a]) => !path.startsWith("/") || typeof a.hash !== "string" || !/^[0-9a-f]{32}$/.test(a.hash) || typeof a.size !== "number")) return try fail(400, 10021, "manifest entries need a path starting with /, a 32-hex-character hash and a size")
+      const missing = [...new Set(entries.map(([, a]) => a.hash).filter((h) => !stored.has(`${account}/${h}`)))]
+      const jwt = `twin.${randomToken(24)}`
+      if (missing.length === 0) {
+        completions.set(jwt, { account, manifest })
+        return try ok({ jwt, buckets: [] })
+      }
+      sessions.set(jwt, { account, manifest, pending: new Set(missing) })
+      return try ok({ jwt, buckets: [missing] })
+    }
+
+    effect function uploadAssets(request: HttpServerRequest.HttpServerRequest, account: string) {
+      const session = sessions.get(bearer(request) ?? "")
+      if (session === undefined || session.account !== account) return try fail(401, 10000, "Authentication error: the upload token is unknown or expired")
+      const type = header(request, "content-type") ?? ""
+      const body = try bodyBytes(request)
+      const parts = (tryPromise(() => formParts(body.buffer as ArrayBuffer, type)) catch () => [] as ReadonlyArray<FormPart>)
+      const encoded = query(request).get("base64") === "true"
+      for (const part of parts) {
+        if (!session.pending.has(part.name)) continue
+        stored.set(`${account}/${part.name}`, { bytes: encoded ? fromBase64(utf8(part.bytes)) : part.bytes, type: part.type === "application/null" ? "" : part.type })
+        session.pending.delete(part.name)
+      }
+      if (session.pending.size > 0) return try ok({ jwt: null }, 202)
+      const jwt = `twin.${randomToken(24)}`
+      completions.set(jwt, { account, manifest: session.manifest })
+      sessions.delete(bearer(request) ?? "")
+      return try ok({ jwt }, 201)
+    }
+
+    effect function hostnameView(entry: Hostname) {
+      const now = try controls.now
+      if (!entry.active && now >= entry.createdAt + settings.hostnameActivationMs) entry.active = true
+      const status = entry.active ? "active" : "pending"
+      return {
+        id: entry.id, hostname: entry.hostname, ssl: { ...entry.ssl, status: entry.active ? "active" : "pending_validation" }, status, custom_metadata: entry.metadata,
+        custom_origin_server: entry.customOrigin, created_at: iso(entry.createdAt),
+        ownership_verification: { type: "txt", name: `_cf-custom-hostname.${entry.hostname}`, value: entry.id },
+        ownership_verification_http: { http_url: `http://${entry.hostname}/.well-known/cf-custom-hostname-challenge/${entry.id}`, http_body: entry.id },
+        ...(entry.active ? {} : { verification_errors: ["custom hostname does not CNAME to this zone."] }),
+      }
+    }
+
+    effect function customHostnames(request: HttpServerRequest.HttpServerRequest, zone: string, id: string | undefined) {
+      const method = request.method
+      if (id === undefined && method === "POST") {
+        const input = try bodyJson(request)
+        if (typeof input.hostname !== "string" || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(input.hostname)) return try fail(400, 1411, "Invalid custom hostname")
+        if ([...hostnames.values()].some((h) => h.zone === zone && h.hostname === input.hostname)) return try fail(409, 1406, "Duplicate custom hostname found.")
+        const ssl = (input.ssl ?? {}) as Json
+        const entry: Hostname = { id: randomToken(16), zone, hostname: input.hostname.toLowerCase(), createdAt: try controls.now, ssl: { id: randomToken(16), type: ssl.type ?? "dv", method: ssl.method ?? "http", settings: ssl.settings ?? {}, bundle_method: "ubiquitous", wildcard: false, certificate_authority: "google" }, customOrigin: typeof input.custom_origin_server === "string" ? input.custom_origin_server : null, metadata: (input.custom_metadata ?? {}) as Json, active: false }
+        hostnames.set(entry.id, entry)
+        return try ok(try hostnameView(entry))
+      }
+      if (id === undefined && method === "GET") {
+        const wanted = query(request).get("hostname")
+        const found = [...hostnames.values()].filter((h) => h.zone === zone && (wanted === null || h.hostname === wanted))
+        const views = []
+        for (const h of found) views.push(try hostnameView(h))
+        return try ok(views, 200, { result_info: { page: 1, per_page: 50, count: views.length, total_count: views.length } })
+      }
+      const entry = id === undefined ? undefined : hostnames.get(id)
+      if (entry === undefined || entry.zone !== zone) return try fail(404, 1436, "The custom hostname was not found.")
+      if (method === "GET") return try ok(try hostnameView(entry))
+      if (method === "PATCH") {
+        const input = try bodyJson(request)
+        if (input.custom_metadata !== undefined) entry.metadata = input.custom_metadata as Json
+        if (typeof input.custom_origin_server === "string") entry.customOrigin = input.custom_origin_server
+        return try ok(try hostnameView(entry))
+      }
+      if (method === "DELETE") {
+        hostnames.delete(entry.id)
+        return try ok({ id: entry.id })
+      }
+      return try fail(405, 10000, "Method not allowed")
+    }
+
+    effect function namespacesApi(request: HttpServerRequest.HttpServerRequest, account: string, name: string | undefined) {
+      const now = try controls.now
+      const inAccount = (n: string) => `${account}/${n}`
+      const view = (n: string) => ({ namespace_id: namespaces.get(inAccount(n))?.id, namespace_name: n, created_on: iso(namespaces.get(inAccount(n))?.createdAt ?? now), modified_on: iso(namespaces.get(inAccount(n))?.createdAt ?? now), script_count: [...scripts.values()].filter((s) => s.account === account && s.namespace === n).length, trusted_workers: false })
+      if (name === undefined && request.method === "POST") {
+        const input = try bodyJson(request)
+        if (typeof input.name !== "string" || !workerName.test(input.name)) return try fail(400, 10021, "name is required: letters, digits, _ and -")
+        if (namespaces.has(inAccount(input.name))) return try fail(409, 100119, "A dispatch namespace with this name already exists")
+        namespaces.set(inAccount(input.name), { id: randomToken(16), createdAt: now })
+        return try ok(view(input.name))
+      }
+      if (name === undefined) return try ok([...namespaces.keys()].filter((k) => k.startsWith(`${account}/`)).map((k) => view(k.slice(account.length + 1))))
+      if (!namespaces.has(inAccount(name))) return try fail(404, 100119, "Dispatch namespace not found")
+      if (request.method === "DELETE") {
+        for (const [k, s] of scripts) if (s.account === account && s.namespace === name) {
+          stop(s)
+          scripts.delete(k)
+        }
+        namespaces.delete(inAccount(name))
+        return try ok(null)
+      }
+      return try ok(view(name))
+    }
+
+    effect function scriptsApi(request: HttpServerRequest.HttpServerRequest, account: string, namespace: string, name: string, rest: ReadonlyArray<string>) {
+      if (namespace !== "" && !namespaces.has(`${account}/${namespace}`)) return try fail(404, 100119, "Dispatch namespace not found")
+      if (rest[0] === "assets-upload-session" && request.method === "POST") return try uploadSession(request, account)
+      if (rest.length > 0) return try fail(404, 10007, `No route for ${rest.join("/")}`)
+      if (request.method === "PUT") return try upload(request, account, namespace, name)
+      const script = scripts.get(key(account, namespace, name))
+      if (script === undefined) return try fail(404, 10007, "This Worker does not exist on your account.")
+      if (request.method === "DELETE") {
+        stop(script)
+        scripts.delete(key(account, namespace, name))
+        return try ok(null)
+      }
+      return try ok({ script: scriptView(script), created_on: iso(script.createdOn), modified_on: iso(script.modifiedOn) })
+    }
+
+    effect function started(script: Script) {
+      const pending = script.ready
+      if (pending !== undefined) {
+        const settled = Deferred.isDoneUnsafe(pending)
+        const runtime = try Deferred.await(pending)
+        if (!settled || !runtime.state.exited) return runtime
+        const restarted = script.ready
+        if (restarted !== undefined && restarted !== pending) return try Deferred.await(restarted)
+      }
+      const ready = Deferred.makeUnsafe<Runtime>()
+      script.ready = ready
+      try Deferred.into(Effect.uninterruptible(boot(script)), ready)
+      return try Deferred.await(ready)
+    }
+
+    effect function boot(script: Script) {
+      const dir = `${root}/${randomToken(8)}`
+      const port = try promise(() => freePort())
+      const files = (runner: Workerd) => ({ "config.capnp": configOf(script, port, runner.newestDate, dir), "durable/.keep": "", ...Object.fromEntries(script.modules.map((m) => [`modules/${m.name}`, m.bytes])) })
+      const prepared = (Effect.try(() => { const runner: Workerd = workerd(); writeTree(dir, files(runner)); return runner }) catch (error) => `workerd could not be prepared for ${script.name}: ${String(error.cause)}`)
+      if (typeof prepared === "string") return unstarted(prepared)
+      const runtime = serve(prepared.binary, dir, port)
+      script.runtime = runtime
+      for (let attempt = 0; attempt < 300 && !runtime.state.exited; attempt++) {
+        if (try promise(() => answers(port))) return runtime
+        try sleep("50 millis")
+      }
+      return runtime
+    }
+
+    effect function served(request: HttpServerRequest.HttpServerRequest, account: string, namespace: string, name: string, rest: ReadonlyArray<string>) {
+      const script = scripts.get(key(account, namespace === "_" ? "" : namespace, name))
+      if (script === undefined) return HttpServerResponse.text("Worker not found", { status: 404 })
+      const begun = try Clock.currentTimeMillis
+      const at = request.url.indexOf("?")
+      const path = `/${rest.join("/")}${at < 0 ? "" : request.url.slice(at)}`
+      const asset = request.method === "GET" || request.method === "HEAD" ? assetPath(script, `/${rest.join("/")}`) : undefined
+      const record = effect (status: number) => {
+        invocations.push({ account: script.account, namespace: script.namespace, script: script.name, at: try controls.now, status, wallMs: (try Clock.currentTimeMillis) - begun })
+      }
+      if (asset !== undefined || script.main === "") {
+        const content = asset === undefined ? undefined : stored.get(`${script.account}/${script.assets[asset].hash}`)
+        if (content === undefined) return HttpServerResponse.text("Not Found", { status: 404 })
+        return HttpServerResponse.uint8Array(content.bytes, { status: asset === "/404.html" && !path.startsWith("/404") ? 404 : 200, contentType: content.type || "application/octet-stream" })
+      }
+      const runtime = try started(script)
+      if (runtime.state.exited) {
+        try record(500)
+        return HttpServerResponse.text(`workerd could not run ${script.name}:\n${runtime.state.log}`, { status: 500 })
+      }
+      const headers = Object.fromEntries(Object.entries(request.headers).filter(([k]) => k !== "host" && k !== "connection" && k !== "content-length"))
+      const body = try bodyBytes(request)
+      const host = header(request, "x-forwarded-host") ?? `${script.name}.twin.workers.dev`
+      const answered = (tryPromise(() => forward(`http://127.0.0.1:${runtime.port}${path}`, request.method, { ...headers, "x-forwarded-host": host }, body)) catch () => ({ status: 502, headers: [] as ReadonlyArray<readonly [string, string]>, body: new TextEncoder().encode(runtime.state.log) }))
+      try record(answered.status)
+      return HttpServerResponse.uint8Array(answered.body, { status: answered.status, headers: Object.fromEntries(answered.headers) })
+    }
+
+    effect function control(request: HttpServerRequest.HttpServerRequest, parts: ReadonlyArray<string>) {
+      const name = parts[1] ?? ""
+      if (name === "fail") return try reply(try refused.add(request))
+      if (name === "tokens" && request.method === "POST") return try reply(try tokens.add(request))
+      if (name === "serve") return try served(request, parts[2] ?? "", parts[3] ?? "_", parts[4] ?? "", parts.slice(5))
+      if (name === "scripts") return try reply([...scripts.values()].map((s) => ({ account: s.account, namespace: s.namespace, name: s.name, serve: `/cloudflare/__twin/serve/${s.account}/${s.namespace || "_"}/${s.name}/`, assets: Object.keys(s.assets).length, port: s.runtime === undefined || s.runtime.state.exited ? null : s.runtime.port })))
+      if (name === "script") {
+        const input = try bodyJson(request)
+        if (typeof input.hostnameActivationMs === "number") settings.hostnameActivationMs = input.hostnameActivationMs
+        if (typeof input.activateHostname === "string") for (const h of hostnames.values()) if (h.hostname === input.activateHostname) h.active = true
+        return try reply({ hostnameActivationMs: settings.hostnameActivationMs })
+      }
+      return try fail(404, 10000, `no cloudflare twin control ${name}`)
+    }
+
+    effect function api(request: HttpServerRequest.HttpServerRequest, parts: ReadonlyArray<string>) {
+      const [, , scope = "", id = "", section = "", ...rest] = parts
+      if ((scope === "accounts" || scope === "zones") && !identifier.test(id)) return try fail(400, 7003, `Could not route to /client/v4/${scope}/${id}, perhaps your object identifier is invalid?`)
+      const isUpload = scope === "accounts" && section === "workers" && rest[0] === "assets" && rest[1] === "upload"
+      if (isUpload) return try uploadAssets(request, id)
+      if (header(request, "authorization") === undefined && header(request, "x-auth-key") === undefined) return try fail(400, 9106, "Missing X-Auth-Key, X-Auth-Email or Authorization headers")
+      const grant = tokens.grantOf(request)
+      if (grant === undefined) return try fail(403, 10000, "Authentication error")
+      if (scope === "accounts" && !tokens.allows(grant.accounts, id)) return try fail(403, 10000, "Authentication error")
+      if (scope === "zones" && !tokens.allows(grant.zones, id)) return try fail(403, 10000, "Authentication error")
+      const capped = try limited(bearer(request) ?? header(request, "x-auth-key") ?? "")
+      if (capped !== undefined) return capped
+      const refusal = try refused.take(parts.join("/"))
+      if (refusal !== undefined) return try fail(refusal.status, refusal.status === 429 ? 971 : 10013, refusal.status === 429 ? "Please wait and consider throttling your request speed" : "Refused by /cloudflare/__twin/fail", refusal.status === 429 ? { "retry-after": "60" } : {})
+      if (scope === "graphql") return try graphql(request, invocations, (account) => tokens.allows(grant.accounts, account))
+      if (scope === "zones" && section === "custom_hostnames") return try customHostnames(request, id, rest[0])
+      if (scope !== "accounts" || section !== "workers") return try fail(404, 7003, "Could not route to the requested resource")
+      if (rest[0] === "dispatch" && rest[1] === "namespaces") {
+        if (rest[3] === "scripts" && rest[4] !== undefined) return try scriptsApi(request, id, rest[2] ?? "", rest[4], rest.slice(5))
+        return try namespacesApi(request, id, rest[2])
+      }
+      if (rest[0] === "scripts" && rest[1] !== undefined) return try scriptsApi(request, id, "", rest[1], rest.slice(2))
+      return try fail(404, 7003, "Could not route to the requested resource")
+    }
+
+    effect function answer(request: HttpServerRequest.HttpServerRequest, path: string) {
+      const parts = segments(path)
+      if (parts[0] === "__twin") return try control(request, parts)
+      if (parts[0] === "client" && parts[1] === "v4") return try api(request, parts)
+      return try fail(404, 7003, "Could not route to the requested resource")
+    }
+
+    return { answer }
+}

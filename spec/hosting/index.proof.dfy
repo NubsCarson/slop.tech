@@ -86,10 +86,10 @@ lemma RemoveSecretDropsItsName(a: App, name: string, place: Place, by_: Role)
 
 // spec/hosting/index.md, "An Owner or an Admin removes a custom domain, which stops serving at once and ends its monthly fee"
 lemma RemoveDomainDropsOnlyItsFee(a: App, by_: Role)
-  ensures forall x :: x in removeDomain(a, by_).fees <==> (x in a.fees && x != typed2_hosting(FixedFee.DomainFee))
+  ensures forall x :: x in removeDomain(a, by_).fees <==> (x in a.fees && x != DomainFee)
 {
-  forall x ensures x in ProofLib.Filter((set_x: FixedFee) => !((set_x in [typed2_hosting(FixedFee.DomainFee)])), a.fees) <==> (x in a.fees && x != typed2_hosting(FixedFee.DomainFee)) {
-    ProofLib.FilterMember((set_x: FixedFee) => !((set_x in [typed2_hosting(FixedFee.DomainFee)])), a.fees, x);
+  forall x ensures x in ProofLib.Filter((set_x: FixedFee) => !((set_x in [DomainFee])), a.fees) <==> (x in a.fees && x != DomainFee) {
+    ProofLib.FilterMember((set_x: FixedFee) => !((set_x in [DomainFee])), a.fees, x);
   }
 }
 
