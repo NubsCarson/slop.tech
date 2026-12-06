@@ -3,7 +3,7 @@ import {
   CellStore, accept, bindTools, defineArea, emit, host, wholeState,
 } from "@vc/kit"
 import type {
-  CellRef, GenMachine, InstanceKey, Job, OrgId, PersonId, ProjectId, ThreadId,
+  Acting, CellRef, GenMachine, InstanceKey, Job, OrgId, ProjectId, ThreadId,
 } from "@vc/kit"
 import * as Chat from "../gen/chat.effect.vibe"
 import type { Actor, Event, Halt, Mode, Need, Thread } from "../gen/chat.effect.vibe"
@@ -147,11 +147,50 @@ function threadAt(input: { readonly org: string; readonly project: string; reado
 }
 
 interface ThreadDetail {
+  readonly org?: string
+  readonly project?: string
+  readonly thread?: string
   readonly section?: string
   readonly storyId?: number
   readonly mergedComments?: number
   readonly person?: string
   readonly ask?: string
+}
+
+function actorFor(acting: Acting): Actor {
+  if (acting.principal.kind === "agent") return "Agent"
+  if (acting.principal.kind === "service") return "VibeCloud"
+  return "Person"
+}
+
+function personIdOf(acting: Acting): string | undefined {
+  if (acting.principal.kind === "person" || acting.principal.kind === "agent" || acting.principal.kind === "staff") {
+    return acting.principal.person
+  }
+  return undefined
+}
+
+function baseDetail(acting: Acting, input: { readonly org: string; readonly project: string; readonly thread: string }): ThreadDetail {
+  const person = personIdOf(acting)
+  return {
+    org: input.org,
+    project: input.project,
+    thread: input.thread,
+    ...(person === undefined ? {} : { person }),
+  }
+}
+
+function threadNumberOf(key: string): number {
+  const digits = /(\d+)$/.exec(key)
+  if (digits !== null) {
+    const parsed = Number.parseInt(digits[1] ?? "1", 10)
+    if (Number.isSafeInteger(parsed) && parsed > 0) return parsed
+  }
+  let hash = 0
+  for (let i = 0; i < key.length; i += 1) {
+    hash = ((hash * 31) + key.charCodeAt(i)) % 999_983
+  }
+  return hash + 1
 }
 
 const chatJobs: ReadonlyArray<Job<Event, Thread, ChatProviders>> = [{
@@ -221,104 +260,104 @@ const chatTools = bindTools(
     },
     setMode: {
       at: threadAt,
-      run: (_acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "setMode", m: input.mode as Mode }, "Person" as Actor)
+      run: (acting, input, send) =>
+        send(input.thread as InstanceKey, { type: "setMode", m: input.mode as Mode }, actorFor(acting), baseDetail(acting, input))
           |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
     },
     startThread: {
       at: threadAt,
-      run: (_acting, input, send) =>
+      run: (acting, input, send) =>
         send(
           input.thread as InstanceKey,
           { type: "startThread" },
-          "Person" as Actor,
-          { section: input.section, storyId: input.storyId } satisfies ThreadDetail,
+          actorFor(acting),
+          { ...baseDetail(acting, input), section: input.section, storyId: input.storyId } satisfies ThreadDetail,
         ) |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
     },
     steer: {
       at: threadAt,
-      run: (_acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "steer" }, "Person" as Actor)
+      run: (acting, input, send) =>
+        send(input.thread as InstanceKey, { type: "steer" }, actorFor(acting), baseDetail(acting, input))
           |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
     },
     discard: {
       at: threadAt,
-      run: (_acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "discard" }, "Person" as Actor)
+      run: (acting, input, send) =>
+        send(input.thread as InstanceKey, { type: "discard" }, actorFor(acting), baseDetail(acting, input))
           |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
     },
     stopAgent: {
       at: threadAt,
-      run: (_acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "stopAgent" }, "Person" as Actor)
+      run: (acting, input, send) =>
+        send(input.thread as InstanceKey, { type: "stopAgent" }, actorFor(acting), baseDetail(acting, input))
           |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
     },
     stopSubagent: {
       at: threadAt,
-      run: (_acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "stopSubagent" }, "Person" as Actor)
+      run: (acting, input, send) =>
+        send(input.thread as InstanceKey, { type: "stopSubagent" }, actorFor(acting), baseDetail(acting, input))
           |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
     },
     stopCommand: {
       at: threadAt,
-      run: (_acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "stopCommand" }, "Person" as Actor)
+      run: (acting, input, send) =>
+        send(input.thread as InstanceKey, { type: "stopCommand" }, actorFor(acting), baseDetail(acting, input))
           |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
     },
     answer: {
       at: threadAt,
-      run: (_acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "answer" }, "Person" as Actor)
+      run: (acting, input, send) =>
+        send(input.thread as InstanceKey, { type: "answer" }, actorFor(acting), baseDetail(acting, input))
           |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
     },
     continueThread: {
       at: threadAt,
-      run: (_acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "continueThread" }, "Person" as Actor)
+      run: (acting, input, send) =>
+        send(input.thread as InstanceKey, { type: "continueThread" }, actorFor(acting), baseDetail(acting, input))
           |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
     },
     setAutoMerge: {
       at: threadAt,
-      run: (_acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "setAutoMerge", allowed: input.allowed }, "Person" as Actor)
+      run: (acting, input, send) =>
+        send(input.thread as InstanceKey, { type: "setAutoMerge", allowed: input.allowed }, actorFor(acting), baseDetail(acting, input))
           |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
     },
     mergeThread: {
       at: threadAt,
-      run: (_acting, input, send) =>
+      run: (acting, input, send) =>
         send(
           input.thread as InstanceKey,
           { type: "mergeThread" },
-          "Person" as Actor,
-          { section: input.section, storyId: input.storyId, mergedComments: input.mergedComments } satisfies ThreadDetail,
+          actorFor(acting),
+          { ...baseDetail(acting, input), section: input.section, storyId: input.storyId, mergedComments: input.mergedComments } satisfies ThreadDetail,
         ) |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
     },
     mergeReady: {
       at: threadAt,
-      run: (_acting, input, send) =>
+      run: (acting, input, send) =>
         send(
           input.thread as InstanceKey,
           { type: "mergeReady" },
-          "Person" as Actor,
-          { section: input.section, storyId: input.storyId, mergedComments: input.mergedComments } satisfies ThreadDetail,
+          actorFor(acting),
+          { ...baseDetail(acting, input), section: input.section, storyId: input.storyId, mergedComments: input.mergedComments } satisfies ThreadDetail,
         ) |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
     },
     rebase: {
       at: threadAt,
-      run: (_acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "rebase" }, "Person" as Actor)
+      run: (acting, input, send) =>
+        send(input.thread as InstanceKey, { type: "rebase" }, actorFor(acting), baseDetail(acting, input))
           |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
     },
     stopGoal: {
       at: threadAt,
-      run: (_acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "stopGoal" }, "Person" as Actor)
+      run: (acting, input, send) =>
+        send(input.thread as InstanceKey, { type: "stopGoal" }, actorFor(acting), baseDetail(acting, input))
           |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
     },
     addToGoal: {
       at: threadAt,
-      run: (_acting, input, send) =>
-        send(input.thread as InstanceKey, { type: "addToGoal" }, "Person" as Actor)
+      run: (acting, input, send) =>
+        send(input.thread as InstanceKey, { type: "addToGoal" }, actorFor(acting), baseDetail(acting, input))
           |> Effect.map(%, ({ after }) => snapshotOf(after as Thread)),
     },
   },
@@ -327,6 +366,10 @@ const chatTools = bindTools(
 function projectOf(from: CellRef): Extract<CellRef, { kind: "project" }> {
   const thread = from as Extract<CellRef, { kind: "thread" }>
   return { kind: "project", org: thread.org, project: thread.project }
+}
+
+function orgOf(from: CellRef): OrgId {
+  return (from as Extract<CellRef, { kind: "thread" }>).org
 }
 
 schema HaltMsg { why: "Suspended" | "Deleted" }
@@ -343,15 +386,15 @@ const chatEmits = [
     (_after, _before, _detail, key) => ({ thread: key as string }),
     (_msg, from) => ({ cell: projectOf(from), key: "pool" as InstanceKey }),
   ),
-  emit<Thread, ThreadDetail | undefined, { readonly thread: string }>(
+  emit<Thread, ThreadDetail | undefined, { readonly thread: string; readonly spent: number }>(
     Chat.emitChatDiscardChecks.instance,
-    (_after, _before, _detail, key) => ({ thread: key as string }),
-    (msg, from) => ({ cell: from, key: msg.thread as InstanceKey }),
+    (_after, _before, _detail, key) => ({ thread: key as string, spent: 0 }),
+    (msg, from) => ({ cell: projectOf(from), key: msg.thread as InstanceKey }),
   ),
-  emit<Thread, ThreadDetail | undefined, { readonly thread: string; readonly merged: boolean }>(
+  emit<Thread, ThreadDetail | undefined, { readonly thread: string; readonly trigger: "Push" | "Merge"; readonly merged: boolean }>(
     Chat.emitChatHandInChecks.instance,
-    (after, _before, _detail, key) => ({ thread: key as string, merged: after.merged }),
-    (msg, from) => ({ cell: from, key: msg.thread as InstanceKey }),
+    (after, _before, _detail, key) => ({ thread: key as string, trigger: after.merged ? ("Merge" as const) : ("Push" as const), merged: after.merged }),
+    (msg, from) => ({ cell: projectOf(from), key: msg.thread as InstanceKey }),
   ),
   emit<Thread, ThreadDetail | undefined, { readonly thread: string }>(
     Chat.emitChatDiscardReview.instance,
@@ -363,15 +406,15 @@ const chatEmits = [
     (_after, _before, detail) => ({ merged: detail?.mergedComments ?? 0 }),
     (_msg, from) => ({ cell: projectOf(from), key: "review" as InstanceKey }),
   ),
-  emit<Thread, ThreadDetail | undefined, { readonly ready: boolean }>(
+  emit<Thread, ThreadDetail | undefined, { readonly thread: number; readonly on: boolean }>(
     Chat.emitChatReadyHosting.instance,
-    (after) => ({ ready: after.stage === "Review" }),
-    (_msg, from) => ({ cell: projectOf(from), key: "hosting" as InstanceKey }),
+    (after, _before, _detail, key) => ({ thread: threadNumberOf(key as string), on: after.stage === "Review" }),
+    (_msg, from) => ({ cell: projectOf(from), key: "" as InstanceKey }),
   ),
-  emit<Thread, ThreadDetail | undefined, { readonly thread: string }>(
+  emit<Thread, ThreadDetail | undefined, { readonly thread: number }>(
     Chat.emitChatMergeHosting.instance,
-    (_after, _before, _detail, key) => ({ thread: key as string }),
-    (_msg, from) => ({ cell: projectOf(from), key: "hosting" as InstanceKey }),
+    (_after, _before, _detail, key) => ({ thread: threadNumberOf(key as string) }),
+    (_msg, from) => ({ cell: projectOf(from), key: "" as InstanceKey }),
   ),
   emit<Thread, ThreadDetail | undefined, { readonly section: string; readonly id: number }>(
     Chat.emitChatMergePrd.instance,
@@ -382,14 +425,17 @@ const chatEmits = [
     ),
     (msg, from) => ({ cell: projectOf(from), key: msg.section as InstanceKey }),
   ),
-  emit<Thread, ThreadDetail | undefined, { readonly person: string; readonly ask: string; readonly what: Need }>(
+  emit<Thread, ThreadDetail | undefined, { readonly org?: string; readonly project?: string; readonly thread: string; readonly ask: string; readonly what: Need; readonly person?: string }>(
     Chat.emitChatAskApprovals.instance,
     (after, _before, detail, key) => ({
-      person: detail?.person ?? "owner",
+      ...(detail?.org === undefined ? {} : { org: detail.org }),
+      ...(detail?.project === undefined ? {} : { project: detail.project }),
+      thread: detail?.thread ?? (key as string),
       ask: detail?.ask ?? (key as string),
       what: after.need,
+      ...(detail?.person === undefined ? {} : { person: detail.person }),
     }),
-    (msg) => ({ cell: { kind: "person", person: msg.person as PersonId }, key: msg.ask as InstanceKey }),
+    (_msg, from) => ({ cell: { kind: "org", org: orgOf(from) }, key: "" as InstanceKey }),
   ),
 ]
 

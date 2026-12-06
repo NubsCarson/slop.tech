@@ -1,4 +1,4 @@
-import type { Endpoints } from "@vc/kit"
+import type { Endpoints, SqlDriver } from "@vc/kit"
 
 export type VendorCloudTarget = "grok" | "codex" | "antigravity"
 
@@ -29,14 +29,37 @@ export service HandoffProvider {
   runContainerCommand(sandboxId: string, command: string): HeavyExecResult!{ readonly retryable: boolean }
 }
 
-const handoffContext = new Map<string, { readonly vendor?: VendorCloudTarget; readonly repository?: string; readonly branch?: string; readonly sandboxId?: string; readonly command?: string }>()
-
-export function configureHandoffTarget(key: string, ctx: { readonly vendor?: VendorCloudTarget; readonly repository?: string; readonly branch?: string; readonly sandboxId?: string; readonly command?: string }): void {
-  const existing = handoffContext.get(key) ?? {}
-  handoffContext.set(key, { ...existing, ...ctx })
+export interface HandoffTargetConfig {
+  readonly org?: string
+  readonly project?: string
+  readonly thread?: string
+  readonly vendor?: VendorCloudTarget
+  readonly repository?: string
+  readonly branch?: string
+  readonly sandboxId?: string
+  readonly command?: string
 }
 
-export function handoffTargetOf(key: string) {
+const handoffContext = new Map<string, HandoffTargetConfig>()
+
+export function handoffScopeKey(org: string, project: string, thread: string): string {
+  return `${org}:${project}:${thread}`
+}
+
+export function configureHandoffTarget(key: string, ctx: HandoffTargetConfig, store?: SqlDriver): void {
+  const existing = handoffContext.get(key) ?? {}
+  const merged: HandoffTargetConfig = { ...existing, ...ctx }
+  handoffContext.set(key, merged)
+  if (store !== undefined) {
+    store.run(
+      "insert into row (area, kind, id, body) values ('handoff', 'target_ctx', ?, ?) on conflict (area, kind, id) do update set body = excluded.body",
+      key,
+      JSON.stringify(merged),
+    )
+  }
+}
+
+export function handoffTargetOf(key: string): HandoffTargetConfig | undefined {
   return handoffContext.get(key)
 }
 

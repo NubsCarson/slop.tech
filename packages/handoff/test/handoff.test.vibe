@@ -4,7 +4,7 @@ import { inCells, sendHttp } from "@vc/harness"
 import { ids, type Acting, type CellRef, type IdemKey, type InstanceKey } from "@vc/kit"
 import { startTwins } from "@vc/twins"
 import { initial, instances } from "../gen/handoff.effect.vibe"
-import { clearHandoffTargets, configureHandoffTarget, handoff } from "../src/index.ts"
+import { clearHandoffTargets, configureHandoffTarget, handoff, handoffScopeKey } from "../src/index.ts"
 import type { Work } from "../src/index.ts"
 import { cliActing, personActing } from "./acting.auth.vibe"
 import { driver } from "./drivers/handoff.ts"
@@ -47,7 +47,10 @@ it.live('Connect the agent I already use: device code pairing, 15m code expiry, 
     assert.isTrue(sbRes.status === 201 || sbRes.status === 202)
     const sandboxId = String((sbRes.json as Record<string, unknown>).id)
 
-    configureHandoffTarget("default", {
+    configureHandoffTarget(handoffScopeKey(org, project, thread), {
+      org,
+      project,
+      thread,
       vendor: "grok",
       repository: "https://vibecloud.test/git/acme/recipe-box.git",
       branch: "feat/handoff",
@@ -85,6 +88,12 @@ it.live('Connect the agent I already use: device code pairing, 15m code expiry, 
     assert.strictEqual(handed.driver, "Cloud")
     assert.strictEqual(handed.vendorCloud, true)
     assert.strictEqual(handed.carried, 2)
+
+    const readReply = try ownerTx.tool("handoff_readHandoff", { org, project, thread }, idem())
+    assert.strictEqual(readReply.kind, "done")
+    const readVal = (readReply as { readonly value: { readonly state: Work } }).value
+    assert.strictEqual(readVal.state.driver, "Cloud")
+    assert.strictEqual(readVal.state.everPaired, true)
 
     const grokAgents = try tryPromise(() =>
       sendHttp("GET", `${world.endpoints.harness}/grok/v1/agents`, {

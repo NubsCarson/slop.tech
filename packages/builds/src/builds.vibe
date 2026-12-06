@@ -1,5 +1,5 @@
 import {
-  accept, bindTools, defineArea, emit, host, shown,
+  CellStore, accept, bindTools, defineArea, emit, host, parseCellName, shown,
   type Acting, type AreaModule, type CellRef, type GenMachine, type InstanceKey, type Instant, type Job, type OrgId, type ProjectId, type ToolError,
 } from "@vc/kit"
 import {
@@ -46,7 +46,7 @@ const [
   toolRemoveTester,
 ] = instances.Tool
 import { BuildsProviders, buildsProvidersLayer, playTrackOf } from "./providers.ts"
-import { buildsVault, type OrgSigningKey, type TargetMetadata } from "./vault.ts"
+import { buildsVault, configureBuildsWebhookSecrets, type OrgSigningKey, type TargetMetadata } from "./vault.ts"
 import { buildsWebhooks } from "./webhooks.ts"
 
 const staffActor: Actor!! = Effect.succeed("Staff")
@@ -178,16 +178,35 @@ function defaultKeyKind(platform: Platform): OrgSigningKey["kind"] {
   return "asc_p8"
 }
 
-function rememberState(org: string, project: string, key: string, after: unknown): StoreTarget {
+effect function readBuildsState(key: InstanceKey): StoreTarget!! {
+  const store = try Effect.serviceOption(CellStore)
+  if (Option.isNone(store)) return initial
+  const [row] = store.value.rows<{ readonly state: string }>(
+    "select state from machine where area = ? and key = ?",
+    "builds",
+    key,
+  )
+  if (row === undefined) return initial
+  const parsed = Effect.try(() => JSON.parse(row.state) as unknown) catch () => undefined
+  if (parsed === undefined) return initial
+  return genDecodeState(parsed) catch () => initial
+}
+
+effect function rememberState(org: string, project: string, key: string, after: unknown): StoreTarget!! {
   const next = after as StoreTarget
-  const meta = buildsVault.target(org as OrgId, project as ProjectId, key)
+  const store = try Effect.serviceOption(CellStore)
+  const meta = buildsVault.hydrateTarget(Option.isSome(store) ? store.value : undefined, org as OrgId, project as ProjectId, key)
   meta.platform = next.platform
   meta.lastState = next
+  buildsVault.persistTarget(Option.isSome(store) ? store.value : undefined, meta)
   return next
 }
 
-function targetMetaFor(key: InstanceKey): TargetMetadata | undefined {
-  return buildsVault.findByKey(key as string)
+function targetMetaForJob(idem: string, key: InstanceKey): TargetMetadata | undefined {
+  const colon = idem.lastIndexOf(":")
+  const ref = colon > 0 ? parseCellName(idem.slice(0, colon)) : undefined
+  if (ref === undefined || ref.kind !== "project") return undefined
+  return buildsVault.getTarget(ref.org, ref.project, key as string)
 }
 
 function clockStep(state: StoreTarget, last: Instant, now: Instant): { readonly events: ReadonlyArray<Event>; readonly next?: Instant } {
@@ -228,7 +247,7 @@ const buildsJobs: ReadonlyArray<Job<Event, StoreTarget, BuildsProviders>> = [
     when: (accepted, event) =>
       event.type === "startBuild" || (event.type === "setPaused" && !accepted.paused && accepted.build === "Building"),
     perform: (key, accepted, idem) => effect {
-      const meta = targetMetaFor(key)
+      const meta = targetMetaForJob(idem as string, key)
       if (meta === undefined || meta.repo === undefined) return []
       const providers = try BuildsProviders
       const leased = buildsVault.leaseOrgKey(meta.org, accepted.platform)
@@ -248,19 +267,22 @@ const buildsJobs: ReadonlyArray<Job<Event, StoreTarget, BuildsProviders>> = [
   {
     name: "cancelRunner",
     when: (_accepted, event) => event.type === "stopBuild",
-    perform: (key) => effect {
-      const meta = targetMetaFor(key)
+    perform: (key, _accepted, idem) => effect {
+      const meta = targetMetaForJob(idem as string, key)
       if (meta === undefined || meta.activeJobId === undefined) return []
       const providers = try BuildsProviders
-      providers.cancelRunnerJob(meta.activeJobId) catch () => undefined
+      providers.cancelRunnerJob(meta.activeJobId) catch effect (err) => {
+        if (err.status === 404) return undefined
+        throw err
+      }
       return []
     },
   },
   {
     name: "submitStore",
     when: (_accepted, event) => event.type === "submitForReview",
-    perform: (key, accepted) => effect {
-      const meta = targetMetaFor(key)
+    perform: (key, accepted, idem) => effect {
+      const meta = targetMetaForJob(idem as string, key)
       if (meta === undefined) return []
       const providers = try BuildsProviders
       const leased = buildsVault.leaseOrgKey(meta.org, accepted.platform)
@@ -299,8 +321,8 @@ const buildsJobs: ReadonlyArray<Job<Event, StoreTarget, BuildsProviders>> = [
   {
     name: "publishDesktop",
     when: (_accepted, event) => event.type === "publishDownload",
-    perform: (key, accepted) => effect {
-      const meta = targetMetaFor(key)
+    perform: (key, accepted, idem) => effect {
+      const meta = targetMetaForJob(idem as string, key)
       if (meta === undefined || meta.r2Bucket === undefined) return []
       const providers = try BuildsProviders
       const ext = accepted.platform === "Windows" ? "exe" : "dmg"
@@ -336,8 +358,8 @@ const buildsJobs: ReadonlyArray<Job<Event, StoreTarget, BuildsProviders>> = [
   {
     name: "launchDevice",
     when: (_accepted, event) => event.type === "openDevice",
-    perform: (key, accepted) => effect {
-      const meta = targetMetaFor(key)
+    perform: (key, accepted, idem) => effect {
+      const meta = targetMetaForJob(idem as string, key)
       if (meta === undefined) return []
       const providers = try BuildsProviders
       const session = try providers.openDeviceSession({
@@ -353,11 +375,14 @@ const buildsJobs: ReadonlyArray<Job<Event, StoreTarget, BuildsProviders>> = [
   {
     name: "closeDevice",
     when: (_accepted, event) => event.type === "endRun",
-    perform: (key) => effect {
-      const meta = targetMetaFor(key)
+    perform: (key, _accepted, idem) => effect {
+      const meta = targetMetaForJob(idem as string, key)
       if (meta === undefined || meta.activeDeviceSessionId === undefined) return []
       const providers = try BuildsProviders
-      const ended = providers.endDeviceSession(meta.activeDeviceSessionId) catch () => undefined
+      const ended = providers.endDeviceSession(meta.activeDeviceSessionId) catch effect (err) => {
+        if (err.status === 404) return undefined
+        throw err
+      }
       if (ended?.recordingUrl !== undefined && ended.recordingUrl !== null) meta.lastRecordingUrl = ended.recordingUrl
       return []
     },
@@ -365,11 +390,14 @@ const buildsJobs: ReadonlyArray<Job<Event, StoreTarget, BuildsProviders>> = [
   {
     name: "purgeExpired",
     when: (_accepted, event) => event.type === "expireUnreleasedBuild",
-    perform: (key) => effect {
-      const meta = targetMetaFor(key)
+    perform: (key, _accepted, idem) => effect {
+      const meta = targetMetaForJob(idem as string, key)
       if (meta === undefined || meta.r2Bucket === undefined || meta.latestArtifactKey === undefined) return []
       const providers = try BuildsProviders
-      providers.deleteR2Object(meta.r2Bucket, meta.latestArtifactKey) catch () => undefined
+      providers.deleteR2Object(meta.r2Bucket, meta.latestArtifactKey) catch effect (err) => {
+        if (err.status === 404) return undefined
+        throw err
+      }
       meta.latestArtifactKey = undefined
       return []
     },
@@ -414,11 +442,14 @@ const buildsTools = bindTools(
   {
     readTarget: {
       at: cellOf,
-      run: (_acting, input) => sync(() => {
-        const meta = buildsVault.target(input.org as OrgId, input.project as ProjectId, keyOf(input.key))
-        const platform: Platform = meta.lastState?.platform ?? meta.platform ?? "Ios"
+      run: (_acting, input) => effect {
+        const k = keyOf(input.key)
+        const state = try readBuildsState(k)
+        const store = try Effect.serviceOption(CellStore)
+        const meta = buildsVault.hydrateTarget(Option.isSome(store) ? store.value : undefined, input.org as OrgId, input.project as ProjectId, k)
+        const platform: Platform = state.platform ?? meta.platform ?? "Ios"
         return {
-          state: meta.lastState ?? initial,
+          state,
           platform,
           runner: builtOn(platform),
           deviceKind: triedOn(platform),
@@ -426,9 +457,9 @@ const buildsTools = bindTools(
           checklistTotal: itemsFor(platform),
           orgItems: orgItemsFor(platform),
           hasOrgKey: buildsVault.hasOrgKey(input.org as OrgId, platform),
-          metadata: buildsVault.view(input.org as OrgId, input.project as ProjectId, keyOf(input.key)),
+          metadata: buildsVault.view(input.org as OrgId, input.project as ProjectId, k),
         }
-      }),
+      },
     },
     addTarget: {
       at: cellOf,
@@ -444,7 +475,7 @@ const buildsTools = bindTools(
         if (input.repo !== undefined) meta.repo = input.repo
         if (input.ref !== undefined) meta.ref = input.ref
         if (input.r2Bucket !== undefined) meta.r2Bucket = input.r2Bucket
-        return rememberState(input.org, input.project, k, stepped.after)
+        return try rememberState(input.org, input.project, k, stepped.after)
       },
     },
     completeItem: {
@@ -452,7 +483,7 @@ const buildsTools = bindTools(
       run: (acting, input, send) => effect {
         const k = keyOf(input.key)
         const stepped = try send(k, { type: "completeItem" } satisfies Event, actorFrom(acting))
-        return rememberState(input.org, input.project, k, stepped.after)
+        return try rememberState(input.org, input.project, k, stepped.after)
       },
     },
     addKey: {
@@ -470,7 +501,7 @@ const buildsTools = bindTools(
           azureClientId: input.azureClientId,
           updatedAt: Date.now(),
         })
-        return rememberState(input.org, input.project, k, stepped.after)
+        return try rememberState(input.org, input.project, k, stepped.after)
       },
     },
     shipUnsigned: {
@@ -478,7 +509,7 @@ const buildsTools = bindTools(
       run: (acting, input, send) => effect {
         const k = keyOf(input.key)
         const stepped = try send(k, { type: "shipUnsigned" } satisfies Event, actorFrom(acting))
-        return rememberState(input.org, input.project, k, stepped.after)
+        return try rememberState(input.org, input.project, k, stepped.after)
       },
     },
     startBuild: {
@@ -486,7 +517,7 @@ const buildsTools = bindTools(
       run: (acting, input, send) => effect {
         const k = keyOf(input.key)
         const stepped = try send(k, { type: "startBuild" } satisfies Event, actorFrom(acting))
-        return rememberState(input.org, input.project, k, stepped.after)
+        return try rememberState(input.org, input.project, k, stepped.after)
       },
     },
     askToBuild: {
@@ -494,7 +525,7 @@ const buildsTools = bindTools(
       run: (acting, input, send) => effect {
         const k = keyOf(input.key)
         const stepped = try send(k, { type: "askToBuild" } satisfies Event, actorFrom(acting))
-        return rememberState(input.org, input.project, k, stepped.after)
+        return try rememberState(input.org, input.project, k, stepped.after)
       },
     },
     stopBuild: {
@@ -502,7 +533,7 @@ const buildsTools = bindTools(
       run: (acting, input, send) => effect {
         const k = keyOf(input.key)
         const stepped = try send(k, { type: "stopBuild" } satisfies Event, actorFrom(acting))
-        return rememberState(input.org, input.project, k, stepped.after)
+        return try rememberState(input.org, input.project, k, stepped.after)
       },
     },
     submitForReview: {
@@ -517,7 +548,7 @@ const buildsTools = bindTools(
         }
         if (input.versionString !== undefined) meta.latestBuildVersion = input.versionString
         const stepped = try send(k, { type: "submitForReview" } satisfies Event, actorFrom(acting))
-        return rememberState(input.org, input.project, k, stepped.after)
+        return try rememberState(input.org, input.project, k, stepped.after)
       },
     },
     publishDownload: {
@@ -527,7 +558,7 @@ const buildsTools = bindTools(
         const meta = buildsVault.target(input.org as OrgId, input.project as ProjectId, k)
         if (input.version !== undefined) meta.latestBuildVersion = input.version
         const stepped = try send(k, { type: "publishDownload", listed: input.listed } satisfies Event, actorFrom(acting))
-        return rememberState(input.org, input.project, k, stepped.after)
+        return try rememberState(input.org, input.project, k, stepped.after)
       },
     },
     openDevice: {
@@ -535,7 +566,7 @@ const buildsTools = bindTools(
       run: (acting, input, send) => effect {
         const k = keyOf(input.key)
         const stepped = try send(k, { type: "openDevice" } satisfies Event, actorFrom(acting))
-        return rememberState(input.org, input.project, k, stepped.after)
+        return try rememberState(input.org, input.project, k, stepped.after)
       },
     },
     endRun: {
@@ -543,7 +574,7 @@ const buildsTools = bindTools(
       run: (acting, input, send) => effect {
         const k = keyOf(input.key)
         const stepped = try send(k, { type: "endRun" } satisfies Event, actorFrom(acting))
-        return rememberState(input.org, input.project, k, stepped.after)
+        return try rememberState(input.org, input.project, k, stepped.after)
       },
     },
     inviteTester: {
@@ -553,7 +584,7 @@ const buildsTools = bindTools(
         const stepped = try send(k, { type: "inviteTester" } satisfies Event, actorFrom(acting))
         const meta = buildsVault.target(input.org as OrgId, input.project as ProjectId, k)
         if (input.email !== undefined && !meta.invitedTesterEmails.includes(input.email)) meta.invitedTesterEmails.push(input.email)
-        return rememberState(input.org, input.project, k, stepped.after)
+        return try rememberState(input.org, input.project, k, stepped.after)
       },
     },
     cancelTesterInvite: {
@@ -566,7 +597,7 @@ const buildsTools = bindTools(
           const idx = meta.invitedTesterEmails.indexOf(input.email)
           if (idx >= 0) meta.invitedTesterEmails.splice(idx, 1)
         }
-        return rememberState(input.org, input.project, k, stepped.after)
+        return try rememberState(input.org, input.project, k, stepped.after)
       },
     },
     removeTester: {
@@ -579,7 +610,7 @@ const buildsTools = bindTools(
           const idx = meta.activeTesterEmails.indexOf(input.email)
           if (idx >= 0) meta.activeTesterEmails.splice(idx, 1)
         }
-        return rememberState(input.org, input.project, k, stepped.after)
+        return try rememberState(input.org, input.project, k, stepped.after)
       },
     },
   },
@@ -603,7 +634,9 @@ export const builds: AreaModule<"builds"> = defineArea({
       (accepted: StoreTarget, before: unknown, _detail, key) => {
         const prev = before as StoreTarget
         const delta = accepted.charged - prev.charged
-        return delta > 0 ? { seconds: delta, platform: accepted.platform, targetKey: key as string } : undefined
+        return delta > 0
+          ? { cost: delta, seconds: delta, meter: "Building" as const, inProject: true, platform: accepted.platform, targetKey: key as string }
+          : undefined
       },
       (_msg, from) => ({
         cell: { kind: "org", org: (from as Extract<CellRef, { kind: "project" }>).org },
@@ -686,5 +719,8 @@ export const builds: AreaModule<"builds"> = defineArea({
   ],
   webhooks: buildsWebhooks,
   secrets: ["APPSTORE_WEBHOOK_SECRET", "PLAY_WEBHOOK_SECRET", "RUNNERS_WEBHOOK_SECRET", "DEVICES_WEBHOOK_SECRET"],
-  providers: (_secrets, endpoints) => buildsProvidersLayer(endpoints),
+  providers: (secrets, endpoints) => {
+    configureBuildsWebhookSecrets(secrets)
+    return buildsProvidersLayer(endpoints)
+  },
 })

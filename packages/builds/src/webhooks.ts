@@ -1,16 +1,15 @@
-import { Effect } from "effect";
-import type { AreaModule, CellRef } from "@vc/kit";
+import { Effect, Option } from "effect";
+import { Clock, ProviderInputs, type AreaModule, type CellRef } from "@vc/kit";
 import { verifySignedWebhook } from "./crypto.ts";
-import { buildsVault } from "./vault.ts";
+import {
+  BUILDS_WEBHOOK_SECRET_ENV,
+  buildsVault,
+  getBuildsWebhookSecret,
+  validSecretValue,
+  type BuildsWebhookVendor,
+} from "./vault.ts";
 
 type WebhookDef = AreaModule<"builds">["webhooks"][number];
-
-const defaultSecrets = {
-  appstore: "whsec_appstore_twin",
-  play: "whsec_play_twin",
-  runners: "whsec_runners_twin",
-  devices: "whsec_devices_twin",
-} as const;
 
 function parseJson(bytes: Uint8Array): Record<string, unknown> | undefined {
   try {
@@ -36,7 +35,7 @@ function resolveCell(vendor: string, externalId: string | undefined): CellRef | 
 }
 
 function makeWebhook(
-  vendor: keyof typeof defaultSecrets,
+  vendor: BuildsWebhookVendor,
   sigHeaderName: string,
   eventType: string,
   extract: (payload: Record<string, unknown>) => { readonly externalId?: string; readonly body: unknown } | undefined,
@@ -44,20 +43,29 @@ function makeWebhook(
   return {
     vendor,
     verify: (headers, body) =>
-      Effect.tryPromise({
-        try: async () => {
-          const ok = await verifySignedWebhook(headers.get(sigHeaderName), defaultSecrets[vendor], body);
-          if (!ok) return undefined;
-          const payload = parseJson(body);
-          if (payload === undefined) return undefined;
-          const extracted = extract(payload);
-          if (extracted === undefined) return [];
-          const cell = resolveCell(vendor, extracted.externalId);
-          if (cell === undefined) return [];
-          return [{ cell, type: eventType, body: extracted.body }];
-        },
-        catch: () => ({ kind: "Unsigned" as const }),
-      }).pipe(Effect.flatMap((result) => (result === undefined ? Effect.fail({ kind: "Unsigned" as const }) : Effect.succeed(result)))),
+      Effect.gen(function* () {
+        const inputs = yield* Effect.serviceOption(ProviderInputs);
+        const fromInputs = Option.isSome(inputs)
+          ? validSecretValue(inputs.value.secrets[BUILDS_WEBHOOK_SECRET_ENV[vendor]])
+          : undefined;
+        const secret = fromInputs ?? getBuildsWebhookSecret(vendor);
+        if (secret === undefined) return yield* Effect.fail({ kind: "Unsigned" as const });
+        const clockOpt = yield* Effect.serviceOption(Clock);
+        const nowMs = Option.isSome(clockOpt) ? yield* clockOpt.value.now : Date.now();
+        const nowSec = Math.floor(nowMs / 1000);
+        const ok = yield* Effect.tryPromise({
+          try: () => verifySignedWebhook(headers.get(sigHeaderName), secret, body, nowSec),
+          catch: () => ({ kind: "Unsigned" as const }),
+        });
+        if (!ok) return yield* Effect.fail({ kind: "Unsigned" as const });
+        const payload = parseJson(body);
+        if (payload === undefined) return yield* Effect.fail({ kind: "Unsigned" as const });
+        const extracted = extract(payload);
+        if (extracted === undefined) return [];
+        const cell = resolveCell(vendor, extracted.externalId);
+        if (cell === undefined) return [];
+        return [{ cell, type: eventType, body: extracted.body }];
+      }),
   };
 }
 

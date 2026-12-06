@@ -9,11 +9,12 @@ import {
   activeCloudBoxOf,
   agents,
   clearAgentCaches,
+  configureAgentsVaultSecret,
+  decryptStoredApiKey,
   hasEncryptedApiKey,
   makeAgentsProviderLayer,
   mayRunWay,
   storeEncryptedApiKey,
-  wipePersonCredentials,
 } from "../src/index.ts"
 import type { Work } from "../src/index.ts"
 import { builderActing } from "./acting.auth.vibe"
@@ -51,8 +52,10 @@ it.live('Bring my own subscriptions: Vendor Terms matrix, encrypted API keys, cl
     const me = builderActing(org, person)
     const tx = world.transport(me)
 
-    try storeEncryptedApiKey(`${person}:${org}`, "claude", "sk-ant-user-secret")
-    assert.strictEqual(hasEncryptedApiKey(`${person}:${org}`), true)
+    configureAgentsVaultSecret("vault-master-secret-test")
+    try storeEncryptedApiKey(person, "claude", "sk-ant-user-secret")
+    assert.strictEqual(hasEncryptedApiKey(person), true)
+    assert.strictEqual(try decryptStoredApiKey(person), "sk-ant-user-secret")
 
     try tryPromise(() => sendHttp("POST", `${world.endpoints.harness}/claude/heartbeat`, { namespace: world.namespace, body: {} }))
 
@@ -87,7 +90,8 @@ it.live('Bring my own subscriptions: Vendor Terms matrix, encrypted API keys, cl
     assert.strictEqual((try readState(world, cell, me)).order, "VendorFirst")
 
     try world.settle()
-    assert.isDefined(activeCloudBoxOf("default:default"))
+    const boxId = activeCloudBoxOf(person)
+    assert.isDefined(boxId)
 
     try rt.command({ kind: "outside", type: "agents.turn", body: { action: "startTurn", percent: 100 }, id: "ev-t1" })
     try rt.command({ kind: "outside", type: "agents.platform", body: { action: "endTurn" }, id: "ev-e1" })
@@ -95,6 +99,27 @@ it.live('Bring my own subscriptions: Vendor Terms matrix, encrypted API keys, cl
     try world.settle()
     const rerouted = try readState(world, cell, me)
     assert.strictEqual(rerouted.account, "OnlyB")
+
+    try rt.command({ kind: "outside", type: "agents.turn", body: { action: "startTurn", percent: 40 }, id: "ev-t-b1" })
+    try rt.command({ kind: "outside", type: "agents.platform", body: { action: "endTurn" }, id: "ev-e-b1" })
+    try rt.command({ kind: "outside", type: "agents.platform", body: { action: "reportReset", account: "FirstA", minutes: 10 }, id: "ev-rst-a" })
+    try rt.command({ kind: "outside", type: "agents.platform", body: { action: "reportReset", account: "OnlyB", minutes: 60 }, id: "ev-rst-b" })
+    try world.advance(10 * 60_000)
+    const after10m = try readState(world, cell, me)
+    assert.strictEqual(after10m.resetFirst, 0)
+    assert.strictEqual(after10m.usedFirst, 0)
+    assert.strictEqual(after10m.resetOther, 50)
+    assert.strictEqual(after10m.usedOther, 40)
+
+    try world.advance(50 * 60_000)
+    const after60m = try readState(world, cell, me)
+    assert.strictEqual(after60m.resetOther, 0)
+    assert.strictEqual(after60m.usedOther, 0)
+
+    try rt.command({ kind: "outside", type: "agents.turn", body: { action: "startTurn", percent: 100 }, id: "ev-t1b" })
+    try rt.command({ kind: "outside", type: "agents.platform", body: { action: "endTurn" }, id: "ev-e1b" })
+    try rt.command({ kind: "outside", type: "agents.platform", body: { action: "reroute" }, id: "ev-r1b" })
+    try world.settle()
 
     try rt.command({ kind: "outside", type: "agents.turn", body: { action: "startTurn", percent: 100 }, id: "ev-t2" })
     try rt.command({ kind: "outside", type: "agents.platform", body: { action: "endTurn" }, id: "ev-e2" })
@@ -108,8 +133,28 @@ it.live('Bring my own subscriptions: Vendor Terms matrix, encrypted API keys, cl
     try world.settle()
     assert.strictEqual((try readState(world, cell, me)).account, "SecondA")
 
-    wipePersonCredentials(`${person}:${org}`)
-    assert.strictEqual(hasEncryptedApiKey(`${person}:${org}`), false)
+    const readAgentsReply = try tx.tool("agents_readAgents", { person, org }, idem())
+    assert.strictEqual(readAgentsReply.kind, "done")
+    const readAgentsVal = (readAgentsReply as { readonly value: { readonly state: Work } }).value
+    assert.strictEqual(readAgentsVal.state.account, "SecondA")
+    assert.strictEqual(readAgentsVal.state.keyCap, 500)
+
+    try rt.command({ kind: "outside", type: "agents.platform", body: { action: "clearBoxLogin", account: "FirstA" }, id: "ev-clr-box" })
+    try rt.command({
+      kind: "signal",
+      signal: {
+        id: "sig:stop-building:1",
+        from: { kind: "org", org },
+        to: cell,
+        key: "" as InstanceKey,
+        body: { kind: "wire", wire: "identityStopBuildingAgents", msg: { person, org } },
+        cause: { cell: { kind: "org", org }, area: "identity", key: "" as InstanceKey, seq: 1 },
+      },
+    })
+    try world.settle()
+    assert.strictEqual((try readState(world, cell, me)).builds, false)
+    assert.isUndefined(activeCloudBoxOf(person))
+    assert.strictEqual(hasEncryptedApiKey(person), false)
 
     try tryPromise(async () => {
       await driver.reset()

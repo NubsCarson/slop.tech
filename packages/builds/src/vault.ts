@@ -1,5 +1,42 @@
-import type { OrgId, ProjectId } from "@vc/kit";
+import type { OrgId, ProjectId, SqlDriver } from "@vc/kit";
 import type { Platform, ReleaseTrack, StoreTarget } from "../gen/builds.ts";
+
+export type BuildsWebhookVendor = "appstore" | "play" | "runners" | "devices";
+
+export const BUILDS_WEBHOOK_SECRET_ENV: Readonly<Record<BuildsWebhookVendor, string>> = {
+  appstore: "APPSTORE_WEBHOOK_SECRET",
+  play: "PLAY_WEBHOOK_SECRET",
+  runners: "RUNNERS_WEBHOOK_SECRET",
+  devices: "DEVICES_WEBHOOK_SECRET",
+};
+
+const configuredWebhookSecrets = new Map<BuildsWebhookVendor, string>();
+
+/** @throws {never} */
+export function validSecretValue(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed === "" || trimmed.startsWith("twin-")) return undefined;
+  return trimmed;
+}
+
+/** @throws {never} */
+export function configureBuildsWebhookSecrets(secrets: Readonly<Record<string, string>>): void {
+  for (const vendor of ["appstore", "play", "runners", "devices"] as const) {
+    const value = validSecretValue(secrets[BUILDS_WEBHOOK_SECRET_ENV[vendor]]);
+    if (value !== undefined) configuredWebhookSecrets.set(vendor, value);
+  }
+}
+
+/** @throws {never} */
+export function getBuildsWebhookSecret(vendor: BuildsWebhookVendor): string | undefined {
+  return configuredWebhookSecrets.get(vendor);
+}
+
+/** @throws {never} */
+export function clearBuildsWebhookSecrets(): void {
+  configuredWebhookSecrets.clear();
+}
 
 export interface OrgSigningKey {
   readonly platform: Platform;
@@ -114,11 +151,42 @@ export class BuildVault {
   }
 
   /** @throws {never} */
-  findByKey(key: string): TargetMetadata | undefined {
-    for (const meta of this.targets.values()) {
-      if (meta.key === key) return meta;
+  getTarget(org: OrgId, project: ProjectId, key: string): TargetMetadata | undefined {
+    return this.targets.get(targetId(org, project, key));
+  }
+
+  /** @throws {never} */
+  persistTarget(store: SqlDriver | undefined, meta: TargetMetadata): void {
+    if (store === undefined) return;
+    store.run(
+      "insert into row (area, kind, id, body) values ('builds', 'target_meta', ?, ?) on conflict (area, kind, id) do update set body = excluded.body",
+      meta.key,
+      JSON.stringify(meta),
+    );
+  }
+
+  /** @throws {never} */
+  hydrateTarget(store: SqlDriver | undefined, org: OrgId, project: ProjectId, key: string): TargetMetadata {
+    const existing = this.targets.get(targetId(org, project, key));
+    if (existing !== undefined) return existing;
+    if (store !== undefined) {
+      const [row] = store.rows<{ readonly body: string }>(
+        "select body from row where area = 'builds' and kind = 'target_meta' and id = ?",
+        key,
+      );
+      if (row !== undefined) {
+        try {
+          const parsed = JSON.parse(row.body) as TargetMetadata;
+          if (parsed.org === org && parsed.project === project && parsed.key === key) {
+            this.targets.set(targetId(org, project, key), parsed);
+            return parsed;
+          }
+        } catch {
+          return this.target(org, project, key);
+        }
+      }
     }
-    return undefined;
+    return this.target(org, project, key);
   }
 
   /** @throws {never} */
@@ -165,6 +233,7 @@ export class BuildVault {
     this.orgKeys.clear();
     this.targets.clear();
     this.cellIndex.clear();
+    configuredWebhookSecrets.clear();
   }
 }
 

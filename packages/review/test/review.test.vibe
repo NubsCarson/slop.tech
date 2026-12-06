@@ -54,13 +54,13 @@ it.live(`Share a prototype and comment/approve as a client: share link, anonymou
     const projectCell: CellRef = { kind: "project", org, project }
     const threadCell: CellRef = { kind: "thread", org, project, thread: ids.make("ThreadId") }
 
-    const shared = try done<ReviewSnapshot>(try builder.tool("review_share", base, ids.make("IdemKey")), "share")
+    const shared = try done<ReviewSnapshot>(try builder.tool("review_share", { ...base, builderEmail: "builder@acme.dev" }, ids.make("IdemKey")), "share")
     try check(shared.linkOpens, "link is open")
 
     const opened = try done<ReviewSnapshot>(try client.tool("review_openLink", { ...base, who: 1, member: false }, ids.make("IdemKey")), "openLink")
     try same(opened.state.views, 1)
 
-    const joined = try done<ReviewSnapshot>(try client.tool("review_joinReview", { ...base, who: 1, withName: true, withEmail: true }, ids.make("IdemKey")), "joinReview")
+    const joined = try done<ReviewSnapshot>(try client.tool("review_joinReview", { ...base, who: 1, withName: true, withEmail: true, email: "ines@client.dev" }, ids.make("IdemKey")), "joinReview")
     try same(joined.state.subscribers, [1])
 
     const commented = try done<ReviewSnapshot>(try client.tool("review_comment", { ...base, who: 1 }, ids.make("IdemKey")), "comment")
@@ -83,8 +83,9 @@ it.live(`Share a prototype and comment/approve as a client: share link, anonymou
     try cells.deliverAll()
 
     const emailLog = try Effect.tryPromise(() => sendHttp("GET", `${endpoints.email}/__twin/messages`))
-    const messages = (emailLog.json as { readonly messages?: ReadonlyArray<unknown> }).messages ?? []
+    const messages = (emailLog.json as { readonly messages?: ReadonlyArray<{ readonly to?: ReadonlyArray<string> }> }).messages ?? []
     try check(messages.length >= 2, "notify job delivered real emails through endpoints.email")
+    try check(messages.every((m) => (m.to ?? []).includes("ines@client.dev") && !(m.to ?? []).some((addr) => addr.endsWith("@example.test"))), "notify job uses stored reviewer email, never @example.test")
 
     const expirySet = try done<ReviewSnapshot>(try builder.tool("review_setExpiry", base, ids.make("IdemKey")), "setExpiry")
     try same(expirySet.state.expiry, "ExpiresLater")

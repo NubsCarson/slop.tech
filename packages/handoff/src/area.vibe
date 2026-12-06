@@ -1,9 +1,11 @@
 import {
+  CellStore,
   accept,
   bindTools,
   defineArea,
   emit,
   host,
+  parseCellName,
   type CellRef,
   type GenMachine,
   type InstanceKey,
@@ -42,7 +44,7 @@ import {
   type Event,
   type Work,
 } from "../gen/handoff.effect.vibe"
-import { HandoffProvider, handoffTargetOf, makeHandoffProviderLayer } from "./provider.vibe"
+import { HandoffProvider, configureHandoffTarget, handoffScopeKey, handoffTargetOf, makeHandoffProviderLayer } from "./provider.vibe"
 import { asCloudHarness, asLocalHarness, asPerson, asVibeCloud, senderForActing, senderForDelivered } from "./sender.auth.vibe"
 
 const DEVICE_CODE_EXPIRY_MS = 15 * 60_000
@@ -57,9 +59,39 @@ const workMachine: GenMachine<Work, Event, Sender<Actor>, Work> = {
   decodeState,
 }
 
+effect function readWorkState(key: InstanceKey): Work!! {
+  const store = try Effect.serviceOption(CellStore)
+  if (Option.isNone(store)) return initial
+  const [row] = store.value.rows<{ readonly state: string }>(
+    "select state from machine where area = ? and key = ?",
+    "handoff",
+    key,
+  )
+  if (row === undefined) return initial
+  const parsed = Effect.try(() => JSON.parse(row.state) as unknown) catch () => undefined
+  if (parsed === undefined) return initial
+  return decodeState(parsed) catch () => initial
+}
+
+function threadScopeFromIdem(idem: string): string | undefined {
+  const colon = idem.lastIndexOf(":")
+  const ref = colon > 0 ? parseCellName(idem.slice(0, colon)) : undefined
+  if (ref === undefined || ref.kind !== "thread") return undefined
+  return handoffScopeKey(ref.org, ref.project, ref.thread)
+}
+
 schema ThreadTargetInput { org: string; project: string; thread: string; key?: string; person?: string }
 schema PlaceInput { org: string; project: string; thread: string; key?: string; place: "Nobody" | "Local" | "Cloud" }
-schema HandOffInput { org: string; project: string; thread: string; key?: string; target: "Nobody" | "Local" | "Cloud" }
+schema HandOffInput {
+  org: string
+  project: string
+  thread: string
+  key?: string
+  target: "Nobody" | "Local" | "Cloud"
+  vendor?: "grok" | "codex" | "antigravity"
+  repository?: string
+  branch?: string
+}
 schema HeavyCommandInput { org: string; project: string; thread: string; key?: string; sandboxId?: string; command?: string }
 
 schema PauseWirePayload { paused?: boolean }
@@ -104,9 +136,10 @@ function handoffClock(state: Work, last: Instant, now: Instant): { readonly even
 const handoffJobs: ReadonlyArray<Job<Event, Work, HandoffProvider>> = [{
   name: "dispatchVendorCloudHandoff",
   when: (accepted, event) => (event.type === "handOff" || event.type === "finishHandOff") && accepted.driver === "Cloud" && accepted.vendorCloud,
-  perform: (key) => effect {
+  perform: (_key, _accepted, idem) => effect {
     const provider = try HandoffProvider
-    const ctx = handoffTargetOf((key as string) === "" ? "default" : (key as string)) ?? handoffTargetOf("default")
+    const scope = threadScopeFromIdem(idem as string)
+    const ctx = scope === undefined ? undefined : handoffTargetOf(scope)
     if (ctx?.vendor === undefined) return []
     try provider.dispatchVendorCloud({
       vendor: ctx.vendor,
@@ -119,9 +152,10 @@ const handoffJobs: ReadonlyArray<Job<Event, Work, HandoffProvider>> = [{
 }, {
   name: "executeHeavyCommand",
   when: (_accepted, event) => event.type === "runHeavyCommand" || event.type === "runCloudHeavyCommand",
-  perform: (key) => effect {
+  perform: (_key, _accepted, idem) => effect {
     const provider = try HandoffProvider
-    const ctx = handoffTargetOf((key as string) === "" ? "default" : (key as string)) ?? handoffTargetOf("default")
+    const scope = threadScopeFromIdem(idem as string)
+    const ctx = scope === undefined ? undefined : handoffTargetOf(scope)
     if (ctx?.sandboxId === undefined || ctx.command === undefined) return []
     try provider.runContainerCommand(ctx.sandboxId, ctx.command)
     return []
@@ -156,7 +190,11 @@ const handoffTools = bindTools(
   {
     readHandoff: {
       at: threadAt,
-      run: (_acting, input) => succeed({ org: input.org, project: input.project, thread: input.thread }),
+      run: (_acting, input) => effect {
+        const key = (input.key ?? "") as InstanceKey
+        const state = try readWorkState(key)
+        return { org: input.org, project: input.project, thread: input.thread, key: key as string, state }
+      },
     },
     requestCode: {
       at: threadAt,
@@ -191,11 +229,46 @@ const handoffTools = bindTools(
     },
     handOff: {
       at: threadAt,
-      run: (_acting, input, send) => send((input.key ?? "") as InstanceKey, { type: "handOff", target: input.target as Driver }, asPerson()),
+      run: (_acting, input, send) => effect {
+        const store = try Effect.serviceOption(CellStore)
+        const scope = handoffScopeKey(input.org, input.project, input.thread)
+        if (input.vendor !== undefined || input.repository !== undefined || input.branch !== undefined) {
+          configureHandoffTarget(
+            scope,
+            {
+              org: input.org,
+              project: input.project,
+              thread: input.thread,
+              ...(input.vendor === undefined ? {} : { vendor: input.vendor }),
+              ...(input.repository === undefined ? {} : { repository: input.repository }),
+              ...(input.branch === undefined ? {} : { branch: input.branch }),
+            },
+            Option.isSome(store) ? store.value : undefined,
+          )
+        }
+        return try send((input.key ?? "") as InstanceKey, { type: "handOff", target: input.target as Driver }, asPerson(), { org: input.org, project: input.project, thread: input.thread })
+      },
     },
     runHeavyCommand: {
       at: threadAt,
-      run: (_acting, input, send) => send((input.key ?? "") as InstanceKey, { type: "runHeavyCommand" }, asLocalHarness()),
+      run: (_acting, input, send) => effect {
+        const store = try Effect.serviceOption(CellStore)
+        const scope = handoffScopeKey(input.org, input.project, input.thread)
+        if (input.sandboxId !== undefined || input.command !== undefined) {
+          configureHandoffTarget(
+            scope,
+            {
+              org: input.org,
+              project: input.project,
+              thread: input.thread,
+              ...(input.sandboxId === undefined ? {} : { sandboxId: input.sandboxId }),
+              ...(input.command === undefined ? {} : { command: input.command }),
+            },
+            Option.isSome(store) ? store.value : undefined,
+          )
+        }
+        return try send((input.key ?? "") as InstanceKey, { type: "runHeavyCommand" }, asLocalHarness())
+      },
     },
   },
 )
@@ -239,7 +312,15 @@ export const handoff = defineArea({
     ),
     emit(
       emitHandoffQuietApprovals.instance,
-      (_accepted: Work, _before, _detail, key) => ({ key: key as string }),
+      (_accepted: Work, _before, detail, key) => {
+        const rec = typeof detail === "object" && detail !== null ? (detail as Record<string, unknown>) : undefined
+        return {
+          ...(typeof rec?.org === "string" ? { org: rec.org } : {}),
+          ...(typeof rec?.project === "string" ? { project: rec.project } : {}),
+          ...(typeof rec?.thread === "string" ? { thread: rec.thread } : {}),
+          key: key as string,
+        }
+      },
       (_msg, from) => {
         const parts = threadParts(from)
         return { cell: { kind: "org", org: parts.org }, key: "" as InstanceKey }

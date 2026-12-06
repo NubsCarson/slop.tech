@@ -1,9 +1,11 @@
 import {
+  CellStore,
   accept,
   bindTools,
   defineArea,
   emit,
   host,
+  parseCellName,
   shown,
   type CellRef,
   type GenMachine,
@@ -57,7 +59,16 @@ import {
   type Kind,
 } from "../gen/approvals.effect.vibe"
 import type { Role } from "../gen/identity.effect.vibe"
-import { NotifyProvider, channelTargetOf, makeNotifyProviderLayer, verifyEmailWebhook, verifyTelegramWebhook } from "./provider.vibe"
+import {
+  NotifyProvider,
+  askContextOf,
+  channelTargetOf,
+  configureChannelTarget,
+  makeNotifyProviderLayer,
+  recordAskContext,
+  verifyEmailWebhook,
+  verifyTelegramWebhook,
+} from "./provider.vibe"
 import { asPerson, asVibeCloud, originChannelFor, roleForActing, senderForActing, senderForDelivered } from "./sender.auth.vibe"
 
 const MINUTE_MS = 60_000
@@ -70,6 +81,20 @@ const askMachine: GenMachine<Ask, Event, Sender<Actor>, Ask> = {
     Effect.mapError(apply(current, event as never, by as never) as Ask!unknown, () => ({ kind: "Rejected" as const })),
   decodeEvent,
   decodeState,
+}
+
+effect function readAskState(key: InstanceKey): Ask!! {
+  const store = try Effect.serviceOption(CellStore)
+  if (Option.isNone(store)) return initial
+  const [row] = store.value.rows<{ readonly state: string }>(
+    "select state from machine where area = ? and key = ?",
+    "approvals",
+    key,
+  )
+  if (row === undefined) return initial
+  const parsed = Effect.try(() => JSON.parse(row.state) as unknown) catch () => undefined
+  if (parsed === undefined) return initial
+  return decodeState(parsed) catch () => initial
 }
 
 const ChannelSchema = Schema.Literals(["NoChannel", "Push", "Telegram", "Email", "Session"])
@@ -86,13 +111,22 @@ const ChangeSchema = Schema.Literals([
 
 schema OrgKeyInput { org: string; key?: string }
 schema ChannelOnlyInput { org: string; key?: string; channel: "NoChannel" | "Push" | "Telegram" | "Email" | "Session" }
-schema PairInput { org: string; key?: string; origin?: "NoChannel" | "Push" | "Telegram" | "Email" | "Session"; channel: "NoChannel" | "Push" | "Telegram" | "Email" | "Session" }
+schema PairInput {
+  org: string
+  key?: string
+  origin?: "NoChannel" | "Push" | "Telegram" | "Email" | "Session"
+  channel: "NoChannel" | "Push" | "Telegram" | "Email" | "Session"
+  telegramChatId?: number | string
+  webpushEndpoint?: string
+  emailAddress?: string
+  replyToAddress?: string
+}
 schema MarkUrgentInput { org: string; key?: string; origin?: "NoChannel" | "Push" | "Telegram" | "Email" | "Session"; kind: "Question" | "Approval"; urgent: boolean }
 schema OriginInput { org: string; key?: string; origin?: "NoChannel" | "Push" | "Telegram" | "Email" | "Session" }
 schema RequireApprovalInput { org: string; key?: string; origin?: "NoChannel" | "Push" | "Telegram" | "Email" | "Session"; change: "ProductionDeploy" | "StoreSubmission" | "DesktopRelease" | "Deletion" | "DatabaseRestore" | "EditSecrets" | "CapRaise" | "Routine"; required: boolean }
 schema SetSpendLimitInput { org: string; key?: string; origin?: "NoChannel" | "Push" | "Telegram" | "Email" | "Session"; cents: number }
-schema RequestApprovalInput { org: string; key?: string; change: "ProductionDeploy" | "StoreSubmission" | "DesktopRelease" | "Deletion" | "DatabaseRestore" | "EditSecrets" | "CapRaise" | "Routine"; cents: number; project?: string }
-schema ChannelDecisionInput { org: string; key?: string; channel?: "NoChannel" | "Push" | "Telegram" | "Email" | "Session"; project?: string; thread?: string }
+schema RequestApprovalInput { org: string; key?: string; change: "ProductionDeploy" | "StoreSubmission" | "DesktopRelease" | "Deletion" | "DatabaseRestore" | "EditSecrets" | "CapRaise" | "Routine"; cents: number; project?: string; branch?: number }
+schema ChannelDecisionInput { org: string; key?: string; channel?: "NoChannel" | "Push" | "Telegram" | "Email" | "Session"; project?: string; thread?: string; branch?: number }
 schema ChannelThreadInput { org: string; key?: string; channel: "NoChannel" | "Push" | "Telegram" | "Email" | "Session"; role?: "Owner" | "Admin" | "Developer" | "Billing" | "Reviewer" | "Outsider" | "Staff"; project?: string; thread?: string }
 
 export class PresentPasskeyInput extends Schema.Class<PresentPasskeyInput>("PresentPasskeyInput")({
@@ -114,12 +148,18 @@ schema InboundReplyBody {
   action: "answer" | "approve" | "refuse" | "status" | "startThread" | "stopThread"
   text: string
   role?: "Owner" | "Admin" | "Developer" | "Billing" | "Reviewer" | "Outsider" | "Staff"
+  project?: string
+  thread?: string
+  branch?: number
 }
 
 schema WireAskPayload {
-  org: string
+  org?: string
   project?: string
   thread?: string
+  branch?: number
+  version?: number
+  kind?: string
   key?: string
   change?: "ProductionDeploy" | "StoreSubmission" | "DesktopRelease" | "Deletion" | "DatabaseRestore" | "EditSecrets" | "CapRaise" | "Routine"
   cents?: number
@@ -127,6 +167,12 @@ schema WireAskPayload {
 
 function orgAt(input: { readonly org: string; readonly key?: string }) {
   return { cell: { kind: "org" as const, org: input.org as OrgId } as CellRef, key: (input.key ?? "") as InstanceKey }
+}
+
+function orgFromIdem(idem: string): OrgId | undefined {
+  const colon = idem.lastIndexOf(":")
+  const ref = colon > 0 ? parseCellName(idem.slice(0, colon)) : undefined
+  return ref !== undefined && ref.kind === "org" ? ref.org : undefined
 }
 
 const notifyJobs: ReadonlyArray<Job<Event, Ask, NotifyProvider>> = [{
@@ -138,10 +184,10 @@ const notifyJobs: ReadonlyArray<Job<Event, Ask, NotifyProvider>> = [{
     event.type === "requestApproval" ||
     event.type === "endQuietHours" ||
     event.type === "markUrgent",
-  perform: (key, accepted) => effect {
+  perform: (_key, accepted, idem) => effect {
     const provider = try NotifyProvider
-    const orgKey = (key as string) === "" ? "default" : (key as string)
-    const target = channelTargetOf(orgKey) ?? channelTargetOf("default")
+    const org = orgFromIdem(idem as string)
+    const target = org === undefined ? undefined : channelTargetOf(org)
     if (target === undefined) return []
     if (accepted.pairing !== "NoChannel") {
       if (accepted.pairing === "Telegram" && target.telegramChatId !== undefined) {
@@ -241,7 +287,11 @@ const approvalTools = bindTools(
   {
     readPending: {
       at: orgAt,
-      run: (_acting, input) => succeed({ org: input.org, key: input.key ?? "" }),
+      run: (_acting, input) => effect {
+        const key = (input.key ?? "") as InstanceKey
+        const state = try readAskState(key)
+        return { org: input.org, key: key as string, state }
+      },
     },
     readStatus: {
       at: orgAt,
@@ -249,11 +299,51 @@ const approvalTools = bindTools(
     },
     sendPairingCode: {
       at: orgAt,
-      run: (acting, input, send) => send((input.key ?? "") as InstanceKey, { type: "sendPairingCode", origin: originChannelFor(acting, input.origin), channel: input.channel }, senderForActing(acting)),
+      run: (acting, input, send) => effect {
+        const store = try Effect.serviceOption(CellStore)
+        const role = roleForActing(acting)
+        if (
+          input.telegramChatId !== undefined ||
+          input.webpushEndpoint !== undefined ||
+          input.emailAddress !== undefined ||
+          input.replyToAddress !== undefined
+        ) {
+          configureChannelTarget(
+            input.org,
+            {
+              ...(input.telegramChatId === undefined ? {} : { telegramChatId: input.telegramChatId, telegramRole: role }),
+              ...(input.webpushEndpoint === undefined ? {} : { webpushEndpoint: input.webpushEndpoint }),
+              ...(input.emailAddress === undefined ? {} : { emailAddress: input.emailAddress, emailRole: role }),
+              ...(input.replyToAddress === undefined ? {} : { replyToAddress: input.replyToAddress }),
+              role,
+            },
+            Option.isSome(store) ? store.value : undefined,
+          )
+        }
+        return try send((input.key ?? "") as InstanceKey, { type: "sendPairingCode", origin: originChannelFor(acting, input.origin), channel: input.channel }, senderForActing(acting))
+      },
     },
     pairChannel: {
       at: orgAt,
-      run: (acting, input, send) => send((input.key ?? "") as InstanceKey, { type: "pairChannel", origin: originChannelFor(acting, input.origin), channel: input.channel }, senderForActing(acting)),
+      run: (acting, input, send) => effect {
+        const stepped = try send((input.key ?? "") as InstanceKey, { type: "pairChannel", origin: originChannelFor(acting, input.origin), channel: input.channel }, senderForActing(acting))
+        const store = try Effect.serviceOption(CellStore)
+        const role = roleForActing(acting)
+        configureChannelTarget(
+          input.org,
+          {
+            ...(input.telegramChatId === undefined ? {} : { telegramChatId: input.telegramChatId, telegramRole: role }),
+            ...(input.webpushEndpoint === undefined ? {} : { webpushEndpoint: input.webpushEndpoint }),
+            ...(input.emailAddress === undefined ? {} : { emailAddress: input.emailAddress, emailRole: role }),
+            ...(input.replyToAddress === undefined ? {} : { replyToAddress: input.replyToAddress }),
+            ...(input.channel === "Telegram" ? { telegramRole: role } : {}),
+            ...(input.channel === "Email" ? { emailRole: role } : {}),
+            role,
+          },
+          Option.isSome(store) ? store.value : undefined,
+        )
+        return stepped
+      },
     },
     unpairChannel: {
       at: orgAt,
@@ -281,12 +371,25 @@ const approvalTools = bindTools(
     },
     requestApproval: {
       at: orgAt,
-      run: (acting, input, send) => {
+      run: (acting, input, send) => effect {
         const actor = senderForActing(acting)
         const event: Event = acting.principal.kind === "agent"
           ? { type: "raiseApproval", change: input.change, cents: input.cents }
           : { type: "requestApproval", change: input.change, cents: input.cents }
-        return send((input.key ?? "") as InstanceKey, event, actor, { project: input.project })
+        const store = try Effect.serviceOption(CellStore)
+        const key = input.key ?? ""
+        if (input.project !== undefined || input.branch !== undefined) {
+          recordAskContext(
+            input.org,
+            key,
+            {
+              ...(input.project === undefined ? {} : { project: input.project as ProjectId }),
+              ...(input.branch === undefined ? {} : { branch: input.branch }),
+            },
+            Option.isSome(store) ? store.value : undefined,
+          )
+        }
+        return try send(key as InstanceKey, event, actor, { project: input.project, branch: input.branch })
       },
     },
     presentPasskey: {
@@ -295,11 +398,11 @@ const approvalTools = bindTools(
     },
     approve: {
       at: orgAt,
-      run: (acting, input, send) => send((input.key ?? "") as InstanceKey, { type: "approve", channel: originChannelFor(acting, input.channel) }, senderForActing(acting), { project: input.project }),
+      run: (acting, input, send) => send((input.key ?? "") as InstanceKey, { type: "approve", channel: originChannelFor(acting, input.channel) }, senderForActing(acting), { project: input.project, branch: input.branch }),
     },
     refuse: {
       at: orgAt,
-      run: (acting, input, send) => send((input.key ?? "") as InstanceKey, { type: "refuse", channel: originChannelFor(acting, input.channel) }, senderForActing(acting), { project: input.project }),
+      run: (acting, input, send) => send((input.key ?? "") as InstanceKey, { type: "refuse", channel: originChannelFor(acting, input.channel) }, senderForActing(acting), { project: input.project, branch: input.branch }),
     },
     actOwn: {
       at: orgAt,
@@ -320,17 +423,36 @@ const approvalTools = bindTools(
   },
 )
 
-function detailIds(detail: unknown): { readonly project?: ProjectId; readonly thread?: ThreadId } {
+function detailIds(detail: unknown): { readonly project?: ProjectId; readonly thread?: ThreadId; readonly branch?: number } {
   if (typeof detail !== "object" || detail === null) return {}
   const rec = detail as Record<string, unknown>
   return {
     ...(typeof rec.project === "string" ? { project: rec.project as ProjectId } : {}),
     ...(typeof rec.thread === "string" ? { thread: rec.thread as ThreadId } : {}),
+    ...(typeof rec.branch === "number" ? { branch: rec.branch } : {}),
   }
 }
 
 function orgRefOf(from: CellRef): OrgId {
   return "org" in from ? from.org : ("org_default" as OrgId)
+}
+
+function resolveAskIds(detail: unknown, org: OrgId | undefined, key: string): { readonly project?: ProjectId; readonly thread?: ThreadId; readonly branch?: number } {
+  const fromDetail = detailIds(detail)
+  const stored = org === undefined ? undefined : askContextOf(org, key)
+  return {
+    project: fromDetail.project ?? stored?.project,
+    thread: fromDetail.thread ?? stored?.thread,
+    branch: fromDetail.branch ?? stored?.branch,
+  }
+}
+
+function inboundDetail(inbound: InboundReplyBody) {
+  return {
+    ...(inbound.project === undefined ? {} : { project: inbound.project }),
+    ...(inbound.thread === undefined ? {} : { thread: inbound.thread }),
+    ...(inbound.branch === undefined ? {} : { branch: inbound.branch }),
+  }
 }
 
 export const approvals = defineArea({
@@ -353,7 +475,7 @@ export const approvals = defineArea({
         if (idsFound.project === undefined || idsFound.thread === undefined) return undefined
         return { project: idsFound.project, thread: idsFound.thread, channel: accepted.answeredOn, key: key as string }
       },
-      (msg, from) => ({ cell: { kind: "thread", org: orgRefOf(from), project: msg.project, thread: msg.thread }, key: "" as InstanceKey }),
+      (msg, from) => ({ cell: { kind: "thread", org: orgRefOf(from), project: msg.project, thread: msg.thread }, key: msg.thread as unknown as InstanceKey }),
     ),
     emit(
       emitApprovalsStartChat.instance,
@@ -362,7 +484,7 @@ export const approvals = defineArea({
         if (idsFound.project === undefined || idsFound.thread === undefined) return undefined
         return { project: idsFound.project, thread: idsFound.thread, key: key as string }
       },
-      (msg, from) => ({ cell: { kind: "thread", org: orgRefOf(from), project: msg.project, thread: msg.thread }, key: "" as InstanceKey }),
+      (msg, from) => ({ cell: { kind: "thread", org: orgRefOf(from), project: msg.project, thread: msg.thread }, key: msg.thread as unknown as InstanceKey }),
     ),
     emit(
       emitApprovalsStopChat.instance,
@@ -371,23 +493,23 @@ export const approvals = defineArea({
         if (idsFound.project === undefined || idsFound.thread === undefined) return undefined
         return { project: idsFound.project, thread: idsFound.thread, key: key as string }
       },
-      (msg, from) => ({ cell: { kind: "thread", org: orgRefOf(from), project: msg.project, thread: msg.thread }, key: "" as InstanceKey }),
+      (msg, from) => ({ cell: { kind: "thread", org: orgRefOf(from), project: msg.project, thread: msg.thread }, key: msg.thread as unknown as InstanceKey }),
     ),
     emit(
       emitApprovalsApproveHosting.instance,
       (accepted: Ask, _before, detail, key) => {
-        const idsFound = detailIds(detail)
+        const idsFound = resolveAskIds(detail, undefined, key as string)
         if (idsFound.project === undefined) return undefined
-        return { project: idsFound.project, change: accepted.change, key: key as string }
+        return { project: idsFound.project, branch: idsFound.branch ?? 1, change: accepted.change, key: key as string }
       },
       (msg, from) => ({ cell: { kind: "project", org: orgRefOf(from), project: msg.project }, key: "" as InstanceKey }),
     ),
     emit(
       emitApprovalsRefuseHosting.instance,
       (accepted: Ask, _before, detail, key) => {
-        const idsFound = detailIds(detail)
+        const idsFound = resolveAskIds(detail, undefined, key as string)
         if (idsFound.project === undefined) return undefined
-        return { project: idsFound.project, change: accepted.change, key: key as string }
+        return { project: idsFound.project, branch: idsFound.branch ?? 1, change: accepted.change, key: key as string }
       },
       (msg, from) => ({ cell: { kind: "project", org: orgRefOf(from), project: msg.project }, key: "" as InstanceKey }),
     ),
@@ -396,28 +518,57 @@ export const approvals = defineArea({
     accept(
       acceptChatAskApprovals.instance,
       WireAskPayload,
-      (msg) => ({ event: { type: "raiseQuestion" as const }, detail: { project: msg.project, thread: msg.thread } }),
+      (msg) => {
+        if (msg.org !== undefined && (msg.project !== undefined || msg.thread !== undefined)) {
+          recordAskContext(msg.org, "", {
+            ...(msg.project === undefined ? {} : { project: msg.project as ProjectId }),
+            ...(msg.thread === undefined ? {} : { thread: msg.thread as ThreadId }),
+          })
+        }
+        return { event: { type: "raiseQuestion" as const }, detail: { project: msg.project, thread: msg.thread } }
+      },
       (d) => succeed(senderForDelivered(d, "Agent")),
     ),
     accept(
       acceptHostingRequestApprovals.instance,
       WireAskPayload,
-      (msg) => ({
-        event: { type: "requestApproval" as const, change: (msg.change ?? "ProductionDeploy") as Change, cents: msg.cents ?? 0 },
-        detail: { project: msg.project },
-      }),
+      (msg) => {
+        if (msg.org !== undefined && (msg.project !== undefined || msg.branch !== undefined)) {
+          recordAskContext(msg.org, "", {
+            ...(msg.project === undefined ? {} : { project: msg.project as ProjectId }),
+            ...(msg.branch === undefined ? {} : { branch: msg.branch }),
+          })
+        }
+        return {
+          event: { type: "requestApproval" as const, change: (msg.change ?? "ProductionDeploy") as Change, cents: msg.cents ?? 0 },
+          detail: { project: msg.project, branch: msg.branch },
+        }
+      },
       (d) => succeed(senderForDelivered(d, "Person")),
     ),
     accept(
       acceptHandoffQuietApprovals.instance,
       WireAskPayload,
-      (msg) => ({ event: { type: "raiseQuestion" as const }, detail: { project: msg.project, thread: msg.thread } }),
+      (msg) => {
+        if (msg.org !== undefined && (msg.project !== undefined || msg.thread !== undefined)) {
+          recordAskContext(msg.org, "", {
+            ...(msg.project === undefined ? {} : { project: msg.project as ProjectId }),
+            ...(msg.thread === undefined ? {} : { thread: msg.thread as ThreadId }),
+          })
+        }
+        return { event: { type: "raiseQuestion" as const }, detail: { project: msg.project, thread: msg.thread } }
+      },
       (d) => succeed(senderForDelivered(d, "VibeCloud")),
     ),
     accept(
       acceptAgentsSecondApprovals.instance,
       WireAskPayload,
-      (msg) => ({ event: { type: "raiseQuestion" as const }, detail: { project: msg.project } }),
+      (msg) => {
+        if (msg.org !== undefined && msg.project !== undefined) {
+          recordAskContext(msg.org, "", { project: msg.project as ProjectId })
+        }
+        return { event: { type: "raiseQuestion" as const }, detail: { project: msg.project } }
+      },
       (d) => succeed(senderForDelivered(d, "VibeCloud")),
     ),
   ],
@@ -428,12 +579,13 @@ export const approvals = defineArea({
       event: (inbound) => {
         const ch = inbound.channel as Channel
         const role = (inbound.role ?? "Developer") as Role
-        if (inbound.action === "status") return [{ event: { type: "readStatus" as const, channel: ch }, detail: undefined }]
-        if (inbound.action === "startThread") return [{ event: { type: "startThreadFromChannel" as const, channel: ch, role }, detail: undefined }]
-        if (inbound.action === "stopThread") return [{ event: { type: "stopThreadFromChannel" as const, channel: ch, role }, detail: undefined }]
-        if (inbound.action === "approve") return [{ event: { type: "approve" as const, channel: ch }, detail: undefined }]
-        if (inbound.action === "refuse") return [{ event: { type: "refuse" as const, channel: ch }, detail: undefined }]
-        return [{ event: { type: "answer" as const, channel: ch }, detail: undefined }]
+        const detail = inboundDetail(inbound)
+        if (inbound.action === "status") return [{ event: { type: "readStatus" as const, channel: ch }, detail }]
+        if (inbound.action === "startThread") return [{ event: { type: "startThreadFromChannel" as const, channel: ch, role }, detail }]
+        if (inbound.action === "stopThread") return [{ event: { type: "stopThreadFromChannel" as const, channel: ch, role }, detail }]
+        if (inbound.action === "approve") return [{ event: { type: "approve" as const, channel: ch }, detail }]
+        if (inbound.action === "refuse") return [{ event: { type: "refuse" as const, channel: ch }, detail }]
+        return [{ event: { type: "answer" as const, channel: ch }, detail }]
       },
       sender: () => succeed(asPerson()),
     },
@@ -443,12 +595,13 @@ export const approvals = defineArea({
       event: (inbound) => {
         const ch = inbound.channel as Channel
         const role = (inbound.role ?? "Developer") as Role
-        if (inbound.action === "status") return [{ event: { type: "readStatus" as const, channel: ch }, detail: undefined }]
-        if (inbound.action === "startThread") return [{ event: { type: "startThreadFromChannel" as const, channel: ch, role }, detail: undefined }]
-        if (inbound.action === "stopThread") return [{ event: { type: "stopThreadFromChannel" as const, channel: ch, role }, detail: undefined }]
-        if (inbound.action === "approve") return [{ event: { type: "approve" as const, channel: ch }, detail: undefined }]
-        if (inbound.action === "refuse") return [{ event: { type: "refuse" as const, channel: ch }, detail: undefined }]
-        return [{ event: { type: "answer" as const, channel: ch }, detail: undefined }]
+        const detail = inboundDetail(inbound)
+        if (inbound.action === "status") return [{ event: { type: "readStatus" as const, channel: ch }, detail }]
+        if (inbound.action === "startThread") return [{ event: { type: "startThreadFromChannel" as const, channel: ch, role }, detail }]
+        if (inbound.action === "stopThread") return [{ event: { type: "stopThreadFromChannel" as const, channel: ch, role }, detail }]
+        if (inbound.action === "approve") return [{ event: { type: "approve" as const, channel: ch }, detail }]
+        if (inbound.action === "refuse") return [{ event: { type: "refuse" as const, channel: ch }, detail }]
+        return [{ event: { type: "answer" as const, channel: ch }, detail }]
       },
       sender: () => succeed(asPerson()),
     },
@@ -457,7 +610,16 @@ export const approvals = defineArea({
     { vendor: "telegram", verify: verifyTelegramWebhook },
     { vendor: "email", verify: verifyEmailWebhook },
   ],
-  secrets: ["TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "VAPID_SUBJECT"],
+  secrets: [
+    "TELEGRAM_BOT_TOKEN",
+    "TELEGRAM_WEBHOOK_SECRET",
+    "EMAIL_WEBHOOK_SECRET",
+    "CLOUDFLARE_API_TOKEN",
+    "CLOUDFLARE_ACCOUNT_ID",
+    "VAPID_SUBJECT",
+    "WEBPUSH_VAPID_PUBLIC_KEY",
+    "WEBPUSH_VAPID_PRIVATE_KEY",
+  ],
   providers: makeNotifyProviderLayer,
 })
 

@@ -1,4 +1,4 @@
-import type { Endpoints } from "@vc/kit"
+import type { Endpoints, SqlDriver } from "@vc/kit"
 
 export type HarnessVendor = "claude" | "codex" | "antigravity" | "grok" | "muse"
 export type RunWay = "OnMyMachine" | "InMyCloudBox" | "ByApiKey" | "PayAsYouGo" | "VendorCloud"
@@ -58,13 +58,27 @@ export interface InferenceResult {
 
 export service AgentsProvider {
   pollUsage(vendor: HarnessVendor): UsagePollResult!{ readonly retryable: boolean }
-  provisionCloudBox(person: string, org: string): CloudBoxHandle!{ readonly retryable: boolean }
+  provisionCloudBox(personKey: string, org: string): CloudBoxHandle!{ readonly retryable: boolean }
   destroyCloudBox(sandboxId: string): boolean!{ readonly retryable: boolean }
   runInference(prompt: string, model?: string): InferenceResult!{ readonly retryable: boolean }
 }
 
-const encryptedApiKeys = new Map<string, { readonly ciphertext: Uint8Array; readonly iv: Uint8Array; readonly vendor: HarnessVendor }>()
+interface SealedApiKeyRecord {
+  readonly ciphertext: string
+  readonly iv: string
+  readonly vendor: HarnessVendor
+}
+
+const encryptedApiKeys = new Map<string, SealedApiKeyRecord>()
 const activeBoxes = new Map<string, string>()
+const vaultConfig: { masterSecret?: string } = {}
+
+export function configureAgentsVaultSecret(secret: string): void {
+  const trimmed = secret.trim()
+  if (trimmed !== "" && !trimmed.startsWith("twin-")) {
+    vaultConfig.masterSecret = trimmed
+  }
+}
 
 export function activeCloudBoxOf(personKey: string): string | undefined {
   return activeBoxes.get(personKey)
@@ -73,23 +87,54 @@ export function activeCloudBoxOf(personKey: string): string | undefined {
 export function clearAgentCaches(): void {
   encryptedApiKeys.clear()
   activeBoxes.clear()
+  vaultConfig.masterSecret = undefined
 }
 
 module webcrypto {
-  let vaultKeyPromise: Promise<CryptoKey> | undefined
-
-  function vaultKey(): Promise<CryptoKey> {
-    if (vaultKeyPromise === undefined) {
-      vaultKeyPromise = crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"])
-    }
-    return vaultKeyPromise
+  function toBase64(bytes: Uint8Array): string {
+    let binary = ""
+    for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i] ?? 0)
+    return btoa(binary)
   }
 
-  export async function sealSecret(plaintext: string): Promise<{ readonly ciphertext: Uint8Array; readonly iv: Uint8Array }> {
+  function fromBase64(raw: string): Uint8Array<ArrayBuffer> {
+    const binary = atob(raw)
+    const out = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i)
+    return out
+  }
+
+  const derivedKeys = new Map<string, Promise<CryptoKey>>()
+  let fallbackKeyPromise: Promise<CryptoKey> | undefined
+
+  function vaultKey(masterSecret?: string): Promise<CryptoKey> {
+    if (masterSecret !== undefined && masterSecret !== "") {
+      const existing = derivedKeys.get(masterSecret)
+      if (existing !== undefined) return existing
+      const derived = (async () => {
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`vc-agents-vault:${masterSecret}`))
+        return crypto.subtle.importKey("raw", digest, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"])
+      })()
+      derivedKeys.set(masterSecret, derived)
+      return derived
+    }
+    if (fallbackKeyPromise === undefined) {
+      fallbackKeyPromise = crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"])
+    }
+    return fallbackKeyPromise
+  }
+
+  export async function sealSecret(plaintext: string, masterSecret?: string): Promise<{ readonly ciphertext: string; readonly iv: string }> {
     const iv = crypto.getRandomValues(new Uint8Array(12))
-    const key = await vaultKey()
+    const key = await vaultKey(masterSecret)
     const buf = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(plaintext))
-    return { ciphertext: new Uint8Array(buf), iv }
+    return { ciphertext: toBase64(new Uint8Array(buf)), iv: toBase64(iv) }
+  }
+
+  export async function unsealSecret(ciphertext: string, iv: string, masterSecret?: string): Promise<string> {
+    const key = await vaultKey(masterSecret)
+    const buf = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64(iv) }, key, fromBase64(ciphertext))
+    return new TextDecoder().decode(buf)
   }
 
   export async function requestJson(
@@ -114,21 +159,47 @@ module webcrypto {
     return { ok: response.ok, status: response.status, json }
   }
 }
-import { requestJson, sealSecret } from webcrypto
+import { requestJson, sealSecret, unsealSecret } from webcrypto
 
-export effect function storeEncryptedApiKey(personKey: string, vendor: HarnessVendor, rawKey: string) {
-  const sealed = try orDie(tryPromise(() => sealSecret(rawKey)))
-  encryptedApiKeys.set(personKey, { ...sealed, vendor })
+export effect function storeEncryptedApiKey(personKey: string, vendor: HarnessVendor, rawKey: string, store?: SqlDriver) {
+  const sealed = try orDie(tryPromise(() => sealSecret(rawKey, vaultConfig.masterSecret)))
+  const record: SealedApiKeyRecord = { ...sealed, vendor }
+  encryptedApiKeys.set(personKey, record)
+  if (store !== undefined) {
+    store.run(
+      "insert into row (area, kind, id, body) values ('agents', 'api_key', ?, ?) on conflict (area, kind, id) do update set body = excluded.body",
+      personKey,
+      JSON.stringify(record),
+    )
+  }
   return { stored: true, vendor }
+}
+
+export effect function decryptStoredApiKey(personKey: string, store?: SqlDriver) {
+  let record = encryptedApiKeys.get(personKey)
+  if (record === undefined && store !== undefined) {
+    const [row] = store.rows<{ readonly body: string }>(
+      "select body from row where area = 'agents' and kind = 'api_key' and id = ?",
+      personKey,
+    )
+    if (row !== undefined) {
+      record = Effect.try(() => JSON.parse(row.body) as SealedApiKeyRecord) catch () => undefined
+    }
+  }
+  if (record === undefined) return undefined
+  return try orDie(tryPromise(() => unsealSecret(record.ciphertext, record.iv, vaultConfig.masterSecret)))
 }
 
 export function hasEncryptedApiKey(personKey: string): boolean {
   return encryptedApiKeys.has(personKey)
 }
 
-export function wipePersonCredentials(personKey: string): void {
+export function wipePersonCredentials(personKey: string, store?: SqlDriver): void {
   encryptedApiKeys.delete(personKey)
   activeBoxes.delete(personKey)
+  if (store !== undefined) {
+    store.run("delete from row where area = 'agents' and kind in ('api_key', 'cloud_box') and id = ?", personKey)
+  }
 }
 
 function asRec(value: unknown): Record<string, unknown> | undefined {
@@ -139,6 +210,8 @@ export function makeAgentsProviderLayer(secrets: Readonly<Record<string, string>
   const rawBoat = secrets.BOAT_API_KEY ?? ""
   const boatKey = rawBoat.startsWith("boat_") ? rawBoat : "boat_twin_key"
   const llmKey = secrets.LLM_API_KEY ?? "sk-ant-twin-key"
+  if (secrets.LLM_VAULT_SECRET !== undefined) configureAgentsVaultSecret(secrets.LLM_VAULT_SECRET)
+  else if (secrets.LLM_API_KEY !== undefined) configureAgentsVaultSecret(secrets.LLM_API_KEY)
 
   return Layer.succeed(AgentsProvider, {
     pollUsage: (vendor) => effect {
@@ -180,22 +253,26 @@ export function makeAgentsProviderLayer(secrets: Readonly<Record<string, string>
       const usedPercent = typeof five?.utilization === "number" ? Math.round(five.utilization) : 0
       return { vendor, usedPercent, resetInMinutes: 60, ok: res.ok }
     },
-    provisionCloudBox: (person, org) => effect {
-      if (endpoints.boat === "") return { sandboxId: `sb_local_${person}`, ok: true, status: 201 }
+    provisionCloudBox: (personKey, org) => effect {
+      if (endpoints.boat === "") {
+        const sandboxId = `sb_local_${personKey}`
+        activeBoxes.set(personKey, sandboxId)
+        return { sandboxId, ok: true, status: 201 }
+      }
       const base = endpoints.boat.replace(/\/+$/, "")
       const res = tryPromise(() =>
         requestJson(
           "POST",
           `${base}/sandboxes`,
           { authorization: `Bearer ${boatKey}` },
-          { size: "small", labels: { owner: person, org, kind: "personal-cloud-box" } },
+          { size: "small", labels: { owner: personKey, org, kind: "personal-cloud-box" } },
         ),
       ) catch effect () => {
         throw { retryable: true }
       }
       if (!res.ok && (res.status === 429 || res.status >= 500)) throw { retryable: true }
-      const sandboxId = typeof res.json?.id === "string" ? res.json.id : `sb_${person}`
-      if (res.ok) activeBoxes.set(`${person}:${org}`, sandboxId)
+      const sandboxId = typeof res.json?.id === "string" ? res.json.id : `sb_${personKey}`
+      if (res.ok) activeBoxes.set(personKey, sandboxId)
       return { sandboxId, ok: res.ok, status: res.status }
     },
     destroyCloudBox: (sandboxId) => effect {

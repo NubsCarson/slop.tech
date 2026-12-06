@@ -4,11 +4,11 @@ import {
   accept, bindTools, defineArea, emit, host, ids,
   type Acting, type AreaModule, type CellRef, type GenMachine, type InstanceKey, type OrgId, type ProjectId, type WireInstance,
 } from "@vc/kit"
-import { inCells, sendHttp } from "@vc/harness"
+import { inCells, sendHttp, toWebHeaders } from "@vc/harness"
 import { startTwins } from "@vc/twins"
 import * as oracle from "../gen/builds.ts"
 import type { Event, StoreTarget } from "../gen/builds.ts"
-import { builds, buildsVault, makeBuildsProviders } from "../src/index.ts"
+import { builds, buildsVault, clearBuildsWebhookSecrets, hmacSha256Hex, makeBuildsProviders } from "../src/index.ts"
 import { personActing } from "./builds.auth.ts"
 import { driver } from "./drivers/builds.ts"
 
@@ -44,7 +44,7 @@ const billingMachine: GenMachine<BillingState, BillingEvent, string, BillingStat
   decodeState: Schema.decodeUnknownEffect(BillingState),
 }
 
-schema ChargeMsg { seconds: number }
+schema ChargeMsg { cost: number; seconds: number }
 schema PauseToolInput { org: string; project: string; paused: boolean }
 
 const billingAcceptChargeWire: WireInstance & { readonly side: "Accept" } = {
@@ -106,7 +106,7 @@ const billingStub: AreaModule<"billing"> = defineArea({
     accept(
       billingAcceptChargeWire,
       ChargeMsg,
-      (msg) => ({ event: { type: "charge" as const, seconds: msg.seconds }, detail: undefined }),
+      (msg) => ({ event: { type: "charge" as const, seconds: msg.cost }, detail: undefined }),
       () => succeed("Staff"),
     ),
   ],
@@ -234,10 +234,17 @@ it.live(`Build for every screen: builds conformance driver matches spec oracle o
   try same(malformed, "refused")
 })
 
+const twinWebhookSecrets = {
+  APPSTORE_WEBHOOK_SECRET: "whsec_appstore_twin",
+  PLAY_WEBHOOK_SECRET: "whsec_play_twin",
+  RUNNERS_WEBHOOK_SECRET: "whsec_runners_twin",
+  DEVICES_WEBHOOK_SECRET: "whsec_devices_twin",
+}
+
 it.live(`Reach the store: iOS App Store Connect, Mac runner webhooks, passkey submission, rejection/release, and TestFlight testers (spec/builds/index.md, "Story: Reach the store"; spec/builds/index.md, "Story: Manage store testers")`, () => effect {
   buildsVault.reset()
   provide startTwins(["appstore", "runners", "clock"]) {
-    const cells = try inCells([builds])
+    const cells = try inCells([builds], { secrets: twinWebhookSecrets })
     const org = ids.make("OrgId")
     const project = ids.make("ProjectId")
     const person = ids.make("PersonId")
@@ -319,7 +326,7 @@ it.live(`Reach the store: iOS App Store Connect, Mac runner webhooks, passkey su
 it.live(`Reach the store: Android Google Play release, billing pause wire, and identity stop wire (spec/builds/index.md, "Story: Reach the store")`, () => effect {
   buildsVault.reset()
   provide startTwins(["play", "runners", "clock"]) {
-    const cells = try inCells([builds, billingStub, identityStub])
+    const cells = try inCells([builds, billingStub, identityStub], { secrets: twinWebhookSecrets })
     const org = ids.make("OrgId")
     const project = ids.make("ProjectId")
     const person = ids.make("PersonId")
@@ -377,7 +384,7 @@ it.live(`Reach the store: Android Google Play release, billing pause wire, and i
 it.live(`Build for every screen: Windows unsigned desktop passkey release publishes R2 latest.json and macOS submits Notary v2 (spec/builds/index.md, "Story: Build for every screen")`, () => effect {
   buildsVault.reset()
   provide startTwins(["appstore", "runners", "r2", "clock"]) {
-    const cells = try inCells([builds])
+    const cells = try inCells([builds], { secrets: twinWebhookSecrets })
     const org = ids.make("OrgId")
     const project = ids.make("ProjectId")
     const person = ids.make("PersonId")
@@ -433,7 +440,7 @@ it.live(`Build for every screen: Windows unsigned desktop passkey release publis
 it.live(`Try it on a device I don't own: hosted device session bills per second via billing wire, auto-ends at 10-min idle, and expires recordings after 30 days (spec/builds/index.md, "Story: Try it on a device I don't own")`, () => effect {
   buildsVault.reset()
   provide startTwins(["devices", "clock"]) {
-    const cells = try inCells([builds, billingStub])
+    const cells = try inCells([builds, billingStub], { secrets: twinWebhookSecrets })
     const org = ids.make("OrgId")
     const project = ids.make("ProjectId")
     const acting = personActing(org)
@@ -465,5 +472,54 @@ it.live(`Try it on a device I don't own: hosted device session bills per second 
       [after30Days.recordings, after30Days.keptRecordings, after30Days.expiredArtifacts],
       [1, 0, 1],
     )
+  }
+})
+
+it.live(`Build for every screen: multi-tenant key isolation prevents cross-tenant job collision and webhooks fail closed without secrets or on stale replays (spec/builds/index.md, "Story: Build for every screen"; spec/builds/index.md, "Story: Reach the store")`, () => effect {
+  buildsVault.reset()
+  provide startTwins(["runners", "clock"]) {
+    const cellsNoSecrets = try inCells([builds])
+    clearBuildsWebhookSecrets()
+    const unsignedPayload = JSON.stringify({ type: "job.succeeded", job: { id: "job_forged", status: "succeeded" } })
+    const nowSec = Math.floor(cellsNoSecrets.clockNow() / 1000)
+    const forgedMac = try promise(() => hmacSha256Hex("whsec_runners_twin", `${nowSec}.${unsignedPayload}`))
+    const noSecretRes = try cellsNoSecrets.receiveWebhook(
+      "runners",
+      toWebHeaders({ "x-runners-signature": `t=${nowSec},v1=${forgedMac}` }),
+      unsignedPayload,
+    )
+    try same(noSecretRes.status, 401)
+
+    const cells = try inCells([builds], { secrets: twinWebhookSecrets })
+    const orgA = ids.make("OrgId")
+    const projA = ids.make("ProjectId")
+    const orgB = ids.make("OrgId")
+    const projB = ids.make("ProjectId")
+    const txA = cells.transport(personActing(orgA))
+    const txB = cells.transport(personActing(orgB))
+
+    try txA.tool("builds_addTarget", { org: orgA, project: projA, target: "Windows", repo: "org-a/app" }, ids.make("IdemKey"))
+    try txA.tool("builds_shipUnsigned", { org: orgA, project: projA }, ids.make("IdemKey"))
+    try txB.tool("builds_addTarget", { org: orgB, project: projB, target: "Windows", repo: "org-b/app" }, ids.make("IdemKey"))
+    try txB.tool("builds_shipUnsigned", { org: orgB, project: projB }, ids.make("IdemKey"))
+
+    try txA.tool("builds_startBuild", { org: orgA, project: projA }, ids.make("IdemKey"))
+    try txB.tool("builds_startBuild", { org: orgB, project: projB }, ids.make("IdemKey"))
+
+    const jobA = buildsVault.view(orgA, projA, "").activeJobId ?? ""
+    const jobB = buildsVault.view(orgB, projB, "").activeJobId ?? ""
+    try same(jobA.startsWith("job_"), true)
+    try same(jobB.startsWith("job_"), true)
+    try same(jobA !== jobB, true)
+
+    const staleTs = nowSec - 600
+    const stalePayload = JSON.stringify({ type: "job.succeeded", job: { id: jobA, status: "succeeded" } })
+    const staleMac = try promise(() => hmacSha256Hex("whsec_runners_twin", `${staleTs}.${stalePayload}`))
+    const staleRes = try cells.receiveWebhook(
+      "runners",
+      toWebHeaders({ "x-runners-signature": `t=${staleTs},v1=${staleMac}` }),
+      stalePayload,
+    )
+    try same(staleRes.status, 401)
   }
 })
