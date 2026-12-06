@@ -1,18 +1,16 @@
-import { Effect, Layer } from "effect";
-import { defineArea } from "@vc/kit";
-
-export const checks = defineArea({
-  name: "checks",
-  hosts: [],
-  tools: [],
-  emits: [],
-  accepts: [],
-  listens: [],
-  webhooks: [],
-  secrets: [],
-  providers: () => Layer.empty,
-});
-
-export const box = {
-  run: (_version: number) => Effect.die(new Error("not implemented")),
-} satisfies { readonly run: (version: number) => Effect.Effect<"passed" | "failed"> }
+// spec/checks/index.md, "Story: Check every change"
+export { box, checks, ChecksRunner, ChecksRunnerError, makeChecksRunner, summarizeRun } from "./checks.vibe";
+export type { ChecksSummary, StageStatus } from "./checks.vibe";
+export {
+  cacheObjectKey,
+  commandForStage,
+  isMainBranchRef,
+  lookupStageCache,
+  orderedStages,
+  parseThreadNumber,
+  runStageInBoat,
+  stageDisplayNames,
+  storeStageCache,
+  verifyArtifactsReachable,
+} from "./providers.ts";
+export type { CacheProbe, ChecksProviderConfig, StageExecution } from "./providers.ts";
