@@ -1,21 +1,94 @@
-// spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else"; spec/handoff/index.md, "Story: Connect the agent I already use"; spec/approvals/index.md, "Story: Step up for anything risky"
+// spec/identity/index.md, "Story: Sign in and stay signed in"; spec/identity/index.md, "Story: Work as a team"; spec/identity/index.md, "Each role may do what its row of the permission table says, and nothing else"; spec/handoff/index.md, "Story: Connect the agent I already use"; spec/approvals/index.md, "Story: Step up for anything risky"
 import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from "better-auth"
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api"
 import { makeSignature } from "better-auth/crypto"
-import { jwt, magicLink, organization } from "better-auth/plugins"
+import { getMigrations } from "better-auth/db/migration"
+import { genericOAuth, jwt, magicLink, organization, type GenericOAuthConfig } from "better-auth/plugins"
 import { adminAc, memberAc, ownerAc } from "better-auth/plugins/organization/access"
 import { mcp } from "@better-auth/mcp"
 import { oauthDeviceAuthorization } from "@better-auth/oauth-provider"
 import { passkey } from "@better-auth/passkey"
 import { isReservedSlug } from "@vc/kit"
-import type { ClockShape } from "@vc/kit"
+import type { ClockShape, Endpoints } from "@vc/kit"
+
+export interface EmailDeliveryConfig {
+  readonly endpoint: string
+  readonly accountId: string
+  readonly token: string
+  readonly from: string
+}
+
+export interface TransactionalMail {
+  readonly to: string | ReadonlyArray<string>
+  readonly subject: string
+  readonly text: string
+  readonly html?: string
+  readonly idempotencyKey?: string
+}
+
+export interface EmailSendOutcome {
+  readonly id: string
+  readonly status: string
+  readonly delivered: ReadonlyArray<string>
+}
+
+export interface TurnstileConfig {
+  readonly endpoint: string
+  readonly secret: string
+}
+
+export interface TurnstileOutcome {
+  readonly success: boolean
+  readonly errorCodes: ReadonlyArray<string>
+  readonly hostname?: string
+}
+
+export interface AuthD1Statement {
+  readonly bind: (...values: ReadonlyArray<unknown>) => AuthD1Statement
+  readonly first: <T = Record<string, unknown>>(colName?: string) => Promise<T | null>
+  readonly run: () => Promise<unknown>
+}
+
+export interface AuthD1Database {
+  readonly prepare: (query: string) => AuthD1Statement
+}
+
+function isAuthD1(value: unknown): value is AuthD1Database {
+  return typeof value === "object" && value !== null
+    && "prepare" in value && typeof (value as { readonly prepare?: unknown }).prepare === "function"
+}
+
+export interface SocialOAuthSecrets {
+  readonly githubClientId?: string
+  readonly githubClientSecret?: string
+  readonly googleClientId?: string
+  readonly googleClientSecret?: string
+  readonly appleClientId?: string
+  readonly appleClientSecret?: string
+}
+
+export interface EmailRateLimitConfig {
+  readonly windowMs: number
+  readonly max: number
+}
+
+export interface SlugTombstones {
+  readonly has: (slug: string) => Promise<boolean>
+  readonly add: (slug: string, orgId: string, at: number) => Promise<void>
+}
 
 export interface AuthSetup {
   readonly database: BetterAuthOptions["database"]
   readonly origin: string
   readonly secret: string
   readonly clock: ClockShape
-  readonly sendMagicLink: (mail: { readonly email: string; readonly url: string }) => Promise<void>
+  readonly sendMagicLink?: (mail: { readonly email: string; readonly url: string }) => Promise<void>
+  readonly endpoints?: Partial<Endpoints>
+  readonly secrets?: Readonly<Record<string, string>>
+  readonly tombstones?: SlugTombstones
+  readonly emailRateLimit?: EmailRateLimitConfig
+  readonly turnstile?: TurnstileConfig
+  readonly social?: SocialOAuthSecrets
 }
 
 export error AuthMisconfigured { cause: unknown }
@@ -49,11 +122,53 @@ export function isSlug(text: string) {
   return slugPattern.test(text)
 }
 
-function slugAllowed(slug: string | undefined) {
-  if (slug === undefined) return Promise.resolve(undefined)
-  if (!isSlug(slug)) return Promise.reject(new APIError("BAD_REQUEST", { message: "a slug is 1 to 40 lowercase letters, digits and single hyphens, and starts and ends with a letter or digit" }))
-  if (isReservedSlug(slug)) return Promise.reject(new APIError("BAD_REQUEST", { message: `${slug} is an address VibeCloud uses for its own pages, so no org may take it` }))
-  return Promise.resolve(undefined)
+export async function ensureTombstoneTable(db: AuthD1Database) {
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS tombstoned_slugs (slug TEXT PRIMARY KEY, org_id TEXT NOT NULL, tombstoned_at INTEGER NOT NULL)",
+  ).run()
+}
+
+export function d1Tombstones(db: AuthD1Database): SlugTombstones {
+  let ready: Promise<void> | undefined = undefined
+  const init = () => (ready ??= ensureTombstoneTable(db))
+  return {
+    has: async (slug: string) => {
+      await init()
+      const row = await db.prepare("SELECT slug FROM tombstoned_slugs WHERE slug = ?").bind(slug).first<{ readonly slug: string }>()
+      return row !== null
+    },
+    add: async (slug: string, orgId: string, at: number) => {
+      await init()
+      await db.prepare(
+        "INSERT OR IGNORE INTO tombstoned_slugs (slug, org_id, tombstoned_at) VALUES (?, ?, ?)",
+      ).bind(slug, orgId, at).run()
+    },
+  }
+}
+
+export function memoryTombstones(): SlugTombstones {
+  const held = new Set<string>()
+  return {
+    has: (slug: string) => Promise.resolve(held.has(slug)),
+    add: (slug: string) => {
+      held.add(slug)
+      return Promise.resolve()
+    },
+  }
+}
+
+async function slugAllowed(slug: string | undefined, tombstones: SlugTombstones) {
+  if (slug === undefined) return undefined
+  if (!isSlug(slug)) {
+    throw new APIError("BAD_REQUEST", { message: "a slug is 1 to 40 lowercase letters, digits and single hyphens, and starts and ends with a letter or digit" })
+  }
+  if (isReservedSlug(slug)) {
+    throw new APIError("BAD_REQUEST", { message: `${slug} is an address VibeCloud uses for its own pages, so no org may take it` })
+  }
+  if (await tombstones.has(slug)) {
+    throw new APIError("BAD_REQUEST", { message: `${slug} belonged to a closed organization and can never be reused` })
+  }
+  return undefined
 }
 
 function oneRole(role: string) {
@@ -66,6 +181,106 @@ type StoredSlug = (organizationId: string) => Promise<string | undefined>
 async function slugNeverFreed(slug: string | undefined, organizationId: string, storedSlug: StoredSlug) {
   if (slug === undefined || slug === (await storedSlug(organizationId))) return undefined
   throw new APIError("BAD_REQUEST", { message: "an org's slug names its repositories and previews, so it is fixed when the org is created" })
+}
+
+effect function postJson(url: string, body: unknown, headers: Record<string, string>) {
+  let req = HttpClientRequest.bodyText(HttpClientRequest.post(url), JSON.stringify(body), "application/json")
+  for (const [k, v] of Object.entries(headers)) req = HttpClientRequest.setHeader(req, k, v)
+  const response = try HttpClient.execute(req)
+  const parsed = response.json catch () => undefined
+  return { status: response.status, body: parsed }
+}
+
+export async function sendTransactionalEmail(config: EmailDeliveryConfig, mail: TransactionalMail): Promise<EmailSendOutcome> {
+  const base = config.endpoint.replace(/\/+$/, "")
+  const url = `${base}/client/v4/accounts/${encodeURIComponent(config.accountId)}/email/send`
+  const headers: Record<string, string> = { authorization: `Bearer ${config.token}` }
+  if (mail.idempotencyKey !== undefined) headers["idempotency-key"] = mail.idempotencyKey
+  const payload = {
+    from: config.from,
+    to: Array.isArray(mail.to) ? mail.to : [mail.to],
+    subject: mail.subject,
+    text: mail.text,
+    ...(mail.html !== undefined ? { html: mail.html } : {}),
+  }
+  const reply = await Effect.runPromise(Effect.provide(postJson(url, payload, headers), FetchHttpClient.layer))
+  const parsed = reply.body as {
+    readonly success?: boolean
+    readonly result?: EmailSendOutcome
+    readonly errors?: ReadonlyArray<{ readonly message?: string }>
+  } | undefined
+  if (reply.status < 200 || reply.status >= 300 || parsed?.success !== true || parsed.result === undefined) {
+    const reason = parsed?.errors?.[0]?.message ?? `HTTP ${reply.status}`
+    throw new Error(`transactional email delivery failed: ${reason}`)
+  }
+  return parsed.result
+}
+
+export async function verifyTurnstile(config: TurnstileConfig, token: string, remoteip?: string): Promise<TurnstileOutcome> {
+  const base = config.endpoint.replace(/\/+$/, "")
+  const payload = { secret: config.secret, response: token, ...(remoteip !== undefined ? { remoteip } : {}) }
+  const reply = await Effect.runPromise(
+    Effect.provide(postJson(`${base}/turnstile/v0/siteverify`, payload, {}), FetchHttpClient.layer).pipe(
+      Effect.catch(() => succeed({ status: 500, body: undefined })),
+    ),
+  )
+  const parsed = reply.body as {
+    readonly success?: boolean
+    readonly "error-codes"?: ReadonlyArray<string>
+    readonly hostname?: string
+  } | undefined
+  if (reply.status < 200 || reply.status >= 300 || parsed === undefined) {
+    return { success: false, errorCodes: ["internal-error"] }
+  }
+  return {
+    success: parsed.success === true,
+    errorCodes: parsed["error-codes"] ?? [],
+    hostname: parsed.hostname,
+  }
+}
+
+export function emailConfigFrom(endpoints?: Partial<Endpoints>, secrets?: Readonly<Record<string, string>>): EmailDeliveryConfig | undefined {
+  const endpoint = endpoints?.email ?? ""
+  if (endpoint === "") return undefined
+  const token = secrets?.CF_EMAIL_TOKEN ?? secrets?.CF_API_TOKEN ?? secrets?.EMAIL_API_TOKEN ?? ""
+  const accountId = secrets?.CF_ACCOUNT_ID ?? "00000000000000000000000000000001"
+  const from = secrets?.EMAIL_FROM ?? "VibeCloud <auth@vibecloud.dev>"
+  if (token === "") return undefined
+  return { endpoint, accountId, token, from }
+}
+
+export function turnstileConfigFrom(endpoints?: Partial<Endpoints>, secrets?: Readonly<Record<string, string>>): TurnstileConfig | undefined {
+  const endpoint = endpoints?.turnstile ?? ""
+  const secret = secrets?.TURNSTILE_SECRET ?? ""
+  if (endpoint === "" || secret === "") return undefined
+  return { endpoint, secret }
+}
+
+function socialSecretsFrom(secrets?: Readonly<Record<string, string>>, override?: SocialOAuthSecrets): SocialOAuthSecrets {
+  return {
+    githubClientId: override?.githubClientId ?? secrets?.GITHUB_CLIENT_ID,
+    githubClientSecret: override?.githubClientSecret ?? secrets?.GITHUB_CLIENT_SECRET,
+    googleClientId: override?.googleClientId ?? secrets?.GOOGLE_CLIENT_ID,
+    googleClientSecret: override?.googleClientSecret ?? secrets?.GOOGLE_CLIENT_SECRET,
+    appleClientId: override?.appleClientId ?? secrets?.APPLE_CLIENT_ID,
+    appleClientSecret: override?.appleClientSecret ?? secrets?.APPLE_CLIENT_SECRET,
+  }
+}
+
+function magicLinkSenderOf(setup: AuthSetup): (mail: { readonly email: string; readonly url: string }) => Promise<void> {
+  if (setup.sendMagicLink !== undefined) return setup.sendMagicLink
+  const emailCfg = emailConfigFrom(setup.endpoints, setup.secrets)
+  if (emailCfg !== undefined) {
+    return async ({ email, url }) => {
+      await sendTransactionalEmail(emailCfg, {
+        to: email,
+        subject: "Sign in to VibeCloud",
+        text: `Use this one-time link to sign in to VibeCloud:\n\n${url}\n`,
+        html: `<p>Use this one-time link to sign in to VibeCloud:</p><p><a href="${url}">Sign in to VibeCloud</a></p>`,
+      })
+    }
+  }
+  return () => Promise.reject(new APIError("INTERNAL_SERVER_ERROR", { message: "transactional email endpoint is not configured" }))
 }
 
 interface DeviceCodeQuery {
@@ -107,9 +322,7 @@ function deviceCodesSealed(secret: string) {
 }
 
 const passkeyFreshMs = 5 * 60 * 1000
-
 const passkeySignIn = "/passkey/verify-authentication"
-
 const passkeyChanges: ReadonlySet<string> = new Set(["/passkey/generate-register-options", "/passkey/verify-registration", "/passkey/delete-passkey"])
 
 function presentedAt(session: object) {
@@ -144,6 +357,122 @@ function passkeysNeedAPasskey(clock: ClockShape) {
   } satisfies BetterAuthPlugin
 }
 
+const turnstileProtected: ReadonlySet<string> = new Set(["/sign-in/magic-link", "/sign-up/email", "/redeem-key"])
+
+function turnstileGuard(config: TurnstileConfig) {
+  return {
+    id: "turnstile-guard",
+    hooks: {
+      before: [{
+        matcher: (context) => turnstileProtected.has(context.path ?? ""),
+        handler: createAuthMiddleware(async (context) => {
+          const body = (typeof context.body === "object" && context.body !== null ? context.body : {}) as Record<string, unknown>
+          const fromHeader = context.headers?.get("cf-turnstile-response") ?? undefined
+          const fromBody = typeof body.turnstileToken === "string"
+            ? body.turnstileToken
+            : typeof body.cfTurnstileResponse === "string"
+              ? body.cfTurnstileResponse
+              : undefined
+          const token = fromHeader ?? fromBody
+          if (token === undefined || token === "") {
+            throw new APIError("FORBIDDEN", { message: "human verification failed: missing Turnstile token" })
+          }
+          const remoteip = context.headers?.get("cf-connecting-ip") ?? undefined
+          const verdict = await verifyTurnstile(config, token, remoteip)
+          if (!verdict.success) {
+            throw new APIError("FORBIDDEN", { message: `human verification failed: ${verdict.errorCodes.join(", ") || "invalid-input-response"}` })
+          }
+        }),
+      }],
+    },
+  } satisfies BetterAuthPlugin
+}
+
+const defaultEmailRateLimit: EmailRateLimitConfig = { windowMs: 10 * 60 * 1000, max: 10 }
+
+function magicLinkEmailRateLimit(clock: ClockShape, limit: EmailRateLimitConfig) {
+  const hits = new Map<string, Array<number>>()
+  return {
+    id: "magic-link-email-rate-limit",
+    hooks: {
+      before: [{
+        matcher: (context) => context.path === "/sign-in/magic-link",
+        handler: createAuthMiddleware(async (context) => {
+          const body = (typeof context.body === "object" && context.body !== null ? context.body : {}) as Record<string, unknown>
+          const rawEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : ""
+          if (rawEmail === "") return
+          const now = await Effect.runPromise(clock.now)
+          const cutoff = now - limit.windowMs
+          const recent = (hits.get(rawEmail) ?? []).filter((at) => at > cutoff)
+          if (recent.length >= limit.max) {
+            hits.set(rawEmail, recent)
+            throw new APIError("TOO_MANY_REQUESTS", { message: "too many sign-in links requested for this email address; wait a few minutes before trying again" })
+          }
+          recent.push(now)
+          hits.set(rawEmail, recent)
+        }),
+      }],
+    },
+  } satisfies BetterAuthPlugin
+}
+
+function buildGenericOAuthConfigs(oauthBase: string, social: SocialOAuthSecrets): Array<GenericOAuthConfig> {
+  const base = oauthBase.replace(/\/+$/, "")
+  const configs: Array<GenericOAuthConfig> = []
+  if (social.githubClientId && social.githubClientSecret) {
+    configs.push({
+      providerId: "github",
+      clientId: social.githubClientId,
+      clientSecret: social.githubClientSecret,
+      authorizationUrl: `${base}/github/login/oauth/authorize`,
+      tokenUrl: `${base}/github/login/oauth/access_token`,
+      userInfoUrl: `${base}/github/user`,
+      scopes: ["read:user", "user:email"],
+      pkce: true,
+    })
+  }
+  if (social.googleClientId && social.googleClientSecret) {
+    configs.push({
+      providerId: "google",
+      clientId: social.googleClientId,
+      clientSecret: social.googleClientSecret,
+      discoveryUrl: `${base}/google/.well-known/openid-configuration`,
+      authorizationUrl: `${base}/google/o/oauth2/v2/auth`,
+      tokenUrl: `${base}/google/token`,
+      userInfoUrl: `${base}/google/v1/userinfo`,
+      scopes: ["openid", "profile", "email"],
+      pkce: true,
+    })
+  }
+  if (social.appleClientId && social.appleClientSecret) {
+    configs.push({
+      providerId: "apple",
+      clientId: social.appleClientId,
+      clientSecret: social.appleClientSecret,
+      discoveryUrl: `${base}/apple/.well-known/openid-configuration`,
+      authorizationUrl: `${base}/apple/auth/authorize`,
+      tokenUrl: `${base}/apple/auth/token`,
+      scopes: ["openid", "name", "email"],
+      pkce: true,
+    })
+  }
+  return configs
+}
+
+function nativeSocialProviders(social: SocialOAuthSecrets): BetterAuthOptions["socialProviders"] {
+  const providers: NonNullable<BetterAuthOptions["socialProviders"]> = {}
+  if (social.githubClientId && social.githubClientSecret) {
+    providers.github = { clientId: social.githubClientId, clientSecret: social.githubClientSecret }
+  }
+  if (social.googleClientId && social.googleClientSecret) {
+    providers.google = { clientId: social.googleClientId, clientSecret: social.googleClientSecret }
+  }
+  if (social.appleClientId && social.appleClientSecret) {
+    providers.apple = { clientId: social.appleClientId, clientSecret: social.appleClientSecret }
+  }
+  return Object.keys(providers).length > 0 ? providers : undefined
+}
+
 const minuteS = 60
 
 export const signInLimits = {
@@ -152,7 +481,18 @@ export const signInLimits = {
   "/device/code": { window: 10 * minuteS, max: 10 },
 } as const
 
-function options(setup: AuthSetup, storedSlug: StoredSlug) {
+function options(setup: AuthSetup, storedSlug: StoredSlug, tombstones: SlugTombstones) {
+  const sendMagicLink = magicLinkSenderOf(setup)
+  const turnstileCfg = setup.turnstile ?? turnstileConfigFrom(setup.endpoints, setup.secrets)
+  const social = socialSecretsFrom(setup.secrets, setup.social)
+  const oauthEndpoint = setup.endpoints?.oauth ?? ""
+  const genericConfigs = oauthEndpoint !== "" ? buildGenericOAuthConfigs(oauthEndpoint, social) : []
+  const extraPlugins: Array<BetterAuthPlugin> = []
+  if (turnstileCfg !== undefined) extraPlugins.push(turnstileGuard(turnstileCfg))
+  extraPlugins.push(magicLinkEmailRateLimit(setup.clock, setup.emailRateLimit ?? defaultEmailRateLimit))
+  if (genericConfigs.length > 0) extraPlugins.push(genericOAuth({ config: genericConfigs }))
+  const nativeSocial = oauthEndpoint === "" ? nativeSocialProviders(social) : undefined
+
   return {
     appName: "VibeCloud",
     baseURL: setup.origin,
@@ -163,15 +503,16 @@ function options(setup: AuthSetup, storedSlug: StoredSlug) {
     disabledPaths: ["/token"],
     rateLimit: { enabled: true, storage: "database", customRules: signInLimits },
     advanced: { ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] } },
+    ...(nativeSocial !== undefined ? { socialProviders: nativeSocial } : {}),
     plugins: [
       passkey({ rpID: new URL(setup.origin).hostname, rpName: "VibeCloud", origin: setup.origin }),
       passkeysNeedAPasskey(setup.clock),
-      magicLink({ storeToken: "hashed", sendMagicLink: ({ email, url }) => setup.sendMagicLink({ email, url }) }),
+      magicLink({ storeToken: "hashed", sendMagicLink: ({ email, url }) => sendMagicLink({ email, url }) }),
       organization({
         roles: orgRoles,
         disableOrganizationDeletion: true,
         organizationHooks: {
-          beforeCreateOrganization: ({ organization }) => slugAllowed(organization.slug),
+          beforeCreateOrganization: ({ organization }) => slugAllowed(organization.slug, tombstones),
           beforeUpdateOrganization: ({ organization, member }) => slugNeverFreed(organization.slug, member.organizationId, storedSlug),
           beforeAddMember: ({ member }) => oneRole(member.role),
           beforeUpdateMemberRole: ({ newRole }) => oneRole(newRole),
@@ -193,20 +534,31 @@ function options(setup: AuthSetup, storedSlug: StoredSlug) {
       }),
       oauthDeviceAuthorization({ verificationUri: authPaths.signIn }),
       deviceCodesSealed(setup.secret),
+      ...extraPlugins,
     ],
   } satisfies BetterAuthOptions
 }
 
 export effect function makeAuth(setup: AuthSetup) {
-  const built: { auth?: Auth } = {}
-  const storedSlug: StoredSlug = async (organizationId) => {
-    const context = await built.auth?.$context
-    const stored = await context?.adapter.findOne<{ slug: string }>({ model: "organization", where: [{ field: "id", value: organizationId }] })
-    return stored?.slug
+  let created: ReturnType<typeof betterAuth<ReturnType<typeof options>>> | undefined = undefined
+  const tombstones = setup.tombstones ?? (isAuthD1(setup.database) ? d1Tombstones(setup.database) : memoryTombstones())
+  const storedSlug: StoredSlug = async (id) => {
+    const context = await created?.$context
+    const row = await context?.adapter.findOne<{ readonly slug?: string }>({ model: "organization", where: [{ field: "id", value: id }] })
+    return row?.slug
   }
-  const auth = try Effect.try({ try: () => betterAuth(options(setup, storedSlug)), catch: (cause) => new AuthMisconfigured({ cause }) })
-  built.auth = auth
-  return auth
+  const instance = try Effect.try({
+    try: () => betterAuth(options(setup, storedSlug, tombstones)),
+    catch: (cause) => new AuthMisconfigured({ cause }),
+  })
+  created = instance
+  return instance
 }
 
-export type Auth = ReturnType<typeof betterAuth<ReturnType<typeof options>>>
+export async function ensureAuthSchema(auth: Auth, db?: AuthD1Database) {
+  const migrations = await getMigrations(auth.options)
+  await migrations.runMigrations()
+  if (db !== undefined) await ensureTombstoneTable(db)
+}
+
+export type Auth = Effect.Success<ReturnType<typeof makeAuth>>

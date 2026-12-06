@@ -2,14 +2,21 @@
 import type { AreaModule, CellRef, CellRuntime, ClockShape } from "@vc/kit"
 import { Clock } from "@vc/kit"
 import { Cells, firstFrame } from "./cells.vibe"
-import { Credentials } from "./edge.auth.vibe"
-import { edge } from "./worker.vibe"
+import { Credentials, ReviewLinks, StaffAudit } from "./edge.auth.vibe"
+import { GitEdge, type GitEdgeConfig } from "./git.vibe"
+import { ListsService, type ListsStore } from "./lists.vibe"
+import { AuthService, edge } from "./worker.vibe"
 
 export interface Local {
   readonly at: (ref: CellRef) => CellRuntime!!
   readonly settle: void!!
   readonly clock: ClockShape
   readonly credentials: Credentials.Shape
+  readonly auth?: AuthService.Shape
+  readonly lists?: ListsStore
+  readonly git?: GitEdgeConfig
+  readonly reviewLinks?: ReviewLinks.Shape
+  readonly staffAudit?: StaffAudit.Shape
 }
 
 function localCells(local: Local): Cells.Shape {
@@ -28,6 +35,12 @@ function localCells(local: Local): Cells.Shape {
 
 export effect function serveLocal(areas: ReadonlyArray<AreaModule<string>>, local: Local) {
   const app = try edge(areas)
-  const context = Context.make(Cells, localCells(local)).pipe(Context.add(Credentials, local.credentials), Context.add(Clock, local.clock))
+  let context = Context.make(Cells, localCells(local))
+    .pipe(Context.add(Credentials, local.credentials), Context.add(Clock, local.clock))
+  if (local.auth !== undefined) context = Context.add(context, AuthService, local.auth)
+  if (local.lists !== undefined) context = Context.add(context, ListsService, { store: local.lists })
+  if (local.git !== undefined) context = Context.add(context, GitEdge, { config: local.git })
+  if (local.reviewLinks !== undefined) context = Context.add(context, ReviewLinks, local.reviewLinks)
+  if (local.staffAudit !== undefined) context = Context.add(context, StaffAudit, local.staffAudit)
   return HttpEffect.toWebHandlerWith<Cells | Credentials | Clock, Cells | Credentials | Clock | HttpServerRequest.HttpServerRequest>(context)(app)
 }
