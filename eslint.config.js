@@ -68,10 +68,30 @@ const vc = {
         }
       });
     }),
+    "no-emulator-in-prod": rule("Production source files never import @vc/twins, vibestack/emulate, emulate, or @emulators/*.", (context) => {
+      const file = relativeOf(context);
+      const isProdSource = /^(?:apps|packages)\/[^/]+\/src\//.test(file);
+      const allowed = /^packages\/(?:twins|harness|cli)\//.test(file);
+      if (!isProdSource || allowed) return {};
+      return onImports((node, source) => {
+        if (
+          source === "@vc/twins" ||
+          source.startsWith("@vc/twins/") ||
+          source === "vibestack/emulate" ||
+          source === "emulate" ||
+          source.startsWith("@emulators/")
+        ) {
+          context.report({ node, message: `${file} may not import ${source}: emulator code must never enter production bundles (vc/no-emulator-in-prod).` });
+        }
+      });
+    }),
   },
 };
 
-const neverInWeb = { group: ["@vc/harness", "@vc/twins"], message: "apps/web never imports @vc/harness or @vc/twins (design.md §1)." };
+const neverInWeb = {
+  group: ["@vc/harness", "@vc/twins", "vibestack/emulate", "emulate", "@emulators/*"],
+  message: "apps/web never imports @vc/harness, @vc/twins, or emulator packages (design.md §1).",
+};
 
 export default vibestackConfig({
   root,
@@ -87,7 +107,12 @@ export default vibestackConfig({
     {
       files: ["apps/**/*.{ts,tsx,vibe,vibex}", "packages/**/*.{ts,tsx,vibe,vibex}"],
       plugins: { vc },
-      rules: { "vc/no-area-imports": "error", "vc/control-no-area-machine": "error", "vc/verified-in-auth": "error" },
+      rules: {
+        "vc/no-area-imports": "error",
+        "vc/control-no-area-machine": "error",
+        "vc/verified-in-auth": "error",
+        "vc/no-emulator-in-prod": "error",
+      },
     },
     {
       files: ["apps/web/**/*.{ts,tsx}"],

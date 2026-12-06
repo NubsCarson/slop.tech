@@ -1,0 +1,259 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "service": "appstore",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "APPSTORE_API_BASE_URL",
+      "docsUrl": "https://developer.apple.com/documentation/appstoreconnectapi",
+      "files": [
+        "packages/twins/src/appstore.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "a73d78f802d94d8b3734234e29fba3ef477aac69018e0f52500ca5c61cfa4c7d",
+      "notes": "App Store Connect / TestFlight API emulator (mounted at /appstore; pnpm cli twin up --port 8787; health /clock/now)."
+    },
+    {
+      "service": "artifacts",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "ARTIFACTS_API_BASE_URL",
+      "docsUrl": "https://developers.cloudflare.com/artifacts/",
+      "files": [
+        "packages/twins/src/artifacts.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "9183e8c8e277266b4d2673d59e7e85bc5cf600d25247f41d0e457322b04a5f2c",
+      "notes": "Cloudflare Artifacts git hosting & scoped token emulator backed by real bare git repositories (mounted at /artifacts)."
+    },
+    {
+      "service": "boat",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "BOAT_API_BASE_URL",
+      "docsUrl": "https://boat.dev/docs",
+      "files": [
+        "packages/twins/src/boat.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "a8a7edc91a7baa305c9d93a561a4a3d4f7cc7d2e22482116bc6ffd4336d41c79",
+      "notes": "Boat.dev sandbox provisioning, exec, preview proxy, metering, and concurrency cap emulator (mounted at /boat)."
+    },
+    {
+      "service": "clock",
+      "kind": "custom",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "CLOCK_BASE_URL",
+      "files": [
+        "packages/twins/src/clock.vibe",
+        "packages/twins/src/server.vibe",
+        "packages/twins/src/twin.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "ae25671b6c6f83e52cc2fa8e83d39cb49e76fe771b0dfac2cc86d1306b705099",
+      "notes": "Per-namespace deterministic virtual clock and shared /__control/* emulator runtime (mounted at /clock; health /clock/now)."
+    },
+    {
+      "service": "cloudflare",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "CLOUDFLARE_API_BASE_URL",
+      "docsUrl": "https://developers.cloudflare.com/api/",
+      "files": [
+        "packages/twins/src/cloudflare.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "5443cf26f1bd6e2bc3aab82b2bbbc1df090ee680c17a6bd58912be966196336d",
+      "notes": "Cloudflare Workers for Platforms, Assets upload, custom hostnames, GraphQL metering, and workerd preview runtime emulator (mounted at /cloudflare)."
+    },
+    {
+      "service": "devices",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "DEVICES_API_BASE_URL",
+      "docsUrl": "https://developer.apple.com/documentation/usernotifications",
+      "files": [
+        "packages/twins/src/devices.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "91df099f91eb0b79b9ecd120409aa502aa8af8d156b13e399e69dfd364979629",
+      "notes": "APNs & FCM mobile push delivery and device registration emulator (mounted at /devices)."
+    },
+    {
+      "service": "email",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "EMAIL_API_BASE_URL",
+      "docsUrl": "https://resend.com/docs/api-reference/emails/send-email",
+      "files": [
+        "packages/twins/src/email.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "39800214b6363964a7963473f4e3434cbf31ede3d671c317af1a8fc455df560c",
+      "notes": "Transactional email emulator for magic links, team invites, and billing alerts (mounted at /email)."
+    },
+    {
+      "service": "github",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "GITHUB_API_BASE_URL",
+      "docsUrl": "https://docs.github.com/en/rest",
+      "files": [
+        "packages/twins/src/github.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "7c496d1b0f5fe1a5b3d6ac008a11600f685852bc3875f9a9694686645a40df28",
+      "notes": "GitHub REST, GitHub Apps, repository mirror, PR, and signed webhook delivery emulator (mounted at /github)."
+    },
+    {
+      "service": "harness",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "HARNESS_BASE_URL",
+      "docsUrl": "https://modelcontextprotocol.io/specification",
+      "files": [
+        "packages/twins/src/harness.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "6522e2a1fe07d00392e464cac78b9360994e04be6efd9464e6d275b828419554",
+      "notes": "Coding agent harness emulator covering device-code auth, Streamable HTTP MCP pairing, git push, and usage limits (mounted at /harness)."
+    },
+    {
+      "service": "llm",
+      "kind": "llm",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "LLM_API_BASE_URL",
+      "docsUrl": "https://docs.anthropic.com/en/api/messages",
+      "files": [
+        "packages/twins/src/llm.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "e8777e5660e72241c242dc370d0e3ff54d18c47a3b87f9c1e2da551550e98bb8",
+      "notes": "Deterministic LLM inference emulator supporting Anthropic Messages and OpenAI Responses/Chat SSE streams (mounted at /llm)."
+    },
+    {
+      "service": "oauth",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "OAUTH_BASE_URL",
+      "docsUrl": "https://openid.net/specs/openid-connect-core-1_0.html",
+      "files": [
+        "packages/twins/src/oauth.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "969dd7d1bd8a45e7c0fc927f197c5de311e9bc8ac24dbf5064dceae71fcc099d",
+      "notes": "OAuth 2.0 / OIDC emulator for Google, GitHub, and Apple Sign-In with PKCE, JWKS, device flow, and token revocation (mounted at /oauth)."
+    },
+    {
+      "service": "play",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "PLAY_API_BASE_URL",
+      "docsUrl": "https://developers.google.com/android-publisher",
+      "files": [
+        "packages/twins/src/play.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "83fc36105169c03d04b2aaf05b3f694a195aa767d85493d551a20be525f6a472",
+      "notes": "Google Play Developer Publishing API emulator for app bundles, tracks, and release rollouts (mounted at /play)."
+    },
+    {
+      "service": "r2",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "R2_API_BASE_URL",
+      "docsUrl": "https://developers.cloudflare.com/r2/api/s3/api/",
+      "files": [
+        "packages/twins/src/r2.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "eee64738b139b2c27dbe8f2298b015b08c1a13e581d641b3aa56d56dce904af0",
+      "notes": "Cloudflare R2 S3-compatible object storage and presigned URL emulator for logs, uploads, and build artifacts (mounted at /r2)."
+    },
+    {
+      "service": "railway",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "RAILWAY_API_BASE_URL",
+      "docsUrl": "https://docs.railway.com/reference/public-api",
+      "files": [
+        "packages/twins/src/railway.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "f06b3a6204988fa8aac8e60ffecd524d505d2556be0a2590aa0eb54fb4ce907f",
+      "notes": "Railway GraphQL API emulator for container services, deployments, env vars, and domains (mounted at /railway)."
+    },
+    {
+      "service": "runners",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "RUNNERS_API_BASE_URL",
+      "docsUrl": "https://docs.expo.dev/build/introduction/",
+      "files": [
+        "packages/twins/src/runners.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "c9c86f92bbe81397f0a0e60d55e47735f6dd53083062ec0706ea431f2a3ff376",
+      "notes": "Mobile build runner emulator (EAS / macOS & Android build jobs, artifact outputs, and signing state; mounted at /runners)."
+    },
+    {
+      "service": "stripe",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "STRIPE_API_BASE_URL",
+      "docsUrl": "https://docs.stripe.com/api",
+      "files": [
+        "packages/twins/src/stripe.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "00395d98c8783affd08b8f5c966957bb7b8a7918af91879e0b7018b4e51f628c",
+      "notes": "Stripe Billing, Checkout Sessions, PaymentIntents, SetupIntents, Refunds, Customer Portal, and HMAC-signed webhook emulator (mounted at /stripe)."
+    },
+    {
+      "service": "telegram",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "TELEGRAM_API_BASE_URL",
+      "docsUrl": "https://core.telegram.org/bots/api",
+      "files": [
+        "packages/twins/src/telegram.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "de4a52932c18f2e3873b891caa5eb809ff1dffb523e0f997a3e2c8f5db4c22a0",
+      "notes": "Telegram Bot API emulator for outbound messages, inline keyboards, webhook delivery, and inbound user updates (mounted at /telegram)."
+    },
+    {
+      "service": "turnstile",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "TURNSTILE_BASE_URL",
+      "docsUrl": "https://developers.cloudflare.com/turnstile/get-started/server-side-validation/",
+      "files": [
+        "packages/twins/src/turnstile.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "ff8d274fefd1598420852a23b847fdd34076acb2dc0cedbd1ac832f57accdcc7",
+      "notes": "Cloudflare Turnstile /0/siteverify emulator with deterministic pass/fail/expired/duplicate token semantics (mounted at /turnstile)."
+    },
+    {
+      "service": "webpush",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "WEBPUSH_BASE_URL",
+      "docsUrl": "https://datatracker.ietf.org/doc/html/rfc8291",
+      "files": [
+        "packages/twins/src/webpush.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "3133743572d027497128446ce5dcd3eeca0c9a721be894c9097fe89a03fda31e",
+      "notes": "RFC 8291 / VAPID Web Push delivery, TTL, subscription expiry (410 Gone), and inbox inspection emulator (mounted at /webpush)."
+    }
+  ],
+  "ignoreHosts": [
+    "cell"
+  ],
+  "ignoreDirs": [
+    "packages/twins/src"
+  ]
+}

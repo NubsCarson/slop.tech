@@ -33,11 +33,13 @@ schema Wired {
   readonly cloudflare: string; readonly railway: string; readonly telegram: string; readonly webpush: string
   readonly appstore: string; readonly play: string; readonly runners: string; readonly devices: string
   readonly harness: string; readonly oauth: string; readonly clock: string
+  readonly email?: string; readonly llm?: string; readonly turnstile?: string; readonly r2?: string
 }
 
 const unwired: Endpoints = {
   stripe: "", boat: "", artifacts: "", github: "", cloudflare: "", railway: "", telegram: "", webpush: "",
   appstore: "", play: "", runners: "", devices: "", harness: "", oauth: "", clock: "",
+  email: "", llm: "", turnstile: "", r2: "",
 }
 
 interface Wiring {
@@ -60,9 +62,9 @@ interface Reach { namespaces: Namespaces | undefined }
 
 effect function wiring(areas: ReadonlyArray<AreaModule<string>>) {
   const configured = try Effect.orDie(Config.option(Config.String("VC_ENDPOINTS")))
-  const endpoints = Option.isNone(configured)
+  const endpoints: Endpoints = Option.isNone(configured)
     ? unwired
-    : try Effect.orDie(Schema.decodeUnknownEffect(Schema.fromJsonString(Wired))(configured.value))
+    : { ...unwired, ...(try Effect.orDie(Schema.decodeUnknownEffect(Schema.fromJsonString(Wired))(configured.value))) }
   const secrets: Record<string, string> = {}
   for (const name of new Set(areas.flatMap((area) => area.secrets))) {
     const secret = try Effect.orDie(Config.option(Config.String(name)))
