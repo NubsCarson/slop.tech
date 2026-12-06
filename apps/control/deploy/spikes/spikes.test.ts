@@ -3,33 +3,117 @@ import { randomBytes } from "node:crypto";
 import { providers } from "@alchemy.run/cloudflare/Providers";
 import * as Test from "@alchemy.run/test/Vitest";
 import * as Alchemy from "alchemy";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Scope from "effect/Scope";
 import { writeFileSync } from "node:fs";
 import { expect } from "vitest";
 import { resolveStage } from "vibestack/alchemy";
-import { reservedSlugs } from "@vc/kit";
+import { reservedSlugs, type Endpoints } from "@vc/kit";
 import { client, clientAddress, deviceToken, eventually, invitedAs, type Jar, memberWithAgent, pkce, pktLine, postInTwoParts, signUpWithPasskey, storedWith, withPassword, workTree } from "./journey.ts";
 import { freshSecrets, spikeStack, type SpikeTargets } from "./stack.ts";
 import { Authenticator } from "./webauthn.ts";
 import { tenant } from "./tenant.ts";
 import { signInLimits } from "../../src/auth.vibe";
-import { clockTwin } from "../../test/stub.vibe";
-import { accountId, artifactsNamespace, artifactsTwin, cloudflareTwin, deployerToken, reposToken } from "./twins.ts";
 
 const stage = resolveStage({ mode: "test", cwd: path.resolve(import.meta.dirname, "../..") }).stage;
-const artifacts = artifactsTwin();
-const cloudflare = cloudflareTwin();
+const accountId = "acct-spike";
+const artifactsNamespace = "vc-repos";
+const deployerToken = randomBytes(24).toString("hex");
+const reposToken = randomBytes(24).toString("hex");
 const pushBodyLimit = 1024 * 1024;
 const cloudflareWindow = 5 * 60_000;
 const cloudflareCalls = 150;
 const cloudflareShare = 60;
 const twinScope = Effect.runSync(Scope.make());
-const { clock: clockUrl } = await Effect.runPromise(clockTwin(twinScope));
-const advanceClock = async (ms: number) => (await fetch(clockUrl.replace(/\/clock$/, "/__twin/clock"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ advance: ms }) })).json();
-const targets: SpikeTargets = { artifactsUrl: await artifacts.start(), artifactsNamespace, reposToken: Redacted.make(reposToken), cloudflareUrl: await cloudflare.start(), accountId, deployerToken: Redacted.make(deployerToken), previewsNamespace: "previews-test", pushBodyLimit, clockUrl, cloudflareWindows: [{ limit: cloudflareCalls, windowMs: cloudflareWindow }], cloudflareShare: [{ limit: cloudflareShare, windowMs: cloudflareWindow }] };
+const twinsModuleId: string = "@vc/twins";
+const { Twins, startTwins } = (await import(twinsModuleId)) as {
+  readonly Twins: Context.Service<unknown, { readonly endpoints: Endpoints }>;
+  readonly startTwins: (which: ReadonlyArray<string>) => Layer.Layer<unknown, unknown, never>;
+};
+const twinEndpoints: Endpoints = await Effect.runPromise(
+  Effect.map(Effect.orDie(Layer.buildWithScope(startTwins(["artifacts", "cloudflare"]), twinScope)), (ctx) => Context.get(ctx, Twins).endpoints),
+);
+const clockEndpoints: Endpoints = await Effect.runPromise(
+  Effect.map(Effect.orDie(Layer.buildWithScope(startTwins(["clock"]), twinScope)), (ctx) => Context.get(ctx, Twins).endpoints),
+);
+const twinOrigin = twinEndpoints.artifacts.replace(/\/artifacts$/, "");
+const clockUrl = clockEndpoints.clock;
+const clockOrigin = clockUrl.replace(/\/clock$/, "");
+const postControl = async (route: string, body: unknown = {}) =>
+  (await fetch(`${twinOrigin}/__control/${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
+
+await postControl("cloudflare/tokens", { token: deployerToken, accounts: [accountId] });
+await postControl("artifacts/tokens", { token: reposToken, accounts: [accountId] });
+await postControl("cloudflare/script", { requireAssetsBinding: true, strictMigrations: true });
+await fetch(`${twinEndpoints.cloudflare}/client/v4/accounts/${accountId}/workers/dispatch/namespaces`, {
+  method: "POST",
+  headers: { authorization: `Bearer ${deployerToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ name: "previews-test" }),
+});
+await fetch(`${twinEndpoints.artifacts}/client/v4/accounts/${accountId}/artifacts/namespaces`, {
+  method: "POST",
+  headers: { authorization: `Bearer ${reposToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ namespace: artifactsNamespace }),
+});
+await fetch(`${twinOrigin}/__control/cloudflare/calls`, { method: "DELETE" });
+await fetch(`${twinOrigin}/__control/artifacts/calls`, { method: "DELETE" });
+
+type RecordedCloudflareCall = { readonly method: string; readonly path: string; readonly status: number };
+type RecordedArtifactsCalls = {
+  readonly git: ReadonlyArray<{ readonly method: string; readonly path: string; readonly bytes: number; readonly status: number }>;
+  readonly rest: ReadonlyArray<{ readonly method: string; readonly path: string }>;
+};
+type InspectedScript = {
+  readonly namespace: string;
+  readonly script: string;
+  readonly etag: string;
+  readonly classes: ReadonlyArray<string>;
+  readonly migrationTag: string | undefined;
+  readonly bindings: ReadonlyArray<{ readonly type: string; readonly name: string; readonly class_name?: string }>;
+  readonly assets: Record<string, Buffer>;
+  readonly tags: ReadonlyArray<string>;
+};
+
+const cloudflare = {
+  calls: async () => (await (await fetch(`${twinOrigin}/__control/cloudflare/calls`)).json()) as ReadonlyArray<RecordedCloudflareCall>,
+  script: async (namespace: string, name: string): Promise<InspectedScript | undefined> => {
+    const response = await fetch(`${twinOrigin}/__control/cloudflare/script?account=${encodeURIComponent(accountId)}&namespace=${encodeURIComponent(namespace)}&name=${encodeURIComponent(name)}`);
+    if (response.status !== 200) return undefined;
+    const body = (await response.json()) as Omit<InspectedScript, "assets"> & { readonly assets: Record<string, string> };
+    return {
+      ...body,
+      assets: Object.fromEntries(Object.entries(body.assets).map(([file, encoded]) => [file, Buffer.from(encoded, "base64")])),
+    };
+  },
+};
+
+const artifacts = {
+  calls: async () => ((await (await fetch(`${twinOrigin}/__control/artifacts/calls`)).json()) as RecordedArtifactsCalls).git,
+  restCalls: async () => ((await (await fetch(`${twinOrigin}/__control/artifacts/calls`)).json()) as RecordedArtifactsCalls).rest,
+  refsOf: async (name: string) =>
+    ((await (await fetch(`${twinOrigin}/__control/artifacts/refs?account=${encodeURIComponent(accountId)}&namespace=${encodeURIComponent(artifactsNamespace)}&repo=${encodeURIComponent(name)}`)).json()) as { readonly refs: string }).refs,
+  throttle: async (retryAfterSeconds: number | undefined) => {
+    await postControl("artifacts/throttle", { retryAfterSeconds: retryAfterSeconds ?? null });
+  },
+  holdNextReceivePack: async () => {
+    await postControl("artifacts/hold-receive-pack");
+    return async () => {
+      await postControl("artifacts/release-receive-pack");
+    };
+  },
+  answeredNextReceivePack: async (): Promise<{ readonly wait: Promise<void> }> => {
+    await postControl("artifacts/answered-receive-pack");
+    return { wait: fetch(`${twinOrigin}/__control/artifacts/answered-receive-pack`).then(() => undefined) };
+  },
+};
+
+const advanceClock = async (ms: number) =>
+  (await fetch(`${clockOrigin}/__control/clock`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ advance: ms }) })).json();
+const targets: SpikeTargets = { artifactsUrl: twinEndpoints.artifacts, artifactsNamespace, reposToken: Redacted.make(reposToken), cloudflareUrl: twinEndpoints.cloudflare, accountId, deployerToken: Redacted.make(deployerToken), previewsNamespace: "previews-test", pushBodyLimit, clockUrl, cloudflareWindows: [{ limit: cloudflareCalls, windowMs: cloudflareWindow }], cloudflareShare: [{ limit: cloudflareShare, windowMs: cloudflareWindow }] };
 const secrets = freshSecrets();
 const operator = Redacted.value(secrets.operatorToken);
 const asOperator = { authorization: `Bearer ${operator}` };
@@ -38,7 +122,6 @@ const SpikeStack = Alchemy.Stack("ControlSpikes", { providers: providers(), stat
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers: providers(), dev: true, sidecar: false, stage });
 const stack = beforeAll(deploy(SpikeStack));
 afterAll(destroy(SpikeStack));
-afterAll(Effect.sync(() => (artifacts.stop(), cloudflare.stop())));
 afterAll(Scope.close(twinScope, Exit.void));
 
 const workerUrl = (outputs: { readonly url?: string | undefined } | undefined) => {
@@ -206,7 +289,7 @@ test("Preview every change: the platform uploads a tenant Worker with assets of 
 
     const first = await preview(hopper.token, { org: "hooli", project: "shop", thread: "7" });
     expect({ status: first.status, body: await first.json() }).toMatchObject({ status: 200, body: { ok: true, result: { id: "hooli--shop--t7", has_assets: true } } });
-    const uploaded = cloudflare.script("previews-test", "hooli--shop--t7");
+    const uploaded = await cloudflare.script("previews-test", "hooli--shop--t7");
     expect({ classes: uploaded?.classes, migrationTag: uploaded?.migrationTag, bindings: uploaded?.bindings, assets: uploaded?.assets, tags: uploaded?.tags }).toEqual({
       classes: ["TenantState"],
       migrationTag: "v1",
@@ -217,10 +300,10 @@ test("Preview every change: the platform uploads a tenant Worker with assets of 
     expect((await preview(hopper.token, { org: "hooli", project: "shop", thread: "8" })).status).toBe(200);
     const again = await preview(hopper.token, { org: "hooli", project: "shop", thread: "7" });
     expect({ status: again.status, body: await again.json() }).toMatchObject({ status: 200, body: { ok: true, result: { id: "hooli--shop--t7" } } });
-    expect(cloudflare.script("previews-test", "hooli--shop--t7")?.migrationTag).toBe("v1");
+    expect((await cloudflare.script("previews-test", "hooli--shop--t7"))?.migrationTag).toBe("v1");
     const longest = await preview(hopper.token, { org: "hooli", project: "p".repeat(40), thread: "7".repeat(13) });
     expect({ status: longest.status, body: await longest.json() }).toMatchObject({ status: 200, body: { ok: true, result: { id: `hooli--${"p".repeat(40)}--t${"7".repeat(13)}` } } });
-    expect(cloudflare.calls().map((recorded) => `${recorded.method} ${recorded.path.split("/").slice(-2).join("/")} ${recorded.status}`)).toEqual([
+    expect((await cloudflare.calls()).map((recorded) => `${recorded.method} ${recorded.path.split("/").slice(-2).join("/")} ${recorded.status}`)).toEqual([
       "GET scripts/hooli--shop--t7 404",
       "POST hooli--shop--t7/assets-upload-session 200",
       "POST assets/upload 201",
@@ -245,7 +328,7 @@ test("Start a project from a prompt: a member's push through the git edge reache
     const [developer, biller] = await Promise.all([invitedAs(url, operator, owner, "dennis@example.com", "developer"), invitedAs(url, operator, owner, "bill@example.com", "billing")]);
     const call = client(url);
     const as = (token: string) => ({ authorization: `Bearer ${token}` });
-    expect([await createRepo("globex--shop"), await createRepo("initech--shop"), await createRepo("globex--x--y")]).toEqual([201, 201, 201]);
+    expect([await createRepo("globex--shop"), await createRepo("initech--shop"), await createRepo("globex--x--y")]).toEqual([200, 200, 200]);
 
     await workTree(async ({ dir, git, pack }) => {
       const edge = (org: string) => `${url}/git/${org}/shop.git`;
@@ -256,7 +339,7 @@ test("Start a project from a prompt: a member's push through the git edge reache
 
       expect((await git("ls-remote", edge("globex"))).status).not.toBe(0);
       expect(await git("push", withPassword(edge("globex"), owner.token), "HEAD:refs/heads/t1")).toMatchObject({ status: 0 });
-      expect(artifacts.refsOf("globex--shop")).toBe(`refs/heads/t1 ${first}`);
+      expect(await artifacts.refsOf("globex--shop")).toBe(`refs/heads/t1 ${first}`);
 
       const identityOnly = await deviceToken(url, owner.call, owner.jar, "openid profile");
       const unscoped = [
@@ -264,7 +347,7 @@ test("Start a project from a prompt: a member's push through the git edge reache
         (await call("/spike/repo-token", { json: { org: "globex", project: "shop" }, headers: as(identityOnly) })).status,
       ];
       expect(unscoped).toEqual([false, 403]);
-      expect(artifacts.refsOf("globex--shop")).toBe(`refs/heads/t1 ${first}`);
+      expect(await artifacts.refsOf("globex--shop")).toBe(`refs/heads/t1 ${first}`);
 
       const freeing = [
         await owner.call("/auth/organization/update", { jar: owner.jar, json: { organizationId: owner.orgId, data: { slug: "globex-co" } } }),
@@ -280,17 +363,17 @@ test("Start a project from a prompt: a member's push through the git edge reache
         await git("push", withPassword(`${url}/git/globex/x--y.git`, owner.token), "HEAD:refs/heads/t9"),
       ];
       expect(intruding.map((result) => ({ status: result.status === 0, notFound: result.stderr.includes("not found") || result.stderr.includes("404") }))).toEqual(Array(4).fill({ status: false, notFound: true }));
-      expect(artifacts.refsOf("globex--x--y")).toBe("");
-      expect(artifacts.refsOf("globex--shop")).toBe(`refs/heads/t1 ${first}`);
+      expect(await artifacts.refsOf("globex--x--y")).toBe("");
+      expect(await artifacts.refsOf("globex--shop")).toBe(`refs/heads/t1 ${first}`);
       expect(await git("push", withPassword(edge("initech"), other.token), "HEAD:refs/heads/t1")).toMatchObject({ status: 0 });
 
       const billing = [await git("ls-remote", withPassword(edge("globex"), biller.token)), await git("push", withPassword(edge("globex"), biller.token), "HEAD:refs/heads/t9")];
       expect(billing.map((result) => ({ status: result.status === 0, refs: result.stdout.trim(), forbidden: result.stderr.includes("403") }))).toEqual([{ status: true, refs: `${first}\trefs/heads/t1`, forbidden: false }, { status: false, refs: "", forbidden: true }]);
-      const restBeforeClones = artifacts.restCalls().length;
+      const restBeforeClones = (await artifacts.restCalls()).length;
       const clones = await Promise.all([owner, developer, biller].map(async (member) => (await git("ls-remote", withPassword(edge("globex"), member.token))).stdout.trim()));
-      expect({ clones, rest: artifacts.restCalls().length - restBeforeClones }).toEqual({ clones: Array(3).fill(`${first}\trefs/heads/t1`), rest: 0 });
+      expect({ clones, rest: (await artifacts.restCalls()).length - restBeforeClones }).toEqual({ clones: Array(3).fill(`${first}\trefs/heads/t1`), rest: 0 });
       expect(await git("push", withPassword(edge("globex"), developer.token), "HEAD:refs/heads/t7")).toMatchObject({ status: 0 });
-      expect(artifacts.refsOf("globex--shop")).toBe([`refs/heads/t1 ${first}`, `refs/heads/t7 ${first}`].join("\n"));
+      expect(await artifacts.refsOf("globex--shop")).toBe([`refs/heads/t1 ${first}`, `refs/heads/t7 ${first}`].join("\n"));
 
       const commit = async (file: string, body: string | Buffer) => {
         writeFileSync(path.join(dir, file), body);
@@ -314,7 +397,7 @@ test("Start a project from a prompt: a member's push through the git edge reache
       await eventually(async () => expect((await ledger()).map((pushed) => pushed.sha)).toContain(hungUp));
 
       const unanswered = await commit("unanswered.txt", "the pusher hangs up before Artifacts answers\n");
-      const answer = artifacts.holdNextReceivePack();
+      const answer = await artifacts.holdNextReceivePack();
       const hangUp = new AbortController();
       const abandoned = fetch(`${edge("globex")}/git-receive-pack`, {
         method: "POST",
@@ -322,10 +405,10 @@ test("Start a project from a prompt: a member's push through the git edge reache
         body: Buffer.concat([pktLine(`${"0".repeat(40)} ${unanswered} refs/heads/t5\0report-status side-band-64k\n`), Buffer.from("0000"), pack([unanswered, `^${hungUp}`])]),
         signal: hangUp.signal,
       }).then(() => "answered", () => "hung up");
-      await eventually(async () => expect(artifacts.refsOf("globex--shop")).toContain(`refs/heads/t5 ${unanswered}`));
+      await eventually(async () => expect(await artifacts.refsOf("globex--shop")).toContain(`refs/heads/t5 ${unanswered}`));
       hangUp.abort();
       expect(await abandoned).toBe("hung up");
-      answer();
+      await answer();
       await eventually(async () => expect((await ledger()).map((pushed) => pushed.sha)).toContain(unanswered));
 
       const twice = await commit("twice.txt", "one push names refs/heads/t10 twice\n");
@@ -335,17 +418,17 @@ test("Start a project from a prompt: a member's push through the git edge reache
           headers: { ...as(owner.token), "content-type": "application/x-git-receive-pack-request" },
           body: Buffer.concat([...commands.map((command, at) => pktLine(at === 0 ? `${command}\0report-status side-band-64k\n` : `${command}\n`)), Buffer.from("0000"), pack(revs)]),
         });
-      const receivePacks = () => artifacts.calls().filter((sent) => sent.path.endsWith("/git-receive-pack")).length;
-      const upstreamBefore = receivePacks();
+      const receivePacks = async () => (await artifacts.calls()).filter((sent) => sent.path.endsWith("/git-receive-pack")).length;
+      const upstreamBefore = await receivePacks();
       const namedTwice = await rawPush([`${"0".repeat(40)} ${unanswered} refs/heads/t10`, `${"0".repeat(40)} ${twice} refs/heads/t10`], [twice, `^${hungUp}`]);
-      expect({ status: namedTwice.status, upstream: receivePacks() - upstreamBefore, refs: artifacts.refsOf("globex--shop").includes("refs/heads/t10") }).toEqual({ status: 400, upstream: 0, refs: false });
+      expect({ status: namedTwice.status, upstream: (await receivePacks()) - upstreamBefore, refs: (await artifacts.refsOf("globex--shop")).includes("refs/heads/t10") }).toEqual({ status: 400, upstream: 0, refs: false });
       const halfRefused = await rawPush([`${twice} ${twice} refs/heads/t1`, `${"0".repeat(40)} ${twice} refs/heads/t10`], [twice, `^${unanswered}`]);
       const halfReport = Buffer.from(await halfRefused.arrayBuffer()).toString();
       expect({ status: halfRefused.status, refused: halfReport.includes("ng refs/heads/t1 "), accepted: halfReport.includes("ok refs/heads/t10") }).toEqual({ status: 200, refused: true, accepted: true });
       expect((await ledger()).filter((pushed) => pushed.sha === twice || pushed.sha === unanswered).map((pushed) => `${pushed.thread} ${pushed.sha}`)).toEqual([`t5 ${unanswered}`, `t10 ${twice}`]);
       const certified = await commit("certified.txt", "a push certificate hides its real command from the edge\n");
       const forged = "f".repeat(40);
-      const beforeCert = receivePacks();
+      const beforeCert = await receivePacks();
       const withCert = await fetch(`${edge("globex")}/git-receive-pack`, {
         method: "POST",
         headers: { ...as(owner.token), "content-type": "application/x-git-receive-pack-request" },
@@ -361,10 +444,10 @@ test("Start a project from a prompt: a member's push through the git edge reache
         ]),
       });
       await withCert.arrayBuffer();
-      expect({ status: withCert.status, upstream: receivePacks() - beforeCert, t10: artifacts.refsOf("globex--shop").includes(`refs/heads/t10 ${twice}`), forged: (await ledger()).some((pushed) => pushed.sha === forged || pushed.sha === certified) }).toEqual({ status: 400, upstream: 0, t10: true, forged: false });
+      expect({ status: withCert.status, upstream: (await receivePacks()) - beforeCert, t10: (await artifacts.refsOf("globex--shop")).includes(`refs/heads/t10 ${twice}`), forged: (await ledger()).some((pushed) => pushed.sha === forged || pushed.sha === certified) }).toEqual({ status: 400, upstream: 0, t10: true, forged: false });
 
       const unreported = await commit("unreported.txt", "a push that asks for no report would move a ref the ledger never hears of\n");
-      const beforeUnreported = receivePacks();
+      const beforeUnreported = await receivePacks();
       const unreportedPushes = await Promise.all(
         [["t12", "\0agent=x"], ["t13", ""], ["t14", "\0ofs-delta side-band-64k"]].map(async ([thread, capabilities]) => {
           const response = await fetch(`${edge("globex")}/git-receive-pack`, {
@@ -376,10 +459,11 @@ test("Start a project from a prompt: a member's push through the git edge reache
           return response.status;
         }),
       );
-      expect({ statuses: unreportedPushes, upstream: receivePacks() - beforeUnreported, refs: ["t12", "t13", "t14"].filter((thread) => artifacts.refsOf("globex--shop").includes(`refs/heads/${thread}`)), ledger: (await ledger()).some((pushed) => pushed.sha === unreported) }).toEqual({ statuses: [400, 400, 400], upstream: 0, refs: [], ledger: false });
+      const currentRefs = await artifacts.refsOf("globex--shop");
+      expect({ statuses: unreportedPushes, upstream: (await receivePacks()) - beforeUnreported, refs: ["t12", "t13", "t14"].filter((thread) => currentRefs.includes(`refs/heads/${thread}`)), ledger: (await ledger()).some((pushed) => pushed.sha === unreported) }).toEqual({ statuses: [400, 400, 400], upstream: 0, refs: [], ledger: false });
 
       const aliased = await commit("aliased.txt", "a push sent to a path git-receive-pack only resembles\n");
-      const beforeAliases = artifacts.calls().length;
+      const beforeAliases = (await artifacts.calls()).length;
       const aliasBody = () => Buffer.concat([pktLine(`${"0".repeat(40)} ${aliased} refs/heads/t11\0report-status\n`), pktLine(`${"0".repeat(40)} ${aliased} refs/heads/t11\n`), Buffer.from("0000"), pack([aliased, `^${twice}`])]);
       const aliases = await Promise.all([
         ...["/git-receive-pack/", "//git-receive-pack", "/git%2Dreceive-pack"].map((rest) =>
@@ -388,17 +472,17 @@ test("Start a project from a prompt: a member's push through the git edge reache
         ...["/info/refs/", "//info/refs", "/info%2Frefs", "/git-receive-pack"].map((rest) => fetch(`${edge("globex")}${rest}?service=git-receive-pack`, { headers: as(developer.token) })),
       ]);
       await Promise.all(aliases.map((response) => response.arrayBuffer()));
-      expect({ statuses: aliases.map((response) => response.status), upstream: artifacts.calls().length - beforeAliases, t11: artifacts.refsOf("globex--shop").includes("refs/heads/t11"), ledger: (await ledger()).some((pushed) => pushed.sha === aliased) }).toEqual({ statuses: Array(7).fill(404), upstream: 0, t11: false, ledger: false });
+      expect({ statuses: aliases.map((response) => response.status), upstream: (await artifacts.calls()).length - beforeAliases, t11: (await artifacts.refsOf("globex--shop")).includes("refs/heads/t11"), ledger: (await ledger()).some((pushed) => pushed.sha === aliased) }).toEqual({ statuses: Array(7).fill(404), upstream: 0, t11: false, ledger: false });
 
       const big = await commit("big.bin", randomBytes(2 * pushBodyLimit));
       const overLimit = Buffer.concat([pktLine(`${"0".repeat(40)} ${big} refs/heads/t6\0report-status side-band-64k\n`), Buffer.from("0000"), pack([big, `^${unanswered}`])]);
       expect(overLimit.byteLength).toBeGreaterThan(pushBodyLimit);
-      const answeredBeforeTheRest = artifacts.answeredNextReceivePack();
+      const { wait: answeredBeforeTheRest } = await artifacts.answeredNextReceivePack();
       expect(await postInTwoParts(`${edge("globex")}/git-receive-pack`, { ...as(owner.token), "content-type": "application/x-git-receive-pack-request" }, overLimit, 65_536, answeredBeforeTheRest)).toBe(413);
       const refused = await git("push", withPassword(edge("globex"), owner.token), "HEAD:refs/heads/t2");
       expect(refused.status).not.toBe(0);
       expect(refused.stderr).toContain("413");
-      expect(artifacts.refsOf("globex--shop")).toBe([`refs/heads/t1 ${first}`, `refs/heads/t10 ${twice}`, `refs/heads/t3 ${mid}`, `refs/heads/t4 ${hungUp}`, `refs/heads/t5 ${unanswered}`, `refs/heads/t7 ${first}`].join("\n"));
+      expect(await artifacts.refsOf("globex--shop")).toBe([`refs/heads/t1 ${first}`, `refs/heads/t10 ${twice}`, `refs/heads/t3 ${mid}`, `refs/heads/t4 ${hungUp}`, `refs/heads/t5 ${unanswered}`, `refs/heads/t7 ${first}`].join("\n"));
 
       const repoToken = (token: string, json: unknown) => call("/spike/repo-token", { json, headers: as(token) });
       expect((await Promise.all([repoToken(other.token, { org: "globex", project: "shop" }), repoToken(biller.token, { org: "globex", project: "shop" }), repoToken(owner.token, { org: "globex", project: "nothing" }), repoToken(owner.token, { org: "..", project: "shop" }), repoToken(owner.token, { org: "globex", project: "x--y" }), repoToken(owner.token, { org: "globex-", project: "-x--y" })])).map((response) => response.status)).toEqual([404, 403, 404, 400, 400, 400]);
@@ -432,52 +516,53 @@ test("Start a project from a prompt: a member's push through the git edge reache
         { id: `repo:globex/shop:refs/heads/t2:${big}`, org: "globex", project: "shop", thread: "t2", sha: big, via: "direct" },
       ]);
 
-      const restSoFar = () => artifacts.restCalls().length + cloudflare.calls().length;
+      const restSoFar = async () => (await artifacts.restCalls()).length + (await cloudflare.calls()).length;
       const confirmFirst = () => call("/spike/pushed", { json: { org: "globex", project: "shop", ref: "refs/heads/t1", sha: first }, headers: as(owner.token) });
       const developerToken = () => repoToken(developer.token, { org: "globex", project: "shop" });
       const preview = (token: string, org: string) => call("/spike/preview", { json: { org, project: "shop", thread: "t1" }, headers: as(token) });
       let ghosts = 0;
       const cloneMissing = (token: string, org: string) => call(`/git/${org}/ghost-${ghosts++}.git/info/refs?service=git-upload-pack`, { headers: { authorization: `Basic ${btoa(`x:${token}`)}` } });
       const allowanceOf = async (response: Response) => ((await response.json()) as { readonly allowance?: string }).allowance;
-      const spendAs = async (token: string, org: string, before = restSoFar(), left = cloudflareCalls): Promise<{ readonly status: number; readonly allowance: string | undefined; readonly spent: number }> => {
+      const spendAs = async (token: string, org: string, before?: number, left = cloudflareCalls): Promise<{ readonly status: number; readonly allowance: string | undefined; readonly spent: number }> => {
+        const start = before ?? (await restSoFar());
         const answered = await cloneMissing(token, org);
-        if (answered.status !== 404 || left === 0) return { status: answered.status, allowance: await allowanceOf(answered), spent: restSoFar() - before };
+        if (answered.status !== 404 || left === 0) return { status: answered.status, allowance: await allowanceOf(answered), spent: (await restSoFar()) - start };
         await answered.arrayBuffer();
-        return spendAs(token, org, before, left - 1);
+        return spendAs(token, org, start, left - 1);
       };
 
       const thirdOwner = await memberWithAgent(url, operator, "ken@example.com", "umbrella");
       expect((await owner.call("/auth/organization/create", { jar: owner.jar, json: { name: "globex-labs", slug: "globex-labs" } })).status).toBe(200);
       expect((await confirmFirst()).status).toBe(200);
-      artifacts.throttle(30);
-      const restBeforeThrottle = restSoFar();
+      await artifacts.throttle(30);
+      const restBeforeThrottle = await restSoFar();
       const throttled = await cloneMissing(owner.token, "globex");
       const heldBack = await Promise.all([developerToken(), preview(owner.token, "globex"), confirmFirst()]);
-      artifacts.throttle(undefined);
-      expect({ status: throttled.status, retryAfter: throttled.headers.get("retry-after"), then: heldBack.map((response) => response.status), rest: restSoFar() - restBeforeThrottle }).toEqual({ status: 503, retryAfter: "30", then: [503, 503, 200], rest: 1 });
+      await artifacts.throttle(undefined);
+      expect({ status: throttled.status, retryAfter: throttled.headers.get("retry-after"), then: heldBack.map((response) => response.status), rest: (await restSoFar()) - restBeforeThrottle }).toEqual({ status: 503, retryAfter: "30", then: [503, 503, 200], rest: 1 });
       await advanceClock(30_000);
-      const restBeforeTokens = restSoFar();
+      const restBeforeTokens = await restSoFar();
       const tokens = [await developerToken(), await developerToken(), await developerToken()];
       const held = await Promise.all(tokens.map(async (response) => ((await response.json()) as { readonly token: string }).token));
-      expect({ tokens: new Set(held).size, rest: restSoFar() - restBeforeTokens }).toEqual({ tokens: 1, rest: 1 });
+      expect({ tokens: new Set(held).size, rest: (await restSoFar()) - restBeforeTokens }).toEqual({ tokens: 1, rest: 1 });
 
       const clockNow = async () => ((await (await fetch(`${clockUrl}/now`)).json()) as { readonly now: number }).now;
       const now = await clockNow();
       await advanceClock(cloudflareWindow - (now % cloudflareWindow));
-      const restAtWindow = restSoFar();
+      const restAtWindow = await restSoFar();
       const ownerInGlobex = await spendAs(owner.token, "globex");
       const orgWindowEnd = now - (now % cloudflareWindow) + 2 * cloudflareWindow;
       const secondsLeftAt = (at: number) => Math.ceil((orgWindowEnd - at) / 1000);
       const waitOf = async (response: Response) => ({ status: response.status, allowance: await allowanceOf(response), retryAfter: Number(response.headers.get("retry-after")) });
-      artifacts.throttle(30);
-      const restBeforeHold = restSoFar();
+      await artifacts.throttle(30);
+      const restBeforeHold = await restSoFar();
       const holding = await cloneMissing(other.token, "initech");
       const heldFrom = await clockNow();
       const spentOrgBehindHold = await cloneMissing(developer.token, "globex");
       const heldTo = await clockNow();
-      artifacts.throttle(undefined);
+      await artifacts.throttle(undefined);
       const behindHold = await waitOf(spentOrgBehindHold);
-      expect({ holding: await waitOf(holding), behindHold: { status: behindHold.status, allowance: behindHold.allowance, untilOrgWindowEnds: behindHold.retryAfter >= secondsLeftAt(heldTo) && behindHold.retryAfter <= secondsLeftAt(heldFrom) }, rest: restSoFar() - restBeforeHold }).toEqual({
+      expect({ holding: await waitOf(holding), behindHold: { status: behindHold.status, allowance: behindHold.allowance, untilOrgWindowEnds: behindHold.retryAfter >= secondsLeftAt(heldTo) && behindHold.retryAfter <= secondsLeftAt(heldFrom) }, rest: (await restSoFar()) - restBeforeHold }).toEqual({
         holding: { status: 503, allowance: "account", retryAfter: 30 },
         behindHold: { status: 503, allowance: "org", untilOrgWindowEnds: true },
         rest: 1,
@@ -488,7 +573,7 @@ test("Start a project from a prompt: a member's push through the git edge reache
       const otherOrgToken = (await repoToken(other.token, { org: "initech", project: "shop" })).status;
       const otherOrg = await spendAs(other.token, "initech");
       const thirdOrg = await spendAs(thirdOwner.token, "umbrella");
-      expect({ ownerInGlobex, developerInGlobex, ownerInAnotherOrg, otherOrgToken, otherOrg, thirdOrg, rest: restSoFar() - restAtWindow }).toEqual({
+      expect({ ownerInGlobex, developerInGlobex, ownerInAnotherOrg, otherOrgToken, otherOrg, thirdOrg, rest: (await restSoFar()) - restAtWindow }).toEqual({
         ownerInGlobex: { status: 503, allowance: "org", spent: cloudflareShare },
         developerInGlobex: { status: 503, allowance: "org", spent: 0 },
         ownerInAnotherOrg: { status: 503, allowance: "person", spent: 0 },
@@ -498,10 +583,10 @@ test("Start a project from a prompt: a member's push through the git edge reache
         rest: cloudflareCalls,
       });
 
-      const restAfterSpent = restSoFar();
+      const restAfterSpent = await restSoFar();
       const afterSpent = await Promise.all([repoToken(thirdOwner.token, { org: "umbrella", project: "shop" }), preview(thirdOwner.token, "umbrella"), confirmFirst(), developerToken()]);
       const retryAfter = Number(afterSpent[0]!.headers.get("retry-after"));
-      expect({ then: afterSpent.map((response) => response.status), allowances: await Promise.all(afterSpent.slice(0, 2).map(allowanceOf)), waits: retryAfter >= 1 && retryAfter <= 300, rest: restSoFar() - restAfterSpent }).toEqual({ then: [503, 503, 200, 200], allowances: ["account", "account"], waits: true, rest: 0 });
+      expect({ then: afterSpent.map((response) => response.status), allowances: await Promise.all(afterSpent.slice(0, 2).map(allowanceOf)), waits: retryAfter >= 1 && retryAfter <= 300, rest: (await restSoFar()) - restAfterSpent }).toEqual({ then: [503, 503, 200, 200], allowances: ["account", "account"], waits: true, rest: 0 });
     });
   });
 }), { timeout: journeyTimeout });
