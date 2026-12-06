@@ -189,6 +189,14 @@ export function makeWebRequest(url: string, method: string, headers: Headers, bo
   });
 }
 
+/** @throws {never} */
+export function makeJsonWebResponse(body: unknown, status: number): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
 function agentClientOf(raw: unknown): AgentClient {
   if (typeof raw === "string" && knownAgents.has(raw)) return raw as AgentClient;
   return "hosted-connector";

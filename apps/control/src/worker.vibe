@@ -300,8 +300,10 @@ effect function watch(edge: Edge) {
   let allowed = 0
   for (const subscription of subscriptions) {
     if (subscription.tag === "list") {
+      const subOrg = subscription.scope === "platform" ? undefined : ids.parse("OrgId", subscription.scope)
+      const subPerson = subscription.scope === "platform" ? undefined : ids.parse("PersonId", subscription.scope)
       const listAllowed = Option.isSome(listsSvc)
-        && (try authorizeListRead(evidence, subscription.kind, subscription.scope === "platform" ? undefined : subscription.scope))
+        && (try authorizeListRead(evidence, subscription.kind, subOrg, subPerson))
       if (!listAllowed) {
         streams.push(refusedWatch(subscription.sub))
         continue

@@ -706,6 +706,8 @@ it.effect(`Step up for anything risky: a web control runs its tool, and a step-u
   try same(urlOf(try resume(page!.ask)), visited[0])
   passkeyFor(page!.ask, made.time.now - 1)
   try same(urlOf(try resume(page!.ask)), visited[0])
+  passkeyFor(page!.ask, made.time.now + 10_000)
+  try same(urlOf(try resume(page!.ask)), visited[0])
   try same(try state(project, "toy__ledger", made.project), { count: 1, secrets: 0 })
 
   const frames: Array<Frame> = []

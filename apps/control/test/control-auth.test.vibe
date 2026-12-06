@@ -1,11 +1,12 @@
-// spec/identity/index.md, "Story: Sign in and stay signed in"; spec/identity/index.md, "Story: Answer a support question"; spec/identity/index.md, "Story: Close the organization"; spec/review/index.md, "Story: Comment and approve as a client"; spec/projects/index.md, "Story: Keep my work mine"; spec/projects/index.md, "Story: Start a project from a prompt"; spec/billing/index.md, "Story: Know what everything costs"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/hosting/index.md, "Story: Preview every change"
+// spec/identity/index.md, "Story: Sign in and stay signed in"; spec/identity/index.md, "Story: Answer a support question"; spec/identity/index.md, "Story: Close the organization"; spec/approvals/index.md, "Story: Step up for anything risky"; spec/approvals/index.md, "An approval is for one action"; spec/review/index.md, "Story: Comment and approve as a client"; spec/projects/index.md, "Story: Keep my work mine"; spec/projects/index.md, "Story: Start a project from a prompt"; spec/billing/index.md, "Story: Know what everything costs"; spec/billing/index.md, "Story: Watch each organization's margin"; spec/keys/index.md, "Story: Issue and revoke keys"; spec/system/index.md, "Story: Work runs only while the organization may pay for it"; spec/hosting/index.md, "Story: Preview every change"
 import { assert, it } from "@effect/vitest"
-import { cellName, ids, type CellRef, type Command, type OrgId, type PersonId } from "@vc/kit"
+import { cellName, ids, type AskId, type CellRef, type Command, type OrgId, type PersonId } from "@vc/kit"
 import { inCells, scratchDir } from "@vc/harness"
 import { Twins, startTwins } from "@vc/twins"
 import {
   controlSchedules,
   d1ListsStore,
+  d1PasskeyStepUps,
   d1PermitStore,
   d1ReviewLinks,
   d1StaffAudit,
@@ -15,14 +16,19 @@ import {
   ensureAuthSchema,
   listStaffAudit,
   makeAuth,
+  mintPasskeyReceipt,
   mintRunToken,
   mintStaffToken,
   policiesFor,
+  productionAuthBundle,
   productionCredentials,
+  recordPasskeyStepUp,
   registerReviewLink,
   revokeReviewLink,
   serveLocal,
   twinClock,
+  verifyPasskeyReceipt,
+  verifyStaffToken,
   type DispatchedSweep,
   type QueueMessageLike,
 } from "../src/index.ts"
@@ -160,8 +166,35 @@ module node {
     const len = (text.length + 4).toString(16).padStart(4, "0")
     return `${len}${text}`
   }
+
+  export async function authHandleGet(handle: (req: Request) => Promise<Response>, url: string): Promise<{ readonly status: number }> {
+    const res = await handle(new Request(url))
+    return { status: res.status }
+  }
+
+  export async function postChunkedBytes(
+    handler: (req: Request) => Promise<Response>,
+    url: string,
+    headers: Record<string, string>,
+    chunkSizes: ReadonlyArray<number>,
+  ): Promise<{ readonly status: number; readonly connection: string | null }> {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const size of chunkSizes) controller.enqueue(new Uint8Array(size))
+        controller.close()
+      },
+    })
+    const req = new Request(url, {
+      method: "POST",
+      headers,
+      body: stream,
+      duplex: "half",
+    } as RequestInit)
+    const res = await handler(req)
+    return { status: res.status, connection: res.headers.get("connection") }
+  }
 }
-import { gitPushAndClone, httpCall, openSse, pktLine, twinJson, withHttpBridge } from node
+import { authHandleGet, gitPushAndClone, httpCall, openSse, pktLine, postChunkedBytes, twinJson, withHttpBridge } from node
 
 const base = "https://vibecloud.test"
 const authSecret = "test-control-auth-secret-0123456789abcdef0123456789abcdef"
@@ -604,12 +637,33 @@ it.live(`Start a project from a prompt & Know what everything costs: D1 Lists re
     const ownerProjects = try promise(() => httpCall(handler, `${base}/api/v1/lists/projects?org=${org}`, { headers: { authorization: `Bearer session:${owner}` } }))
     const devMargins = try promise(() => httpCall(handler, `${base}/api/v1/lists/margins?org=${org}`, { headers: { authorization: `Bearer session:${developer}` } }))
     const billingMargins = try promise(() => httpCall(handler, `${base}/api/v1/lists/margins?org=${org}`, { headers: { authorization: `Bearer session:${payer}` } }))
+    const ownerMargins = try promise(() => httpCall(handler, `${base}/api/v1/lists/margins?org=${org}`, { headers: { authorization: `Bearer session:${owner}` } }))
+    const staffMarginsAll = try promise(() => httpCall(handler, `${base}/api/v1/lists/margins`, { headers: { authorization: `Bearer staff:${owner}` } }))
+    const staffMarginsOrg = try promise(() => httpCall(handler, `${base}/api/v1/lists/margins?org=${org}`, { headers: { authorization: `Bearer staff:${owner}` } }))
+    const ownerActivity = try promise(() => httpCall(handler, `${base}/api/v1/lists/activity?org=${org}`, { headers: { authorization: `Bearer session:${owner}` } }))
+    const devActivity = try promise(() => httpCall(handler, `${base}/api/v1/lists/activity?org=${org}`, { headers: { authorization: `Bearer session:${developer}` } }))
+    const billingActivity = try promise(() => httpCall(handler, `${base}/api/v1/lists/activity?org=${org}`, { headers: { authorization: `Bearer session:${payer}` } }))
     const billingProjects = try promise(() => httpCall(handler, `${base}/api/v1/lists/projects?org=${org}`, { headers: { authorization: `Bearer session:${payer}` } }))
     const ownerOrphans = try promise(() => httpCall(handler, `${base}/api/v1/lists/orphans`, { headers: { authorization: `Bearer session:${owner}` } }))
     const staffOrphans = try promise(() => httpCall(handler, `${base}/api/v1/lists/orphans`, { headers: { authorization: `Bearer staff:${owner}` } }))
     const staffOrgProjects = try promise(() => httpCall(handler, `${base}/api/v1/lists/projects?org=${org}`, { headers: { authorization: `Bearer staff:${owner}` } }))
     const outsiderProjects = try promise(() => httpCall(handler, `${base}/api/v1/lists/projects?org=${org}`, { headers: { authorization: `Bearer session:${outsider}` } }))
     const badKind = try promise(() => httpCall(handler, `${base}/api/v1/lists/unknown?org=${org}`, { headers: { authorization: `Bearer session:${owner}` } }))
+
+    try promise(() => lists.project({ kind: "cells", op: "upsert", cellName: cellName({ kind: "org", org }), cellKind: "org", orgId: org, status: "active", machines: 4, outboxPending: 0, seq: 1, updatedAt: now }))
+    try promise(() => lists.project({ kind: "orgs", op: "upsert", orgId: org, name: "Acme", slug: "acme", status: "active", suspended: false, balanceCents: 4200, seq: 1, updatedAt: now }))
+    try promise(() => lists.project({ kind: "keys", op: "upsert", code: "VC-HARBOR-1", keyKind: "Percent", percent: 25, allowance: 0, usesLeft: 5, daysLeft: 30, status: "Active", label: "beta", orgId: org, seq: 1, updatedAt: now }))
+
+    const ownerCells = try promise(() => httpCall(handler, `${base}/api/v1/lists/cells`, { headers: { authorization: `Bearer session:${owner}` } }))
+    const staffCells = try promise(() => httpCall(handler, `${base}/api/v1/lists/cells?cell=${encodeURIComponent(cellName({ kind: "org", org }))}`, { headers: { authorization: `Bearer staff:${owner}` } }))
+    const ownerOrgs = try promise(() => httpCall(handler, `${base}/api/v1/lists/orgs`, { headers: { authorization: `Bearer session:${owner}` } }))
+    const staffOrgs = try promise(() => httpCall(handler, `${base}/api/v1/lists/orgs`, { headers: { authorization: `Bearer staff:${owner}` } }))
+    const ownerKeys = try promise(() => httpCall(handler, `${base}/api/v1/lists/keys`, { headers: { authorization: `Bearer session:${owner}` } }))
+    const staffKeys = try promise(() => httpCall(handler, `${base}/api/v1/lists/keys`, { headers: { authorization: `Bearer staff:${owner}` } }))
+
+    const ownWaiting = try promise(() => httpCall(handler, `${base}/api/v1/lists/waiting?person=${owner}`, { headers: { authorization: `Bearer session:${owner}` } }))
+    const otherWaitingDenied = try promise(() => httpCall(handler, `${base}/api/v1/lists/waiting?person=${owner}`, { headers: { authorization: `Bearer session:${developer}` } }))
+    const staffWaiting = try promise(() => httpCall(handler, `${base}/api/v1/lists/waiting?person=${owner}`, { headers: { authorization: `Bearer staff:${owner}` } }))
 
     const sse = try promise(() => openSse(handler, `${base}/api/v1/watch?sub=${encodeURIComponent(`list:${org}:projects`)}`, { authorization: `Bearer session:${owner}` }))
     try promise(() => lists.project({ kind: "projects", op: "upsert", orgId: org, projectId: project, name: "Alpha v3", slug: "alpha", status: "active", seq: 3, updatedAt: now + 500 }))
@@ -622,8 +676,15 @@ it.live(`Start a project from a prompt & Know what everything costs: D1 Lists re
       assert.strictEqual(ownerProjects.status, 200)
       const projItems = (ownerProjects.body as { readonly items: ReadonlyArray<{ readonly name: string }> }).items
       assert.strictEqual(projItems[0]?.name, "Alpha v2")
-      assert.deepStrictEqual([devMargins.status, billingMargins.status, billingProjects.status], [403, 200, 403])
+      assert.deepStrictEqual([devMargins.status, billingMargins.status, ownerMargins.status, staffMarginsAll.status, staffMarginsOrg.status], [403, 403, 403, 200, 200])
+      assert.deepStrictEqual([ownerActivity.status, devActivity.status, billingActivity.status, billingProjects.status], [200, 403, 403, 403])
       assert.deepStrictEqual([ownerOrphans.status, staffOrphans.status, staffOrgProjects.status, outsiderProjects.status, badKind.status], [403, 200, 200, 403, 404])
+      assert.deepStrictEqual([ownerCells.status, staffCells.status, ownerOrgs.status, staffOrgs.status, ownerKeys.status, staffKeys.status], [403, 200, 403, 200, 403, 200])
+      assert.strictEqual((staffCells.body as { readonly items: ReadonlyArray<{ readonly cell: string }> }).items[0]?.cell, cellName({ kind: "org", org }))
+      assert.strictEqual((staffOrgs.body as { readonly items: ReadonlyArray<{ readonly slug: string }> }).items[0]?.slug, "acme")
+      assert.strictEqual((staffKeys.body as { readonly items: ReadonlyArray<{ readonly code: string }> }).items[0]?.code, "VC-HARBOR-1")
+      assert.deepStrictEqual([ownWaiting.status, otherWaitingDenied.status, staffWaiting.status], [200, 403, 200])
+      assert.strictEqual((ownWaiting.body as { readonly items: ReadonlyArray<unknown> }).items.length, 1)
       assert.strictEqual(sse.status, 200)
       assert.strictEqual(invalidation?.[0], "list_invalidated")
       assert.strictEqual(invalidation?.[1]?.kind, "projects")
@@ -676,6 +737,179 @@ it.live(`Work runs only while the organization may pay for it & Preview every ch
       assert.deepStrictEqual(ackedIds, ["m1", "m2", "m3"])
       assert.deepStrictEqual(retriedIds, [])
       assert.strictEqual(rows[0]?.name, "Queued Proj")
+    })
+  }
+})
+
+it.live(`Step up for anything risky & Sign in and stay signed in: passkey step-up binds server-side to one AskId (single-use D1 consumption), missing AUTH_SECRET/STAFF_SECRET fail closed with zero dev fallback, StaffTokenClaims validates PersonId, and chunked oversized git pushes abort incrementally with 413 Connection: close (spec/approvals/index.md, "Story: Step up for anything risky"; spec/approvals/index.md, "An approval is for one action"; spec/identity/index.md, "Story: Sign in and stay signed in"; spec/projects/index.md, "Story: Keep my work mine")`, () => effect {
+  provide startTwins(["clock", "email", "turnstile", "artifacts"]) {
+    const { endpoints } = try Twins
+    const clock = twinClock(endpoints.clock)
+    const mem = memoryD1()
+    const cells = try inCells(stubAreas, { policy: policiesFor("20"), dir: scratchDir() })
+    const passkeyStepUps = d1PasskeyStepUps(mem.db)
+    const auth = try makeAuth({
+      database: mem.db as never,
+      origin: base,
+      secret: authSecret,
+      clock,
+      endpoints,
+      secrets: {
+        CF_EMAIL_TOKEN: emailTwinToken,
+        CF_ACCOUNT_ID: "00000000000000000000000000000001",
+        EMAIL_FROM: "VibeCloud <auth@vibecloud.test>",
+        TURNSTILE_SECRET: "1x0000000000000000000000000000000AA",
+      },
+      passkeyStepUps,
+    })
+    try promise(() => ensureAuthSchema(auth, mem.db))
+    const creds = productionCredentials({
+      auth: () => Promise.resolve(auth),
+      origin: () => base,
+      clock,
+      secret: authSecret,
+      staffSecret,
+      passkeyStepUps,
+    })
+    const handler = try serveLocal(stubAreas, {
+      at: cells.at,
+      settle: cells.settle(),
+      clock,
+      credentials: creds,
+      auth: { handle: (req) => auth.handler(req) },
+      git: {
+        apiUrl: endpoints.artifacts,
+        accountId: "00000000000000000000000000000001",
+        namespace: "vibecloud",
+        token: "cf_twin_token",
+        pushBodyLimit: 1024,
+        permits: d1PermitStore(mem.db),
+        clock,
+      },
+    })
+
+    const sent = try promise(() => httpCall(handler, `${base}/auth/sign-in/magic-link`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-turnstile-response": "XXXX.DUMMY.TOKEN.XXXX" },
+      body: JSON.stringify({ email: "stepup@vibecloud.test" }),
+    }))
+    const inbox = try promise(() => twinJson(`${endpoints.email}/__twin/messages`))
+    const messages = (inbox.messages ?? []) as ReadonlyArray<{ readonly links: ReadonlyArray<string> }>
+    const magicUrl = messages[0]?.links.find((l) => l.includes("/auth/magic-link/verify")) ?? ""
+    const verified = try promise(() => httpCall(handler, magicUrl, { method: "GET" }))
+    const cookie = cookiePair(verified.setCookies)
+    const sessionInfo = try promise(() => httpCall(handler, `${base}/auth/get-session`, { method: "GET", headers: { cookie } }))
+    const sessionObj = sessionInfo.body as { readonly user?: { readonly id?: string }; readonly session?: { readonly id?: string } }
+    const userId = (sessionObj?.user?.id ?? "") as PersonId
+    const sessionId = sessionObj?.session?.id ?? ""
+    roster[userId] = "Owner"
+
+    const now = try clock.now
+    try promise(() => mem.db.prepare("UPDATE session SET passkeyAt = ? WHERE id = ?").bind(now, sessionId).run())
+
+    const idemA = "stepup-a"
+    const firstAskA = try promise(() => httpCall(handler, `${base}/api/v1/tools/notes_publish`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie, "idempotency-key": idemA },
+      body: JSON.stringify({ org, project, text: "deploy A" }),
+    }))
+    const askUrlA = ((firstAskA.body as { readonly why?: { readonly url?: string } })?.why?.url ?? "")
+    const askA = (/\/approve\/(ask_[0-9A-Z]{26})\?/.exec(askUrlA)?.[1] ?? "") as AskId
+
+    const bypassWithPasskeyAt = try promise(() => httpCall(handler, `${base}/api/v1/tools/notes_publish`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie, "idempotency-key": idemA, "x-vibecloud-ask": askA },
+      body: JSON.stringify({ org, project, text: "deploy A" }),
+    }))
+
+    const idemB = "stepup-b"
+    const firstAskB = try promise(() => httpCall(handler, `${base}/api/v1/tools/notes_seal`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie, "idempotency-key": idemB },
+      body: JSON.stringify({ org, project, text: "seal B" }),
+    }))
+    const askUrlB = ((firstAskB.body as { readonly why?: { readonly url?: string } })?.why?.url ?? "")
+    const askB = (/\/approve\/(ask_[0-9A-Z]{26})\?/.exec(askUrlB)?.[1] ?? "") as AskId
+
+    const approvedAt = try clock.now
+    try promise(() => recordPasskeyStepUp(mem.db, { sessionId, ask: askA, person: userId, at: approvedAt }))
+
+    const replayOnB = try promise(() => httpCall(handler, `${base}/api/v1/tools/notes_seal`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie, "idempotency-key": idemB, "x-vibecloud-ask": askB },
+      body: JSON.stringify({ org, project, text: "seal B" }),
+    }))
+    const approvedA = try promise(() => httpCall(handler, `${base}/api/v1/tools/notes_publish`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie, "idempotency-key": idemA, "x-vibecloud-ask": askA },
+      body: JSON.stringify({ org, project, text: "deploy A" }),
+    }))
+    const afterApproveNow = try clock.now
+    const consumedSecondUse = try promise(() => passkeyStepUps.consume({ sessionId, ask: askA, person: userId, now: afterApproveNow }))
+
+    const receiptAt = try clock.now
+    const receipt = try promise(() => mintPasskeyReceipt({ sessionId, ask: askB, person: userId, at: receiptAt }, authSecret))
+    const receiptWrongAsk = try promise(() => verifyPasskeyReceipt(receipt, { sessionId, ask: askA, person: userId, now: receiptAt }, authSecret))
+    const receiptRightAsk = try promise(() => verifyPasskeyReceipt(receipt, { sessionId, ask: askB, person: userId, now: receiptAt }, authSecret))
+
+    const unconfiguredBundle = productionAuthBundle({ db: mem.db, clock, endpoints, secrets: {} })
+    const unconfiguredAuthRes = try promise(() => authHandleGet(unconfiguredBundle.auth.handle, `${base}/auth/get-session`))
+    const forgedDevSecret = "vibecloud-dev-auth-secret-change-in-prod-0000"
+    const forgedStaff = try promise(() => mintStaffToken({ person: ids.make("PersonId"), exp: now + 60_000 }, forgedDevSecret))
+    const unconfiguredHandler = try serveLocal(stubAreas, {
+      at: cells.at,
+      settle: cells.settle(),
+      clock,
+      credentials: unconfiguredBundle.credentials,
+      auth: unconfiguredBundle.auth,
+    })
+    const forgedStaffRes = try promise(() => httpCall(unconfiguredHandler, `${base}/api/v1/tools/notes_jot`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${forgedStaff}`, "content-type": "application/json" },
+      body: JSON.stringify({ cell: cellName({ kind: "platform" }), text: "forged" }),
+    }))
+
+    const noStaffSecretBundle = productionAuthBundle({ db: mem.db, clock, endpoints, secrets: { AUTH_SECRET: authSecret } })
+    const staffSignedWithAuthSecret = try promise(() => mintStaffToken({ person: ids.make("PersonId"), exp: now + 60_000 }, authSecret))
+    const staffNoFallbackHandler = try serveLocal(stubAreas, {
+      at: cells.at,
+      settle: cells.settle(),
+      clock,
+      credentials: noStaffSecretBundle.credentials,
+      auth: noStaffSecretBundle.auth,
+    })
+    const staffFallbackDenied = try promise(() => httpCall(staffNoFallbackHandler, `${base}/api/v1/tools/notes_jot`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${staffSignedWithAuthSecret}`, "content-type": "application/json" },
+      body: JSON.stringify({ cell: cellName({ kind: "platform" }), text: "fallback" }),
+    }))
+
+    const badPersonStaffToken = try promise(() => mintStaffToken({ person: "not-a-person-id" as PersonId, exp: now + 60_000 }, staffSecret))
+    const badPersonClaims = try promise(() => verifyStaffToken(badPersonStaffToken, staffSecret, now))
+
+    const chunkedRes = try promise(() => postChunkedBytes(
+      handler,
+      `${base}/git/${org}/${project}.git/git-receive-pack`,
+      { cookie, "content-type": "application/x-git-receive-pack-request" },
+      [600, 600],
+    ))
+
+    try Effect.try(() => mem.close())
+    try Effect.try(() => {
+      assert.strictEqual(sent.status, 200)
+      assert.strictEqual(firstAskA.status, 403)
+      assert.strictEqual(bypassWithPasskeyAt.status, 403)
+      assert.strictEqual(replayOnB.status, 403)
+      assert.strictEqual(approvedA.status, 200)
+      assert.strictEqual(consumedSecondUse, undefined)
+      assert.strictEqual(receiptWrongAsk, undefined)
+      assert.strictEqual(receiptRightAsk, receiptAt)
+      assert.strictEqual(unconfiguredAuthRes.status, 503)
+      assert.strictEqual(forgedStaffRes.status, 401)
+      assert.strictEqual(staffFallbackDenied.status, 401)
+      assert.strictEqual(badPersonClaims, undefined)
+      assert.strictEqual(chunkedRes.status, 413)
+      assert.strictEqual(chunkedRes.connection, "close")
     })
   }
 })

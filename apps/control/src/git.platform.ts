@@ -379,7 +379,7 @@ export async function executePushProxy(
 ): Promise<Response> {
   const limit = config.pushBodyLimit ?? defaultPushBodyLimit;
   if (bodyBytes.byteLength > limit) {
-    return new Response(`${new PushTooLarge(limit).message}\n`, { status: 413, headers: { "content-type": "text/plain" } });
+    return new Response(`${new PushTooLarge(limit).message}\n`, { status: 413, headers: { "content-type": "text/plain", connection: "close" } });
   }
   const headSlice = bodyBytes.subarray(0, Math.min(bodyBytes.byteLength, 65_536));
   const { lines, flushed } = parsePktLines(headSlice);

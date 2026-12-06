@@ -11,8 +11,14 @@ import { policiesFor } from "../src/policies.vibe"
 import { stubCredentials } from "./stub.vibe"
 
 module node {
-  import { createHash } from "node:crypto"
+  import { createHash, createHmac } from "node:crypto"
   import type { StackExecutionContext, WorkerFetchHandler } from "@vc/harness"
+
+  /** @throws {never} */
+  export function signEmailWebhook(secret: string, timestampSec: number, body: string): string {
+    const mac = createHmac("sha256", secret).update(`${timestampSec}.${body}`).digest("hex")
+    return `t=${timestampSec},v1=${mac}`
+  }
 
   /** @throws {never} */
   export function makeControlProxy(getHandler: () => ((req: Request) => Promise<Response>) | undefined): WorkerFetchHandler {
@@ -112,7 +118,7 @@ module node {
     }
   }
 }
-import { makeCacheWorker, makeControlProxy, makeDispatchWorker } from node
+import { makeCacheWorker, makeControlProxy, makeDispatchWorker, signEmailWebhook } from node
 
 const dayMs = 24 * 60 * 60 * 1000
 const minuteMs = 60 * 1000
@@ -211,6 +217,33 @@ effect function openFullStack(tag: string) {
   })
   const cacheWorker = makeCacheWorker({ r2Url: endpoints.r2, bucket: cacheBucket, namespace })
 
+  const secrets: Readonly<Record<string, string>> = {
+    BOAT_API_KEY: "boat_twin_e2e_key",
+    BOAT_WEBHOOK_SECRET: "whsec_boat_e2e",
+    CLOUDFLARE_API_TOKEN: "cf_twin_token",
+    CLOUDFLARE_ACCOUNT_ID: accountId,
+    CLOUDFLARE_ZONE_ID: zoneId,
+    CLOUDFLARE_DISPATCH_NAMESPACE: dispatchNamespace,
+    RAILWAY_API_TOKEN: "rw_workspace_twin_token",
+    RAILWAY_WORKSPACE_ID: "ws_twin_default",
+    STRIPE_API_KEY: "sk_test_twin",
+    STRIPE_WEBHOOK_SECRET: "whsec_twin_e2e",
+    TELEGRAM_BOT_TOKEN: "tg_twin_token",
+    TELEGRAM_WEBHOOK_SECRET: "vc-telegram-webhook-secret",
+    EMAIL_WEBHOOK_SECRET: "whsec_email_twin",
+    ARTIFACTS_API_TOKEN: "cf_twin_token",
+    ARTIFACTS_WEBHOOK_SECRET: "whsec_artifacts_e2e",
+    GITHUB_WEBHOOK_SECRET: "whsec_github_e2e",
+    APPSTORE_WEBHOOK_SECRET: "whsec_appstore_e2e",
+    PLAY_WEBHOOK_SECRET: "whsec_play_e2e",
+    RUNNERS_WEBHOOK_SECRET: "whsec_runners_e2e",
+    DEVICES_WEBHOOK_SECRET: "whsec_devices_e2e",
+    R2_CACHE_BUCKET: cacheBucket,
+    CACHE_BUCKET: cacheBucket,
+    EXPORT_BUCKET: cacheBucket,
+    TWIN_NAMESPACE: namespace,
+  }
+
   const stack = try inStack(areas, {
     dir,
     namespace,
@@ -218,24 +251,7 @@ effect function openFullStack(tag: string) {
     control: controlProxy,
     dispatch: dispatchWorker,
     cache: cacheWorker,
-    secrets: {
-      BOAT_API_KEY: "boat_twin_e2e_key",
-      CLOUDFLARE_API_TOKEN: "cf_twin_token",
-      CLOUDFLARE_ACCOUNT_ID: accountId,
-      CLOUDFLARE_ZONE_ID: zoneId,
-      CLOUDFLARE_DISPATCH_NAMESPACE: dispatchNamespace,
-      RAILWAY_API_TOKEN: "rw_workspace_twin_token",
-      RAILWAY_WORKSPACE_ID: "ws_twin_default",
-      STRIPE_API_KEY: "sk_test_twin",
-      STRIPE_WEBHOOK_SECRET: "whsec_twin_e2e",
-      TELEGRAM_BOT_TOKEN: "tg_twin_token",
-      TELEGRAM_WEBHOOK_SECRET: "vc-telegram-webhook-secret",
-      R2_CACHE_BUCKET: cacheBucket,
-      CACHE_BUCKET: cacheBucket,
-      EXPORT_BUCKET: cacheBucket,
-      ARTIFACTS_API_TOKEN: "cf_twin_token",
-      TWIN_NAMESPACE: namespace,
-    },
+    secrets,
   })
   clockNowFn = stack.clockNow
   flags.deployedAt = stack.clockNow()
@@ -248,6 +264,7 @@ effect function openFullStack(tag: string) {
     credentials: stubCredentials,
     reviewLinks,
     staffAudit,
+    providerInputs: { secrets, endpoints },
   })
 
   effect function readMachineState<T>(ref: CellRef, area: string, key: InstanceKey) {
@@ -727,9 +744,9 @@ it.live(`Journey 9: Approvals and channels — passkey step-up, Telegram and Ema
       try env.seatMember(org, owner, "Owner")
 
       try same((try env.apiTool("approvals_sendPairingCode", `session:${owner}`, { org, channel: "Telegram", origin: "Session" })).status, 200)
-      try same((try env.apiTool("approvals_pairChannel", `session:${owner}`, { org, channel: "Telegram", origin: "Session" })).status, 200)
+      try same((try env.apiTool("approvals_pairChannel", `session:${owner}`, { org, channel: "Telegram", origin: "Session", telegramChatId: 101 })).status, 200)
       try same((try env.apiTool("approvals_sendPairingCode", `session:${owner}`, { org, channel: "Email", origin: "Session" })).status, 200)
-      try same((try env.apiTool("approvals_pairChannel", `session:${owner}`, { org, channel: "Email", origin: "Session" })).status, 200)
+      try same((try env.apiTool("approvals_pairChannel", `session:${owner}`, { org, channel: "Email", origin: "Session", emailAddress: "owner@example.com" })).status, 200)
       try same((try env.apiTool("approvals_setSpendLimit", `session:${owner}`, { org, origin: "Session", cents: 500 })).status, 200)
 
       try same((try env.apiTool("approvals_requestApproval", `session:${owner}`, { org, project, change: "ProductionDeploy", cents: 0 })).status, 200)
@@ -747,10 +764,15 @@ it.live(`Journey 9: Approvals and channels — passkey step-up, Telegram and Ema
       )
       try expectStatus(tgHook, 200, "j9 telegram status webhook")
 
+      const emailBody = JSON.stringify({ to: `reply+${org}@vibecloud.app`, from: "owner@example.com", text: "status", auth: { dmarc: "pass" } })
+      const emailTs = Math.floor(env.stack.clockNow() / 1000)
       const emailHook = try env.stack.deliverWebhook(
         "email",
-        JSON.stringify({ to: `reply+${org}@vibecloud.app`, from: "owner@example.com", text: "status", auth: { dmarc: "pass" } }),
-        { "x-cloudflare-email-dmarc": "pass" },
+        emailBody,
+        {
+          "x-cloudflare-email-dmarc": "pass",
+          "x-email-routing-signature": signEmailWebhook("whsec_email_twin", emailTs, emailBody),
+        },
       )
       try expectStatus(emailHook, 200, "j9 email status webhook")
 

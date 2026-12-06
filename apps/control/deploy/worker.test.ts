@@ -24,18 +24,19 @@ process.env.VC_ENDPOINTS = JSON.stringify(endpoints);
 
 const localCells = path.resolve(import.meta.dirname, "..", ".alchemy", "local");
 
-const stage = resolveStage({ mode: "test", cwd: path.resolve(import.meta.dirname, "..") }).stage;
+const baseStage = resolveStage({ mode: "test", cwd: path.resolve(import.meta.dirname, "..") }).stage;
+const stage = `${baseStage}-worker-${process.pid}`;
 const providers = await workerOnlyProviders<Providers>({ from: import.meta.url });
 
 const stub = Effect.flatMap(Effect.promise(() => prebuild("stub.ts")), (main) =>
-  Cloudflare.Worker("ControlStub", { main }, controlWorker(stubAreas, stubCredentials)),
+  Cloudflare.Worker("ControlStub", { main, dev: { port: 14101 } }, controlWorker(stubAreas, stubCredentials)),
 );
 
 const ControlStack = Alchemy.Stack(
   "ControlWorkerdTest",
   { providers, state: Alchemy.localState() },
   Effect.gen(function* () {
-    const worker = yield* control();
+    const worker = yield* control(undefined, { port: 14100 });
     const stubbed = yield* stub;
     return { url: worker.url, stub: stubbed.url };
   }),
