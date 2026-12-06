@@ -1,0 +1,220 @@
+import { DEFAULT_DOMAINS, type DispatchDomains, type ParsedHost } from "./hostname.ts"
+import {
+  analyticsEngineSink,
+  buildLogEntry,
+  estimateCpuMs,
+  httpMeteringSink,
+  type AnalyticsEngineLike,
+  type MeteringSink,
+  type UsageEvent,
+  type UsageOutcome,
+} from "./metering.ts"
+import {
+  d1RouteStore,
+  kvRouteStore,
+  type D1DatabaseLike,
+  type KvNamespaceLike,
+  type RouteRecord,
+  type RouteStore,
+  type WorkerLimits,
+} from "./routes.ts"
+
+export type WebRequest = globalThis.Request
+export type WebResponse = globalThis.Response
+
+export interface DispatchWorkerFetcher {
+  readonly fetch: (request: WebRequest) => Promise<WebResponse>
+}
+
+export interface DispatchNamespaceBinding {
+  readonly get: (
+    scriptName: string,
+    args?: Readonly<Record<string, unknown>>,
+    options?: { readonly limits?: WorkerLimits },
+  ) => DispatchWorkerFetcher
+}
+
+export interface DispatchEnv {
+  readonly DISPATCHER: DispatchNamespaceBinding
+  readonly ROUTES?: KvNamespaceLike
+  readonly ROUTES_DB?: D1DatabaseLike
+  readonly ROUTE_STORE?: RouteStore
+  readonly USAGE_ANALYTICS?: AnalyticsEngineLike
+  readonly METERING_URL?: string
+  readonly METERING_TOKEN?: string
+  readonly METERING_SINK?: MeteringSink
+  readonly PREVIEW_DOMAIN?: string
+  readonly PROD_DOMAIN?: string
+  readonly CLOCK_NOW?: () => number
+}
+
+export interface ExecutionContextLike {
+  readonly waitUntil: (promise: Promise<unknown>) => void
+  readonly passThroughOnException?: () => void
+}
+
+/** @throws {never} */
+export function domainsFromEnv(env: DispatchEnv): DispatchDomains {
+  return {
+    previewDomain: env.PREVIEW_DOMAIN !== undefined && env.PREVIEW_DOMAIN !== "" ? env.PREVIEW_DOMAIN : DEFAULT_DOMAINS.previewDomain,
+    prodDomain: env.PROD_DOMAIN !== undefined && env.PROD_DOMAIN !== "" ? env.PROD_DOMAIN : DEFAULT_DOMAINS.prodDomain,
+  }
+}
+
+/** @throws {never} */
+export function routeStoreFromEnv(env: DispatchEnv): RouteStore | undefined {
+  if (env.ROUTE_STORE !== undefined) return env.ROUTE_STORE
+  if (env.ROUTES !== undefined) return kvRouteStore(env.ROUTES)
+  if (env.ROUTES_DB !== undefined) return d1RouteStore(env.ROUTES_DB)
+  return undefined
+}
+
+/** @throws {never} */
+export function meteringSinkFromEnv(env: DispatchEnv): MeteringSink | undefined {
+  if (env.METERING_SINK !== undefined) return env.METERING_SINK
+  if (env.USAGE_ANALYTICS !== undefined) {
+    const httpLog = env.METERING_URL !== undefined && env.METERING_URL !== ""
+      ? httpMeteringSink(env.METERING_URL, fetch, env.METERING_TOKEN)
+      : undefined
+    return analyticsEngineSink(env.USAGE_ANALYTICS, httpLog === undefined ? undefined : (entry) => httpLog.recordLog(entry))
+  }
+  if (env.METERING_URL !== undefined && env.METERING_URL !== "") {
+    return httpMeteringSink(env.METERING_URL, fetch, env.METERING_TOKEN)
+  }
+  return undefined
+}
+
+/** @throws {never} */
+export function clockNow(env: DispatchEnv): number {
+  try {
+    return env.CLOCK_NOW !== undefined ? env.CLOCK_NOW() : Date.now()
+  } catch {
+    return Date.now()
+  }
+}
+
+/** @throws {never} */
+export function requestHost(request: WebRequest): string {
+  const headerHost = request.headers.get("host")
+  if (headerHost !== null) return headerHost
+  try {
+    return new URL(request.url).host
+  } catch {
+    return ""
+  }
+}
+
+/** @throws {never} */
+export function requestPath(request: WebRequest): string {
+  try {
+    return new URL(request.url).pathname || "/"
+  } catch {
+    return "/"
+  }
+}
+
+/** @throws {never} */
+function unwrapErrorText(error: unknown): string {
+  if (error instanceof Error) {
+    const cause = (error as { readonly cause?: unknown }).cause
+    if (cause !== undefined && cause !== error) return `${error.message} ${unwrapErrorText(cause)}`
+    return error.message
+  }
+  if (typeof error === "object" && error !== null) {
+    const rec = error as { readonly cause?: unknown; readonly error?: unknown; readonly message?: unknown }
+    if (rec.cause !== undefined) return unwrapErrorText(rec.cause)
+    if (rec.error !== undefined) return unwrapErrorText(rec.error)
+    if (typeof rec.message === "string") return rec.message
+  }
+  return String(error)
+}
+
+/** @throws {never} */
+export function classifyDispatchFailure(error: unknown): { readonly status: number; readonly code: string; readonly title: string; readonly detail: string; readonly logMessage: string } {
+  const lower = unwrapErrorText(error).toLowerCase()
+  if (lower.includes("not found") || lower.includes("does not exist")) {
+    return {
+      status: 404,
+      code: "deployment_not_found",
+      title: "Not Found",
+      detail: "No active deployment exists at this address.",
+      logMessage: "worker_not_found",
+    }
+  }
+  if (lower.includes("limit") || lower.includes("exceeded") || lower.includes("cpu") || lower.includes("subrequest")) {
+    return {
+      status: 503,
+      code: "worker_limit_exceeded",
+      title: "Service Temporarily Overloaded",
+      detail: "This application exceeded its per-request resource limit.",
+      logMessage: "worker_limit_exceeded",
+    }
+  }
+  return {
+    status: 502,
+    code: "worker_error",
+    title: "Bad Gateway",
+    detail: "The application failed to produce a valid response.",
+    logMessage: "worker_dispatch_error",
+  }
+}
+
+export async function invokeUserWorker(env: DispatchEnv, route: RouteRecord, forwarded: WebRequest): Promise<WebResponse> {
+  const options = route.limits !== undefined ? { limits: route.limits } : undefined
+  const worker = options !== undefined
+    ? env.DISPATCHER.get(route.scriptName, {}, options)
+    : env.DISPATCHER.get(route.scriptName)
+  return worker.fetch(forwarded)
+}
+
+export async function lookupRoute(store: RouteStore, parsed: Exclude<ParsedHost, { readonly kind: "invalid" }>): Promise<RouteRecord | undefined> {
+  if (parsed.kind === "preview") return store.lookupPreview(parsed.orgSlug, parsed.projectSlug, parsed.threadId)
+  if (parsed.kind === "production") return store.lookupProduction(parsed.orgSlug, parsed.projectSlug)
+  return store.lookupCustomDomain(parsed.host)
+}
+
+/** @throws {never} */
+export function flushTelemetry(
+  sink: MeteringSink | undefined,
+  ctx: ExecutionContextLike | undefined,
+  route: RouteRecord,
+  meta: {
+    readonly timestamp: number
+    readonly host: string
+    readonly method: string
+    readonly path: string
+    readonly status: number
+    readonly durationMs: number
+    readonly websocket: boolean
+    readonly outcome: UsageOutcome
+    readonly readEgress: () => Promise<number>
+    readonly message?: string
+  },
+): void {
+  if (sink === undefined) return
+  const work = async () => {
+    const egressBytes = await meta.readEgress()
+    const event: UsageEvent = {
+      timestamp: meta.timestamp,
+      orgId: route.orgId,
+      projectId: route.projectId,
+      scriptName: route.scriptName,
+      env: route.env,
+      host: meta.host,
+      method: meta.method,
+      path: meta.path,
+      status: meta.status,
+      durationMs: meta.durationMs,
+      estimatedCpuMs: estimateCpuMs(meta.durationMs, meta.status, meta.websocket),
+      egressBytes,
+      websocket: meta.websocket,
+      outcome: meta.outcome,
+    }
+    await Promise.all([
+      Promise.resolve(sink.recordUsage(event)).catch(() => undefined),
+      Promise.resolve(sink.recordLog(buildLogEntry(event, meta.message))).catch(() => undefined),
+    ])
+  }
+  const safePromise = work().catch(() => undefined)
+  if (ctx !== undefined) ctx.waitUntil(safePromise)
+}

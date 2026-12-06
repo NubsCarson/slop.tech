@@ -1,0 +1,676 @@
+// spec/hosting/index.md, "Story: Preview every change"; spec/hosting/index.md, "Story: Ship to production safely"; spec/hosting/index.md, "Story: Keep secrets in their environment"; spec/hosting/index.md, "Story: Use my own domain"
+import { assert, it } from "@effect/vitest"
+import dispatchWorker, {
+  LOG_RETENTION_MS,
+  PREVIEW_TTL_MS,
+  canonicalScriptName,
+  customDomainKey,
+  escapeHtml,
+  memoryMeteringSink,
+  memoryRouteStore,
+  parseDispatchHost,
+  previewRouteKey,
+  productionRouteKey,
+  type DispatchEnv,
+  type RouteRecord,
+} from "../src/index.ts"
+
+module node {
+  import {
+    analyticsEngineSink,
+    d1RouteStore,
+    httpMeteringSink,
+    kvRouteStore,
+    type AnalyticsEngineDataPoint,
+    type DispatchNamespaceBinding,
+    type ExecutionContextLike,
+    type MeteringSink,
+    type RouteStore,
+    type WorkerLimits,
+  } from "../src/index.ts"
+
+  export interface WaitCollector {
+    readonly ctx: ExecutionContextLike
+    readonly flush: () => Promise<void>
+    /** @throws {never} */ readonly count: () => number
+  }
+
+  /** @throws {never} */
+  export function makeWaitCollector(): WaitCollector {
+    const pending: Array<Promise<unknown>> = []
+    return {
+      ctx: {
+        waitUntil: (promise) => {
+          pending.push(promise)
+        },
+      },
+      flush: async () => {
+        await Promise.all(pending)
+      },
+      count: () => pending.length,
+    }
+  }
+
+  export interface DispatchedCall {
+    readonly scriptName: string
+    readonly limits: WorkerLimits | undefined
+    readonly request: Request
+  }
+
+  export interface MockDispatcher {
+    readonly binding: DispatchNamespaceBinding
+    readonly calls: Array<DispatchedCall>
+  }
+
+  /** @throws {never} */
+  export function makeReq(url: string, headers?: Readonly<Record<string, string>>): Request {
+    return new Request(url, headers === undefined ? undefined : { headers })
+  }
+
+  /** @throws {never} */
+  export function makeTextRes(body: string, status = 200, headers?: Readonly<Record<string, string>>): Response {
+    return new Response(body, { status, headers })
+  }
+
+  /** @throws {never} */
+  export function makeEchoDispatcher(): MockDispatcher {
+    const calls: Array<DispatchedCall> = []
+    const binding: DispatchNamespaceBinding = {
+      get: (scriptName, _args, options) => ({
+        fetch: async (request) => {
+          calls.push({ scriptName, limits: options?.limits, request })
+          return new Response(`served:${scriptName}`, { status: 200 })
+        },
+      }),
+    }
+    return { binding, calls }
+  }
+
+  /** @throws {never} */
+  export function makeHeaderAndWsDispatcher(): MockDispatcher {
+    const calls: Array<DispatchedCall> = []
+    const binding: DispatchNamespaceBinding = {
+      get: (scriptName, _args, options) => ({
+        fetch: async (request) => {
+          calls.push({ scriptName, limits: options?.limits, request })
+          if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
+            return {
+              status: 101,
+              headers: new Headers({ upgrade: "websocket", connection: "Upgrade" }),
+              webSocket: { id: "ws-tenant-1" },
+            } as unknown as Response
+          }
+          const headers: Record<string, string> = {}
+          request.headers.forEach((v, k) => {
+            headers[k] = v
+          })
+          return new Response(JSON.stringify(headers), { status: 200, headers: { "content-type": "application/json" } })
+        },
+      }),
+    }
+    return { binding, calls }
+  }
+
+  /** @throws {never} */
+  export function makeFailingDispatcher(): MockDispatcher {
+    const calls: Array<DispatchedCall> = []
+    const binding: DispatchNamespaceBinding = {
+      get: (scriptName, _args, options) => ({
+        fetch: async (request) => {
+          calls.push({ scriptName, limits: options?.limits, request })
+          if (scriptName === "err-missing") throw new Error("Worker script err-missing does not exist")
+          if (scriptName === "err-limit") throw new Error("Worker exceeded CPU limit")
+          throw new Error("internal stack trace with err-boom")
+        },
+      }),
+    }
+    return { binding, calls }
+  }
+
+  /** @throws {never} */
+  export function makeTimedDispatcher(advance: () => void): MockDispatcher {
+    const calls: Array<DispatchedCall> = []
+    const binding: DispatchNamespaceBinding = {
+      get: (scriptName, _args, options) => ({
+        fetch: async (request) => {
+          calls.push({ scriptName, limits: options?.limits, request })
+          advance()
+          return new Response("hello world payload", { status: 200, headers: { "content-type": "text/plain" } })
+        },
+      }),
+    }
+    return { binding, calls }
+  }
+
+  /** @throws {never} */
+  export function makeKvAndD1Stores(entries: ReadonlyArray<readonly [string, unknown]>): { readonly kvStore: RouteStore; readonly d1Store: RouteStore } {
+    const map = new Map<string, string>(entries.map(([k, v]) => [k, JSON.stringify(v)]))
+    const kvStore = kvRouteStore({ get: async (key) => map.get(key) ?? null })
+    const d1Store = d1RouteStore({
+      prepare: () => ({
+        bind: (key) => ({
+          first: async <T,>() => {
+            const val = map.get(String(key))
+            return val === undefined ? null : ({ payload: val } as unknown as T)
+          },
+        }),
+      }),
+    })
+    return { kvStore, d1Store }
+  }
+
+  /** @throws {never} */
+  export function makeAeCapture(): { readonly sink: MeteringSink; readonly points: Array<AnalyticsEngineDataPoint> } {
+    const points: Array<AnalyticsEngineDataPoint> = []
+    const sink = analyticsEngineSink({ writeDataPoint: (pt) => points.push(pt) })
+    return { sink, points }
+  }
+
+  /** @throws {never} */
+  export function makeHttpSinkCapture(): { readonly sink: MeteringSink; readonly urls: Array<string> } {
+    const urls: Array<string> = []
+    const sink = httpMeteringSink(
+      "https://metering.internal",
+      async (input) => {
+        urls.push(String(input))
+        return new Response("ok", { status: 202 })
+      },
+      "secret-tok",
+    )
+    return { sink, urls }
+  }
+
+  /** @throws {never} */
+  export function makeBrokenSink(): MeteringSink {
+    return {
+      recordUsage: async () => {
+        throw new Error("sink unavailable")
+      },
+      recordLog: async () => {
+        throw new Error("log sink unavailable")
+      },
+    }
+  }
+
+  /** @throws {never} */
+  export function readHeader(res: Response | Request | undefined, name: string): string | null {
+    return res === undefined ? null : res.headers.get(name)
+  }
+
+  /** @throws {never} */
+  export function readWsId(res: Response): string | undefined {
+    return (res as unknown as { readonly webSocket?: { readonly id?: string } }).webSocket?.id
+  }
+}
+import {
+  makeAeCapture,
+  makeBrokenSink,
+  makeEchoDispatcher,
+  makeFailingDispatcher,
+  makeHeaderAndWsDispatcher,
+  makeHttpSinkCapture,
+  makeKvAndD1Stores,
+  makeReq,
+  makeTimedDispatcher,
+  makeWaitCollector,
+  readHeader,
+  readWsId,
+} from node
+
+effect function same(actual: unknown, expected: unknown) {
+  try sync(() => assert.deepStrictEqual(actual, expected))
+}
+
+it.live(`Preview every change: hostname parser validates preview, production, custom domains and rejects spoofed hosts (spec/hosting/index.md, "Story: Preview every change")`, () => effect {
+  const preview = parseDispatchHost("Acme--Shop-Web--t42.preview.vibecloud.app")
+  const previewPort = parseDispatchHost("acme--shop--tmain-1.preview.vibecloud.app:443")
+  const prod = parseDispatchHost("acme--shop-web.vibecloud.app")
+  const custom = parseDispatchHost("App.Example.COM")
+
+  const invalids = [
+    parseDispatchHost("org---proj--t1.preview.vibecloud.app"),
+    parseDispatchHost("org--proj--extra--t1.preview.vibecloud.app"),
+    parseDispatchHost("evil.org--proj--t1.preview.vibecloud.app"),
+    parseDispatchHost("org--proj--42.preview.vibecloud.app"),
+    parseDispatchHost("org--proj.preview.vibecloud.app"),
+    parseDispatchHost("preview.vibecloud.app"),
+    parseDispatchHost("vibecloud.app"),
+    parseDispatchHost("single.vibecloud.app"),
+    parseDispatchHost("evil.org--proj.vibecloud.app"),
+    parseDispatchHost("org---proj.vibecloud.app"),
+    parseDispatchHost("org--proj--extra.vibecloud.app"),
+    parseDispatchHost("org--proj.vibecloud.app/../../etc"),
+    parseDispatchHost("user@org--proj.vibecloud.app"),
+    parseDispatchHost("org--proj.vibecloud.app:99999"),
+    parseDispatchHost("127.0.0.1"),
+    parseDispatchHost("..vibecloud.app"),
+    parseDispatchHost(""),
+  ]
+
+  try same(
+    {
+      preview,
+      previewScript: preview.kind === "preview" ? canonicalScriptName(preview) : "",
+      previewPort,
+      prod,
+      prodScript: prod.kind === "production" ? canonicalScriptName(prod) : "",
+      custom,
+      allInvalid: invalids.every((item) => item.kind === "invalid"),
+    },
+    {
+      preview: { kind: "preview", orgSlug: "acme", projectSlug: "shop-web", threadId: "42", host: "acme--shop-web--t42.preview.vibecloud.app" },
+      previewScript: "vc-preview-acme--shop-web--t42",
+      previewPort: { kind: "preview", orgSlug: "acme", projectSlug: "shop", threadId: "main-1", host: "acme--shop--tmain-1.preview.vibecloud.app" },
+      prod: { kind: "production", orgSlug: "acme", projectSlug: "shop-web", host: "acme--shop-web.vibecloud.app" },
+      prodScript: "vc-prod-acme--shop-web",
+      custom: { kind: "custom", host: "app.example.com" },
+      allInvalid: true,
+    },
+  )
+})
+
+it.live(`Use my own domain: WfP dispatch routes preview, production, custom domains via memory, KV and D1 stores (spec/hosting/index.md, "Story: Use my own domain")`, () => effect {
+  const store = memoryRouteStore()
+  const sink = memoryMeteringSink()
+  const waits = makeWaitCollector()
+  const now = Date.UTC(2026, 11, 1, 12, 0, 0)
+
+  const previewRec: RouteRecord = {
+    orgId: "org_acme",
+    projectId: "proj_shop",
+    scriptName: "vc-preview-acme--shop--t7",
+    env: "preview",
+    status: "active",
+    threadId: "7",
+    deployedAt: now,
+    limits: { cpuMs: 50, subRequests: 100 },
+  }
+  const prodRec: RouteRecord = {
+    orgId: "org_acme",
+    projectId: "proj_shop",
+    scriptName: "vc-prod-acme--shop",
+    env: "production",
+    status: "active",
+    limits: { cpuMs: 250, subRequests: 1000 },
+  }
+  const customActive: RouteRecord = {
+    orgId: "org_acme",
+    projectId: "proj_shop",
+    scriptName: "vc-prod-acme--shop",
+    env: "production",
+    status: "active",
+    customHostname: "shop.acme.example",
+  }
+  const customPending: RouteRecord = {
+    orgId: "org_acme",
+    projectId: "proj_shop",
+    scriptName: "vc-prod-acme--shop",
+    env: "production",
+    status: "awaiting_dns",
+    customHostname: "pending.acme.example",
+  }
+
+  store.setPreview("acme", "shop", "7", previewRec)
+  store.setProduction("acme", "shop", prodRec)
+  store.setCustomDomain("shop.acme.example", customActive)
+  store.setCustomDomain("pending.acme.example", customPending)
+
+  const dispatcher = makeEchoDispatcher()
+  const env: DispatchEnv = {
+    DISPATCHER: dispatcher.binding,
+    ROUTE_STORE: store,
+    METERING_SINK: sink,
+    CLOCK_NOW: () => now,
+  }
+
+  const rPrev = try promise(() => dispatchWorker.fetch(makeReq("https://acme--shop--t7.preview.vibecloud.app/hello"), env, waits.ctx))
+  const rProd = try promise(() => dispatchWorker.fetch(makeReq("https://acme--shop.vibecloud.app/"), env, waits.ctx))
+  const rCustom = try promise(() => dispatchWorker.fetch(makeReq("https://shop.acme.example/cart"), env, waits.ctx))
+  const rPending = try promise(() => dispatchWorker.fetch(makeReq("https://pending.acme.example/", { accept: "application/json" }), env, waits.ctx))
+  const rMissing = try promise(() => dispatchWorker.fetch(makeReq("https://unknown.example.com/"), env, waits.ctx))
+  const rSpoofed = try promise(() => dispatchWorker.fetch(makeReq("https://evil.acme--shop.vibecloud.app/"), env, waits.ctx))
+  try promise(() => waits.flush())
+
+  const { kvStore, d1Store } = makeKvAndD1Stores([
+    [customDomainKey("kv.acme.example"), customActive],
+    [previewRouteKey("acme", "shop", "7"), previewRec],
+    [productionRouteKey("acme", "shop"), prodRec],
+  ])
+  const kvFound = try promise(() => kvStore.lookupCustomDomain("kv.acme.example"))
+  const d1Found = try promise(() => d1Store.lookupProduction("acme", "shop"))
+
+  try same(
+    {
+      prev: [rPrev.status, try promise(() => rPrev.text()), dispatcher.calls[0]?.limits],
+      prod: [rProd.status, try promise(() => rProd.text()), dispatcher.calls[1]?.limits],
+      custom: [rCustom.status, try promise(() => rCustom.text())],
+      pending: [rPending.status, (try promise(() => rPending.json()) as { readonly error: string }).error],
+      missing: rMissing.status,
+      spoofed: rSpoofed.status,
+      callCount: dispatcher.calls.length,
+      kvScript: kvFound?.scriptName,
+      d1Script: d1Found?.scriptName,
+    },
+    {
+      prev: [200, "served:vc-preview-acme--shop--t7", { cpuMs: 50, subRequests: 100 }],
+      prod: [200, "served:vc-prod-acme--shop", { cpuMs: 250, subRequests: 1000 }],
+      custom: [200, "served:vc-prod-acme--shop"],
+      pending: [404, "domain_not_verified"],
+      missing: 404,
+      spoofed: 400,
+      callCount: 3,
+      kvScript: "vc-prod-acme--shop",
+      d1Script: "vc-prod-acme--shop",
+    },
+  )
+})
+
+it.live(`Preview every change: previews expire after 7 days with 410 Gone and revive on a fresh deploy (spec/hosting/index.md, "Story: Preview every change")`, () => effect {
+  const store = memoryRouteStore()
+  const sink = memoryMeteringSink()
+  const waits = makeWaitCollector()
+  const deployedAt = Date.UTC(2026, 11, 1, 0, 0, 0)
+  const clock = { now: deployedAt + PREVIEW_TTL_MS - 60_000 }
+
+  store.setPreview("tidewater", "notes", "3", {
+    orgId: "org_tidewater",
+    projectId: "proj_notes",
+    scriptName: "vc-preview-tidewater--notes--t3",
+    env: "preview",
+    status: "active",
+    threadId: "3",
+    deployedAt,
+  })
+
+  const dispatcher = makeEchoDispatcher()
+  const env: DispatchEnv = {
+    DISPATCHER: dispatcher.binding,
+    ROUTE_STORE: store,
+    METERING_SINK: sink,
+    CLOCK_NOW: () => clock.now,
+  }
+
+  const liveRes = try promise(() => dispatchWorker.fetch(makeReq("https://tidewater--notes--t3.preview.vibecloud.app/"), env, waits.ctx))
+
+  clock.now = deployedAt + PREVIEW_TTL_MS
+  const expiredHtml = try promise(() => dispatchWorker.fetch(makeReq("https://tidewater--notes--t3.preview.vibecloud.app/"), env, waits.ctx))
+  const expiredJson = try promise(() =>
+    dispatchWorker.fetch(makeReq("https://tidewater--notes--t3.preview.vibecloud.app/api", { accept: "application/json" }), env, waits.ctx),
+  )
+
+  store.setPreview("tidewater", "notes", "3", {
+    orgId: "org_tidewater",
+    projectId: "proj_notes",
+    scriptName: "vc-preview-tidewater--notes--t3",
+    env: "preview",
+    status: "active",
+    threadId: "3",
+    deployedAt: clock.now,
+  })
+  const revivedRes = try promise(() => dispatchWorker.fetch(makeReq("https://tidewater--notes--t3.preview.vibecloud.app/"), env, waits.ctx))
+  try promise(() => waits.flush())
+
+  const htmlBody = try promise(() => expiredHtml.text())
+  const jsonBody = try promise(() => expiredJson.json()) as { readonly error: string }
+  try same(
+    {
+      live: liveRes.status,
+      expiredHtmlStatus: expiredHtml.status,
+      expiredHtmlTitle: htmlBody.includes("Preview Expired"),
+      noScriptLeak: !htmlBody.includes("vc-preview-tidewater--notes--t3"),
+      expiredJson: [expiredJson.status, jsonBody.error],
+      revived: revivedRes.status,
+      workerInvocations: dispatcher.calls.length,
+      expiredOutcomes: sink.usage.filter((u) => u.outcome === "expired").length,
+    },
+    {
+      live: 200,
+      expiredHtmlStatus: 410,
+      expiredHtmlTitle: true,
+      noScriptLeak: true,
+      expiredJson: [410, "preview_expired"],
+      revived: 200,
+      workerInvocations: 2,
+      expiredOutcomes: 2,
+    },
+  )
+})
+
+it.live(`Ship to production safely: stopped production, suspended orgs, deleted projects and worker failures return safe refusal pages (spec/hosting/index.md, "Story: Ship to production safely")`, () => effect {
+  const store = memoryRouteStore()
+  const sink = memoryMeteringSink()
+  const waits = makeWaitCollector()
+  const now = Date.UTC(2026, 11, 2, 0, 0, 0)
+
+  store.setProduction("org-stop", "app", { orgId: "org_1", projectId: "proj_1", scriptName: "secret-script-stopped", env: "production", status: "stopped" })
+  store.setProduction("org-susp", "app", { orgId: "org_2", projectId: "proj_2", scriptName: "secret-script-suspended", env: "production", status: "suspended" })
+  store.setProduction("org-del", "app", { orgId: "org_3", projectId: "proj_3", scriptName: "secret-script-deleted", env: "production", status: "deleted" })
+  store.setProduction("org-err", "missing", { orgId: "org_4", projectId: "proj_4", scriptName: "err-missing", env: "production", status: "active" })
+  store.setProduction("org-err", "limit", { orgId: "org_4", projectId: "proj_5", scriptName: "err-limit", env: "production", status: "active" })
+  store.setProduction("org-err", "boom", { orgId: "org_4", projectId: "proj_6", scriptName: "err-boom", env: "production", status: "active" })
+
+  const dispatcher = makeFailingDispatcher()
+  const env: DispatchEnv = {
+    DISPATCHER: dispatcher.binding,
+    ROUTE_STORE: store,
+    METERING_SINK: sink,
+    CLOCK_NOW: () => now,
+  }
+
+  const rStop = try promise(() => dispatchWorker.fetch(makeReq("https://org-stop--app.vibecloud.app/"), env, waits.ctx))
+  const rSusp = try promise(() => dispatchWorker.fetch(makeReq("https://org-susp--app.vibecloud.app/", { accept: "application/json" }), env, waits.ctx))
+  const rDel = try promise(() => dispatchWorker.fetch(makeReq("https://org-del--app.vibecloud.app/"), env, waits.ctx))
+  const rMissing = try promise(() => dispatchWorker.fetch(makeReq("https://org-err--missing.vibecloud.app/"), env, waits.ctx))
+  const rLimit = try promise(() => dispatchWorker.fetch(makeReq("https://org-err--limit.vibecloud.app/"), env, waits.ctx))
+  const rBoom = try promise(() => dispatchWorker.fetch(makeReq("https://org-err--boom.vibecloud.app/"), env, waits.ctx))
+  try promise(() => waits.flush())
+
+  const stopBody = try promise(() => rStop.text())
+  const boomBody = try promise(() => rBoom.text())
+  const suspJson = try promise(() => rSusp.json()) as { readonly error: string }
+  try same(
+    {
+      stopped: [rStop.status, readHeader(rStop, "retry-after"), !stopBody.includes("secret-script-stopped"), !stopBody.includes("org_1")],
+      suspended: [rSusp.status, suspJson.error, readHeader(rSusp, "retry-after")],
+      deleted: rDel.status,
+      missing: rMissing.status,
+      limit: rLimit.status,
+      boom: [rBoom.status, !boomBody.includes("internal stack trace"), !boomBody.includes("err-boom")],
+      escaped: escapeHtml(`<script>"&'</script>`),
+      errorLogsRecorded: sink.logs.filter((l) => l.level === "error").length,
+    },
+    {
+      stopped: [503, "300", true, true],
+      suspended: [503, "org_suspended", "300"],
+      deleted: 404,
+      missing: 404,
+      limit: 503,
+      boom: [502, true, true],
+      escaped: "&lt;script&gt;&quot;&amp;&#39;&lt;/script&gt;",
+      errorLogsRecorded: 4,
+    },
+  )
+})
+
+it.live(`Keep secrets in their environment: dispatch strips VibeCloud auth headers and cookies and passes through WebSocket upgrades (spec/hosting/index.md, "Story: Keep secrets in their environment")`, () => effect {
+  const store = memoryRouteStore()
+  const sink = memoryMeteringSink()
+  const waits = makeWaitCollector()
+  const now = Date.UTC(2026, 11, 3, 0, 0, 0)
+
+  store.setPreview("acme", "chat", "11", {
+    orgId: "org_acme",
+    projectId: "proj_chat",
+    scriptName: "vc-preview-acme--chat--t11",
+    env: "preview",
+    status: "active",
+    threadId: "11",
+    deployedAt: now,
+  })
+
+  const dispatcher = makeHeaderAndWsDispatcher()
+  const env: DispatchEnv = {
+    DISPATCHER: dispatcher.binding,
+    ROUTE_STORE: store,
+    METERING_SINK: sink,
+    CLOCK_NOW: () => now,
+  }
+
+  const httpReq = makeReq("https://acme--chat--t11.preview.vibecloud.app/echo", {
+    "x-vibecloud-env": "production",
+    "x-vibecloud-admin": "true",
+    "x-vc-secret": "leak-attempt",
+    "x-forwarded-host": "spoofed.evil.test",
+    "cf-access-jwt-assertion": "jwt.secret.token",
+    "x-internal-token": "internal-root",
+    authorization: "Bearer tenant-user-jwt",
+    cookie: "__Host-vc_session=plat1; vc_auth=plat2; vc_csrf=plat3; vc_preview_token=plat4; vc_internal_x=plat5; tenant_sid=keep-me; theme=dark",
+  })
+  const httpRes = try promise(() => dispatchWorker.fetch(httpReq, env, waits.ctx))
+  const seen = try promise(() => httpRes.json()) as Record<string, string>
+
+  const wsReq = makeReq("https://acme--chat--t11.preview.vibecloud.app/ws", {
+    upgrade: "websocket",
+    connection: "Upgrade",
+    "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+    "sec-websocket-version": "13",
+    "sec-websocket-protocol": "chat.v1",
+    cookie: "vc_session=strip-on-ws; tenant_ws=keep-on-ws",
+  })
+  const wsRes = try promise(() => dispatchWorker.fetch(wsReq, env, waits.ctx))
+  const wsForwarded = dispatcher.calls[1]?.request
+  try promise(() => waits.flush())
+
+  try same(
+    {
+      strippedAdmin: seen["x-vibecloud-admin"],
+      strippedVc: seen["x-vc-secret"],
+      strippedAccess: seen["cf-access-jwt-assertion"],
+      strippedInternal: seen["x-internal-token"],
+      safeEnv: seen["x-vibecloud-env"],
+      safeForwardedHost: seen["x-forwarded-host"],
+      safeProto: seen["x-forwarded-proto"],
+      tenantAuthKept: seen["authorization"],
+      filteredCookie: seen["cookie"],
+      wsStatus: wsRes.status,
+      wsUpgradeHeader: readHeader(wsForwarded, "upgrade"),
+      wsProtoHeader: readHeader(wsForwarded, "sec-websocket-protocol"),
+      wsCookie: readHeader(wsForwarded, "cookie"),
+      wsSocketAttached: readWsId(wsRes),
+      wsMetered: [sink.usage[1]?.websocket, sink.usage[1]?.egressBytes],
+    },
+    {
+      strippedAdmin: undefined,
+      strippedVc: undefined,
+      strippedAccess: undefined,
+      strippedInternal: undefined,
+      safeEnv: "preview",
+      safeForwardedHost: "acme--chat--t11.preview.vibecloud.app",
+      safeProto: "https",
+      tenantAuthKept: "Bearer tenant-user-jwt",
+      filteredCookie: "tenant_sid=keep-me; theme=dark",
+      wsStatus: 101,
+      wsUpgradeHeader: "websocket",
+      wsProtoHeader: "chat.v1",
+      wsCookie: "tenant_ws=keep-on-ws",
+      wsSocketAttached: "ws-tenant-1",
+      wsMetered: [true, 0],
+    },
+  )
+})
+
+it.live(`Ship to production safely: dispatch meters usage and 7-day logs via waitUntil without blocking responses (spec/hosting/index.md, "Story: Ship to production safely")`, () => effect {
+  const store = memoryRouteStore()
+  const sink = memoryMeteringSink()
+  const waits = makeWaitCollector()
+  const clock = { now: Date.UTC(2026, 11, 5, 10, 0, 0) }
+
+  store.setProduction("acme", "api", {
+    orgId: "org_acme",
+    projectId: "proj_api",
+    scriptName: "vc-prod-acme--api",
+    env: "production",
+    status: "active",
+  })
+
+  const dispatcher = makeTimedDispatcher(() => {
+    clock.now += 12
+  })
+
+  const env: DispatchEnv = {
+    DISPATCHER: dispatcher.binding,
+    ROUTE_STORE: store,
+    METERING_SINK: sink,
+    CLOCK_NOW: () => clock.now,
+  }
+
+  const res = try promise(() => dispatchWorker.fetch(makeReq("https://acme--api.vibecloud.app/v1/items"), env, waits.ctx))
+  const text = try promise(() => res.text())
+  try promise(() => waits.flush())
+
+  const ae = makeAeCapture()
+  const aeWaits = makeWaitCollector()
+  try promise(() =>
+    dispatchWorker.fetch(
+      makeReq("https://acme--api.vibecloud.app/v1/ae"),
+      { DISPATCHER: dispatcher.binding, ROUTE_STORE: store, METERING_SINK: ae.sink, CLOCK_NOW: () => clock.now },
+      aeWaits.ctx,
+    ),
+  )
+  try promise(() => aeWaits.flush())
+
+  const httpCap = makeHttpSinkCapture()
+  const httpWaits = makeWaitCollector()
+  try promise(() =>
+    dispatchWorker.fetch(
+      makeReq("https://acme--api.vibecloud.app/v1/http-sink"),
+      { DISPATCHER: dispatcher.binding, ROUTE_STORE: store, METERING_SINK: httpCap.sink, CLOCK_NOW: () => clock.now },
+      httpWaits.ctx,
+    ),
+  )
+  try promise(() => httpWaits.flush())
+
+  const failWaits = makeWaitCollector()
+  const resilient = try promise(() =>
+    dispatchWorker.fetch(
+      makeReq("https://acme--api.vibecloud.app/v1/resilient"),
+      { DISPATCHER: dispatcher.binding, ROUTE_STORE: store, METERING_SINK: makeBrokenSink(), CLOCK_NOW: () => clock.now },
+      failWaits.ctx,
+    ),
+  )
+  try promise(() => failWaits.flush())
+
+  const firstEvent = sink.usage[0]
+  const firstLog = sink.logs[0]
+  const prunedBefore = sink.pruneExpired((firstLog?.timestamp ?? 0) + LOG_RETENTION_MS - 1)
+  const prunedAfter = sink.pruneExpired((firstLog?.timestamp ?? 0) + LOG_RETENTION_MS)
+
+  try same(
+    {
+      body: text,
+      waitCount: waits.count(),
+      usageOrgProj: [firstEvent?.orgId, firstEvent?.projectId, firstEvent?.scriptName, firstEvent?.status],
+      durationMs: firstEvent?.durationMs,
+      egressBytes: firstEvent?.egressBytes,
+      logRetentionMs: firstLog === undefined ? 0 : firstLog.expiresAt - firstLog.timestamp,
+      pruned: [prunedBefore, prunedAfter, sink.logs.length],
+      aeIndexes: ae.points[0]?.indexes,
+      aeDoubleCount: ae.points[0]?.doubles?.length,
+      httpPosted: [...httpCap.urls].sort(),
+      resilientStatus: resilient.status,
+    },
+    {
+      body: "hello world payload",
+      waitCount: 1,
+      usageOrgProj: ["org_acme", "proj_api", "vc-prod-acme--api", 200],
+      durationMs: 12,
+      egressBytes: 19,
+      logRetentionMs: LOG_RETENTION_MS,
+      pruned: [0, 1, 0],
+      aeIndexes: ["org_acme"],
+      aeDoubleCount: 6,
+      httpPosted: ["https://metering.internal/logs", "https://metering.internal/usage"],
+      resilientStatus: 200,
+    },
+  )
+})
