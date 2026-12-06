@@ -1,83 +1,114 @@
 // spec/projects/index.md, "Story: Start a project from a prompt"; spec/handoff/index.md, "Story: Connect the agent I already use"
-import { Button, Textarea } from "@repo/ui"
+import { Badge, Button, Skeleton, Textarea } from "@repo/ui"
 import { useRef, useState } from "react"
+import type { ProjectRow } from "../../frames.vibe"
 import { Icon } from "../../Icon.tsx"
 import { Link } from "../../Link.tsx"
 import { navigate } from "../../location.ts"
-import { usd } from "../../money.ts"
 import type { Viewer } from "../../session.vibe"
-import { builder, markupPercent, targets, vendors } from "./catalog.ts"
-import { VendorMark } from "./VendorMark.tsx"
+import { type AppRuntime, projectsOf, useFrame, valueOf } from "../../shell/watches.ts"
+import { to } from "../../shell/where.ts"
+import { agentDeeplinks, agentPrompt } from "./agentLinks.ts"
+import { AgentMark } from "./AgentMark.tsx"
 
-function Fan({ count, out }: { readonly count: number; readonly out: boolean }) {
-  const h = count * 10
+const statusOf = (project: ProjectRow): { readonly variant: "warning" | "info" | "success"; readonly label: string } => {
+  if (project.waiting > 0) return { variant: "warning", label: `${project.waiting} waiting` }
+  if (project.running > 0) return { variant: "info", label: `${project.running} running` }
+  return { variant: "success", label: "Ready" }
+}
+
+const copyPrompt = (text: string) => {
+  if (typeof navigator === "undefined" || navigator.clipboard === undefined) return
+  void navigator.clipboard.writeText(text).then(undefined, () => undefined)
+}
+
+function AgentBar({ draft }: { readonly draft: string }) {
+  const prompt = agentPrompt(draft)
+  const links = agentDeeplinks(draft)
   return (
-    <svg aria-hidden viewBox={`0 0 40 ${h}`} preserveAspectRatio="none" className="h-full w-full text-input">
-      {Array.from({ length: count }, (_, i) => {
-        const y = 5 + i * 10
-        return <path key={i} d={out ? `M0 ${h / 2}C20 ${h / 2} 20 ${y} 40 ${y}` : `M0 ${y}C20 ${y} 20 ${h / 2} 40 ${h / 2}`} fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-      })}
-    </svg>
+    <section aria-labelledby="open-in-agent-heading" className="mx-auto flex w-full max-w-3xl flex-col items-center gap-3">
+      <h2 id="open-in-agent-heading" className="text-sm font-medium text-muted-foreground">
+        Open in your agent
+      </h2>
+      <ul className="flex flex-wrap items-center justify-center gap-2.5">
+        {links.map((link) => (
+          <li key={link.id}>
+            <a
+              href={link.href}
+              onClick={() => copyPrompt(prompt)}
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border bg-card px-3.5 py-2 text-sm font-medium text-foreground no-underline shadow-sm transition-colors hover:border-input hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            >
+              <AgentMark agent={link.id} />
+              <span>{link.label}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 
-const row = "flex min-h-9 min-w-0 items-center gap-1.5 text-xs leading-tight sm:min-h-10 sm:gap-2 sm:text-sm"
+function RecentProjects({ runtime, viewer }: { readonly runtime: AppRuntime; readonly viewer: Viewer }) {
+  const org = viewer.orgs[0]
+  const frame = useFrame(runtime, org ? projectsOf(org.id) : undefined, "missing")
+  if (org === undefined) return null
+  const raw = valueOf(frame)?.projects
+  const recent = raw
+    ? [...raw].sort((a, b) => Number(b.waiting > 0) - Number(a.waiting > 0) || b.running - a.running).slice(0, 6)
+    : undefined
 
-function Figure() {
-  const from = Object.entries(vendors)
   return (
-    <figure aria-label="From your agent or the browser to every platform" className="mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)_clamp(1.5rem,9vw,6rem)_auto_clamp(1.5rem,9vw,6rem)_minmax(0,1fr)] items-stretch">
-      <ul aria-label="From" className="grid auto-rows-fr">
-        {from.map(([id, v]) => (
-          <li key={id} className={`${row} justify-end text-right`}>
-            <Link to={`/connect?agent=${id}`} className="inline-flex min-w-0 items-center gap-2 text-foreground no-underline hover:text-info">
-              <span className="truncate">{v.name}</span>
-              <VendorMark vendor={id as keyof typeof vendors} />
-            </Link>
-          </li>
-        ))}
-        <li className={`${row} justify-end`}><span>Browser</span><Icon name="globe" /></li>
-      </ul>
-      <Fan count={from.length + 1} out={false} />
-      <div role="img" aria-label="VibeCloud" className="grid size-12 place-items-center self-center rounded-xl bg-primary text-primary-foreground sm:size-16">
-        <Icon name="cloud" className="size-7" />
+    <section aria-labelledby="recent-projects-heading" className="mx-auto flex w-full max-w-3xl flex-col gap-3.5">
+      <div className="flex items-baseline justify-between gap-3">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h2 id="recent-projects-heading" className="text-sm font-medium text-foreground">
+            Recent projects
+          </h2>
+          {viewer.orgs.length > 1 ? (
+            <span className="truncate text-xs text-muted-foreground">{org.name}</span>
+          ) : null}
+        </div>
+        <Link to={to.org(org.id)} className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground no-underline transition-colors hover:text-foreground">
+          All projects
+          <Icon name="arrow" className="size-3" />
+        </Link>
       </div>
-      <Fan count={targets.length} out />
-      <ul aria-label="To" className="grid auto-rows-fr">
-        {targets.map(([name, icon], i) => (
-          <li key={name} className={`${row} text-muted-foreground`}>
-            <Icon name={icon} />
-            <span className="text-foreground">{name}</span>
-            {i === 0 ? <span className="flex items-center gap-1 text-xs"><Icon name="check" className="size-3" />Installable</span> : null}
-          </li>
-        ))}
-      </ul>
-    </figure>
+      {frame.kind === "waiting" ? (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {[0, 1, 2].map((n) => <Skeleton key={n} className="h-24 rounded-xl" />)}
+        </div>
+      ) : recent && recent.length > 0 ? (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {recent.map((project) => {
+            const status = statusOf(project)
+            return (
+              <Link
+                key={project.id}
+                to={to.chat(org.id, project.id)}
+                className="group flex flex-col justify-between gap-3 rounded-xl border border-border bg-card p-4 text-foreground no-underline shadow-sm transition-colors hover:border-input hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 truncate font-medium tracking-tight">{project.name}</span>
+                  <Icon name="arrow" className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <Badge variant={status.variant} dot>{status.label}</Badge>
+                  <span className="truncate font-mono text-xs text-muted-foreground">{project.id}</span>
+                </div>
+              </Link>
+            )
+          })}
+        </div>
+      ) : (
+        <div className="rounded-xl border border-border bg-card px-4 py-3 text-sm text-muted-foreground">
+          No projects yet in {org.name}. Describe what you want to build above to start one.
+        </div>
+      )}
+    </section>
   )
 }
 
-function PriceCard() {
-  const fee = usd(builder.cents, 0)
-  const cell = (big: string, small: string) => (
-    <span className="flex flex-col gap-1">
-      <span className="text-2xl font-medium tracking-tight tabular-nums sm:text-3xl">{big}</span>
-      <span className="text-sm text-muted-foreground">{small}</span>
-    </span>
-  )
-  return (
-    <Link
-      to="/pricing"
-      aria-label={`Pricing: ${fee} per builder, a month; +${markupPercent}% on hosting and builds; +$0 on your own agent`}
-      className="mx-auto grid w-full max-w-3xl grid-cols-3 gap-2 rounded-lg border border-border bg-card p-4 text-foreground no-underline transition-colors hover:border-input sm:gap-4 sm:px-6 sm:py-5"
-    >
-      {cell(fee, "per builder, a month")}
-      {cell(`+${markupPercent}%`, "on hosting and builds")}
-      {cell("+$0", "on your own agent")}
-    </Link>
-  )
-}
-
-export function Home({ viewer, kept }: { readonly viewer: Viewer | undefined; readonly kept: string | undefined }) {
+export function Home({ runtime, viewer, kept }: { readonly runtime: AppRuntime; readonly viewer: Viewer | undefined; readonly kept: string | undefined }) {
   const [prompt, setPrompt] = useState(kept ?? "")
   const fieldRef = useRef<HTMLTextAreaElement>(null)
   const start = () => {
@@ -87,11 +118,19 @@ export function Home({ viewer, kept }: { readonly viewer: Viewer | undefined; re
     navigate(home ? `/${encodeURIComponent(home.id)}` : "/signin?mode=join", { kept: { prompt: text } })
   }
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-12 pt-4 sm:gap-20 sm:pt-16">
-      <section className="mx-auto flex w-full max-w-2xl flex-col gap-8">
-        <h1 className="text-center text-4xl leading-none font-semibold tracking-tighter text-balance sm:text-5xl">What do you want to build?</h1>
+    <div className={`mx-auto flex w-full max-w-4xl flex-col gap-10 ${viewer ? "pt-6 sm:pt-12" : "pt-10 sm:pt-20"}`}>
+      <section className="mx-auto flex w-full max-w-3xl flex-col gap-7">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <h1 className="text-4xl leading-[1.08] font-semibold tracking-tighter text-balance sm:text-5xl">
+            What do you want to build?
+          </h1>
+          <p className="max-w-xl text-base text-balance text-muted-foreground">
+            Build, ship, and run apps from your coding agent or start right here.
+          </p>
+        </div>
+        <AgentBar draft={prompt} />
         <form
-          className="flex flex-col gap-2 rounded-lg border border-input bg-card p-2 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring"
+          className="mx-auto flex w-full max-w-2xl flex-col gap-2 rounded-xl border border-input bg-card p-3 shadow-sm transition-shadow focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20"
           onSubmit={(event) => { event.preventDefault(); start() }}
         >
           <Textarea
@@ -101,15 +140,15 @@ export function Home({ viewer, kept }: { readonly viewer: Viewer | undefined; re
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
             onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); start() } }}
-            className="min-h-24 resize-none border-0 bg-transparent text-base focus-visible:ring-0"
+            className="min-h-26 resize-none border-0 bg-transparent px-1 py-1 text-base focus-visible:ring-0"
           />
-          <div className="flex justify-end">
-            <Button type="submit"><Icon name="arrow" className="size-3.5" />Start</Button>
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <span className="hidden pl-1 text-xs text-muted-foreground sm:inline">⌘↵ to start</span>
+            <Button type="submit" className="ml-auto"><Icon name="arrow" className="size-3.5" />Start</Button>
           </div>
         </form>
       </section>
-      <Figure />
-      <PriceCard />
+      {viewer ? <RecentProjects runtime={runtime} viewer={viewer} /> : null}
     </div>
   )
 }

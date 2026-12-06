@@ -109,7 +109,7 @@ function makeFakeServer(options: FakeServerOptions = {}) {
           where: "MacBook Air",
           conflict: true,
           asleepDevice: "MacBook Air",
-          previewUrl: "t1.harbor.vibecloud.example",
+          previewUrl: "t1.harbor.slop.example",
           diffFilename: "src/deposits.ts",
           diff: "@@ -1,2 +1,3 @@\n export const minDays = 2\n-export const refundPct = 50\n+export const refundPct = 80\n+export const graceHours = 24",
           checkLog: "pnpm check: all green",
@@ -132,7 +132,7 @@ function makeFakeServer(options: FakeServerOptions = {}) {
     "project:tidewater/harbor/projects/settings": {
       autoMerge: false,
       maxParallel: 8,
-      cloneUrl: "https://vibecloud.example/tidewater/harbor.git",
+      cloneUrl: "https://slop.example/tidewater/harbor.git",
       githubSync: false,
       githubRepo: "tidewater/harbor",
       cacheHitPercent: 94,
@@ -148,7 +148,7 @@ function makeFakeServer(options: FakeServerOptions = {}) {
 
   const handleFetch = (input: Parameters<typeof globalThis.fetch>[0], init?: Parameters<typeof globalThis.fetch>[1]): Response => {
     const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
-    const url = new URL(rawUrl, "https://vibecloud.example")
+    const url = new URL(rawUrl, "https://slop.example")
     const path = url.pathname
 
     if (path === "/auth/get-session") {
@@ -166,7 +166,7 @@ function makeFakeServer(options: FakeServerOptions = {}) {
       return jsonResponse({ url: "https://github.com/login/oauth/authorize?state=abc" })
     }
     if (path === "/auth/passkey/generate-authenticate-options") {
-      return jsonResponse({ challenge: "dGVzdC1jaGFsbGVuZ2U", rpId: "vibecloud.example", allowCredentials: [{ id: "Y3JlZC0x" }] })
+      return jsonResponse({ challenge: "dGVzdC1jaGFsbGVuZ2U", rpId: "slop.example", allowCredentials: [{ id: "Y3JlZC0x" }] })
     }
     if (path === "/auth/passkey/verify-authentication") {
       isSignedIn = true
@@ -246,15 +246,15 @@ const mountApp = (to: string, options: FakeServerOptions = {}) => {
   const server = makeFakeServer(options)
   const stepUps: Array<string> = []
   const layer = Layer.mergeAll(
-    makeHttpSession({ baseUrl: "https://vibecloud.example", fetch: server.fetcher }),
+    makeHttpSession({ baseUrl: "https://slop.example", fetch: server.fetcher }),
     makeHttpTransport({
-      baseUrl: "https://vibecloud.example",
+      baseUrl: "https://slop.example",
       fetch: server.fetcher,
       initialBackoffMs: 10,
       maxBackoffMs: 20,
       onStepUp: (url) => stepUps.push(url),
     }),
-    makeHttpLists({ baseUrl: "https://vibecloud.example", fetch: server.fetcher }),
+    makeHttpLists({ baseUrl: "https://slop.example", fetch: server.fetcher }),
   )
   const runtime = ManagedRuntime.make(layer)
   navigate(to, { replace: true })
@@ -293,7 +293,7 @@ it(`Real Transport, Lists, and Better Auth Session handle HTTP tools, step-up re
   const stepUps: Array<string> = []
 
   const sessionLayer = makeHttpSession({
-    baseUrl: "https://vibecloud.example",
+    baseUrl: "https://slop.example",
     fetch: server.fetcher,
     redirect: (url) => redirects.push(url),
     getAssertion: () => Promise.resolve({
@@ -309,13 +309,13 @@ it(`Real Transport, Lists, and Better Auth Session handle HTTP tools, step-up re
     } as unknown as PublicKeyCredential),
   })
   const transportLayer = makeHttpTransport({
-    baseUrl: "https://vibecloud.example",
+    baseUrl: "https://slop.example",
     fetch: server.fetcher,
     initialBackoffMs: 10,
     maxBackoffMs: 20,
     onStepUp: (url) => stepUps.push(url),
   })
-  const listsLayer = makeHttpLists({ baseUrl: "https://vibecloud.example", fetch: server.fetcher })
+  const listsLayer = makeHttpLists({ baseUrl: "https://slop.example", fetch: server.fetcher })
   const rt = ManagedRuntime.make(Layer.mergeAll(sessionLayer, transportLayer, listsLayer))
 
   const linkEntry = await rt.runPromise(signIn({ kind: "email", email: "mara@tidewater.example" }, "in"))
@@ -372,6 +372,20 @@ it(`Projects screen renders grid, waiting-on-you list, prompt creation, deleted 
   await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "projects_create")))
   await page.close()
 
+  const signedInHome = mountApp("/")
+  await signedInHome.shows("Open in your agent")
+  await signedInHome.shows("Recent projects")
+  await signedInHome.shows("Harbor Booking")
+  await signedInHome.shows("Fieldnotes")
+  assert.strictEqual(window.location.pathname, "/")
+  assert.isNull(document.querySelector('header a[href="/connect"]'))
+  assert.isNull(document.querySelector("figure"))
+  assert.notInclude(signedInHome.text(), "per builder, a month")
+  const harborLink = document.querySelector<HTMLAnchorElement>('a[href="/tidewater/harbor/chat"]') ?? assert.fail("no recent project link to harbor")
+  act(() => harborLink.click())
+  await vi.waitFor(() => assert.strictEqual(window.location.pathname, "/tidewater/harbor/chat"))
+  await signedInHome.close()
+
   const emptyPage = mountApp("/tidewater", { projects: [], role: "Billing" })
   await emptyPage.shows("Owners, Admins and Developers start them.")
   await emptyPage.close()
@@ -402,7 +416,7 @@ it(`Chat screen renders grouped threads, swarm goal, handoff banner, conflict re
   await page.shows("pnpm check: all green")
 
   clickByText("Preview")
-  await page.shows("t1.harbor.vibecloud.example")
+  await page.shows("t1.harbor.slop.example")
 
   clickByText("Plan")
   const composer = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message coordinator"]') ?? assert.fail("no composer")
@@ -434,7 +448,7 @@ it(`Settings screen manages General, write-only Secrets, Machines, Code, and Del
   await page.shows("harbor-1 put to sleep")
 
   clickByText("Code")
-  await page.shows("git clone https://vibecloud.example/tidewater/harbor.git")
+  await page.shows("git clone https://slop.example/tidewater/harbor.git")
   clickByText("Export")
   await vi.waitFor(() => assert.isTrue(page.server.toolCalls.some((c) => c.tool === "projects_exportProject")))
   await page.shows("harbor-export.tar.gz")
@@ -488,6 +502,6 @@ it(`Team screen renders 4 seated roles, invites, activity log export, #closed la
 
   const invitePage = mountApp("/signin?invite=inv-99", { signedIn: false })
   await invitePage.shows("Accept invitation")
-  await invitePage.shows("You have been invited to join an organization on VibeCloud.")
+  await invitePage.shows("You have been invited to join an organization on slop.tech.")
   await invitePage.close()
 })

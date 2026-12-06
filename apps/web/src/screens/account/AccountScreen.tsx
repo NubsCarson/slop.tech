@@ -139,7 +139,7 @@ function NotificationsSection({ prefs, run, busy }: { readonly prefs: PrefsFrame
         <span className="text-sm font-medium">Telegram</span>
         {prefs.telegram.paired ? <Badge variant="success" dot className="w-fit">Paired</Badge> : (
           <>
-            <span className="text-xs text-muted-foreground">Send this code to the VibeCloud bot to pair.</span>
+            <span className="text-xs text-muted-foreground">Send this code to the slop.tech bot to pair.</span>
             <code className="font-mono text-2xl tracking-widest">{prefs.telegram.code}</code>
           </>
         )}

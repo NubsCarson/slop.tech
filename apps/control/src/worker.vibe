@@ -74,7 +74,7 @@ const unauthorized = (url: URL) =>
   json({ error: "unauthorized" }, 401, { "www-authenticate": `Bearer resource_metadata="${resourceMetadata(url)}"` })
 
 const gitUnauthorized = () =>
-  HttpServerResponse.text("sign in with a VibeCloud token\n", { status: 401, headers: { "www-authenticate": 'Basic realm="VibeCloud"' } })
+  HttpServerResponse.text("sign in with a slop.tech token\n", { status: 401, headers: { "www-authenticate": 'Basic realm="slop.tech"' } })
 
 const subjectOf = (evidence: Evidence): string => match (evidence) {
   when { kind: "session", let person }: person;
@@ -226,7 +226,7 @@ effect function mcp(edge: Edge): HttpServerResponse.HttpServerResponse!!(Cells |
       result: {
         protocolVersion: asked !== undefined && mcpVersions.includes(asked) ? asked : mcpVersions[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "vibecloud", version: "0.0.0" },
+        serverInfo: { name: "slop.tech", version: "0.0.0" },
       },
     }, 200, { "mcp-session-id": `${session}.${try promise(() => sessionTag(subject, session))}` })
   }

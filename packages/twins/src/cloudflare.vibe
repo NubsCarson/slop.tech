@@ -563,7 +563,7 @@ effect function cloudflareWorld(controls: Controls) {
   function versionView(v: ScriptVersion) {
     return {
       id: v.id, number: v.number,
-      metadata: { author_id: "twin", author_email: "twin@vibecloud.test", source: "api", created_on: iso(v.createdOn), modified_on: iso(v.createdOn), hasPreview: false, ...(v.message !== null ? { message: v.message } : {}) },
+      metadata: { author_id: "twin", author_email: "twin@slop.test", source: "api", created_on: iso(v.createdOn), modified_on: iso(v.createdOn), hasPreview: false, ...(v.message !== null ? { message: v.message } : {}) },
       resources: { script: { etag: v.etag, handlers: ["fetch"], last_deployed_from: "api" }, script_runtime: { usage_model: "standard" }, bindings: v.bindings.map((b) => b.type === "secret_text" ? { name: b.name, type: "secret_text" } : b) },
       startup_time_ms: 1, created_on: iso(v.createdOn),
     }

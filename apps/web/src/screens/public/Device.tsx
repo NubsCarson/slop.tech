@@ -16,8 +16,8 @@ import { confirmCode } from "./device.vibe"
 import { Doors } from "./SignIn.tsx"
 
 const wrong = "That code is wrong or expired. Run the command again."
-const unreachable = "Could not reach VibeCloud. Try again."
-const unconfirmed = "VibeCloud could not confirm the code just now. Try again."
+const unreachable = "Could not reach slop.tech. Try again."
+const unconfirmed = "slop.tech could not confirm the code just now. Try again."
 
 type Known = Exclude<CodeAsk, { readonly kind: "unknown" }>
 

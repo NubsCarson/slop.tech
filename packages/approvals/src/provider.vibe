@@ -272,7 +272,7 @@ export function makeNotifyProviderLayer(secrets: Readonly<Record<string, string>
   const rawAccount = secrets.CLOUDFLARE_ACCOUNT_ID ?? ""
   const cfAccount = /^[0-9a-f]{32}$/i.test(rawAccount) ? rawAccount : "00000000000000000000000000000001"
   const rawSub = secrets.VAPID_SUBJECT ?? ""
-  const vapidSubject = rawSub.startsWith("mailto:") || rawSub.startsWith("https://") ? rawSub : "mailto:approvals@vibecloud.test"
+  const vapidSubject = rawSub.startsWith("mailto:") || rawSub.startsWith("https://") ? rawSub : "mailto:approvals@slop.tech"
   const vapidPub = validSecret(secrets.WEBPUSH_VAPID_PUBLIC_KEY)
   const vapidPriv = validSecret(secrets.WEBPUSH_VAPID_PRIVATE_KEY)
   const tgSecret = validSecret(secrets.TELEGRAM_WEBHOOK_SECRET)
@@ -311,7 +311,7 @@ export function makeNotifyProviderLayer(secrets: Readonly<Record<string, string>
       if (endpoints.email === "") return { channel: "Email" as const, ok: true, status: 200 }
       const url = `${endpoints.email.replace(/\/+$/, "")}/client/v4/accounts/${cfAccount}/email/send`
       const payload = {
-        from: "notifications@vibecloud.test",
+        from: "noreply@slop.tech",
         to,
         subject,
         text,

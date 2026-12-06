@@ -78,7 +78,7 @@ function SignInPage({ runtime, viewer, route, kept }: { readonly runtime: AppRun
 }
 
 function PublicPage({ runtime, viewer, route, here }: { readonly runtime: AppRuntime; readonly viewer: Viewer | undefined; readonly route: Route; readonly here: Here }) {
-  if (route.place === "home") return <Home viewer={viewer} kept={here.kept.prompt} />
+  if (route.place === "home") return <Home runtime={runtime} viewer={viewer} kept={here.kept.prompt} />
   if (route.place === "pricing") return <Pricing viewer={viewer} />
   if (route.place === "connect") return <Connect agent={route.query.get("agent")} />
   if (route.place === "start") {
@@ -93,8 +93,9 @@ function Bare({ children }: { readonly children: ReactNode }) {
   return (
     <div className="flex min-h-dvh flex-col bg-background pt-safe-top">
       <header className="flex items-center px-4 py-3">
-        <Link to="/" aria-label="VibeCloud" className="flex items-center gap-2 px-2 py-0.5 font-semibold tracking-tight text-foreground no-underline">
-          <Icon name="cloud" className="size-5.5" />
+        <Link to="/" aria-label="slop.tech" className="flex items-center gap-2 px-2 py-0.5 font-semibold tracking-tight text-foreground no-underline">
+          <Icon name="brand" className="size-5.5" />
+          <span>slop.tech</span>
         </Link>
       </header>
       <main className="flex-1 px-4 pt-6 pb-16">{children}</main>
@@ -183,7 +184,7 @@ export function App({ runtime }: { readonly runtime: AppRuntime }) {
   const viewer = useLive(runtime, "viewer", () => viewerStream)
   if (viewer.kind === "waiting") return null
   const who = viewer.kind === "value" ? viewer.value : undefined
-  const title = here.route?.title ? `${here.route.title} · VibeCloud` : "VibeCloud"
+  const title = here.route?.title ? `${here.route.title} · slop.tech` : "slop.tech"
   return (
     <>
       <title>{title}</title>

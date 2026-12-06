@@ -243,7 +243,7 @@ it.live("Answer from anywhere: the telegram twin enforces Bot API auth, webhooks
     assert.strictEqual(me.status, 200)
     assert.strictEqual(rec(me.json).ok, true)
     assert.strictEqual(rec(rec(me.json).result).is_bot, true)
-    assert.strictEqual(rec(rec(me.json).result).username, "vibecloud_bot")
+    assert.strictEqual(rec(rec(me.json).result).username, "sloptech_bot")
 
     const customToken = "777001:ACME_CUSTOM_TOKEN"
     const reg = try req("POST", `${root}/__control/telegram/bot`, {

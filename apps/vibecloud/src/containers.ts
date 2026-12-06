@@ -38,7 +38,7 @@ export interface ContainerLogsOptions extends StreamCallbacks {
 export async function runInContainer(options: ContainerRunOptions): Promise<StreamedRunResult> {
   if (options.command.length === 0) throw new Error("Provide a command to run inside the container.");
   const session = loadSession(options.configDir, options.env);
-  if (session === undefined) throw new Error("Not signed in. Run `vibecloud login` first.");
+  if (session === undefined) throw new Error("Not signed in. Run `slop login` first.");
   const org = options.org?.trim() || session.user?.org || "default";
   const project = options.project?.trim() || "default";
   const thread = options.threadId?.trim() || "default";
@@ -68,7 +68,7 @@ export async function runInContainer(options: ContainerRunOptions): Promise<Stre
 
 export async function getContainerStatus(options: ContainerStatusOptions = {}): Promise<Record<string, unknown>> {
   const session = loadSession(options.configDir, options.env);
-  if (session === undefined) throw new Error("Not signed in. Run `vibecloud login` first.");
+  if (session === undefined) throw new Error("Not signed in. Run `slop login` first.");
   const org = options.org?.trim() || session.user?.org || "default";
   const project = options.project?.trim() || "default";
   const hasContainer = options.container !== undefined && options.container !== "";
@@ -93,7 +93,7 @@ export async function getContainerStatus(options: ContainerStatusOptions = {}): 
 
 export async function getContainerLogs(options: ContainerLogsOptions = {}): Promise<StreamedRunResult> {
   const session = loadSession(options.configDir, options.env);
-  if (session === undefined) throw new Error("Not signed in. Run `vibecloud login` first.");
+  if (session === undefined) throw new Error("Not signed in. Run `slop login` first.");
   const org = options.org?.trim() || session.user?.org || "default";
   const project = options.project?.trim() || "default";
   const container = options.container ?? options.runId;

@@ -300,14 +300,14 @@ it.live(`Preview every change: multi-app stack wires Control, Dispatch, Cache Ga
     })
     const cacheGet = try stack.fetchCache("/v8/artifacts/hash123")
     const livePreview = try stack.fetchDispatch<{ readonly host: string; readonly expired: boolean; readonly path: string }>(
-      "acme--app--t1.preview.vibecloud.app",
+      "acme--app--t1.preview.slop.tech",
       "/hello",
     )
     try stack.deliverAll()
 
     try stack.advanceClock(7 * 24 * 60 * 60 * 1000)
     const expiredPreview = try stack.fetchDispatch<{ readonly host: string; readonly expired: boolean }>(
-      "acme--app--t1.preview.vibecloud.app",
+      "acme--app--t1.preview.slop.tech",
       "/hello",
     )
     try stack.deliverAll()
@@ -329,11 +329,11 @@ it.live(`Preview every change: multi-app stack wires Control, Dispatch, Cache Ga
       {
         health: [200, true, "control"],
         cache: [201, 20, 200, "turbo-cache-artifact"],
-        livePreview: [200, "acme--app--t1.preview.vibecloud.app", false, "/hello"],
+        livePreview: [200, "acme--app--t1.preview.slop.tech", false, "/hello"],
         expiredPreview: [410, true],
         meteredStatuses: [
-          ["acme--app--t1.preview.vibecloud.app", 200],
-          ["acme--app--t1.preview.vibecloud.app", 410],
+          ["acme--app--t1.preview.slop.tech", 200],
+          ["acme--app--t1.preview.slop.tech", 410],
         ],
         twinCount: 19,
         clockNamespace: "ns-multi-app",

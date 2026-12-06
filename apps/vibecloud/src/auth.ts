@@ -118,7 +118,7 @@ export async function whoamiSession(
   deps: Pick<AuthDeps, "configDir" | "env" | "fetchImpl"> & { readonly org?: string } = {},
 ): Promise<WhoamiResult> {
   const session = loadSession(deps.configDir, deps.env);
-  if (session === undefined) throw new Error("Not signed in. Run `vibecloud login` first.");
+  if (session === undefined) throw new Error("Not signed in. Run `slop login` first.");
   const live = await resolveUserInfo(session.controlUrl, session.accessToken, deps.org ?? session.user?.org, deps.fetchImpl);
   const merged: SessionUser = {
     id: live.id ?? session.user?.id,

@@ -1,6 +1,6 @@
 # W1 spikes: answers
 
-VibeCloud is the hosted platform where people build and ship apps from their
+slop.tech is the hosted platform where people build and ship apps from their
 own coding agent or the web, hiding repository, containers, cache, checks,
 hosting, builds and billing. These spikes answer whether three pieces of that
 platform work on Cloudflare before the R1 areas build on them.

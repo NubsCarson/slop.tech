@@ -88,23 +88,23 @@ function makeServer(options: ServerOptions = {}) {
     },
     "project:tidewater/harbor/review/": {
       versions: [
-        { n: 2, minutesAgo: 10, url: "https://proto.vibecloud.example/harbor/v2" },
-        { n: 1, minutesAgo: 180, url: "https://proto.vibecloud.example/harbor/v1" },
+        { n: 2, minutesAgo: 10, url: "https://proto.slop.example/harbor/v2" },
+        { n: 1, minutesAgo: 180, url: "https://proto.slop.example/harbor/v1" },
       ],
-      share: { on: true, link: "https://vibecloud.example/r/harbor-abc", expiresDays: 14, opens: 3 },
+      share: { on: true, link: "https://slop.example/r/harbor-abc", expiresDays: 14, opens: 3 },
       comments: [
         { n: 1, v: 2, x: 40, y: 30, by: "Nadia (Client)", text: "Make the deposit total bolder", state: "open", replies: [] },
       ],
     },
     "project:tidewater/harbor/hosting/ship": {
       web: {
-        production: { version: "v12", url: "harbor.vibecloud.example", state: "live" },
-        previews: [{ version: "v13", title: "Grace period refund", url: "v13.harbor.vibecloud.example", state: "ok" }],
+        production: { version: "v12", url: "harbor.slop.example", state: "live" },
+        previews: [{ version: "v13", title: "Grace period refund", url: "v13.harbor.slop.example", state: "ok" }],
         deploys: [
           { v: "v12", what: "Berth calendar", minutesAgo: 60, live: true },
           { v: "v11", what: "Initial launch", minutesAgo: 400 },
         ],
-        domains: [{ name: "book.tidewater.example", state: "wait", target: "apps.vibecloud.example" }],
+        domains: [{ name: "book.tidewater.example", state: "wait", target: "apps.slop.example" }],
         restorePoints: [{ id: "rp1", label: "Before v12 migration", minutesAgo: 65 }],
         services: [
           { kind: "postgres", state: "off", monthCents: 1500 },
@@ -118,7 +118,7 @@ function makeServer(options: ServerOptions = {}) {
           logs: [{ at: "09:40", verb: "GET", path: "/api/berths", status: 200, ms: 18 }],
         },
       },
-      pwa: { installable: false, manifestUrl: "https://harbor.vibecloud.example/manifest.webmanifest" },
+      pwa: { installable: false, manifestUrl: "https://harbor.slop.example/manifest.webmanifest" },
       targets: [
         {
           id: "ios",
@@ -140,20 +140,20 @@ function makeServer(options: ServerOptions = {}) {
           needs: [{ id: "dev-id", label: "Developer ID certificate", done: true }],
           builds: [{ n: 2, state: "ok", step: "Notarized" }],
           testers: [],
-          feedUrl: "https://releases.vibecloud.example/harbor/macos/latest.json",
+          feedUrl: "https://releases.slop.example/harbor/macos/latest.json",
         },
         {
           id: "windows",
           needs: [{ id: "win-cert", label: "Code signing certificate", done: true }],
           builds: [{ n: 1, state: "ok", step: "Installer ready" }],
           testers: [],
-          feedUrl: "https://releases.vibecloud.example/harbor/windows/latest.json",
+          feedUrl: "https://releases.slop.example/harbor/windows/latest.json",
         },
       ],
       sessions: [
         { id: "sim-1", device: "ios", state: "run", idleMinutes: 8 },
-        { id: "rec-1", device: "ios", state: "ended", idleMinutes: 0, recordingUrl: "https://r2.vibecloud.example/rec-1.mp4", daysLeft: 29 },
-        { id: "rec-2", device: "desktop", state: "ended", idleMinutes: 0, recordingUrl: "https://r2.vibecloud.example/rec-2.mp4", daysLeft: 25 },
+        { id: "rec-1", device: "ios", state: "ended", idleMinutes: 0, recordingUrl: "https://r2.slop.example/rec-1.mp4", daysLeft: 29 },
+        { id: "rec-2", device: "desktop", state: "ended", idleMinutes: 0, recordingUrl: "https://r2.slop.example/rec-2.mp4", daysLeft: 25 },
       ],
     },
     "person:mara/agents/": {
@@ -173,7 +173,7 @@ function makeServer(options: ServerOptions = {}) {
       passkeyPresentedMinutesAgo: 12,
       sessions: [
         { id: "s1", device: "MacBook Pro", app: "Chrome", lastMinutes: 0, here: true },
-        { id: "s2", device: "iPhone", app: "VibeCloud", lastMinutes: 35, here: false },
+        { id: "s2", device: "iPhone", app: "slop.tech", lastMinutes: 35, here: false },
       ],
       push: false,
       telegram: { paired: false, code: "K7M-4QD" },
@@ -201,7 +201,7 @@ function makeServer(options: ServerOptions = {}) {
 
   const handleFetch = (input: Parameters<typeof globalThis.fetch>[0], init?: Parameters<typeof globalThis.fetch>[1]): Response => {
     const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
-    const url = new URL(rawUrl, "https://vibecloud.example")
+    const url = new URL(rawUrl, "https://slop.example")
     const path = url.pathname
 
     if (path === "/auth/get-session") {
@@ -225,7 +225,7 @@ function makeServer(options: ServerOptions = {}) {
           seq: 1,
           value: {
             project: "Harbor Booking",
-            versions: [{ n: 2, minutesAgo: 5, url: "https://proto.vibecloud.example/harbor/v2" }],
+            versions: [{ n: 2, minutesAgo: 5, url: "https://proto.slop.example/harbor/v2" }],
             comments: [{ n: 1, v: 2, x: 40, y: 30, by: "Mara", text: "Check mobile spacing", state: "open", replies: [] }],
             since: { versions: [2], fixed: [1] },
           },
@@ -252,7 +252,7 @@ function makeServer(options: ServerOptions = {}) {
             risk: "high",
             state: "pending",
             challenge: "Y2hhbGxlbmdl",
-            rpId: "vibecloud.example",
+            rpId: "slop.example",
           },
         })
       }
@@ -287,9 +287,9 @@ function makeServer(options: ServerOptions = {}) {
 const mountApp = (to: string, options: ServerOptions = {}) => {
   const server = makeServer(options)
   const layer = Layer.mergeAll(
-    makeHttpSession({ baseUrl: "https://vibecloud.example", fetch: server.fetcher }),
-    makeHttpTransport({ baseUrl: "https://vibecloud.example", fetch: server.fetcher, initialBackoffMs: 10, maxBackoffMs: 20 }),
-    makeHttpLists({ baseUrl: "https://vibecloud.example", fetch: server.fetcher }),
+    makeHttpSession({ baseUrl: "https://slop.example", fetch: server.fetcher }),
+    makeHttpTransport({ baseUrl: "https://slop.example", fetch: server.fetcher, initialBackoffMs: 10, maxBackoffMs: 20 }),
+    makeHttpLists({ baseUrl: "https://slop.example", fetch: server.fetcher }),
   )
   const runtime = ManagedRuntime.make(layer)
   navigate(to, { replace: true })
@@ -357,7 +357,7 @@ it(`PRD screen edits sections, shows bidirectional links, drift badges, rule sta
 
 it(`Design screen and bare Client Review surface handle versions, share links, comments, verdicts, and ended links (spec/review/index.md, "Story: Share a prototype with a client"; spec/review/index.md, "Story: Comment and approve as a client")`, async () => {
   const design = mountApp("/tidewater/harbor/design")
-  await design.shows("https://vibecloud.example/r/harbor-abc")
+  await design.shows("https://slop.example/r/harbor-abc")
   await design.shows("opened 3 times")
   await design.shows("Make the deposit total bolder")
 
@@ -388,7 +388,7 @@ it(`Design screen and bare Client Review surface handle versions, share links, c
 
 it(`Ship screen covers all 6 targets (Web, PWA, iOS, Android, macOS, Windows), domains, Railway quote, keys upload, and device sessions (spec/hosting/index.md, "Story: Ship to production safely"; spec/hosting/index.md, "Story: Use my own domain"; spec/hosting/index.md, "Story: Run a long-lived backend"; spec/builds/index.md, "Story: Build for every screen"; spec/builds/index.md, "Story: Reach the store"; spec/builds/index.md, "Story: Try it on a device I don't own")`, async () => {
   const web = mountApp("/tidewater/harbor/ship/web")
-  await web.shows("harbor.vibecloud.example")
+  await web.shows("harbor.slop.example")
   await web.shows("book.tidewater.example")
   await web.shows("Before v12 migration")
   await web.shows("14,200")
@@ -417,12 +417,12 @@ it(`Ship screen covers all 6 targets (Web, PWA, iOS, Android, macOS, Windows), d
   await web.shows("android-qa@tidewater.example")
 
   clickByText("macOS")
-  await web.shows("https://releases.vibecloud.example/harbor/macos/latest.json")
+  await web.shows("https://releases.slop.example/harbor/macos/latest.json")
   clickByText("Release download")
   await vi.waitFor(() => assert.isTrue(web.server.toolCalls.some((c) => c.tool === "builds_publishDownload")))
 
   clickByText("Windows")
-  await web.shows("https://releases.vibecloud.example/harbor/windows/latest.json")
+  await web.shows("https://releases.slop.example/harbor/windows/latest.json")
   await web.close()
 })
 
@@ -453,9 +453,10 @@ it(`Account and Approve screens handle passkey freshness, notifications, approva
   const account = mountApp("/account/sign-in")
   await account.shows("MacBook Touch ID")
   await account.shows("presented in the last 5 minutes")
-  await account.shows("iPhone · VibeCloud")
+  await account.shows("iPhone · slop.tech")
 
   clickByText("Notifications")
+  await account.shows("Send this code to the slop.tech bot to pair.")
   await account.shows("K7M-4QD")
 
   clickByText("Approvals")

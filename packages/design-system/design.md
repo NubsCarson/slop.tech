@@ -1,4 +1,4 @@
-# Design system
+# slop.tech design system
 
 One accent on quiet neutrals. Color carries meaning; position and weight carry hierarchy.
 

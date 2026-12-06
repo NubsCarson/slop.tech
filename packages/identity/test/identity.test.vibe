@@ -33,7 +33,7 @@ it.live(`Sign in, work as a team, remove/close/suspend/support: magic link email
       secrets: {
         CF_ACCOUNT_ID: "acct-twin",
         CF_EMAIL_TOKEN: "tok-email",
-        EMAIL_FROM: "noreply@vibecloud.dev",
+        EMAIL_FROM: "noreply@slop.tech",
         TURNSTILE_SECRET: "1x0000000000000000000000000000000AA",
       },
     })
@@ -140,7 +140,7 @@ it.live(`Sign in, work as a team, remove/close/suspend/support: magic link email
     } |> Effect.provide(%, identityProvidersLayer({
       CF_ACCOUNT_ID: "acct-twin",
       CF_EMAIL_TOKEN: "tok-email",
-      EMAIL_FROM: "noreply@vibecloud.dev",
+      EMAIL_FROM: "noreply@slop.tech",
       TURNSTILE_SECRET: "1x0000000000000000000000000000000AA",
     }, twins.endpoints)))
 

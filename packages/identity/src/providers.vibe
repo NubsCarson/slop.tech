@@ -66,7 +66,7 @@ export function identityProvidersLayer(secrets: Readonly<Record<string, string>>
   const oauthBase = endpoints.oauth.replace(/\/+$/, "")
   const accountId = secrets.CF_ACCOUNT_ID ?? "00000000000000000000000000000001"
   const emailToken = secrets.CF_EMAIL_TOKEN ?? secrets.CF_API_TOKEN ?? ""
-  const emailFrom = secrets.EMAIL_FROM ?? "VibeCloud <auth@vibecloud.dev>"
+  const emailFrom = secrets.EMAIL_FROM ?? "slop.tech <auth@slop.tech>"
   const turnstileSecret = secrets.TURNSTILE_SECRET ?? ""
 
   return Layer.succeed(IdentityProviders, {

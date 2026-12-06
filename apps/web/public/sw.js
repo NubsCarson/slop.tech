@@ -5,13 +5,13 @@ globalThis.addEventListener("push", (rawEvent) => {
     try {
       return event.data ? event.data.json() : {}
     } catch {
-      return { title: "VibeCloud", body: event.data ? event.data.text() : "" }
+      return { title: "slop.tech", body: event.data ? event.data.text() : "" }
     }
   })()
-  const title = typeof payload.title === "string" && payload.title ? payload.title : "VibeCloud"
+  const title = typeof payload.title === "string" && payload.title ? payload.title : "slop.tech"
   const body = typeof payload.body === "string" ? payload.body : ""
   const url = typeof payload.url === "string" && payload.url.startsWith("/") ? payload.url : "/"
-  const tag = typeof payload.tag === "string" ? payload.tag : "vibecloud-notice"
+  const tag = typeof payload.tag === "string" ? payload.tag : "slop-notice"
   event.waitUntil(
     globalThis.registration.showNotification(title, {
       body,

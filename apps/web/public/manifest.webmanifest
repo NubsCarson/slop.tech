@@ -1,6 +1,6 @@
 {
-  "name": "VibeCloud",
-  "short_name": "VibeCloud",
+  "name": "slop.tech",
+  "short_name": "slop.tech",
   "description": "Build, ship, and run apps from any coding agent.",
   "start_url": "/",
   "scope": "/",

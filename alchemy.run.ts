@@ -17,8 +17,8 @@ import { dispatch } from "./apps/dispatch/deploy/dispatch.ts";
 
 const webDist = path.resolve(import.meta.dirname, "apps/web/dist");
 
-const VerifyVibeCloud = Alchemy.Action(
-  "VerifyVibeCloud",
+const VerifySlopTech = Alchemy.Action(
+  "VerifySlopTech",
   (input: {
     readonly controlUrl: string;
     readonly dispatchUrl: string;
@@ -49,7 +49,7 @@ const VerifyVibeCloud = Alchemy.Action(
         cacheGateway: cacheReceipt,
       };
       if (!ok) {
-        throw new Error(`VibeCloud post-deploy verification failed: ${JSON.stringify(summary)}`);
+        throw new Error(`slop.tech post-deploy verification failed: ${JSON.stringify(summary)}`);
       }
       return summary;
     }),
@@ -117,7 +117,7 @@ export default Alchemy.Stack(
     const cacheGatewayUrl = cacheGatewayWorker.url.as<string>();
     if (ctx.dev) return { url, dispatchUrl, cacheGatewayUrl, stage: stageTarget.stage };
 
-    const receipt = yield* VerifyVibeCloud({
+    const receipt = yield* VerifySlopTech({
       controlUrl: url,
       dispatchUrl,
       cacheGatewayUrl,

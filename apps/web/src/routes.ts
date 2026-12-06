@@ -219,7 +219,7 @@ const aliasOf = (hash: string) => {
 type Address = { readonly pathname: string; readonly search: string; readonly hash: string }
 
 const addressOf = (to: string): Address => {
-  const { pathname, search, hash } = new URL(to, "http://vibecloud.invalid")
+  const { pathname, search, hash } = new URL(to, "http://slop.invalid")
   return { pathname, search, hash }
 }
 

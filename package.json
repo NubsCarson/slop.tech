@@ -2,7 +2,7 @@
   "name": "vibecloud-monorepo",
   "private": true,
   "type": "module",
-  "description": "VibeCloud: build, ship and run apps from any coding agent. Built on vibestack.",
+  "description": "slop.tech: build, ship and run apps from any coding agent. Built on vibestack.",
   "engines": {
     "node": ">=26"
   },

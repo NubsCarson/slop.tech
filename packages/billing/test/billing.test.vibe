@@ -179,7 +179,7 @@ it.live(`Know what everything costs, never be surprised by a bill, try before pa
 
     const stripeOut = try (effect {
       const stripe = try StripeBilling
-      const cust = try stripe.createCustomer({ email: "owner@vibecloud.dev", orgId: org })
+      const cust = try stripe.createCustomer({ email: "owner@slop.tech", orgId: org })
       const sess = try stripe.createCheckoutSession({
         customer: cust.id,
         amount: 2000,

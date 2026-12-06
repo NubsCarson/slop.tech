@@ -129,7 +129,7 @@ export function InviteBanner({ runtime, inviteId, viewer, onAccepted }: InviteBa
     <div className="flex flex-col gap-2">
       <Alert variant="info">
         <div className="flex flex-col gap-2">
-          <span>You have been invited to join an organization on VibeCloud.</span>
+          <span>You have been invited to join an organization on slop.tech.</span>
           {viewer ? (
             <div>
               <Button size="sm" disabled={busy} loading={busy} onClick={() => void accept()}>

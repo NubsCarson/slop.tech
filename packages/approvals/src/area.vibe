@@ -191,11 +191,11 @@ const notifyJobs: ReadonlyArray<Job<Event, Ask, NotifyProvider>> = [{
     if (target === undefined) return []
     if (accepted.pairing !== "NoChannel") {
       if (accepted.pairing === "Telegram" && target.telegramChatId !== undefined) {
-        try provider.sendTelegram(target.telegramChatId, `VibeCloud pairing code (valid ${codeLife}m)`)
+        try provider.sendTelegram(target.telegramChatId, `slop.tech pairing code (valid ${codeLife}m)`)
       } else if (accepted.pairing === "Push" && target.webpushEndpoint !== undefined) {
-        try provider.sendWebPush(target.webpushEndpoint, JSON.stringify({ title: "VibeCloud pairing code", minutes: codeLife }), "normal")
+        try provider.sendWebPush(target.webpushEndpoint, JSON.stringify({ title: "slop.tech pairing code", minutes: codeLife }), "normal")
       } else if (accepted.pairing === "Email" && target.emailAddress !== undefined) {
-        try provider.sendEmail(target.emailAddress, "VibeCloud pairing code", `Enter your pairing code within ${codeLife} minutes.`, target.replyToAddress)
+        try provider.sendEmail(target.emailAddress, "slop.tech pairing code", `Enter your pairing code within ${codeLife} minutes.`, target.replyToAddress)
       }
       return []
     }

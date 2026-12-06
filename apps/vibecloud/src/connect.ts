@@ -5,10 +5,10 @@ import { normalizeUrl } from "./config.ts";
 export const SUPPORTED_AGENTS = ["claude", "codex", "antigravity", "grok", "muse"] as const;
 export type AgentName = (typeof SUPPORTED_AGENTS)[number];
 
-const AGENTS_START = "<!-- >>> vibecloud >>> -->";
-const AGENTS_END = "<!-- <<< vibecloud <<< -->";
-const CODEX_START = "# >>> vibecloud mcp >>>";
-const CODEX_END = "# <<< vibecloud mcp <<<";
+const AGENTS_START = "<!-- >>> slop.tech >>> -->";
+const AGENTS_END = "<!-- <<< slop.tech <<< -->";
+const CODEX_START = "# >>> slop.tech mcp >>>";
+const CODEX_END = "# <<< slop.tech mcp <<<";
 
 export interface PlannedWrite {
   readonly path: string;
@@ -42,7 +42,7 @@ function mergeMcpJson(existing: string | undefined, mcpUrl: string): string {
   const existingServers = typeof root.mcpServers === "object" && root.mcpServers !== null && !Array.isArray(root.mcpServers)
     ? { ...(root.mcpServers as Record<string, unknown>) }
     : {};
-  existingServers.vibecloud = { type: "http", url: mcpUrl };
+  existingServers.slop = { type: "http", url: mcpUrl };
   root.mcpServers = existingServers;
   return `${JSON.stringify(root, null, 2)}\n`;
 }
@@ -63,7 +63,7 @@ function upsertMarkedBlock(existing: string | undefined, startMarker: string, en
 
 function renderCodexBlock(mcpUrl: string): string {
   return [
-    "[mcp_servers.vibecloud]",
+    "[mcp_servers.slop]",
     `url = ${JSON.stringify(mcpUrl)}`,
   ].join("\n");
 }
@@ -71,34 +71,34 @@ function renderCodexBlock(mcpUrl: string): string {
 function renderSkillMarkdown(controlUrl: string, mcpUrl: string): string {
   return [
     "---",
-    "name: vibecloud",
-    "description: Build, preview, run heavy checks, and hand off work on VibeCloud through MCP and the vibecloud CLI.",
+    "name: slop",
+    "description: Build, preview, run heavy checks, and hand off work on slop.tech through MCP and the slop CLI.",
     "---",
     "",
-    "# VibeCloud",
+    "# slop.tech",
     "",
     `- Control URL: \`${controlUrl}\``,
     `- Remote MCP endpoint: \`${mcpUrl}\``,
     "",
-    "## Allowed agent actions (via VibeCloud MCP)",
+    "## Allowed agent actions (via slop.tech MCP)",
     "- Create a project, edit the PRD, start and stop threads, read checks, open a preview, ask for production, and read usage.",
     "- Approvals, payments, keys, member changes, settings, store builds, store submissions, and device sessions always open the browser for the human builder.",
     "",
     "## Heavy commands and handoff",
-    "- Run heavy installs, checks, builds, tests, and dev servers in the project's cloud container via `vibecloud run <command...>`.",
-    "- Hand off current branch, uncommitted changes, and a note to the cloud via `vibecloud handoff --note \"...\"`.",
+    "- Run heavy installs, checks, builds, tests, and dev servers in the project's cloud container via `slop run <command...>`.",
+    "- Hand off current branch, uncommitted changes, and a note to the cloud via `slop handoff --note \"...\"`.",
     "",
   ].join("\n");
 }
 
 function renderAgentsBlock(controlUrl: string, mcpUrl: string): string {
   return [
-    "## VibeCloud",
+    "## slop.tech",
     "",
-    `Connected to VibeCloud (\`${controlUrl}\`, MCP: \`${mcpUrl}\`).`,
-    "- Use the VibeCloud MCP server to create projects, edit PRDs, manage threads, read checks, open previews, request production, and read usage.",
-    "- Run heavy commands (`pnpm install`, `pnpm check`, builds, tests, dev servers) in the project container with `vibecloud run <command...>`.",
-    "- Hand off active branch and uncommitted changes to the cloud with `vibecloud handoff --note \"...\"`.",
+    `Connected to slop.tech (\`${controlUrl}\`, MCP: \`${mcpUrl}\`).`,
+    "- Use the slop.tech MCP server to create projects, edit PRDs, manage threads, read checks, open previews, request production, and read usage.",
+    "- Run heavy commands (`pnpm install`, `pnpm check`, builds, tests, dev servers) in the project container with `slop run <command...>`.",
+    "- Hand off active branch and uncommitted changes to the cloud with `slop handoff --note \"...\"`.",
     "- Never attempt approvals, payments, keys, member changes, settings, or store releases from the agent: direct the user to the browser link.",
   ].join("\n");
 }
@@ -138,7 +138,7 @@ export function connectAgents(options: {
     writes.push({ path: target.filePath, kind: "mcp", changed: prev !== next, content: next });
   }
 
-  const skillPath = path.join(dir, ".agents", "skills", "vibecloud", "SKILL.md");
+  const skillPath = path.join(dir, ".agents", "skills", "slop", "SKILL.md");
   const prevSkill = readExisting(skillPath);
   const nextSkill = renderSkillMarkdown(controlUrl, mcpUrl);
   writes.push({ path: skillPath, kind: "skill", changed: prevSkill !== nextSkill, content: nextSkill });

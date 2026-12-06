@@ -73,7 +73,7 @@ test(`Preview every change: Dispatch Worker boots in local workerd with KV, D1, 
   const previewRes = yield* Effect.promise(() =>
     fetch(`${url}/hello`, {
       headers: {
-        "x-test-host": "acme--recipe--t42.preview.vibecloud.app",
+        "x-test-host": "acme--recipe--t42.preview.slop.tech",
         "x-test-store": "kv",
         "x-vibecloud-org": "spoofed-org",
         cookie: "vc_session=secret; theme=dark",
@@ -87,7 +87,7 @@ test(`Preview every change: Dispatch Worker boots in local workerd with KV, D1, 
     tenant: "workerd-tenant",
     method: "GET",
     pathname: "/hello",
-    forwardedHost: "acme--recipe--t42.preview.vibecloud.app",
+    forwardedHost: "acme--recipe--t42.preview.slop.tech",
     vibecloudEnv: "preview",
     spoofedOrg: null,
     cookie: "theme=dark",
@@ -118,7 +118,7 @@ test(`Preview every change: Dispatch Worker boots in local workerd with KV, D1, 
 
   const expired = yield* Effect.promise(() =>
     fetch(`${url}/`, {
-      headers: { "x-test-host": "acme--old--t1.preview.vibecloud.app", "x-test-store": "kv" },
+      headers: { "x-test-host": "acme--old--t1.preview.slop.tech", "x-test-store": "kv" },
     }),
   );
   expect(expired.status).toBe(410);

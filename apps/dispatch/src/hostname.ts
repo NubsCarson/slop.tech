@@ -4,8 +4,8 @@ export interface DispatchDomains {
 }
 
 export const DEFAULT_DOMAINS: DispatchDomains = {
-  previewDomain: "preview.vibecloud.app",
-  prodDomain: "vibecloud.app",
+  previewDomain: "preview.slop.tech",
+  prodDomain: "slop.tech",
 }
 
 export type ParsedHost =
