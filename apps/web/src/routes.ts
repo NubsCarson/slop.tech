@@ -1,7 +1,7 @@
 import { isReservedSlug, type ReservedSlug } from "@vc/kit"
 
 export type Place =
-  | "home" | "pricing" | "connect" | "start" | "signin" | "review" | "approve"
+  | "home" | "pricing" | "connect" | "start" | "signin" | "closed" | "review" | "approve"
   | "projects" | "chat" | "prd" | "design" | "ship" | "settings" | "agents" | "billing" | "team" | "account" | "staff"
 
 export type Shell = "public" | "bare" | "org" | "project" | "person"
@@ -38,6 +38,7 @@ export const routes = {
   "/:org/agents": { place: "agents", shell: "org", who: "person", title: "Agents", watches: ["person › agents"] },
   "/:org/billing": { place: "billing", shell: "org", who: "person", title: "Billing", watches: ["org › billing, keys"] },
   "/:org/team/:section?": { place: "team", shell: "org", who: "person", title: "Team", watches: ["org › identity"] },
+  "/account/closed": { place: "closed", shell: "bare", who: "person", title: "Your organizations are closed", watches: [] },
   "/account/:section?": { place: "account", shell: "person", who: "person", title: "Your account", watches: ["person › approvals"] },
   "/staff/:section?": { place: "staff", shell: "person", who: "person", title: "Staff console", watches: ["platform › keys", "D1 margins, sweeps"] },
 } as const satisfies Partial<Record<RoutePattern, RouteDef>>
@@ -191,6 +192,7 @@ const aliases: Readonly<Record<string, Resolve>> = {
   repo: inProject("settings", () => ["code"], () => ({})),
   usage: inOrg("billing"),
   prefs: top("/account/:section?", "section"),
+  closed: top("/account/closed"),
   admin: top("/staff/:section?", "section"),
   home: top("/"),
   pricing: top("/pricing"),

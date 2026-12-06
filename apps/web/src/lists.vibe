@@ -1,0 +1,97 @@
+// spec/chat/index.md, "Story: See what is running"; spec/chat/index.md, "Story: Decide what waits on me"; spec/projects/index.md, "Story: Start a project from a prompt"
+import type { Frame } from "@vc/kit"
+import { type ListRef, Lists } from "./frames.vibe"
+import { defaultFetch } from "./shell/browser.ts"
+import { subscribeInvalidation } from "./transport.vibe"
+
+export interface HttpListsOptions {
+  readonly baseUrl?: string
+  readonly fetch?: typeof globalThis.fetch
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null
+
+export function listUrl(baseUrl: string, list: ListRef): string {
+  const root = baseUrl.replace(/\/+$/, "")
+  const params = new URLSearchParams()
+  switch (list.kind) {
+    case "projects":
+      params.set("org", list.org)
+      break
+    case "running":
+      params.set("org", list.org)
+      params.set("project", list.project)
+      break
+    case "sections":
+      params.set("org", list.org)
+      params.set("project", list.project)
+      break
+    case "waiting":
+      params.set("person", list.person)
+      break
+  }
+  return `${root}/api/v1/lists/${encodeURIComponent(list.kind)}?${params.toString()}`
+}
+
+const asFrame = (raw: unknown, seq: number): Frame =>
+  isRecord(raw) && typeof raw.seq === "number" && "state" in raw
+    ? { seq: raw.seq, state: raw.state, ...(Array.isArray(raw.rows) ? { rows: raw.rows } : {}) }
+    : { seq, state: raw }
+
+export function makeHttpLists(options: HttpListsOptions = {}) {
+  const baseUrl = options.baseUrl ?? ""
+  const fetcher = options.fetch ?? defaultFetch
+
+  return Layer.succeed(Lists, {
+    watch: (list: ListRef) =>
+      Stream.callback<Frame, { readonly kind: "Forbidden" }>((queue) => effect {
+        let closed = false
+        let seq = 0
+        const url = listUrl(baseUrl, list)
+        const trigger = try Queue.unbounded<void>()
+
+        const load = effect {
+          const response = Effect.tryPromise({
+            try: () => fetcher(url, { method: "GET", credentials: "include", headers: { accept: "application/json" } }),
+            catch: () => "network" as const,
+          }) catch () => "network" as const
+          if (closed || response === "network") return
+          if (response.status === 401 || response.status === 403) {
+            try Queue.fail(queue, { kind: "Forbidden" as const })
+            return
+          }
+          if (!response.ok) return
+          const payload = Effect.tryPromise({
+            try: () => response.json(),
+            catch: () => undefined,
+          }) catch () => undefined
+          if (closed || payload === undefined) return
+          seq += 1
+          try Queue.offer(queue, asFrame(payload, seq))
+        }
+
+        const unsub = subscribeInvalidation(() => {
+          if (!closed) Queue.offerUnsafe(trigger, undefined)
+        })
+
+        const fiber = try Effect.forkDetach(effect {
+          try load
+          while (!closed) {
+            try Queue.take(trigger)
+            if (closed) break
+            try load
+          }
+        })
+
+        return effect {
+          closed = true
+          unsub()
+          try Queue.shutdown(trigger)
+          try Fiber.interrupt(fiber)
+        }
+      }),
+  })
+}
+
+export const httpLists = makeHttpLists()

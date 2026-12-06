@@ -1,11 +1,19 @@
-import { ManagedRuntime } from "effect"
+// spec/identity/index.md, "Story: Sign in and stay signed in"; spec/approvals/index.md, "Story: Answer from anywhere"
+import { Layer, ManagedRuntime } from "effect"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import { App } from "./App.tsx"
-import { signedOut } from "./signedOut.vibe"
+import { httpLists } from "./lists.vibe"
+import { httpSession } from "./session.vibe"
+import { httpTransport } from "./transport.vibe"
 import "./main.css"
 
-const layer = import.meta.env.DEV ? (await import("./dev/stub.vibe")).stub : signedOut
+const production = Layer.mergeAll(httpSession, httpTransport, httpLists)
+const layer = import.meta.env.DEV ? (await import("./dev/stub.vibe")).stub : production
 const runtime = ManagedRuntime.make(layer)
+
+if (typeof navigator !== "undefined" && "serviceWorker" in navigator && !import.meta.env.DEV) {
+  void navigator.serviceWorker.register("/sw.js").catch(() => undefined)
+}
 
 createRoot(document.getElementById("root")!).render(<StrictMode><App runtime={runtime} /></StrictMode>)

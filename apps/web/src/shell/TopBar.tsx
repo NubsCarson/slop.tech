@@ -1,10 +1,11 @@
 // spec/chat/index.md, "Story: See what is running"; spec/chat/index.md, "Story: Decide what waits on me"
-import { Button, cn } from "@repo/ui"
-import type { ReactNode } from "react"
+import { Badge, Button, cn } from "@repo/ui"
+import { type ReactNode, useSyncExternalStore } from "react"
 import type { MeterFrame, WaitingFrame } from "../frames.vibe"
 import { Icon } from "../Icon.tsx"
 import { Link } from "../Link.tsx"
 import { spine } from "../routes.ts"
+import { connectionState, subscribeConnection } from "../transport.vibe"
 import { AccountMenu } from "./Account.tsx"
 import { Menu, MenuLink, MenuSeparator } from "./Menu.tsx"
 import { may } from "./may.ts"
@@ -21,11 +22,22 @@ interface TopBarProps {
   readonly openBell: () => void
 }
 
+function ConnectionIndicator() {
+  const state = useSyncExternalStore(subscribeConnection, connectionState, connectionState)
+  if (state === "connected") return null
+  return (
+    <Badge variant="warning" dot role="status" aria-live="polite">
+      {state === "offline" ? "Offline" : "Reconnecting"}
+    </Badge>
+  )
+}
+
 function Right({ where, meter, waiting, openBell, extra }: Pick<TopBarProps, "where" | "meter" | "waiting" | "openBell"> & { readonly extra?: ReactNode }) {
   const count = waiting.kind === "value" ? waiting.value.waiting.length : undefined
   const words = count !== undefined ? `${count} waiting on you` : waiting.kind !== "failed" ? "Waiting on you" : waiting.trouble === "broken" ? "Waiting on you could not load" : "Waiting on you is not shown"
   return (
     <div className="ml-auto flex shrink-0 items-center gap-1.5">
+      <ConnectionIndicator />
       {extra}
       {meter && may(where.orgFrame?.role, "billing") ? <MeterAmount meter={meter} to={to.orgPlace(where.org, "billing")} /> : null}
       <Button variant="ghost" size="icon" aria-label={words} title={words} onClick={openBell} className="relative gap-0.5">
