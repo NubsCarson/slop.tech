@@ -8,6 +8,9 @@ import {
   Select,
   SelectOption,
   Switch,
+  Tabs,
+  TabsList,
+  TabsTrigger,
   useToast,
 } from "@repo/ui"
 import type { InstanceKey, OrgId, ProjectId } from "@vc/kit"
@@ -21,6 +24,7 @@ import { may } from "../../shell/may.ts"
 import { useFrame, valueOf } from "../../shell/watches.ts"
 import { to, type Where } from "../../shell/where.ts"
 import { callTool } from "../../transport.vibe"
+import { BrowserStudio } from "./BrowserStudio.tsx"
 import { CommentSchema, type CommentRow, commentVariant, type ReplyRow, threadOf, VersionSchema } from "./frames.ts"
 import { CommentThread, PrototypeViewer } from "./Prototype.tsx"
 
@@ -50,6 +54,7 @@ export function DesignScreen({ where }: { readonly where: Where }) {
   const canBuild = may(where.orgFrame?.role, "build")
   const live = useFrame(where.runtime, projectId ? designOf(where.org, projectId) : undefined, "missing")
   const frame = valueOf(live)
+  const [surface, setSurface] = useState<"review" | "studio">("review")
   const [versionPick, setVersionPick] = useState<number | undefined>(undefined)
   const [selected, setSelected] = useState<number | undefined>(undefined)
   const [shareOverride, setShareOverride] = useState<boolean | undefined>(undefined)
@@ -89,72 +94,96 @@ export function DesignScreen({ where }: { readonly where: Where }) {
   }
 
   return (
-    <div className="mx-auto grid w-full max-w-6xl grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-      <section aria-label="Prototype" className="flex min-w-0 flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Label htmlFor="design-version">Version</Label>
-            <Select id="design-version" value={String(version.n)} onValueChange={(v) => setVersionPick(Number(v))} className="w-28">
-              {versions.map((v) => <SelectOption key={v.n} value={String(v.n)}>v{v.n}</SelectOption>)}
-            </Select>
-            <span className="text-xs text-muted-foreground">{agoText(version.minutesAgo)} ago</span>
-          </div>
-          <span className="text-xs text-muted-foreground">{comments.filter((c) => c.state === "open").length} open comments</span>
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Label htmlFor="design-version">Version</Label>
+          <Select id="design-version" value={String(version.n)} onValueChange={(v) => setVersionPick(Number(v))} className="w-28">
+            {versions.map((v) => <SelectOption key={v.n} value={String(v.n)}>v{v.n}</SelectOption>)}
+          </Select>
+          <span className="text-xs text-muted-foreground">{agoText(version.minutesAgo)} ago</span>
         </div>
-        <PrototypeViewer version={version} comments={comments} selected={selected} onSelect={setSelected} />
-      </section>
-
-      <aside aria-label="Sharing and comments" className="flex flex-col gap-4">
-        <Card className="gap-3 p-4">
-          <div className="flex items-center justify-between gap-3">
-            <Label htmlFor="design-share">Share with a client</Label>
-            <Switch
-              id="design-share"
-              checked={shareOn}
-              disabled={!canBuild || busy}
-              onCheckedChange={(on) => void run(on ? "review_share" : "review_stopSharing", { on }, on ? "Share link on" : "Share link off", () => setShareOverride(on))}
-            />
-          </div>
-          {shareOn ? (
-            <>
-              <div className="flex items-center gap-2 rounded-md bg-muted px-2 py-1">
-                <span className="min-w-0 flex-1 truncate font-mono text-xs">{frame.share.link}</span>
-                <CopyButton value={frame.share.link} label="Copy share link" />
-              </div>
-              <span className="text-xs text-muted-foreground">
-                Expires in {frame.share.expiresDays}d · opened {frame.share.opens} {frame.share.opens === 1 ? "time" : "times"} by people outside the team
-              </span>
-            </>
+        <div className="flex flex-wrap items-center gap-3">
+          {surface === "review" ? (
+            <span className="text-xs text-muted-foreground">{comments.filter((c) => c.state === "open").length} open comments</span>
           ) : null}
-        </Card>
+          <Tabs value={surface} variant="segmented" onValueChange={(next) => setSurface(next as "review" | "studio")}>
+            <TabsList aria-label="Design workspace mode">
+              <TabsTrigger value="review">Review prototype</TabsTrigger>
+              <TabsTrigger value="studio">Live Studio</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </div>
+      </div>
 
-        {active ? (
-          <CommentThread
-            comment={active}
-            canAct={canBuild}
-            busy={busy}
-            onReply={(text) => void run("review_reply", { comment: active.n, text }, "Reply posted", () => setReplies((p) => ({ ...p, [active.n]: [...(p[active.n] ?? []), { by: where.viewer.name, text }] })))}
-            onSend={() => void sendToAgent(active.n)}
-            onResolve={() => void run("review_markNoChangeNeeded", { comment: active.n }, `Comment ${active.n} resolved`, () => setStates((p) => ({ ...p, [active.n]: "resolved" })))}
-          />
-        ) : comments.length > 0 ? (
-          <div className="flex flex-col gap-1">
-            {comments.map((c) => (
-              <button
-                key={c.n}
-                type="button"
-                onClick={() => setSelected(c.n)}
-                className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
-              >
-                <span className="min-w-0 flex-1 truncate">{c.n}. {c.text}</span>
-                <Badge variant={commentVariant[c.state]}>{c.state}</Badge>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <p className="text-sm text-muted-foreground">No comments on this version.</p>
-        )}
-      </aside>
+      {surface === "studio" ? (
+        <BrowserStudio
+          key={version.n}
+          projectName={where.project?.name ?? projectId}
+          versionNumber={version.n}
+          canBuild={canBuild}
+          busy={busy}
+          onSendFeedback={(prompt) => navigate(to.chat(where.org, projectId), { kept: { prompt } })}
+        />
+      ) : (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+          <section aria-label="Prototype" className="flex min-w-0 flex-col gap-3">
+            <PrototypeViewer version={version} comments={comments} selected={selected} onSelect={setSelected} />
+          </section>
+
+          <aside aria-label="Sharing and comments" className="flex flex-col gap-4">
+            <Card className="gap-3 p-4">
+              <div className="flex items-center justify-between gap-3">
+                <Label htmlFor="design-share">Share with a client</Label>
+                <Switch
+                  id="design-share"
+                  checked={shareOn}
+                  disabled={!canBuild || busy}
+                  onCheckedChange={(on) => void run(on ? "review_share" : "review_stopSharing", { on }, on ? "Share link on" : "Share link off", () => setShareOverride(on))}
+                />
+              </div>
+              {shareOn ? (
+                <>
+                  <div className="flex items-center gap-2 rounded-md bg-muted px-2 py-1">
+                    <span className="min-w-0 flex-1 truncate font-mono text-xs">{frame.share.link}</span>
+                    <CopyButton value={frame.share.link} label="Copy share link" />
+                  </div>
+                  <span className="text-xs text-muted-foreground">
+                    Expires in {frame.share.expiresDays}d · opened {frame.share.opens} {frame.share.opens === 1 ? "time" : "times"} by people outside the team
+                  </span>
+                </>
+              ) : null}
+            </Card>
+
+            {active ? (
+              <CommentThread
+                comment={active}
+                canAct={canBuild}
+                busy={busy}
+                onReply={(text) => void run("review_reply", { comment: active.n, text }, "Reply posted", () => setReplies((p) => ({ ...p, [active.n]: [...(p[active.n] ?? []), { by: where.viewer.name, text }] })))}
+                onSend={() => void sendToAgent(active.n)}
+                onResolve={() => void run("review_markNoChangeNeeded", { comment: active.n }, `Comment ${active.n} resolved`, () => setStates((p) => ({ ...p, [active.n]: "resolved" })))}
+              />
+            ) : comments.length > 0 ? (
+              <div className="flex flex-col gap-1">
+                {comments.map((c) => (
+                  <button
+                    key={c.n}
+                    type="button"
+                    onClick={() => setSelected(c.n)}
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
+                  >
+                    <span className="min-w-0 flex-1 truncate">{c.n}. {c.text}</span>
+                    <Badge variant={commentVariant[c.state]}>{c.state}</Badge>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">No comments on this version.</p>
+            )}
+          </aside>
+        </div>
+      )}
     </div>
   )
 }
